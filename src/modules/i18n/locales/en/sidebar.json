@@ -212,5 +212,9 @@
     "restoreAction": "Restore",
     "restore": "Restore session",
     "deletePermanently": "Delete permanently"
+  },
+  "projectGroup": {
+    "locations_one": "{{count}} path",
+    "locations_other": "{{count}} paths"
   }
 }
