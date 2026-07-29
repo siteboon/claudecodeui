@@ -210,5 +210,8 @@
     "restoreAction": "恢复",
     "restore": "恢复会话",
     "deletePermanently": "永久删除"
+  },
+  "projectGroup": {
+    "locations_other": "{{count}} 个路径"
   }
 }
