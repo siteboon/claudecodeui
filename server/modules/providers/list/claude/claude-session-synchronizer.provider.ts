@@ -16,6 +16,8 @@ type ParsedSession = {
   sessionId: string;
   projectPath: string;
   sessionName?: string;
+  /** The stored name `sessionName` was decided from, so the upsert can keep a rename made since. */
+  readName?: string | null;
 };
 
 // How much of a transcript's end is searched for Claude's title rows.
@@ -148,7 +150,8 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       parsed.sessionName,
       timestamps.createdAt,
       lastTurnAt ?? timestamps.updatedAt,
-      filePath
+      filePath,
+      parsed.readName
     );
   }
 
@@ -250,6 +253,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     const existingSession = sessionsDb.getSessionByProviderSessionId(parsed.sessionId)
       ?? sessionsDb.getSessionById(parsed.sessionId);
     const existingSessionName = existingSession?.custom_name;
+    const readName = existingSessionName ?? null;
     // A session started from CloudCLI is named after the first words of its
     // first message until Claude titles the conversation. That title, or one
     // set with /rename, replaces the placeholder once. A prompt is never a
@@ -266,6 +270,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       return {
         ...parsed,
         sessionName: normalizeSessionName(existingSessionName, 'Untitled Claude Session'),
+        readName,
       };
     }
 
@@ -277,6 +282,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     return {
       ...parsed,
       sessionName: normalizeSessionName(sessionName, 'Untitled Claude Session'),
+      readName,
     };
   }
 
