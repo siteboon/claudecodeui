@@ -212,6 +212,7 @@
     "deletePermanently": "永久删除"
   },
   "projectGroup": {
-    "locations_other": "{{count}} 个路径"
+    "locations_other": "{{count}} 个路径",
+    "sessions_other": "{{count}} 个会话"
   }
 }
