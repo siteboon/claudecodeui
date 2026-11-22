@@ -407,6 +407,12 @@ async function startServer() {
                     console.warn('[WARN] Could not check for leftover OpenCode servers:', getErrorMessage(error));
                 });
 
+            // The Browser MCP entry stores the port and install paths of the server
+            // that registered it, so point it at this server.
+            void browserUseService.syncAgentMcp().catch((error) => {
+                console.warn('[WARN] Could not update the Browser MCP entry:', getErrorMessage(error));
+            });
+
             // Start watching the projects folder for changes
             await initializeSessionsWatcher();
             // Sends anything that came due while the server was not running,

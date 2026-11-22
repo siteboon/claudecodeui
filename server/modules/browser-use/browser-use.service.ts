@@ -535,6 +535,19 @@ export const browserUseService = {
     return { name: MCP_SERVER_NAME, command, args, results };
   },
 
+  /**
+   * Used by `server/index.ts` once the server listens. The registered entry stores
+   * this server's port and install paths, which can change between runs (another
+   * SERVER_PORT, a Node or CloudCLI upgrade). Re-registering keeps the entry in
+   * step with the running server while Browser stays on. Does nothing when Browser is off.
+   */
+  async syncAgentMcp() {
+    if (!readSettings().enabled) {
+      return null;
+    }
+    return this.registerAgentMcp();
+  },
+
   getMcpToken() {
     return getOrCreateMcpToken();
   },
