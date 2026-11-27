@@ -79,12 +79,14 @@ test('AGY full forks preserve native context, independent identities, artifacts 
     const before = await readFile(path.join(root, 'conversations', `${SOURCE}.db`));
     sessionsDb.setSessionModel(APP, 'custom-model');
     sessionsDb.setSessionEffort(APP, 'high');
+    sessionsDb.setSessionPermissionMode(APP, 'plan');
     const result = await sessionsService.forkSessionById(APP);
     const row = sessionsDb.getSessionById(result.sessionId)!;
     assert.equal(row.forked_from_session_id, APP);
     assert.equal(row.custom_name, 'Source title (fork)');
     assert.equal(row.model, 'custom-model');
     assert.equal(row.effort, 'high');
+    assert.equal(row.permission_mode, 'plan');
     assert.notEqual(row.provider_session_id, SOURCE);
     assert.equal(await readFile(path.join(root, 'brain', row.provider_session_id!, 'plan.md'), 'utf8'), 'shared context');
     const history = await new AntigravitySessionsProvider().fetchHistory(result.sessionId, {

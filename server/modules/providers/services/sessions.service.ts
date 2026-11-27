@@ -576,11 +576,13 @@ export const sessionsService = {
         // differently from the conversation it was branched from.
         model: source.model,
         effort: source.effort,
+        permissionMode: source.permission_mode,
       });
     } catch (error) {
       await forked.dispose?.();
       throw error;
     }
+
 
     await broadcastSessionUpserted(forkSessionId);
 
