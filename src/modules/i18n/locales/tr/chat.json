@@ -199,6 +199,9 @@
     "routeSessionUnresolved": "Bu konuşma hâlâ yükleniyor. Kısa bir süre bekleyin veya kenar çubuğundan yeniden açıp tekrar gönderin."
   },
   "composer": {
+    "compactMode": "Kompakt moda geç",
+    "exitCompactMode": "Kompakt moddan çık",
+    "moreTools": "Diğer sohbet araçları",
     "reasoning": "Düşünme",
     "model": "Model",
     "effortDefault": "Varsayılan",
