@@ -409,10 +409,10 @@ describe('search jump ownership', () => {
 });
 
 describe('加载旧消息期间主动跳转', () => {
-  it('跳转后完成的旧页加载不会恢复跳转前的滚动位置', async () => {
+  it.each([true, false])('旧页加载按导航状态恢复视口（主动跳转 %s）', async (jump) => {
     const prompt = buildMessage(0, '2026-01-01T00:00:00.000Z');
     const tail = buildMessage(1, '2026-01-01T00:02:00.000Z');
-    const messages = new Map([[SESSION_A, [tail]]]);
+    const messages = new Map([[SESSION_A, [prompt, tail]]]);
     const store = createStore(messages);
     const pageSlot = { fetchedAt: 1, status: 'idle' as const, total: 80, offset: 20, hasMore: true };
     store.getSessionSlot.mockImplementation(() => pageSlot);
@@ -420,7 +420,7 @@ describe('加载旧消息期间主动跳转', () => {
     let finishFetch = () => {};
     store.fetchMore.mockImplementation(async () => {
       await new Promise<void>((resolve) => { finishFetch = resolve; });
-      messages.set(SESSION_A, [prompt, tail]);
+      messages.set(SESSION_A, [buildMessage(2, '2025-12-31T23:59:00.000Z'), prompt, tail]);
       pageSlot.offset += 20;
       return { slot: pageSlot, prependedCount: 20 };
     });
@@ -430,35 +430,33 @@ describe('加载旧消息期间主动跳转', () => {
     const row = document.createElement('div');
     row.setAttribute('data-message-id', prompt.id);
     row.setAttribute('data-message-timestamp', prompt.timestamp);
-    row.scrollIntoView = vi.fn();
+    const landing = 800;
+    row.scrollIntoView = vi.fn(() => { container.element.scrollTop = landing; });
     container.element.appendChild(row);
     (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
     await act(async () => { await Promise.resolve(); });
-    let started = false;
-    store.fetchMore.mockImplementation(async (...args) => {
-      started = true;
-      await new Promise<void>((resolve) => { finishFetch = resolve; });
-      messages.set(SESSION_A, [prompt, tail]);
-      pageSlot.offset += 20;
-      return { slot: pageSlot, prependedCount: 20 };
-    });
-    await act(async () => {
-      result.current.handleScroll();
-      await Promise.resolve();
-    });
-    assert.equal(started, true, 'history loading must start before the jump');
-    await act(async () => {
-      await result.current.revealUserPrompt({ type: 'user', content: prompt.content, timestamp: prompt.timestamp, sourceMessageId: prompt.id });
-    });
-    const jumpPosition = container.element.scrollTop;
-    await act(async () => { finishFetch(); });
-    assert.equal(container.element.scrollTop, jumpPosition, 'the completed page must not restore the pre-jump viewport');
+    let pageLoad: ReturnType<typeof result.current.handleScroll>;
+    await act(async () => { pageLoad = result.current.handleScroll(); });
+    expect(store.fetchMore).toHaveBeenCalledTimes(1);
+    if (jump) {
+      vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 16));
+      await act(async () => {
+        await result.current.revealUserPrompt({ type: 'user', content: prompt.content, timestamp: prompt.timestamp, sourceMessageId: prompt.id });
+      });
+      act(() => { vi.advanceTimersByTime(300); });
+      assert.equal(container.element.scrollTop, landing, 'the jump actually moves the viewport');
+    } else {
+      container.element.scrollTop = 40;
+    }
+    await act(async () => { finishFetch(); await pageLoad; });
+    expect(store.fetchMore).toHaveBeenCalledTimes(1);
+    assert.equal(container.element.scrollTop, jump ? landing : 20);
   });
 
   it('跳转后完成的全量加载不会恢复跳转前的滚动位置', async () => {
     const prompt = buildMessage(0, '2026-01-01T00:00:00.000Z');
     const tail = buildMessage(1, '2026-01-01T00:02:00.000Z');
-    const messages = new Map([[SESSION_A, [tail]]]);
+    const messages = new Map([[SESSION_A, [prompt, tail]]]);
     const store = createStore(messages);
     const slot = { fetchedAt: 1, status: 'idle' as const, total: 80, offset: 0, hasMore: true };
     store.getSessionSlot.mockImplementation(() => slot);
@@ -469,7 +467,7 @@ describe('加载旧消息期间主动跳转', () => {
       if (fullLoadCount > 0) {
         fullLoadCount += 1;
         await new Promise<void>((resolve) => { finishFetch = resolve; });
-        messages.set(SESSION_A, [prompt, tail]);
+        messages.set(SESSION_A, [buildMessage(2, '2025-12-31T23:59:00.000Z'), prompt, tail]);
         return { ...slot, hasMore: false, offset: 2 };
       }
       return originalFetch?.(sessionId) ?? slot;
@@ -479,17 +477,21 @@ describe('加载旧消息期间主动跳转', () => {
     const row = document.createElement('div');
     row.setAttribute('data-message-id', prompt.id);
     row.setAttribute('data-message-timestamp', prompt.timestamp);
-    row.scrollIntoView = vi.fn();
+    const landing = 800;
+    row.scrollIntoView = vi.fn(() => { container.element.scrollTop = landing; });
     container.element.appendChild(row);
     (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
     fullLoadCount = 1;
-    await act(async () => { void result.current.loadAllMessages(); });
+    let fullLoad: ReturnType<typeof result.current.loadAllMessages>;
+    await act(async () => { fullLoad = result.current.loadAllMessages(); });
     assert.ok(store.fetchFromServer.mock.calls.length > 1, 'full-history loading must start before the jump');
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 16));
     await act(async () => {
       await result.current.revealUserPrompt({ type: 'user', content: prompt.content, timestamp: prompt.timestamp, sourceMessageId: prompt.id });
     });
-    const jumpPosition = container.element.scrollTop;
-    await act(async () => { finishFetch(); });
-    assert.equal(container.element.scrollTop, jumpPosition, 'the completed full load must not restore the pre-jump viewport');
+    act(() => { vi.advanceTimersByTime(300); });
+    assert.equal(container.element.scrollTop, landing, 'the jump actually moves the viewport');
+    await act(async () => { finishFetch(); await fullLoad; });
+    assert.equal(container.element.scrollTop, landing, 'the completed full load must not restore the pre-jump viewport');
   });
 });
