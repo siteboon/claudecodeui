@@ -298,6 +298,8 @@ function ChatInterface({
     closeCommandModal,
     showCostModal,
     editingAnchorId,
+    editAttachmentsBlocked,
+    editAttachmentError,
     beginEditMessage,
     cancelEditMessage,
   } = useChatComposerState({
@@ -612,6 +614,8 @@ function ChatInterface({
           onShowTokenUsage={showCostModal}
           onClearContext={supportsContextClearing && (currentSessionId || selectedSession?.id) ? handleClearContextClick : undefined}
           isEditingSentMessage={Boolean(editingAnchorId)}
+          editAttachmentsBlocked={editAttachmentsBlocked}
+          editAttachmentError={editAttachmentError}
           onCancelEditMessage={cancelEditMessage}
           scheduledMessages={scheduledMessages}
           onScheduleMessage={handleScheduleMessage}

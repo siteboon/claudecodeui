@@ -218,6 +218,8 @@
     "editing": {
       "title": "Replacing an earlier message",
       "filesNotReverted": "files the agent already changed are not reverted",
+      "attachmentsLoading": "Loading original attachments…",
+      "attachmentsFailed": "Attachments could not be loaded. Click edit again to retry, or cancel editing.",
       "cancel": "Cancel"
     },
     "commands": {

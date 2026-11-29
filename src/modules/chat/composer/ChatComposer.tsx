@@ -89,6 +89,10 @@ type ChatComposerProps = {
   onResolveBackgroundSendPrompt: (choice: BackgroundSendChoice) => void;
   /** Set while the composer is replacing an already-sent message. */
   isEditingSentMessage: boolean;
+  /** 原附件尚未恢复时阻止缺图重发。 */
+  editAttachmentsBlocked?: boolean;
+  /** 原附件加载失败时在编辑提示条显示可重试说明。 */
+  editAttachmentError?: string;
   onCancelEditMessage: () => void;
   /** Messages waiting to be sent to this session later. */
   scheduledMessages: ScheduledMessage[];
@@ -177,6 +181,8 @@ export default function ChatComposer({
   backgroundSendPrompt,
   onResolveBackgroundSendPrompt,
   isEditingSentMessage,
+  editAttachmentsBlocked = false,
+  editAttachmentError,
   onCancelEditMessage,
   scheduledMessages,
   onScheduleMessage,
@@ -337,6 +343,11 @@ export default function ChatComposer({
             {t('composer.editing.title')}
             {' — '}
             <span className="text-muted-foreground">{t('composer.editing.filesNotReverted')}</span>
+            {editAttachmentsBlocked && (
+              <span role="status" className="mt-1 block text-muted-foreground">
+                {editAttachmentError || t('composer.editing.attachmentsLoading', { defaultValue: 'Loading original attachments…' })}
+              </span>
+            )}
           </span>
           <button
             type="button"
@@ -609,7 +620,7 @@ export default function ChatComposer({
                   // Transcribing shows the same spinner as a running turn, but it
                   // is not a turn: disable the button so a tap cannot reach
                   // `onAbortSession` and end an unrelated in-flight turn.
-                  isTranscribing
+                  editAttachmentsBlocked || isTranscribing
                     ? true
                     : isLoading
                       // With an empty composer this button is the one-tap Stop

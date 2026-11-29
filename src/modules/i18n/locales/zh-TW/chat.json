@@ -289,6 +289,8 @@
     "editing": {
       "title": "正在取代先前的訊息",
       "filesNotReverted": "已修改的檔案不會還原",
+      "attachmentsLoading": "正在讀取原附件…",
+      "attachmentsFailed": "原附件讀取失敗，請再次點擊訊息的編輯按鈕重試，或取消編輯。",
       "cancel": "取消"
     }
   },

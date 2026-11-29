@@ -59,7 +59,7 @@ type UseChatComposerStateArgs = {
   processingSessions?: SessionActivityMap;
   canAbortSession: boolean;
   tokenBudget: Record<string, unknown> | null;
-  sendMessage: (message: unknown) => void;
+  sendMessage: (message: unknown) => boolean | void;
   /** Whether the chat socket is currently open; a side-question ask while it is not would send nothing and leave the optimistic entry pending forever. */
   isConnected?: boolean;
   sendByCtrlEnter?: boolean;
@@ -171,6 +171,45 @@ const isImageAttachment = (attachment: ChatAttachment) => {
   if (attachment.mimeType?.startsWith('image/')) return true;
   return /\.(gif|jpe?g|png|svg|webp)$/i.test(attachment.path || attachment.name || '');
 };
+
+// 历史附件不是浏览器 File；恢复后复用现有预览、移除及上传链路，不放宽后端路径校验。
+const restoreMessageAttachments = async (message: ChatMessage, projectId?: string): Promise<File[]> => (
+  Promise.all([...(message.images ?? []), ...(message.files ?? [])].map(async (attachment, index) => {
+    const inlineData = 'data' in attachment ? attachment.data : undefined;
+    let bytes: Uint8Array<ArrayBuffer>;
+    let mimeType = attachment.mimeType || '';
+    if (typeof inlineData === 'string') {
+      const match = inlineData.match(/^data:([^;,]+);base64,([\s\S]*)$/);
+      if (!match) throw new Error('Invalid inline attachment.');
+      mimeType = match[1];
+      bytes = Uint8Array.from(atob(match[2]), (character) => character.charCodeAt(0));
+    } else {
+      const path = attachment.path;
+      if (!path) throw new Error('Attachment path is missing.');
+      const filename = path.split(/[\\/]/).pop() || '';
+      const requests = [
+        () => api.assets.file(filename),
+        ...(projectId ? [() => api.readFileBlob(projectId, path)] : []),
+      ];
+      let blob: Blob | undefined;
+      for (const request of requests) {
+        try {
+          const response = await request();
+          if (response.ok) {
+            blob = await response.blob();
+            break;
+          }
+        } catch { /* 旧项目附件可从已授权的项目文件入口恢复。 */ }
+      }
+      if (!blob) throw new Error('Attachment could not be loaded. Reopen the message to retry.');
+      bytes = new Uint8Array(await blob.arrayBuffer());
+      mimeType ||= blob.type;
+    }
+    const extension = mimeType.split('/')[1]?.replace('jpeg', 'jpg') || 'bin';
+    const name = attachment.name || attachment.path?.split(/[\\/]/).pop() || `attachment-${index + 1}.${extension}`;
+    return new File([bytes], name, { type: mimeType });
+  }))
+);
 
 const restoreQueuedDraft = (sessionKey: string): QueuedDraft | null => {
   const saved = readQueuedMessage(sessionKey);
@@ -288,14 +327,6 @@ export function useChatComposerState({
   //
   // Restored synchronously from the draft mirror so a reload shows what was
   // being typed on the first paint rather than after the drafts request lands.
-  /**
-   * The already-sent message the composer is currently replacing, or null.
-   *
-   * Holds the anchor rather than the message, because that is all the send
-   * needs and it keeps a stale message object from being captured while the
-   * transcript refreshes underneath the composer.
-   */
-  const [editingAnchorId, setEditingAnchorId] = useState<string | null>(null);
 
   const [inputState, setInputState] = useState<{ scope: string | null; value: string }>(() => {
     if (typeof window === 'undefined') {
@@ -309,6 +340,25 @@ export function useChatComposerState({
     };
   });
   const input = inputState.value;
+  /**
+   * The already-sent message the composer is replacing, if any.
+   *
+   * It names the conversation as well as the row: the anchor alone cannot say
+   * which chat it belongs to. Without that, navigating away mid-edit and
+   * sending again allocated a brand-new session for the same question — the
+   * duplicate conversation — or reached the server with an anchor it could not
+   * resolve, leaving an empty session behind. Because the pending edit survives
+   * navigation, going back to its conversation restores the banner and the
+   * text, and sending it anywhere else is refused while it is still the same
+   * text.
+   */
+  const [pendingEdit, setPendingEdit] = useState<{
+    sessionId: string; anchorId: string; text: string;
+    attachmentScope: string; attachmentCount: number; attachmentsReady: boolean; attachmentError?: string;
+  } | null>(null);
+  // 异步读图可能晚于取消或再次编辑；只允许当前编辑接收恢复结果。
+  const pendingEditRef = useRef(pendingEdit);
+  pendingEditRef.current = pendingEdit;
   const [isTextareaExpanded, setIsTextareaExpanded] = useState(false);
   const [commandModalPayload, setCommandModalPayload] = useState<CommandModalPayload | null>(null);
 
@@ -336,6 +386,7 @@ export function useChatComposerState({
   // to currentSessionId for a just-established session that hasn't been
   // handed back to the parent's `selectedSession` prop yet.
   const sessionKey = selectedSession?.id || currentSessionId || null;
+  const editingAnchorId = pendingEdit?.sessionId === sessionKey ? pendingEdit.anchorId : null;
   // Always the composer's own `sendMessage`, never `useWebSocket()` directly,
   // which throws outside a provider and would break the composer's tests.
   const askSideQuestion = useAskSideQuestion(sendMessage);
@@ -345,6 +396,11 @@ export function useChatComposerState({
   const draftScope = sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}` : null);
   const draftScopeRef = useRef(draftScope);
   draftScopeRef.current = draftScope;
+  // 编辑使用独立附件桶：取消/发送后原普通草稿的附件仍在，不会混入重发。
+  const attachmentScope = editingAnchorId ? pendingEdit!.attachmentScope : draftScope;
+  const attachmentScopeRef = useRef(attachmentScope);
+  attachmentScopeRef.current = attachmentScope;
+  const editAttachmentsBlocked = Boolean(editingAnchorId && !pendingEdit?.attachmentsReady);
   // Pending attachments belong to the chat they were attached in. The composer
   // is one mounted instance across session switches, so one shared list carried
   // a pasted image into whichever conversation was opened next. Keyed by draft
@@ -353,7 +409,7 @@ export function useChatComposerState({
     () => new Map(),
   );
   // The open chat's bucket, read on every render so the switch needs no effect.
-  const attachmentBucket = attachmentBuckets.get(draftScope) ?? EMPTY_ATTACHMENT_BUCKET;
+  const attachmentBucket = attachmentBuckets.get(attachmentScope) ?? EMPTY_ATTACHMENT_BUCKET;
   const attachedFiles = attachmentBucket.files;
   // Files the latest attach attempt refused. They never become attachments, so
   // the composer lists them in their own notice; without it a refused file just
@@ -390,16 +446,21 @@ export function useChatComposerState({
       return buckets;
     });
   }, []);
+  // 编辑结束或切换编辑目标后释放临时桶，避免历史图片一直占用内存。
+  useEffect(() => {
+    const scope = pendingEdit?.attachmentScope;
+    return () => { if (scope) updateAttachmentBucket(scope, () => EMPTY_ATTACHMENT_BUCKET); };
+  }, [pendingEdit?.attachmentScope, updateAttachmentBucket]);
   /** Replaces the open chat's attachments; the composer's remove control and tests write here. */
   const setAttachedFiles = useCallback<Dispatch<SetStateAction<File[]>>>((next) => {
-    updateAttachmentBucket(draftScopeRef.current, (bucket) => ({
+    updateAttachmentBucket(attachmentScopeRef.current, (bucket) => ({
       files: typeof next === 'function' ? next(bucket.files) : next,
       rejections: bucket.rejections,
     }));
   }, [updateAttachmentBucket]);
   /** Replaces the open chat's refusal notice; only the attempt that produced it owns it. */
   const setAttachmentRejections = useCallback((rejections: AttachmentRejection[]) => {
-    updateAttachmentBucket(draftScopeRef.current, (bucket) => ({
+    updateAttachmentBucket(attachmentScopeRef.current, (bucket) => ({
       files: bucket.files,
       rejections,
     }));
@@ -435,7 +496,7 @@ export function useChatComposerState({
     if (files.length === 0) {
       return;
     }
-    updateAttachmentBucket(draftScopeRef.current, (bucket) => ({
+    updateAttachmentBucket(attachmentScopeRef.current, (bucket) => ({
       files: [...files, ...bucket.files],
       rejections: bucket.rejections,
     }));
@@ -776,11 +837,14 @@ export function useChatComposerState({
   // Picker, drag-and-drop and paste all come through here, so the size and count
   // limits are checked in one place and every refused file is reported. Each
   // attempt replaces the notice, so it always describes the latest one.
-  const handleAttachmentFiles = useCallback((files: File[], targetScope = draftScopeRef.current) => {
+  const handleAttachmentFiles = useCallback((files: File[], targetScope = attachmentScopeRef.current) => {
     const accepted: File[] = [];
     const rejections: AttachmentRejection[] = [];
     const existing = attachmentBucketsRef.current.get(targetScope) ?? EMPTY_ATTACHMENT_BUCKET;
-    let freeSlots = Math.max(0, MAX_CHAT_ATTACHMENT_COUNT - existing.files.length);
+    const restoringEdit = pendingEditRef.current;
+    const reservedSlots = restoringEdit?.attachmentScope === targetScope && !restoringEdit.attachmentsReady
+      ? restoringEdit.attachmentCount : 0;
+    let freeSlots = Math.max(0, MAX_CHAT_ATTACHMENT_COUNT - existing.files.length - reservedSlots);
 
     files.forEach((file) => {
       if (!file || typeof file !== 'object') {
@@ -845,7 +909,7 @@ export function useChatComposerState({
     // late; capture it from the synchronous getFilesFromEvent hook below.
     onDrop: (acceptedFiles) => handleAttachmentFiles(acceptedFiles, dropScopeRef.current),
     getFilesFromEvent: (event) => {
-      dropScopeRef.current = draftScopeRef.current;
+      dropScopeRef.current = attachmentScopeRef.current;
       return defaultGetFilesFromEvent(event);
     },
     noClick: true,
@@ -948,7 +1012,7 @@ export function useChatComposerState({
     }
     setInput('');
     inputValueRef.current = '';
-    setEditingAnchorId(null);
+    setPendingEdit(null);
     resetCommandMenuState();
     setIsTextareaExpanded(false);
     if (textareaRef.current) {
@@ -1272,6 +1336,13 @@ export function useChatComposerState({
       submitOptions?: SubmitOptions,
     ) => {
       event.preventDefault();
+      // 原附件未全部恢复时不允许发出缺图的替换消息；失败后保留编辑供重试。
+      if (!queuedSubmission && editAttachmentsBlocked) {
+        if (pendingEdit?.attachmentError) {
+          addMessage({ type: 'error', content: pendingEdit.attachmentError, timestamp: new Date() });
+        }
+        return;
+      }
       const sendNewSessionTrigger = newSessionTriggerRef.current;
       const currentInput = queuedSubmission?.content ?? inputValueRef.current;
       const currentAttachments = queuedSubmission?.attachments ?? attachedFiles;
@@ -1517,6 +1588,34 @@ export function useChatComposerState({
         }
       }
 
+      // One message shape for every provider. The backend resolves the
+      // provider, project path, and provider-native resume id from the
+      // session row; `options` only carries composer-level preferences.
+      if (editingAnchorId && pendingEditRef.current?.attachmentScope !== pendingEdit?.attachmentScope) return;
+      const accepted = sendMessage({
+        // Replacing an already-sent message is its own frame: it changes the
+        // shape of the conversation, so it gets validated separately and can
+        // report why it was refused.
+        type: editingAnchorId ? 'chat.edit-send' : 'chat.send',
+        sessionId: targetSessionId,
+        ...(editingAnchorId ? { anchorId: editingAnchorId } : {}),
+        content: messageContent,
+        options: {
+          ...(queuedSubmission?.options ?? buildSendOptions(messageContent)),
+          attachments: uploadedAttachments,
+        },
+      });
+      if (accepted === false) {
+        if (draftScopeRef.current === submittedScope || draftScopeRef.current === targetSessionId) {
+          addMessage({
+            type: 'error',
+            content: t('input.steer.notConnected', { defaultValue: 'Connection lost; message kept in composer.' }),
+            timestamp: new Date(),
+          });
+        }
+        return;
+      }
+
       const attachmentRecords = uploadedAttachments as ChatAttachment[];
       const userMessage: ChatMessage = {
         type: 'user',
@@ -1542,24 +1641,8 @@ export function useChatComposerState({
       setIsUserScrolledUp(false);
       setTimeout(() => scrollToBottom(), 100);
 
-      // One message shape for every provider. The backend resolves the
-      // provider, project path, and provider-native resume id from the
-      // session row; `options` only carries composer-level preferences.
-      sendMessage({
-        // Replacing an already-sent message is its own frame: it changes the
-        // shape of the conversation, so it gets validated separately and can
-        // report why it was refused.
-        type: editingAnchorId ? 'chat.edit-send' : 'chat.send',
-        sessionId: targetSessionId,
-        ...(editingAnchorId ? { anchorId: editingAnchorId } : {}),
-        content: messageContent,
-        options: {
-          ...sendOptions,
-          attachments: uploadedAttachments,
-        },
-      });
       // Only this send's edit: an edit begun in another chat during the upload stays.
-      setEditingAnchorId((current) => (current === editingAnchorId ? null : current));
+      setPendingEdit((current) => (current === pendingEdit ? null : current));
 
       // Recorded under the (possibly just-allocated) session id, so the first
       // message of a new chat lands in the history of the session the user is
@@ -1571,7 +1654,7 @@ export function useChatComposerState({
       // files attached in that interval were added to the project bucket and
       // must follow the conversation, not stay behind for the next new chat.
       removeAttachmentsEverywhere(currentAttachments);
-      const promotedScope = submittedScope !== targetSessionId ? submittedScope : null;
+      const promotedScope = editingAnchorId ? pendingEdit?.attachmentScope : submittedScope !== targetSessionId ? submittedScope : null;
       if (promotedScope) {
         setAttachmentBuckets((previous) => {
           const promoted = previous.get(promotedScope);
@@ -1616,6 +1699,8 @@ export function useChatComposerState({
       buildSendOptions,
       currentSessionId,
       editingAnchorId,
+      editAttachmentsBlocked,
+      pendingEdit,
       executeCommand,
       isLoading,
       onSessionProcessing,
@@ -2035,23 +2120,67 @@ export function useChatComposerState({
 
   /** Loads an already-sent message back into the composer to be replaced. */
   const beginEditMessage = useCallback((message: ChatMessage) => {
-    if (!message.transcriptAnchorId) return;
-    setEditingAnchorId(message.transcriptAnchorId);
-    setInput(message.content || '');
-    inputValueRef.current = message.content || '';
+    // An edit needs a conversation to replace the row in. In a brand-new chat
+    // (or a route that has not bound its session yet) there is none, so the
+    // click is refused rather than loading text whose anchor cannot be sent.
+    if (!message.transcriptAnchorId || !sessionKey) return;
+    const attachmentCount = (message.images?.length ?? 0) + (message.files?.length ?? 0);
+    const previous = pendingEditRef.current;
+    const retrying = previous?.sessionId === sessionKey && previous.anchorId === message.transcriptAnchorId
+      && Boolean(previous.attachmentError);
+    const edit = {
+      sessionId: sessionKey,
+      anchorId: message.transcriptAnchorId,
+      text: message.content || '',
+      attachmentScope: retrying ? previous.attachmentScope : `edit:${createSteerMessageId()}`,
+      attachmentCount,
+      attachmentsReady: attachmentCount === 0,
+    };
+    pendingEditRef.current = edit;
+    setPendingEdit(edit);
+    // 重试只重读原附件，保留加载期间改过的正文和新添的附件。
+    if (!retrying) {
+      setInput(message.content || '');
+      inputValueRef.current = message.content || '';
+    }
     textareaRef.current?.focus();
-  }, [setInput]);
+    if (attachmentCount === 0) return;
+    void restoreMessageAttachments(message, selectedProjectId).then((files) => {
+      if (pendingEditRef.current?.attachmentScope !== edit.attachmentScope) return;
+      updateAttachmentBucket(edit.attachmentScope, (bucket) => ({ ...bucket, files: [...files, ...bucket.files] }));
+      setPendingEdit((current) => current?.attachmentScope === edit.attachmentScope
+        ? { ...current, attachmentsReady: true } : current);
+    }).catch(() => {
+      if (pendingEditRef.current?.attachmentScope !== edit.attachmentScope) return;
+      const attachmentError = t('composer.editing.attachmentsFailed', {
+        defaultValue: 'Attachments could not be loaded. Click edit again to retry, or cancel editing.',
+      });
+      setPendingEdit((current) => current?.attachmentScope === edit.attachmentScope
+        ? { ...current, attachmentError } : current);
+      if (draftScopeRef.current === edit.sessionId) {
+        addMessage({ type: 'error', content: attachmentError, timestamp: new Date() });
+      }
+    });
+  }, [addMessage, selectedProjectId, sessionKey, setInput, t, updateAttachmentBucket]);
 
   const cancelEditMessage = useCallback(() => {
-    setEditingAnchorId(null);
+    // Only clear the box when it is showing the edit itself: the banner is
+    // hidden in other chats, so this normally holds, and it keeps a cancel
+    // from wiping an unrelated draft if it ever does not.
+    const ownsComposer = !pendingEdit || pendingEdit.sessionId === sessionKey;
+    pendingEditRef.current = null;
+    setPendingEdit(null);
+    if (!ownsComposer) return;
     setInput('');
     inputValueRef.current = '';
-  }, [setInput]);
+  }, [pendingEdit, sessionKey, setInput]);
 
   return {
     input,
     setInput,
     editingAnchorId,
+    editAttachmentsBlocked,
+    editAttachmentError: editingAnchorId ? pendingEdit?.attachmentError : undefined,
     beginEditMessage,
     cancelEditMessage,
     textareaRef,

@@ -315,6 +315,8 @@
     "editing": {
       "title": "正在替换先前的消息",
       "filesNotReverted": "已修改的文件不会被还原",
+      "attachmentsLoading": "正在读取原附件…",
+      "attachmentsFailed": "原附件读取失败，请再次点击消息的编辑按钮重试，或取消编辑。",
       "cancel": "取消"
     },
     "reasoning": "推理强度",
