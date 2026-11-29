@@ -47,7 +47,11 @@ function withConnection(run: (connection: FakeConnection) => void): void {
 
 test('a permission request is announced to every connected client', () => {
   withConnection((connection) => {
-    broadcastPermissionAttention(message({ requestId: 'req-1', toolName: 'AskUserQuestion' }));
+    broadcastPermissionAttention(message({
+      requestId: 'req-1', toolName: 'AskUserQuestion',
+      input: { privateValue: 'must-not-broadcast' },
+      context: { privateContext: 'must-not-broadcast' },
+    }));
 
     assert.equal(connection.frames.length, 1);
     const frame = connection.frames[0];
