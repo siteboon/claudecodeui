@@ -81,7 +81,7 @@ function LocationProbe() {
 
 const mount = (
   initialEntry = '/',
-  toastProps: { isChatVisible?: boolean; onRevealChat?: () => void } = {},
+  toastProps: { isChatVisible?: boolean; onRevealChat?: () => void; onRestoreEditor?: () => void } = {},
 ) => {
   const view = render(
     <MemoryRouter initialEntries={[initialEntry]}>
@@ -94,7 +94,7 @@ const mount = (
 
   return {
     location: () => screen.getByTestId('location').textContent,
-    rerenderToast: (nextEntry: string, nextProps: { isChatVisible?: boolean; onRevealChat?: () => void } = {}) => {
+    rerenderToast: (nextEntry: string, nextProps: { isChatVisible?: boolean; onRevealChat?: () => void; onRestoreEditor?: () => void } = {}) => {
       view.rerender(
         <MemoryRouter initialEntries={[nextEntry]}>
           <PermissionAttentionProvider>
@@ -117,6 +117,27 @@ beforeEach(() => {
   setSidebarOpen.mockClear();
   setActiveTab.mockClear();
   window.history.replaceState({}, '', '/');
+});
+
+test('a hidden editor can be restored when no attention notice remains', () => {
+  const restore = vi.fn();
+  mount('/session/s1', { onRestoreEditor: restore });
+  assert.equal(screen.queryByRole('status'), null);
+  fireEvent.click(screen.getByRole('button', { name: 'Back to editor' }));
+  assert.equal(restore.mock.calls.length, 1);
+});
+
+test('opening the sole waiting session keeps the editor restore action available', () => {
+  const restore = vi.fn();
+  const view = mount('/session/s1', { isChatVisible: false });
+  send({ kind: 'permission_attention', sessionId: 's1', requestId: 'r1' });
+  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+  view.rerenderToast('/session/s1', { isChatVisible: true, onRestoreEditor: restore });
+  assert.equal(screen.queryByRole('status'), null);
+  fireEvent.click(screen.getByRole('button', { name: 'Back to editor' }));
+  assert.equal(restore.mock.calls.length, 1);
+  send({ kind: 'permission_attention_cleared', sessionId: 's1', requestId: 'r1' });
+  assert.ok(screen.getByRole('button', { name: 'Back to editor' }));
 });
 
 test('a waiting question raises a card that names the session', () => {

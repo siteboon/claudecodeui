@@ -93,7 +93,7 @@ export default function AttentionToast({
     return null;
   }
 
-  if (notice && !awaitingInputSessionIds.has(notice.sessionId)) {
+  if (!notice || !awaitingInputSessionIds.has(notice.sessionId)) {
     return (
       <div className="pointer-events-none absolute inset-x-3 top-3 z-[10000] flex justify-end md:inset-x-5">
         <button
@@ -105,10 +105,6 @@ export default function AttentionToast({
         </button>
       </div>
     );
-  }
-
-  if (!notice) {
-    return null;
   }
 
   const otherWaitingCount = Math.max(0, awaitingInputSessionIds.size - 1);
