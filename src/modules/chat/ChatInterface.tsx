@@ -162,6 +162,8 @@ function ChatInterface({
     currentProviderEffortOptions,
     currentProviderModel,
     currentProviderModelOptions,
+    sessionHasModelSelection,
+    sessionHasEffortSelection,
     permissionMode,
     pendingPermissionRequests,
     setPendingPermissionRequests,
@@ -315,6 +317,8 @@ function ChatInterface({
     cyclePermissionMode,
     currentProviderModel,
     currentProviderEffort,
+    sessionHasModelSelection,
+    sessionHasEffortSelection,
     isLoading: isProcessing,
     processingSessions,
     canAbortSession,
@@ -446,9 +450,14 @@ function ChatInterface({
     await submitDraftAction(async (content) => Boolean(await scheduleMessage({
       content,
       scheduledFor,
-      options: { model: currentProviderModel, effort: currentProviderEffort, permissionMode },
+      options: {
+        ...(sessionHasModelSelection && { model: currentProviderModel }),
+        ...(sessionHasEffortSelection && { effort: currentProviderEffort }),
+        explicitModelAndEffort: true,
+        permissionMode,
+      },
     })));
-  }, [currentProviderEffort, currentProviderModel, permissionMode, routeSessionId, scheduledSessionId, scheduleMessage, submitDraftAction]);
+  }, [currentProviderEffort, currentProviderModel, permissionMode, routeSessionId, scheduledSessionId, scheduleMessage, sessionHasEffortSelection, sessionHasModelSelection, submitDraftAction]);
 
   const permissionContextValue = useMemo(() => ({
     pendingPermissionRequests,
