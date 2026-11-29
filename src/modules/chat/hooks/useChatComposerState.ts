@@ -1196,6 +1196,7 @@ export function useChatComposerState({
       // The chat this send belongs to: the upload and session allocation below can outlast a
       // chat switch, and the cleanup at the end must not empty whichever chat is open by then.
       const submittedScope = draftScopeRef.current;
+      const submittedRevision = readInputRevision();
 
       // `/btw <question>` never becomes a turn: checked before the in-flight
       // queue below, since that branch runs before slash-command
@@ -1479,11 +1480,12 @@ export function useChatComposerState({
       const stillOpen = draftScopeRef.current === submittedScope || draftScopeRef.current === targetSessionId;
       if (!stillOpen) {
         // The chat left keeps text the user went back and edited during the upload.
-        if (submittedScope && readDraftText(submittedScope) === currentInput) {
+        if (submittedScope && readInputRevision(submittedScope) === submittedRevision && readDraftText(submittedScope) === currentInput) {
           writeDraftText(submittedScope, '');
         }
         return;
       }
+      if (readInputRevision(submittedScope) !== submittedRevision || inputValueRef.current !== currentInput) return;
       if (submittedScope) {
         writeDraftText(submittedScope, '');
       }
@@ -1511,6 +1513,7 @@ export function useChatComposerState({
       onSessionEstablished,
       provider,
       queueMessage,
+      readInputRevision,
       recordSentMessage,
       resetCommandMenuState,
       scrollToBottom,

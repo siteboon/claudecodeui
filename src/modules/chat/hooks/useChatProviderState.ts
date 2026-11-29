@@ -472,15 +472,18 @@ export function useChatProviderState({
    * fields the user actually configured are touched, so an unset default keeps
    * the previous "remember my last pick" behaviour.
    */
-  const applyStoredChatDefaults = useCallback(() => {
+  const applyStoredChatDefaults = useCallback((resetAll = false) => {
     const storedDefaults = readChatDefaults();
+    const previousDefaults = appliedDefaultsRef.current;
+    const defaultsChanged = JSON.stringify(storedDefaults) !== JSON.stringify(previousDefaults);
     appliedDefaultsRef.current = storedDefaults;
 
-    // 设置页的默认值只影响本次显示，浏览器的最后手选留给解除默认值后的新会话。
+    // 只更新发生变化的字段；改 Codex 默认不能抹掉当前 Claude 的手选。
     setProviderModels((previous) => {
       let changed = false;
       const next = { ...previous };
       for (const targetProvider of PROVIDERS) {
+        if (!resetAll && storedDefaults[targetProvider]?.model === previousDefaults?.[targetProvider]?.model) continue;
         const model = storedDefaults[targetProvider]?.model
           ?? localStorage.getItem(providerModelStorageKey(targetProvider))
           ?? FALLBACK_DEFAULT_MODEL[targetProvider];
@@ -489,13 +492,15 @@ export function useChatProviderState({
           changed = true;
         }
       }
-      return changed ? next : previous;
+      // 默认值也决定是否采用项目历史；字符串相同仍须重新计算该优先级。
+      return changed || defaultsChanged ? next : previous;
     });
 
     setProviderEfforts((previous) => {
       let changed = false;
       const next = { ...previous };
       for (const targetProvider of PROVIDERS) {
+        if (!resetAll && storedDefaults[targetProvider]?.effort === previousDefaults?.[targetProvider]?.effort) continue;
         const effort = storedDefaults[targetProvider]?.effort
           ?? localStorage.getItem(`${targetProvider}-effort`)
           ?? DEFAULT_EFFORT_VALUE;
@@ -508,28 +513,15 @@ export function useChatProviderState({
     });
   }, []);
 
-  // A new chat has no stored selection, so it starts from the saved defaults.
-  // Re-applying when the preferences change covers the settings dialog being
-  // edited while this blank composer stays mounted — but only when the defaults
-  // themselves changed. The subscription fires for every preference, and
-  // re-applying on a theme switch would undo a model the user just picked.
   useEffect(() => {
-    if (selectedSession?.id) {
-      return;
-    }
-
-    applyStoredChatDefaults();
+    if (selectedSession?.id) return;
+    // 再次点击 New chat 也要初始化，不能只观察一直为空的 session id。
+    applyStoredChatDefaults(true);
     return subscribeToUserPreferences(() => {
-      if (selectedSession?.id) {
-        return;
-      }
-      const nextDefaults = readChatDefaults();
-      if (JSON.stringify(nextDefaults) === JSON.stringify(appliedDefaultsRef.current)) {
-        return;
-      }
+      if (JSON.stringify(readChatDefaults()) === JSON.stringify(appliedDefaultsRef.current)) return;
       applyStoredChatDefaults();
     });
-  }, [selectedSession?.id, applyStoredChatDefaults]);
+  }, [selectedSession?.id, newSessionTrigger, selectedProject?.projectId, applyStoredChatDefaults]);
 
   // Still remembered, so a new chat after this session starts with its provider.
   useEffect(() => {
@@ -709,14 +701,23 @@ export function useChatProviderState({
     && projectSelection.projectPath === selectedProjectPath
     ? projectSelection
     : null;
+  // A default saved on the settings page is an explicit answer from the user,
+  // so it outranks the project's remembered selection. The project answers
+  // only the fields left unset there; permission mode has no page default.
+  const configuredDefaults = appliedDefaultsRef.current ?? readChatDefaults();
+  const configuredDefaultModel = configuredDefaults[provider]?.model ?? null;
+  const configuredDefaultEffort = configuredDefaults[provider]?.effort ?? null;
   // Only a model the catalog lists is offered, so a deleted custom model is
   // never recorded on a new session. The effort belongs to that model, so it
   // goes when the model does (not listed, or replaced by the user's pick).
-  const projectModel = activeProjectSelection?.model
+  const projectModel = !configuredDefaultModel
+    && activeProjectSelection?.model
     && providerModelCatalog[provider]?.OPTIONS.some((option) => option.value === activeProjectSelection.model)
     ? activeProjectSelection.model
     : null;
-  const projectEffort = projectModel ? activeProjectSelection?.effort ?? null : null;
+  const projectEffort = projectModel && (!configuredDefaultEffort || pickedProjectFieldsRef.current.has(`${provider}:effort`))
+    ? activeProjectSelection?.effort ?? null
+    : null;
 
   // Picks belong to one new chat; a provider switch inside it keeps them.
   useEffect(() => {

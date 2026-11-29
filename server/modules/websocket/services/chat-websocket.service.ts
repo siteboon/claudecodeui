@@ -127,9 +127,9 @@ const readNonEmptyString = (value: unknown): string | null => (
  * here. That is different from a *recorded* `default`, which is the user's
  * explicit answer for this session and must be preserved.
  */
-const readExplicitOption = (value: unknown, explicitDefaults: boolean): string | null => {
+const readExplicitOption = (value: unknown, explicitDefaults: boolean, hasSavedFallback = true): string | null => {
   const normalized = readNonEmptyString(value);
-  return normalized === 'default' && !explicitDefaults ? null : normalized;
+  return normalized === 'default' && !explicitDefaults && hasSavedFallback ? null : normalized;
 };
 
 function readStoredChatDefaults(userId: number, provider: LLMProvider): unknown {
@@ -377,7 +377,7 @@ async function dispatchRun(
   const recordedModel = session.model?.trim() || null;
   const recordedEffort = session.effort?.trim() || null;
   const explicitDefaults = clientOptions.explicitModelAndEffort === true;
-  const explicitModel = readExplicitOption(clientOptions.model, explicitDefaults);
+  const explicitModel = readExplicitOption(clientOptions.model, explicitDefaults, Boolean(chatDefaults.model));
   const hasProviderHistory = Boolean(session.provider_session_id || session.jsonl_path);
   let importedModel: string | null = null;
   if (!explicitModel && !recordedModel && hasProviderHistory) {
@@ -389,7 +389,7 @@ async function dispatchRun(
     }
   }
   const resolvedModel = explicitModel ?? recordedModel ?? importedModel ?? (hasProviderHistory ? null : chatDefaults.model);
-  const resolvedEffort = readExplicitOption(clientOptions.effort, explicitDefaults) ?? recordedEffort
+  const resolvedEffort = readExplicitOption(clientOptions.effort, explicitDefaults, Boolean(chatDefaults.effort)) ?? recordedEffort
     ?? (hasProviderHistory ? null : chatDefaults.effort);
 
   const wasCancelled = () => run.execution === 'cancelled';

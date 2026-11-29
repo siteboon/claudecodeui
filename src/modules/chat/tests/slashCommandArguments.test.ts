@@ -4,6 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import '@/modules/i18n';
+import { resetChatDrafts } from '@/shared/chatDrafts';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
 import type { PermissionMode, Project, SessionActivityMap, SlashCommand } from '@/shared/types';
 
@@ -105,6 +106,7 @@ beforeEach(() => {
   });
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
+  resetChatDrafts();
 });
 
 afterEach(async () => {
@@ -114,6 +116,7 @@ afterEach(async () => {
   await new Promise((resolve) => setTimeout(resolve, 50));
   vi.unstubAllGlobals();
   localStorage.clear();
+  resetChatDrafts();
 });
 
 test('a multi-line argument reaches the execute request verbatim', async () => {
@@ -209,17 +212,14 @@ test('an expanded body that is exactly "help" is sent as the message, not opened
   assert.deepEqual(chatSends().map((message) => message.content), ['help']);
 });
 
-test('a command pick clears the composer as soon as its expanded body is submitted', async () => {
-  const { view } = await renderLoadedComposer();
+test('a command pick clears the composer after its expanded body is sent', async () => {
+  const { view, chatSends } = await renderLoadedComposer();
   await act(async () => { view.result.current.setInput('/echo hi'); });
-  await act(async () => {
-    view.result.current.handleCommandSelect(ECHO_COMMAND as SlashCommand, 0, false);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+  act(() => { view.result.current.handleCommandSelect(ECHO_COMMAND as SlashCommand, 0, false); });
+  await waitFor(() => {
+    assert.deepEqual(chatSends().map((message) => message.content), ['expanded']);
+    assert.equal(view.result.current.input, '');
   });
-
-  // The expanded body was sent, but the command text must not remain in the
-  // composer even if the send path exits early (busy session, queue refusal).
-  assert.equal(view.result.current.input, '');
 });
 
 test('a command pick keeps its expanded body when the background-work dialog is cancelled', async () => {
@@ -286,6 +286,7 @@ test('a command pick keeps its expanded body when another submit is still in fli
     releaseUpload(jsonResponse({ attachments: [{ name: 'shot.png', mimeType: 'image/png' }] }));
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
+  assert.equal(view.result.current.input, 'expanded', 'the older send must not clear the pending command body');
 });
 
 test('a voice transcript sent straight away is still read as a command', async () => {

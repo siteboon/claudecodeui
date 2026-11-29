@@ -162,6 +162,26 @@ test('an existing session keeps its recorded model and effort over the saved def
   assert.equal(session?.effort, 'low');
 });
 
+test('literal defaults remain explicit without a saved fallback, even on a recorded session', async () => {
+  const { runs, session } = await sendOneTurn(
+    { sessionSelection: { model: 'sonnet', effort: 'low' } },
+    { model: 'default', effort: 'default' },
+  );
+  assert.equal(runs[0]?.model, 'default');
+  assert.equal(runs[0]?.effort, 'default');
+  assert.equal(session?.model, 'default');
+  assert.equal(session?.effort, 'default');
+});
+
+test('a saved effort does not turn a model default into an unspecified choice', async () => {
+  const { runs } = await sendOneTurn(
+    { savedDefaults: { claude: { effort: 'max' } }, sessionSelection: { model: 'sonnet', effort: 'low' } },
+    { model: 'default', effort: 'default' },
+  );
+  assert.equal(runs[0]?.model, 'default');
+  assert.equal(runs[0]?.effort, 'low');
+});
+
 test('an explicit client value still wins over the session record', async () => {
   const { runs, session } = await sendOneTurn(
     { savedDefaults: SAVED_DEFAULTS, sessionSelection: { model: 'sonnet', effort: 'low' } },

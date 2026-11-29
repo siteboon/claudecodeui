@@ -314,6 +314,10 @@ export function ActionMenu({
         aria-haspopup="menu"
         aria-expanded={isOpen}
         aria-controls={isOpen ? menuId : undefined}
+        onMouseDown={(event) => {
+          // Keep focus in the open menu until the trigger click closes it.
+          if (isOpen) event.preventDefault();
+        }}
         onBlur={(event) => {
           if (isOpen && !menuRef.current?.contains(event.relatedTarget)) setMenuOpen(false);
         }}

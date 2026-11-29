@@ -56,6 +56,7 @@ vi.mock('@/shared/api', () => ({
     },
     providers: {
       models: () => okJson(CATALOG),
+      projectSelection: () => okJson({ success: true, data: { model: 'best', effort: 'low' } }),
       capabilities: () => okJson({ success: true, data: null }),
       sessionActiveModel: () => okJson({ success: true, data: null }),
       setSessionActiveModel: () => okJson({ success: true, data: null }),
@@ -150,10 +151,66 @@ test('清空设置后恢复最后手选的值', async () => {
 
 test('without saved defaults the composer keeps its previous behaviour', async () => {
   localStorage.setItem('claude-effort', 'medium');
-
   const { result } = await renderProviderState();
+  await waitFor(() => assert.equal(result.current.currentProviderEffort, 'medium'));
+});
 
-  await waitFor(() => {
-    assert.equal(result.current.currentProviderEffort, 'medium');
+test('changing another provider default preserves the current manual selections', async () => {
+  userSettings.writeUserPreference('chatDefaults', { claude: { model: 'default', effort: 'low' } });
+  const { result } = await renderProviderState();
+  await act(async () => {
+    await result.current.selectProviderModel('claude', 'best');
+    await result.current.selectProviderEffort('claude', 'max');
   });
+  act(() => userSettings.writeUserPreference('chatDefaults', {
+    claude: { model: 'default', effort: 'low' }, codex: { effort: 'xhigh' },
+  }));
+  assert.equal(result.current.currentProviderModel, 'best');
+  assert.equal(result.current.currentProviderEffort, 'max');
+});
+
+test('changing only effort defaults does not reset a manually chosen model', async () => {
+  userSettings.writeUserPreference('chatDefaults', { claude: { model: 'default', effort: 'low' } });
+  const { result } = await renderProviderState();
+  await act(async () => { await result.current.selectProviderModel('claude', 'best'); });
+  act(() => userSettings.writeUserPreference('chatDefaults', { claude: { model: 'default', effort: 'max' } }));
+  assert.equal(result.current.currentProviderModel, 'best');
+  assert.equal(result.current.currentProviderEffort, 'max');
+});
+
+test('New chat reinitializes defaults even when the session id remains empty', async () => {
+  userSettings.writeUserPreference('chatDefaults', { claude: { model: 'default', effort: 'low' } });
+  const { useChatProviderState } = await import('@/modules/chat/hooks/useChatProviderState');
+  const view = renderHook(({ generation }) => useChatProviderState({
+    selectedSession: null, selectedProject: null, newSessionTrigger: generation,
+  }), { initialProps: { generation: 0 } });
+  await act(async () => { await view.result.current.selectProviderModel('claude', 'best'); });
+  act(() => view.rerender({ generation: 1 }));
+  assert.equal(view.result.current.currentProviderModel, 'default');
+});
+
+test('configured defaults outrank project history, including equal provider-state values', async () => {
+  const { useChatProviderState } = await import('@/modules/chat/hooks/useChatProviderState');
+  const { result } = renderHook(() => useChatProviderState({ selectedSession: null,
+    selectedProject: { projectId: 'defaults-project', displayName: 'Defaults', fullPath: '/tmp/defaults' },
+  }));
+  await waitFor(() => assert.equal(result.current.currentProviderModel, 'best'));
+  act(() => userSettings.writeUserPreference('chatDefaults', { claude: { model: 'default', effort: 'max' } }));
+  await waitFor(() => {
+    assert.equal(result.current.currentProviderModel, 'default');
+    assert.equal(result.current.currentProviderEffort, 'max');
+  });
+});
+
+
+test('a manual effort pick wins over Settings while keeping the project model', async () => {
+  userSettings.writeUserPreference('chatDefaults', { claude: { effort: 'max' } });
+  const { useChatProviderState } = await import('@/modules/chat/hooks/useChatProviderState');
+  const { result } = renderHook(() => useChatProviderState({ selectedSession: null,
+    selectedProject: { projectId: 'defaults-project', displayName: 'Defaults', fullPath: '/tmp/defaults' },
+  }));
+  await waitFor(() => assert.equal(result.current.currentProviderModel, 'best'));
+  assert.equal(result.current.currentProviderEffort, 'max');
+  await act(async () => { await result.current.selectProviderEffort('claude', 'medium'); });
+  assert.equal(result.current.currentProviderEffort, 'medium');
 });
