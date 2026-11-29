@@ -182,7 +182,7 @@ CloudCLI memiliki sistem plugin yang memungkinkan Anda menambahkan tab kustom de
 | **[Task Queue](https://github.com/TadMSTR/cloudcli-plugin-task-queue)** | Dashboard antrean tugas untuk melihat, memfilter, dan menjalankan tugas agent |
 | **[GitHub Issues Board](https://github.com/szmidtpiotr/claude-github-issue)** | Papan Kanban untuk GitHub Issues dengan sinkronisasi TaskMaster dua arah dan instalasi otomatis skill CLI /github-task |
 | **[ccx](https://github.com/AaronWong1999/cloudcli-plugin-ccx)** | Menampilkan penggunaan Claude dan Codex serta menyerahkan session yang sedang terbuka ke agent lainnya beserta riwayat percakapannya (macOS, memerlukan ccx) |
-| **[CoAgent](https://github.com/hectorqin/cloudcli-plugin-coagent)** | Memungkinkan session Claude atau Codex memimpin session worker dari kedua provider di git worktree masing-masing, dengan persetujuan rencana, review, dan merge di tab timeline |
+| **[CoAgent](https://github.com/hectorqin/cloudcli-plugin-coagent)** | Memungkinkan session Claude atau Codex memimpin session worker dari kedua provider (setiap worker penulis di git worktree sendiri), dengan persetujuan rencana, review, dan merge di tab timeline |
 
 ### Buat Plugin Anda Sendiri
 

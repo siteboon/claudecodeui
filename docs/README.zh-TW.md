@@ -166,7 +166,7 @@ CloudCLI 配備外掛系統，允許你新增帶有自訂前端 UI 和選用 Nod
 | **[Task Queue](https://github.com/TadMSTR/cloudcli-plugin-task-queue)** | 用於檢視、篩選和啟動代理任務的任務佇列儀表板 |
 | **[GitHub Issues Board](https://github.com/szmidtpiotr/claude-github-issue)** | 用於 GitHub Issues 的看板，支援 TaskMaster 雙向同步和 /github-task CLI 技能自動安裝 |
 | **[ccx](https://github.com/AaronWong1999/cloudcli-plugin-ccx)** | 顯示 Claude 和 Codex 的用量，並將目前開啟的工作階段連同對話紀錄交給另一個代理繼續（macOS，需要 ccx） |
-| **[CoAgent](https://github.com/hectorqin/cloudcli-plugin-coagent)** | 讓 Claude 或 Codex 工作階段作為主導，指揮兩種提供者的工作階段在各自的 git worktree 中協作，並在時間軸分頁中核准計畫、審查與合併 |
+| **[CoAgent](https://github.com/hectorqin/cloudcli-plugin-coagent)** | 讓 Claude 或 Codex 工作階段作為主導，指揮兩種提供者的工作階段協作（每個寫入型工作階段使用各自的 git worktree），並在時間軸分頁中核准計畫、審查與合併 |
 
 ### 自行建構
 
