@@ -231,7 +231,10 @@ export function useChatRealtimeHandlers({
               ? Math.max(sentAt, runStartedAt + 1)
               : sentAt;
             onSessionIdle?.(sid, { ifStartedBefore });
-            if (runStartedAt !== undefined || changedRun) {
+            // 已结束的轮次不回放。即使仍是同一轮，服务端更靠后的序号也说明要补读。
+            const missedEvents = typeof msg.runId === 'string' && typeof msg.lastSeq === 'number'
+              && msg.lastSeq > (lastSeqRef.current.get(sid) ?? 0);
+            if (runStartedAt !== undefined || changedRun || missedEvents) {
               void requestLatestMessages(sid, isActiveRef.current);
             }
           }

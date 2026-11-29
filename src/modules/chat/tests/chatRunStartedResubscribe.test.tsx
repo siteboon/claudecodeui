@@ -178,6 +178,17 @@ describe('chat_run_started', () => {
     assert.deepEqual(reloads, [{ sessionId: 'viewed-session', allowNetwork: true }]);
   });
 
+  it('补读重连期间结束的同一轮，即使此前已收到运行中的订阅确认', () => {
+    const { dispatch, reloads } = renderHandlers();
+    dispatch({ ...runStarted('viewed-session'), runId: 'same-run' });
+    dispatch({ kind: 'chat_subscribed', sessionId: 'viewed-session', isProcessing: true, runId: 'same-run', lastSeq: 0 });
+    dispatch({ kind: 'stream_delta', sessionId: 'viewed-session', runId: 'same-run', seq: 1, content: '开头' });
+    dispatch({ kind: 'websocket_reconnected' });
+    assert.deepEqual(reloads, []);
+    dispatch({ kind: 'chat_subscribed', sessionId: 'viewed-session', isProcessing: false, runId: 'same-run', lastSeq: 3 });
+    assert.deepEqual(reloads, [{ sessionId: 'viewed-session', allowNetwork: true }]);
+  });
+
   it('接受断线期间启动的新轮回放，即使新轮序号已经超过旧游标', () => {
     const { dispatch, lastSeqRef, resubscribed } = renderHandlers({
       initialLastSeq: [['viewed-session', 10]],
