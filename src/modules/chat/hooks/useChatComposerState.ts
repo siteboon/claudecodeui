@@ -353,7 +353,10 @@ export function useChatComposerState({
     () => new Map(),
   );
   // The open chat's bucket, read on every render so the switch needs no effect.
-  const attachmentBucket = attachmentBuckets.get(draftScope) ?? EMPTY_ATTACHMENT_BUCKET;
+  const attachmentScope = sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}:${newSessionTrigger ?? 0}` : null);
+  const attachmentScopeRef = useRef(attachmentScope);
+  attachmentScopeRef.current = attachmentScope;
+  const attachmentBucket = attachmentBuckets.get(attachmentScope) ?? EMPTY_ATTACHMENT_BUCKET;
   const attachedFiles = attachmentBucket.files;
   // Files the latest attach attempt refused. They never become attachments, so
   // the composer lists them in their own notice; without it a refused file just
@@ -363,8 +366,14 @@ export function useChatComposerState({
    * Writes one scope's bucket. The scope is explicit because a send's cleanup
    * can settle after the user has opened another chat.
    */
-  // Scope captured when a drag starts, before react-dropzone resolves files.
-  const dropScopeRef = useRef<string | null>(null);
+  // 每次拖入独立记录归属；分配会话时更新原目标，不让慢目录或重叠拖入串台。
+  const attachmentTargetRef = useRef({ scope: attachmentScope });
+  useLayoutEffect(() => {
+    if (attachmentTargetRef.current.scope !== attachmentScope) {
+      attachmentTargetRef.current = { scope: attachmentScope };
+    }
+  }, [attachmentScope]);
+  const dropTargetsRef = useRef(new WeakMap<object, { scope: string | null }>());
   const attachmentBucketsRef = useRef(attachmentBuckets);
   attachmentBucketsRef.current = attachmentBuckets;
   const updateAttachmentBucket = useCallback((
@@ -392,14 +401,14 @@ export function useChatComposerState({
   }, []);
   /** Replaces the open chat's attachments; the composer's remove control and tests write here. */
   const setAttachedFiles = useCallback<Dispatch<SetStateAction<File[]>>>((next) => {
-    updateAttachmentBucket(draftScopeRef.current, (bucket) => ({
+    updateAttachmentBucket(attachmentScopeRef.current, (bucket) => ({
       files: typeof next === 'function' ? next(bucket.files) : next,
       rejections: bucket.rejections,
     }));
   }, [updateAttachmentBucket]);
   /** Replaces the open chat's refusal notice; only the attempt that produced it owns it. */
   const setAttachmentRejections = useCallback((rejections: AttachmentRejection[]) => {
-    updateAttachmentBucket(draftScopeRef.current, (bucket) => ({
+    updateAttachmentBucket(attachmentScopeRef.current, (bucket) => ({
       files: bucket.files,
       rejections,
     }));
@@ -435,7 +444,7 @@ export function useChatComposerState({
     if (files.length === 0) {
       return;
     }
-    updateAttachmentBucket(draftScopeRef.current, (bucket) => ({
+    updateAttachmentBucket(attachmentScopeRef.current, (bucket) => ({
       files: [...files, ...bucket.files],
       rejections: bucket.rejections,
     }));
@@ -776,7 +785,7 @@ export function useChatComposerState({
   // Picker, drag-and-drop and paste all come through here, so the size and count
   // limits are checked in one place and every refused file is reported. Each
   // attempt replaces the notice, so it always describes the latest one.
-  const handleAttachmentFiles = useCallback((files: File[], targetScope = draftScopeRef.current) => {
+  const handleAttachmentFiles = useCallback((files: File[], targetScope = attachmentScopeRef.current) => {
     const accepted: File[] = [];
     const rejections: AttachmentRejection[] = [];
     const existing = attachmentBucketsRef.current.get(targetScope) ?? EMPTY_ATTACHMENT_BUCKET;
@@ -843,9 +852,12 @@ export function useChatComposerState({
     // `getFilesFromEvent` can resolve after the user switches chats. react-dropzone
     // calls `onDrop` only once it has, so the current scope here is already too
     // late; capture it from the synchronous getFilesFromEvent hook below.
-    onDrop: (acceptedFiles) => handleAttachmentFiles(acceptedFiles, dropScopeRef.current),
+    onDrop: (acceptedFiles, _rejections, event) => {
+      const target = dropTargetsRef.current.get(event) ?? attachmentTargetRef.current;
+      handleAttachmentFiles(acceptedFiles, target.scope);
+    },
     getFilesFromEvent: (event) => {
-      dropScopeRef.current = draftScopeRef.current;
+      dropTargetsRef.current.set(event, attachmentTargetRef.current);
       return defaultGetFilesFromEvent(event);
     },
     noClick: true,
@@ -1289,6 +1301,7 @@ export function useChatComposerState({
       // The chat this send belongs to: the upload and session allocation below can outlast a
       // chat switch, and the cleanup at the end must not empty whichever chat is open by then.
       const submittedScope = draftScopeRef.current;
+      const submittedAttachmentTarget = attachmentTargetRef.current;
 
       // `/btw <question>` never becomes a turn: checked before the in-flight
       // queue below, since that branch runs before slash-command
@@ -1470,6 +1483,21 @@ export function useChatComposerState({
           return;
         }
 
+        // Move existing files and retarget any directory reads whose drop is still resolving.
+        const sourceScope = submittedAttachmentTarget.scope;
+        submittedAttachmentTarget.scope = targetSessionId;
+        setAttachmentBuckets((previous) => {
+          const source = previous.get(sourceScope);
+          if (!source) return previous;
+          const buckets = new Map(previous);
+          const target = buckets.get(targetSessionId) ?? EMPTY_ATTACHMENT_BUCKET;
+          buckets.delete(sourceScope);
+          buckets.set(targetSessionId, {
+            files: [...target.files, ...source.files],
+            rejections: source.rejections.length ? source.rejections : target.rejections,
+          });
+          return buckets;
+        });
         onSessionEstablished?.(targetSessionId, {
           provider,
           project: selectedProject,
@@ -1566,26 +1594,7 @@ export function useChatComposerState({
       // navigated to. Queued drafts were recorded when they were queued; the
       // consecutive-duplicate check keeps this second call a no-op.
       recordSentMessage(currentInput, targetSessionId);
-      // Only the files this send uploaded leave their bucket. For a new chat the
-      // draft scope changes to the allocated session id while the upload runs;
-      // files attached in that interval were added to the project bucket and
-      // must follow the conversation, not stay behind for the next new chat.
       removeAttachmentsEverywhere(currentAttachments);
-      const promotedScope = submittedScope !== targetSessionId ? submittedScope : null;
-      if (promotedScope) {
-        setAttachmentBuckets((previous) => {
-          const promoted = previous.get(promotedScope);
-          const target = previous.get(targetSessionId) ?? EMPTY_ATTACHMENT_BUCKET;
-          if (!promoted) return previous;
-          const buckets = new Map(previous);
-          buckets.delete(promotedScope);
-          buckets.set(targetSessionId, {
-            files: [...target.files, ...promoted.files],
-            rejections: promoted.rejections.length ? promoted.rejections : target.rejections,
-          });
-          return buckets;
-        });
-      }
       // A brand-new chat moves from its project scope to its allocated session id meanwhile.
       const stillOpen = draftScopeRef.current === submittedScope || draftScopeRef.current === targetSessionId;
       if (!stillOpen) {

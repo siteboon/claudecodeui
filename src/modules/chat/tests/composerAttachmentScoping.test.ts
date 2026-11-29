@@ -167,10 +167,7 @@ test('files attached while a new chat is being established follow it into the al
   pasteImage(view, new File(['png'], 'late.png', { type: 'image/png' }));
   await act(async () => { await pending; });
 
-  const established = await act(async () => {
-    await view.rerender({ session: { id: 'new-session' } });
-    return view.result.current.attachedFiles.map((file) => file.name);
-  });
-  assert.deepEqual(established, [], 'no file is left in a fresh session bucket unexpectedly');
+  await switchTo(view, { id: 'new-session' });
+  assert.deepEqual(view.result.current.attachedFiles.map((file) => file.name), ['late.png']);
   assert.deepEqual(sent.map((message) => message.sessionId), ['new-session']);
 });
