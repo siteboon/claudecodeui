@@ -116,17 +116,18 @@ test('a send without toolsSettings runs under the saved permissions', async () =
 
 test('an explicit toolsSettings is never replaced by the saved one', async () => {
   const explicit = { allowedTools: ['Read'], disallowedTools: [], skipPermissions: false };
+  let preferenceReads = 0;
   const runs = await sendOneTurn(
     {
       savedPermissions: SAVED_PERMISSIONS,
-      // Proves the stored copy is not even read when the client sent its own.
-      readPermissionSettings: () => { throw new Error('should not be read'); },
+      readPermissionSettings: () => { preferenceReads += 1; return SAVED_PERMISSIONS; },
     },
     { toolsSettings: explicit },
   );
 
   assert.equal(runs.length, 1);
   assert.deepEqual(runs[0].toolsSettings, explicit);
+  assert.equal(preferenceReads, 0, '显式权限不得读取用户默认值');
 });
 
 test('an unreadable preference falls back to the defaults instead of failing the turn', async () => {
@@ -139,11 +140,13 @@ test('an unreadable preference falls back to the defaults instead of failing the
 });
 
 test('a send with no authenticated user gets no fallback', async () => {
+  let preferenceReads = 0;
   const runs = await sendOneTurn({
     userId: null,
-    readPermissionSettings: () => { throw new Error('should not be read'); },
+    readPermissionSettings: () => { preferenceReads += 1; return SAVED_PERMISSIONS; },
   });
 
   assert.equal(runs.length, 1);
   assert.equal('toolsSettings' in runs[0], false);
+  assert.equal(preferenceReads, 0, '未认证请求不得读取用户偏好');
 });
