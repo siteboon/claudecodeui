@@ -6,7 +6,8 @@ import { Codex } from '@openai/codex-sdk';
 import type { Thread, ThreadOptions } from '@openai/codex-sdk';
 
 import { codexRuntime } from '@/modules/providers/list/codex/codex-runtime.provider.js';
-import type { ProviderRuntimeContext } from '@/shared/index.js';
+import { CodexSessionsProvider } from '@/modules/providers/list/codex/codex-sessions.provider.js';
+import type { NormalizedMessage, ProviderRuntimeContext } from '@/shared/index.js';
 
 for (const resumed of [false, true]) {
   for (const permissionMode of [undefined, 'default', 'unknown', 'acceptEdits', 'bypassPermissions']) {
@@ -57,6 +58,47 @@ for (const resumed of [false, true]) {
     });
   }
 }
+
+test('SDK 思考经过真实 runtime 转换与归一化后作为 thinking 发送，普通回复不变', async (t) => {
+  const messages: NormalizedMessage[] = [];
+  const reasoningText = '先核对消息分类，再检查历史回读。';
+  const thread = {
+    id: 'native-thread',
+    async runStreamed() {
+      return { events: (async function* () {
+        yield { type: 'thread.started', thread_id: 'native-thread' };
+        yield { type: 'item.completed', item: { type: 'reasoning', id: 'reasoning-1', text: reasoningText } };
+        yield { type: 'item.completed', item: { type: 'agent_message', id: 'reply-1', text: '分类检查完成。' } };
+        yield { type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 5 } };
+      })() };
+    },
+  } as unknown as Thread;
+  t.mock.method(Codex.prototype, 'startThread', () => thread);
+
+  const sessions = new CodexSessionsProvider();
+  const context: ProviderRuntimeContext = {
+    resolveProviderSessionId: () => null,
+    resolveResumeModel: async () => 'test-model',
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'test-model' }),
+    normalizeMessage: (raw, sessionId) => sessions.normalizeMessage(raw, sessionId),
+    isProviderInstalled: async () => true,
+  };
+  await codexRuntime.run('检查消息分类', { cwd: process.cwd() }, {
+    isWebSocketWriter: true,
+    send: (message) => messages.push(message as NormalizedMessage),
+  }, context);
+
+  const reasoning = messages.find((message) => message.id === 'reasoning-1');
+  assert.equal(reasoning?.kind, 'thinking');
+  assert.equal(reasoning?.content, reasoningText);
+  assert.equal(reasoning?.sessionId, 'native-thread');
+  assert.ok(!messages.some((message) => message.kind === 'text' && message.content === reasoningText));
+  const reply = messages.find((message) => message.id === 'reply-1');
+  assert.equal(reply?.kind, 'text');
+  assert.equal(reply?.role, 'assistant');
+  assert.equal(reply?.content, '分类检查完成。');
+  assert.ok(messages.some((message) => message.kind === 'complete' && message.exitCode === 0));
+});
 
 for (const command of ['', '  \n\t']) {
   test(`Codex supplies a prompt for an image-only turn (${JSON.stringify(command)})`, async (t) => {

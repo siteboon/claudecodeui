@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -453,6 +453,51 @@ test('Codex history attaches a spawned agent\'s own transcript to the Task row',
       assert.equal(task.subagentTools?.[0].kind, 'tool');
       assert.equal(task.subagentTools?.[0].toolName, 'Bash');
       assert.equal(task.subagentTools?.[0].toolResult?.content, 'README.md\n');
+    });
+  } finally {
+    restoreHomeDir();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('Codex 刷新回读仍区分思考与普通回复，与实时分类一致', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'codex-reasoning-history-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tempRoot);
+
+  try {
+    const providerSessionId = 'codex-reasoning-history-1';
+    const transcriptPath = await writeCodexTranscript(tempRoot, providerSessionId, workspacePath);
+    await appendFile(transcriptPath, `${[
+      JSON.stringify({
+        type: 'response_item', payload: {
+          type: 'reasoning', summary: [{ type: 'summary_text', text: '先核对消息分类，再检查历史回读。' }],
+        },
+      }),
+      JSON.stringify({
+        type: 'response_item', payload: {
+          type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '分类检查完成。' }],
+        },
+      }),
+    ].join('\n')}\n`, 'utf8');
+
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createAppSession('app-reasoning-history-1', 'codex', workspacePath);
+      sessionsDb.assignProviderSessionId('app-reasoning-history-1', providerSessionId);
+      await new CodexSessionSynchronizer().synchronize();
+
+      const provider = new CodexSessionsProvider();
+      const history = await provider.fetchHistory('app-reasoning-history-1');
+      const [live] = provider.normalizeMessage({
+        type: 'item', itemType: 'reasoning', itemId: 'reasoning-1',
+        message: { role: 'assistant', content: '先核对消息分类，再检查历史回读。', isReasoning: true },
+      }, 'app-reasoning-history-1');
+      assert.deepEqual(history.messages.map((message) => [message.kind, message.content]), [
+        ['thinking', live?.content], ['text', '分类检查完成。'],
+      ]);
+      assert.equal(history.messages[0]?.kind, live?.kind);
+      assert.equal(history.messages[1]?.role, 'assistant');
     });
   } finally {
     restoreHomeDir();

@@ -2159,7 +2159,8 @@ export class CodexSessionsProvider implements IProviderSessions {
       return [];
     }
 
-    if (raw.message?.role) {
+    // 实时 item 也带 message.role，必须先按 itemType 分类，不能误走历史正文分支。
+    if (raw.type !== 'item' && raw.message?.role) {
       return this.normalizeHistoryEntry(raw, sessionId);
     }
 
