@@ -6,6 +6,7 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 import '@/modules/i18n';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
 import type { PermissionMode, Project, ProjectSession } from '@/shared/types';
+import { readDraftText, resetChatDrafts, writeDraftText } from '@/shared/chatDrafts';
 
 /**
  * A `/session/<id>` URL names a conversation. Between the navigation and the
@@ -92,11 +93,33 @@ beforeEach(() => {
   });
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
+  resetChatDrafts();
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+  resetChatDrafts();
+});
+
+test('the routed draft stays current while the view is still bound to another session', async () => {
+  writeDraftText('previous-session', 'draft for A');
+  writeDraftText(ROUTE_SESSION, 'older draft for B');
+  const { view } = renderComposer({ session: { id: 'previous-session' }, routeSessionId: ROUTE_SESSION });
+  await act(async () => { view.result.current.setInput('new draft for B'); });
+  await act(async () => { await view.result.current.handleSubmit({ preventDefault() {} } as never); });
+  await act(async () => { view.rerender({ session: { id: ROUTE_SESSION }, routeSessionId: ROUTE_SESSION }); });
+  assert.equal(view.result.current.input, 'new draft for B');
+  assert.equal(readDraftText('previous-session'), 'draft for A');
+});
+
+test('editing after a refused send does not restore a stale parked copy on binding', async () => {
+  const { view } = renderComposer({ session: null, routeSessionId: ROUTE_SESSION });
+  await act(async () => { view.result.current.setInput('hello'); });
+  await act(async () => { await view.result.current.handleSubmit({ preventDefault() {} } as never); });
+  await act(async () => { view.result.current.setInput('hello revised'); });
+  await act(async () => { view.rerender({ session: { id: ROUTE_SESSION }, routeSessionId: ROUTE_SESSION }); });
+  assert.equal(view.result.current.input, 'hello revised');
 });
 
 test('sending while the route names an unresolved session allocates nothing and keeps the text', async () => {

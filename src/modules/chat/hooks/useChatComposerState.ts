@@ -299,7 +299,7 @@ export function useChatComposerState({
     if (typeof window === 'undefined') {
       return { scope: null, value: '' };
     }
-    const initialScope = selectedSession?.id || currentSessionId
+    const initialScope = routeSessionId || selectedSession?.id || currentSessionId
       || (selectedProject ? `project:${selectedProject.projectId}` : null);
     return {
       scope: initialScope,
@@ -345,7 +345,7 @@ export function useChatComposerState({
   // The chat scope a draft belongs to: the open session, or the project for a
   // chat that has not been sent yet and so has no session id. Drafts used to be
   // keyed by project alone, so every session in a project shared one draft.
-  const draftScope = sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}` : null);
+  const draftScope = routeSessionId ?? sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}` : null);
   const draftScopeRef = useRef(draftScope);
   draftScopeRef.current = draftScope;
   const commandTargetRef = useRef({ routeSessionId, boundSessionId: sessionKey });
@@ -423,21 +423,10 @@ export function useChatComposerState({
   const pendingSteersRef = useRef(pendingSteers);
 
   const refuseUnresolvedRouteSession = useCallback(
-    (textToPark: string): boolean => {
+    (): boolean => {
       const { routeSessionId, boundSessionId } = commandTargetRef.current;
       if (!routeSessionId || boundSessionId === routeSessionId) {
         return false;
-      }
-      if (!boundSessionId && textToPark.trim()) {
-        // The scope is about to become the routed session, and that swap
-        // replaces the composer with that session's saved draft. Park the
-        // refused text there so the refusal does not eat what was typed.
-        const parked = readDraftText(routeSessionId);
-        if (!parked.trim()) {
-          writeDraftText(routeSessionId, textToPark);
-        } else if (!parked.includes(textToPark)) {
-          writeDraftText(routeSessionId, `${parked}\n\n${textToPark}`);
-        }
       }
       addMessage({
         type: 'error',
@@ -557,7 +546,7 @@ export function useChatComposerState({
   const executeCommand = useCallback(
     async (command: SlashCommand, rawInput?: string, options?: { preserveInput?: boolean }) => {
       const effectiveInput = rawInput ?? input;
-      if (!command || !selectedProject || refuseUnresolvedRouteSession(effectiveInput)) {
+      if (!command || !selectedProject || refuseUnresolvedRouteSession()) {
         return;
       }
       const scope = draftScopeRef.current;
@@ -917,7 +906,7 @@ export function useChatComposerState({
   // each needing its own copy of the check.
   const askSideQuestionAndClear = useCallback(
     (sessionId: string | null, text: string, scope?: string | null) => {
-      if (refuseUnresolvedRouteSession(inputValueRef.current || text)) {
+      if (refuseUnresolvedRouteSession()) {
         return;
       }
       if (!supportsSideQuestions) {
@@ -1228,7 +1217,7 @@ export function useChatComposerState({
       // Check route binding before `/btw`, queue, steer, and normal send so
       // neither side questions nor turn submissions can land in a stale chat
       // or allocate a duplicate session while the routed session resolves.
-      if (refuseUnresolvedRouteSession(currentInput)) {
+      if (refuseUnresolvedRouteSession()) {
         return;
       }
 

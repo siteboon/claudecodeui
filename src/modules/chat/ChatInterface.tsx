@@ -431,8 +431,10 @@ function ChatInterface({
     }
   }, [onNavigateToSession, selectedSession?.id]);
 
+  const boundScheduleSessionId = selectedSession?.id || currentSessionId || null;
+  const scheduledSessionId = routeSessionId && routeSessionId !== boundScheduleSessionId ? null : boundScheduleSessionId;
   const { scheduledMessages, schedule: scheduleMessage, cancel: cancelScheduledMessage } =
-    useScheduledMessages(selectedSession?.id || currentSessionId || null, subscribe);
+    useScheduledMessages(scheduledSessionId, subscribe);
 
   /**
    * Hands the composer's current text to the server to send later, and clears
@@ -440,7 +442,7 @@ function ChatInterface({
    */
   const handleScheduleMessage = useCallback(async (scheduledFor: Date) => {
     const content = input.trim();
-    if (!content) return;
+    if (!scheduledSessionId || !content) return;
 
     const scheduled = await scheduleMessage({
       content,
@@ -450,7 +452,7 @@ function ChatInterface({
     if (scheduled) {
       setInput('');
     }
-  }, [currentProviderEffort, currentProviderModel, input, permissionMode, scheduleMessage, setInput]);
+  }, [currentProviderEffort, currentProviderModel, input, permissionMode, scheduledSessionId, scheduleMessage, setInput]);
 
   const permissionContextValue = useMemo(() => ({
     pendingPermissionRequests,
