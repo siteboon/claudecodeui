@@ -34,11 +34,12 @@ type CommandResultModalProps = {
   providerModelActions: ProviderModelActions;
   activeProvider: LLMProvider;
   activeProviderModel: string;
-  currentSessionId: string | null;
+  /** Whether a pick for this provider is saved on the composer's session, as onSelectProviderModel decides. */
+  savesPickOnSession: (provider: LLMProvider) => boolean;
+  /** Saves on the session the composer shows, if any, else only as the default. */
   onSelectProviderModel: (
     provider: LLMProvider,
     model: string,
-    sessionId?: string | null,
   ) => Promise<{
     scope: 'default' | 'session';
     model: string;
@@ -232,7 +233,7 @@ function ModelsContent({
   providerModelActions,
   activeProvider,
   activeProviderModel,
-  currentSessionId,
+  savesPickOnSession,
   onSelectProviderModel,
 }: {
   data: ModelCommandData;
@@ -240,7 +241,7 @@ function ModelsContent({
   providerModelActions: ProviderModelActions;
   activeProvider: LLMProvider;
   activeProviderModel: string;
-  currentSessionId: string | null;
+  savesPickOnSession: CommandResultModalProps['savesPickOnSession'];
   onSelectProviderModel: CommandResultModalProps['onSelectProviderModel'];
 }) {
   const { t } = useTranslation();
@@ -279,13 +280,14 @@ function ModelsContent({
     });
   }, [availableOptions, query]);
 
-  const hasConcreteSessionId = typeof currentSessionId === 'string' && currentSessionId.trim().length > 0;
+  // savesPickOnSession changes with the hook's target, which re-renders this.
+  const pickSavesOnSession = savesPickOnSession(currentProvider);
   const showSearch = availableOptions.length > 6;
 
   const handleSelectModel = async (model: string) => {
     setChangingModel(model);
     try {
-      const result = await onSelectProviderModel(currentProvider, model, currentSessionId);
+      const result = await onSelectProviderModel(currentProvider, model);
       if (result.scope === 'session') {
         setPendingSessionModel(result.model);
         setSelectionNotice(`This session now uses ${result.model}.`);
@@ -408,7 +410,7 @@ function ModelsContent({
       <p className="shrink-0 text-[11px] leading-4 text-muted-foreground">
         {selectionNotice ? (
           <span className="text-foreground">{selectionNotice}</span>
-        ) : hasConcreteSessionId ? (
+        ) : pickSavesOnSession ? (
           t('chat:misc.choiceSavedSession')
         ) : (
           t('chat:misc.choiceSavedDefault')
@@ -448,10 +450,11 @@ function CostContent({ data }: { data: CostCommandData }) {
             icon: TerminalSquare,
           },
         ]),
-    // Only when it is consistent with what was actually used. The window comes
-    // from the CONTEXT_WINDOW setting, which cannot know whether a session is
-    // running a 200K or a 1M variant of the same model name — and a row reading
-    // "used 404,009 / window 160,000" is worse than no row at all.
+    // Only when it is consistent with what was actually used. Claude reports
+    // the window its model has once a turn completes, but until then (and for
+    // providers that report none) it is the CONTEXT_WINDOW setting, which cannot
+    // know whether a session runs a 200K or a 1M variant of the same model —
+    // and a row reading "used 404,009 / window 160,000" is worse than no row.
     ...(total > used
       ? [{ label: 'Context window', value: formatNumber(total), icon: Gauge }]
       : []),
@@ -545,7 +548,7 @@ function CommandResultModal({
   providerModelActions,
   activeProvider,
   activeProviderModel,
-  currentSessionId,
+  savesPickOnSession,
   onSelectProviderModel,
 }: CommandResultModalProps) {
   const { t } = useTranslation();
@@ -635,7 +638,7 @@ function CommandResultModal({
               providerModelActions={providerModelActions}
               activeProvider={activeProvider}
               activeProviderModel={activeProviderModel}
-              currentSessionId={currentSessionId}
+              savesPickOnSession={savesPickOnSession}
               onSelectProviderModel={onSelectProviderModel}
             />
           )}

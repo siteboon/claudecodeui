@@ -1,14 +1,18 @@
 import express, { type Request, type Response } from 'express';
 
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
+import { claudeSettingsPermissionsService } from '@/modules/providers/services/claude-settings-permissions.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
+import { providerCliService } from '@/modules/providers/services/provider-cli.service.js';
 import { providerMcpService } from '@/modules/providers/services/mcp.service.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { providerTokenUsageService } from '@/modules/providers/services/provider-token-usage.service.js';
 import { providerSkillsService } from '@/modules/providers/services/skills.service.js';
 import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
+import { sideQuestionsService } from '@/modules/providers/services/side-questions.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type {
+  CustomProviderModelEffort,
   CustomProviderModelInput,
   LLMProvider,
   McpScope,
@@ -16,10 +20,18 @@ import type {
   ProviderSkillCreateFile,
   ProviderSkillCreateInput,
   UpsertProviderMcpServerInput,
-} from '@/shared/types.js';
-import { AppError, asyncHandler, createApiSuccessResponse } from '@/shared/utils.js';
+} from '@/shared/index.js';
+import { AppError, asyncHandler, createApiSuccessResponse, SIDE_QUESTION_ID_PATTERN } from '@/shared/index.js';
 
 const router = express.Router();
+
+function readPinUserId(req: Request): number {
+  const userId = Number((req as Request & { user?: { id?: unknown } }).user?.id);
+  if (!Number.isSafeInteger(userId) || userId <= 0) {
+    throw new AppError('Authentication is required.', { code: 'UNAUTHORIZED', statusCode: 401 });
+  }
+  return userId;
+}
 
 const readPathParam = (value: unknown, name: string): string => {
   if (typeof value === 'string') {
@@ -51,6 +63,18 @@ const parseSessionId = (value: unknown): string => {
   }
 
   return sessionId;
+};
+
+const parseSideQuestionId = (value: unknown): string => {
+  const sideQuestionId = readPathParam(value, 'sideQuestionId').trim();
+  if (!SIDE_QUESTION_ID_PATTERN.test(sideQuestionId)) {
+    throw new AppError('Invalid sideQuestionId.', {
+      code: 'INVALID_SIDE_QUESTION_ID',
+      statusCode: 400,
+    });
+  }
+
+  return sideQuestionId;
 };
 
 /** A workflow run id as the harness mints one (`wf_16fbf852-274`). */
@@ -494,6 +518,78 @@ const parseModelRecordId = (value: unknown): number => {
   return recordId;
 };
 
+const invalidModelEffort = (message: string): AppError => new AppError(message, {
+  code: 'INVALID_MODEL_EFFORT',
+  statusCode: 400,
+});
+
+/**
+ * Upper bound on declared effort levels, far above any provider's level set.
+ * Checked before the per-entry loop so an oversized body (the JSON parser
+ * accepts up to 50 MB) is rejected at once instead of being walked in full.
+ */
+const MAX_MODEL_EFFORT_LEVELS = 32;
+
+/**
+ * Parses the optional `effort` field of a custom-model payload.
+ *
+ * Only the shape is checked here (unique, trimmed, non-empty level ids and a
+ * default drawn from them); which levels a provider accepts is decided by the
+ * Providers service. `undefined` means "not sent" and `null` or an empty
+ * `values` list means "no effort levels".
+ */
+const parseCustomProviderModelEffort = (
+  value: unknown,
+): CustomProviderModelEffort | null | undefined => {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (value === null) {
+    return null;
+  }
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw invalidModelEffort('effort must be an object with a values array.');
+  }
+
+  const effort = value as Record<string, unknown>;
+  if (!Array.isArray(effort.values)) {
+    throw invalidModelEffort('effort.values must be an array of effort levels.');
+  }
+  if (effort.values.length > MAX_MODEL_EFFORT_LEVELS) {
+    throw invalidModelEffort(`effort.values can list at most ${MAX_MODEL_EFFORT_LEVELS} effort levels.`);
+  }
+
+  const values: string[] = [];
+  const seenLevels = new Set<string>();
+  for (const entry of effort.values) {
+    const level = typeof entry === 'string' ? entry.trim() : '';
+    if (!level || level.length > 40) {
+      throw invalidModelEffort('effort.values must contain non-empty strings of 40 characters or fewer.');
+    }
+    if (seenLevels.has(level)) {
+      throw invalidModelEffort(`effort.values contains "${level}" more than once.`);
+    }
+    seenLevels.add(level);
+    values.push(level);
+  }
+
+  if (effort.default !== undefined && effort.default !== null && typeof effort.default !== 'string') {
+    throw invalidModelEffort('effort.default must be a string.');
+  }
+  const defaultLevel = readOptionalQueryString(effort.default);
+  if (values.length === 0) {
+    if (defaultLevel) {
+      throw invalidModelEffort('effort.default requires at least one effort level.');
+    }
+    return null;
+  }
+  if (defaultLevel && !values.includes(defaultLevel)) {
+    throw invalidModelEffort('effort.default must be one of effort.values.');
+  }
+
+  return defaultLevel ? { values, default: defaultLevel } : { values };
+};
+
 const parseCustomProviderModelPayload = (payload: unknown): CustomProviderModelInput => {
   if (!payload || typeof payload !== 'object') {
     throw new AppError('Request body must be an object.', {
@@ -530,7 +626,23 @@ const parseCustomProviderModelPayload = (payload: unknown): CustomProviderModelI
     });
   }
 
-  return { model, id };
+  const effort = parseCustomProviderModelEffort(body.effort);
+  return effort === undefined ? { model, id } : { model, id, effort };
+};
+
+/** Reads the `{ enabled: boolean }` body of the custom-models-only toggle. */
+const parseCustomModelsOnlyPayload = (payload: unknown): boolean => {
+  const enabled = payload && typeof payload === 'object'
+    ? (payload as Record<string, unknown>).enabled
+    : undefined;
+  if (typeof enabled !== 'boolean') {
+    throw new AppError('enabled must be true or false.', {
+      code: 'INVALID_CUSTOM_MODELS_ONLY',
+      statusCode: 400,
+    });
+  }
+
+  return enabled;
 };
 
 router.get(
@@ -542,11 +654,40 @@ router.get(
   }),
 );
 
+/** The installed CLI version, the newest npm release, whether this server can update the CLI and whether it is doing so. */
+router.get(
+  '/:provider/cli',
+  asyncHandler(async (req: Request, res: Response) => {
+    const provider = parseProvider(req.params.provider);
+    res.json(createApiSuccessResponse(await providerCliService.getCliStatus(provider)));
+  }),
+);
+
+/** Runs the CLI's own updater; refused while the provider is busy in a session. */
+router.post(
+  '/:provider/cli/update',
+  asyncHandler(async (req: Request, res: Response) => {
+    const provider = parseProvider(req.params.provider);
+    res.json(createApiSuccessResponse(await providerCliService.updateCli(provider)));
+  }),
+);
+
 router.get(
   '/:provider/models',
   asyncHandler(async (req: Request, res: Response) => {
     const provider = parseProvider(req.params.provider);
     const models = await providerModelsService.getProviderModels(provider);
+    res.json(createApiSuccessResponse({ provider, models }));
+  }),
+);
+
+/** Turns "use only my models" on or off for one provider and returns its new catalog. */
+router.put(
+  '/:provider/models/custom-only',
+  asyncHandler(async (req: Request, res: Response) => {
+    const provider = parseProvider(req.params.provider);
+    const enabled = parseCustomModelsOnlyPayload(req.body);
+    const models = await providerModelsService.setCustomModelsOnly(provider, enabled);
     res.json(createApiSuccessResponse({ provider, models }));
   }),
 );
@@ -597,7 +738,10 @@ router.get(
       sessionId,
       requestedModel,
     });
-    res.json(createApiSuccessResponse(result));
+    res.json(createApiSuccessResponse({
+      ...result,
+      permissionMode: providerModelsService.readSessionPermissionMode(sessionId),
+    }));
   }),
 );
 
@@ -629,6 +773,57 @@ router.post(
     res.json(createApiSuccessResponse(
       stored ?? { provider, sessionId, effort, source: 'session' as const },
     ));
+  }),
+);
+
+/** Records the permission-mode choice for one app session. */
+router.post(
+  '/:provider/sessions/:sessionId/active-permission-mode',
+  asyncHandler(async (req: Request, res: Response) => {
+    const provider = parseProvider(req.params.provider);
+    const sessionId = parseSessionId(req.params.sessionId);
+    const permissionMode = readOptionalQueryString((req.body as Record<string, unknown> | undefined)?.permissionMode);
+    if (!permissionMode) {
+      throw new AppError('permissionMode is required.', {
+        code: 'PERMISSION_MODE_REQUIRED',
+        statusCode: 400,
+      });
+    }
+    if (!providerCapabilitiesService.getProviderCapabilities(provider).permissionModes.includes(permissionMode)) {
+      throw new AppError(`${provider} does not support permission mode "${permissionMode}".`, {
+        code: 'INVALID_PERMISSION_MODE',
+        statusCode: 400,
+      });
+    }
+    const stored = providerModelsService.setSessionPermissionMode(provider, sessionId, permissionMode);
+    // A row that refused the mode belongs to a provider without it (the URL can name another one).
+    if (!stored && providerModelsService.hasSession(sessionId)) {
+      throw new AppError(`This session's provider does not support permission mode "${permissionMode}".`, {
+        code: 'INVALID_PERMISSION_MODE',
+        statusCode: 400,
+      });
+    }
+    // Mirror active-model behavior for a composer that picked a mode just
+    // before the session gateway created its row.
+    res.json(createApiSuccessResponse(
+      stored ?? { provider, sessionId, permissionMode, source: 'session' as const },
+    ));
+  }),
+);
+
+/** The model, effort and permission mode a new chat in one project starts with. */
+router.get(
+  '/:provider/project-selection',
+  asyncHandler(async (req: Request, res: Response) => {
+    const provider = parseProvider(req.params.provider);
+    const workspacePath = readOptionalQueryString(req.query.workspacePath);
+    if (!workspacePath) {
+      throw new AppError('workspacePath is required.', {
+        code: 'WORKSPACE_PATH_REQUIRED',
+        statusCode: 400,
+      });
+    }
+    res.json(createApiSuccessResponse(providerModelsService.resolveProjectSelection(provider, workspacePath)));
   }),
 );
 
@@ -746,6 +941,15 @@ router.get(
   }),
 );
 
+// Read-only: the rules Claude's own settings files add on top of the UI's lists.
+router.get(
+  '/claude/settings-permissions',
+  asyncHandler(async (_req: Request, res: Response) => {
+    const sources = await claudeSettingsPermissionsService.listRuleSources();
+    res.json(createApiSuccessResponse({ sources }));
+  }),
+);
+
 // ----------------- Session routes -----------------
 /**
  * Session gateway entry point: allocates the stable app-facing session id for
@@ -761,6 +965,9 @@ router.post(
     const projectPath = typeof body.projectPath === 'string' ? body.projectPath : '';
     const initialMessage = typeof body.initialMessage === 'string' ? body.initialMessage : '';
     const result = sessionsService.createAppSession(provider, projectPath, initialMessage);
+    // The client switches to the new id before its first send records the
+    // selection, so the row has to answer with it from the start.
+    providerModelsService.recordSessionSelection(provider, result.sessionId, body);
     res.status(201).json(createApiSuccessResponse(result));
   }),
 );
@@ -792,6 +999,27 @@ router.get(
 );
 
 router.get(
+  '/sessions/pinned',
+  asyncHandler(async (req: Request, res: Response) => {
+    res.json(createApiSuccessResponse({ sessions: sessionsService.listPinnedSessions(readPinUserId(req)) }));
+  }),
+);
+
+router.put(
+  '/sessions/:sessionId/pin',
+  asyncHandler(async (req: Request, res: Response) => {
+    const userId = readPinUserId(req);
+    const sessionId = parseSessionId(req.params.sessionId);
+    const isPinned: unknown = req.body?.isPinned;
+    if (typeof isPinned !== 'boolean') {
+      throw new AppError('isPinned must be a boolean.', { code: 'INVALID_SESSION_PIN', statusCode: 400 });
+    }
+    const sessions = sessionsService.setSessionPinned(userId, sessionId, isPinned);
+    res.json(createApiSuccessResponse({ sessions }));
+  }),
+);
+
+router.get(
   '/sessions/:sessionId/provider-id',
   asyncHandler(async (req: Request, res: Response) => {
     const sessionId = parseSessionId(req.params.sessionId);
@@ -806,6 +1034,26 @@ router.get(
     const sessionId = parseSessionId(req.params.sessionId);
     const result = await providerTokenUsageService.getSessionTokenUsage(sessionId);
     res.json(createApiSuccessResponse(result));
+  }),
+);
+
+// Declared before the generic `/sessions/:sessionId` routes below, like every
+// other session-specific route in this file.
+router.delete(
+  '/sessions/:sessionId/side-questions/:sideQuestionId',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const sideQuestionId = parseSideQuestionId(req.params.sideQuestionId);
+    // `dismiss` broadcasts the `dismissed` event itself, through the same
+    // connected-clients fan-out the `chat.side_question` handler uses.
+    const deleted = sideQuestionsService.dismiss(sessionId, sideQuestionId);
+    if (!deleted) {
+      throw new AppError('Side question not found.', {
+        code: 'SIDE_QUESTION_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+    res.json(createApiSuccessResponse({ deleted: true }));
   }),
 );
 
@@ -843,6 +1091,16 @@ router.post(
   }),
 );
 
+// Starts the session's next message on a fresh context; its history stays.
+router.post(
+  '/sessions/:sessionId/clear-context',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const result = await sessionsService.clearSessionContext(sessionId);
+    res.json(createApiSuccessResponse(result));
+  }),
+);
+
 router.post(
   '/sessions/:sessionId/fork',
   asyncHandler(async (req: Request, res: Response) => {
@@ -873,7 +1131,11 @@ router.get(
       limit,
       offset,
     });
-    res.json(createApiSuccessResponse(result));
+    // The session's whole side-question list, on every page: side questions
+    // are not part of the paged transcript, and the client wants to draw
+    // every one of them regardless of which page it is looking at.
+    const sideQuestions = sideQuestionsService.listForSession(sessionId);
+    res.json(createApiSuccessResponse({ ...result, sideQuestions }));
   }),
 );
 

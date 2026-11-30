@@ -4,6 +4,7 @@ import type { DiffLine, Project,ToolStatus } from '@/shared/types';
 import { formatToolDisplayName, getToolConfig } from '@/modules/chat/tools/configs/toolConfigs';
 import { OneLineDisplay } from '@/modules/chat/tools/OneLineDisplay';
 import { BashCommandDisplay } from '@/modules/chat/tools/BashCommandDisplay';
+import { BashEditDiff } from '@/modules/chat/tools/BashEditDiff';
 import { CollapsibleDisplay } from '@/modules/chat/tools/CollapsibleDisplay';
 import { ToolDiffViewer } from '@/modules/chat/tools/ToolDiffViewer';
 import { MarkdownContent } from '@/modules/chat/tools/ContentRenderers/MarkdownContent';
@@ -16,6 +17,7 @@ import { PlanDisplay } from '@/modules/chat/tools/PlanDisplay';
 import { ToolStatusBadge } from '@/modules/chat/tools/ToolStatusBadge';
 import { DiffStatsBadge } from '@/modules/chat/tools/DiffStatsBadge';
 import { parseToolPayload, summarizeDiff } from '@/modules/chat/utils/messageTransforms';
+import { PluginToolRenderer, findToolRendererPlugin, useOptionalPlugins } from '@/modules/plugins';
 
 type ToolRendererProps = {
   toolName: string;
@@ -30,6 +32,8 @@ type ToolRendererProps = {
   rawToolInput?: string;
   /** Lifecycle the provider reported, when it reports one. Overrides the result-based inference. */
   toolStatus?: string;
+  /** Set on the host rendering a plugin falls back to, so it does not recurse into the plugin again. */
+  disablePluginRenderer?: boolean;
 };
 
 function getToolCategory(toolName: string): string {
@@ -87,6 +91,7 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
   showRawParameters = false,
   rawToolInput,
   toolStatus: reportedStatus,
+  disablePluginRenderer = false,
 }) => {
   const config = getToolConfig(toolName);
   const displayConfig: any = mode === 'input' ? config.input : config.result;
@@ -105,6 +110,12 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
     [mode, toolResult, reportedStatus],
   );
 
+  const plugins = useOptionalPlugins();
+  const rendererPlugin = useMemo(
+    () => (disablePluginRenderer ? null : findToolRendererPlugin(plugins, toolName)),
+    [disablePluginRenderer, plugins, toolName],
+  );
+
   const handleAction = useCallback(() => {
     if (displayConfig?.action === 'open-file' && onFileOpen) {
       const value = displayConfig.getValue?.(parsedData) || '';
@@ -112,11 +123,39 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
     }
   }, [displayConfig, parsedData, onFileOpen]);
 
+  // A plugin that claims this tool draws one row covering both the call and its result.
+  if (rendererPlugin) {
+    if (mode === 'result') return null;
+    const hostProps = {
+      toolName, toolInput, toolResult, toolId, onFileOpen, createDiff, selectedProject, showRawParameters, rawToolInput,
+      toolStatus: reportedStatus, disablePluginRenderer: true,
+    };
+    return (
+      <PluginToolRenderer
+        plugin={rendererPlugin}
+        toolName={toolName}
+        toolId={toolId}
+        toolInput={parseToolPayload(toolInput)}
+        toolResult={toolResult}
+        status={toolStatus ?? 'running'}
+        selectedProject={selectedProject}
+        fallback={(
+          <>
+            <ToolRenderer {...hostProps} mode="input" />
+            {toolResult && !toolResult.isError && <ToolRenderer {...hostProps} mode="result" />}
+          </>
+        )}
+      />
+    );
+  }
+
   if (!displayConfig) return null;
 
   // Bash renders as a Codex-style command row: the command on a single line with
   // a chevron that expands to show the output inline. The combined view lives on
   // the input render; the separate result section is suppressed in MessageComponent.
+  // Files the command changed are listed under the row, outside its collapse, so
+  // they read like the Edit rows they stand in for.
   if (toolName === 'Bash' && mode === 'input') {
     const command = typeof parsedData === 'object' && parsedData !== null && 'command' in parsedData
       ? String(parsedData.command || '')
@@ -134,16 +173,23 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
         ? String(toolResult.content)
         : '';
     return (
-      <BashCommandDisplay
-        command={command}
-        description={description}
-        output={output}
-        isError={Boolean(toolResult?.isError)}
-        status={toolStatus !== 'completed' ? toolStatus : undefined}
-        // Commands stay collapsed by default — including failures; the status
-        // badge marks errors and the output expands via the chevron.
-        defaultOpen={false}
-      />
+      <>
+        <BashCommandDisplay
+          command={command}
+          description={description}
+          output={output}
+          isError={Boolean(toolResult?.isError)}
+          status={toolStatus !== 'completed' ? toolStatus : undefined}
+          // Commands stay collapsed by default — including failures; the status
+          // badge marks errors and the output expands via the chevron.
+          defaultOpen={false}
+        />
+        <BashEditDiff
+          toolUseResult={toolResult?.toolUseResult}
+          onFileOpen={onFileOpen}
+          projectRoot={selectedProject?.fullPath}
+        />
+      </>
     );
   }
 

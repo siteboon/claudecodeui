@@ -1,5 +1,6 @@
-import { providerModelsDb, sessionsDb } from '@/modules/database/index.js';
+import { appConfigDb, providerModelsDb, sessionsDb } from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type {
   CustomProviderModelInput,
@@ -14,9 +15,20 @@ import { AppError } from '@/shared/utils.js';
 
 /** Session-row access the service needs, narrowed so tests can stub it. */
 type ProviderModelsSessionStore = {
-  getSessionById(sessionId: string): { model: string | null; effort: string | null } | null;
+  getSessionById(sessionId: string): {
+    model: string | null;
+    effort: string | null;
+    permission_mode?: string | null;
+    provider?: string | null;
+  } | null;
   setSessionModel(sessionId: string, model: string): void;
   setSessionEffort(sessionId: string, effort: string): void;
+  setSessionPermissionMode(sessionId: string, permissionMode: string): void;
+  getLatestProjectSelection(projectPath: string, provider: string): {
+    model: string | null;
+    effort: string | null;
+    permission_mode: string | null;
+  } | null;
 };
 
 /** SQLite catalog operations used by the Providers service and its unit fakes. */
@@ -30,12 +42,33 @@ type ProviderModelsCatalogStore = Pick<
   | 'deleteCustomProviderModel'
 >;
 
+/** App-wide key-value settings, narrowed to what the "custom models only" flag needs. */
+type ProviderModelsSettingsStore = Pick<typeof appConfigDb, 'get' | 'set'>;
+
 type ProviderModelsServiceDependencies = {
   resolveProvider?: (provider: LLMProvider) => Pick<IProvider, 'models'>;
   catalog?: ProviderModelsCatalogStore;
   sessions?: ProviderModelsSessionStore;
+  settings?: ProviderModelsSettingsStore;
 };
 
+/**
+ * `app_config` key of one provider's "use only my models" flag. It is app-wide
+ * like the custom rows it filters, which carry no user id either.
+ */
+const customModelsOnlyConfigKey = (provider: LLMProvider): string => (
+  `provider_models_custom_only:${provider}`
+);
+
+/**
+ * Converts a stored custom row into a catalog option.
+ *
+ * `effort` is emitted in the same shape predefined models use, so the composer
+ * and every runtime's effort validation treat declared levels identically.
+ * Rows without declared levels omit `effort` on purpose: the composer then
+ * hides Reasoning and runtimes send no effort, instead of guessing levels the
+ * model might reject.
+ */
 const toCustomProviderModelOption = (
   record: CustomProviderModelRecord,
 ): ProviderModelOption => ({
@@ -43,25 +76,101 @@ const toCustomProviderModelOption = (
   label: record.model,
   recordId: record.recordId,
   isCustom: true,
+  ...(record.effort
+    ? {
+      effort: {
+        ...(record.effort.default ? { default: record.effort.default } : {}),
+        values: record.effort.values.map((value) => ({ value })),
+      },
+    }
+    : {}),
 });
 
+/**
+ * Effort levels a custom model of this provider may declare, weakest first:
+ * the levels its runtime can pass on, from the capability matrix. Empty
+ * (Cursor) means no effort support at all.
+ *
+ * Deliberately not derived from the predefined models: OpenCode narrows its
+ * catalog to the upstream providers this machine has connected, and only its
+ * OpenCode Go models declare effort, so a catalog-derived set would vanish for
+ * Zen, Anthropic, or OpenAI users and change with unrelated credentials.
+ */
+const readCustomModelEffortLevels = (provider: LLMProvider): string[] => (
+  providerCapabilitiesService.getProviderCapabilities(provider).effortLevels
+);
+
+/**
+ * Builds the catalog every picker, command, and runtime reads.
+ *
+ * Built-in models come first, then custom ones. With `customModelsOnly` set the
+ * built-ins are left out and the first custom model becomes the default, so a
+ * provider pointed at a gateway lists only what that gateway serves. The flag
+ * only applies while at least one custom model exists: an empty catalog would
+ * leave the composer and the runtimes with no model at all.
+ *
+ * A custom row whose id later became a built-in (a user added a new model by
+ * hand, then an update shipped it) is left out while the built-ins are listed:
+ * ids must stay unique in a picker, and lookups already found the built-in
+ * first. The row is kept, so it returns if the built-in is ever removed.
+ */
 const mergeProviderModels = (
+  provider: LLMProvider,
   predefined: ProviderModelsDefinition,
   custom: CustomProviderModelRecord[],
+  customModelsOnly: boolean,
 ): ProviderModelsDefinition => {
+  const customOptions = custom.map(toCustomProviderModelOption);
+  const listOnlyCustomModels = customModelsOnly && customOptions.length > 0;
+  const builtInIds = new Set(predefined.OPTIONS.map((option) => option.value));
   return {
-    OPTIONS: [
-      ...predefined.OPTIONS.map((option) => ({ ...option, isCustom: false })),
-      ...custom.map(toCustomProviderModelOption),
-    ],
-    DEFAULT: predefined.DEFAULT,
+    OPTIONS: listOnlyCustomModels
+      ? customOptions
+      : [
+        ...predefined.OPTIONS.map((option) => ({ ...option, isCustom: false })),
+        ...customOptions.filter((option) => !builtInIds.has(option.value)),
+      ],
+    DEFAULT: listOnlyCustomModels ? customOptions[0].value : predefined.DEFAULT,
+    // Copied so no caller can mutate the shared capability matrix.
+    EFFORT_LEVELS: [...readCustomModelEffortLevels(provider)],
+    CUSTOM_MODELS_ONLY: customModelsOnly,
   };
 };
 
 const normalizeCustomModelInput = (input: CustomProviderModelInput): CustomProviderModelInput => ({
   id: input.id.trim(),
   model: input.model.trim(),
+  ...(input.effort === undefined ? {} : { effort: input.effort }),
 });
+
+const assertEffortLevelsSupported = (
+  provider: LLMProvider,
+  input: CustomProviderModelInput,
+): void => {
+  const declaredLevels = input.effort?.values ?? [];
+  if (declaredLevels.length === 0) {
+    return;
+  }
+
+  const supportedLevels = readCustomModelEffortLevels(provider);
+  if (supportedLevels.length === 0) {
+    throw new AppError(`${provider} models do not support reasoning effort.`, {
+      code: 'MODEL_EFFORT_NOT_SUPPORTED',
+      statusCode: 400,
+    });
+  }
+
+  const unsupportedLevel = declaredLevels.find((level) => !supportedLevels.includes(level));
+  if (unsupportedLevel) {
+    throw new AppError(
+      `"${unsupportedLevel}" is not a ${provider} effort level. Use one of: ${supportedLevels.join(', ')}.`,
+      {
+        code: 'INVALID_MODEL_EFFORT',
+        statusCode: 400,
+      },
+    );
+  }
+};
 
 const isUniqueConstraintError = (error: unknown): boolean => (
   error !== null
@@ -84,10 +193,40 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
   const resolveProvider = dependencies.resolveProvider ?? providerRegistry.resolveProvider;
   const catalog = dependencies.catalog ?? providerModelsDb;
   const sessions = dependencies.sessions ?? sessionsDb;
+  const settings = dependencies.settings ?? appConfigDb;
+
+  const isCustomModelsOnly = (provider: LLMProvider): boolean => (
+    settings.get(customModelsOnlyConfigKey(provider)) === 'true'
+  );
+
+  /** Merges the adapter catalog with the provider's stored custom rows and flag. */
+  const readMergedCatalog = (
+    provider: LLMProvider,
+    predefined: ProviderModelsDefinition,
+  ): ProviderModelsDefinition => mergeProviderModels(
+    provider,
+    predefined,
+    catalog.listCustomProviderModels(provider),
+    isCustomModelsOnly(provider),
+  );
 
   const getProviderModels = async (provider: LLMProvider): Promise<ProviderModelsDefinition> => {
     const predefined = await resolveProvider(provider).models.getSupportedModels();
-    return mergeProviderModels(predefined, catalog.listCustomProviderModels(provider));
+    return readMergedCatalog(provider, predefined);
+  };
+
+  /**
+   * Turns "use only my models" on or off for one provider and returns the
+   * catalog it produces. Turning it on with no custom models is allowed: the
+   * built-ins stay listed until the first custom model is added.
+   */
+  const setCustomModelsOnly = async (
+    provider: LLMProvider,
+    enabled: boolean,
+  ): Promise<ProviderModelsDefinition> => {
+    const predefined = await resolveProvider(provider).models.getSupportedModels();
+    settings.set(customModelsOnlyConfigKey(provider), enabled ? 'true' : 'false');
+    return readMergedCatalog(provider, predefined);
   };
 
   const getCurrentActiveModel = async (
@@ -116,15 +255,15 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     modelId: string,
     currentRecordId?: number,
   ): void => {
-    if (predefined.OPTIONS.some((option) => option.value === modelId)) {
-      throw new AppError(`A ${provider} model with this ID already exists.`, {
-        code: 'MODEL_ID_ALREADY_EXISTS',
-        statusCode: 409,
-      });
+    const customOwner = catalog.findCustomProviderModelByModelId(provider, modelId);
+    // A row keeping its own id stays editable even after a built-in took that
+    // id: with custom-models-only on it is still listed, and renaming it must
+    // not be refused because of an update the user had no part in.
+    if (customOwner && customOwner.recordId === currentRecordId) {
+      return;
     }
 
-    const duplicate = catalog.findCustomProviderModelByModelId(provider, modelId);
-    if (duplicate && duplicate.recordId !== currentRecordId) {
+    if (customOwner || predefined.OPTIONS.some((option) => option.value === modelId)) {
       throw new AppError(`A ${provider} model with this ID already exists.`, {
         code: 'MODEL_ID_ALREADY_EXISTS',
         statusCode: 409,
@@ -139,12 +278,13 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     const predefined = await resolveProvider(provider).models.getSupportedModels();
     const normalized = normalizeCustomModelInput(input);
     assertModelIdAvailable(provider, predefined, normalized.id);
+    assertEffortLevelsSupported(provider, normalized);
 
     try {
       const created = catalog.createCustomProviderModel(provider, normalized);
       return {
         model: toCustomProviderModelOption(created),
-        models: mergeProviderModels(predefined, catalog.listCustomProviderModels(provider)),
+        models: readMergedCatalog(provider, predefined),
       };
     } catch (error) {
       if (isUniqueConstraintError(error)) {
@@ -166,6 +306,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     readCustomModel(provider, recordId);
     const normalized = normalizeCustomModelInput(input);
     assertModelIdAvailable(provider, predefined, normalized.id, recordId);
+    assertEffortLevelsSupported(provider, normalized);
 
     try {
       const updated = catalog.updateCustomProviderModel(provider, recordId, normalized);
@@ -178,7 +319,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
 
       return {
         model: toCustomProviderModelOption(updated),
-        models: mergeProviderModels(predefined, catalog.listCustomProviderModels(provider)),
+        models: readMergedCatalog(provider, predefined),
       };
     } catch (error) {
       if (isUniqueConstraintError(error)) {
@@ -197,7 +338,16 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
   ): Promise<{ model: ProviderModelOption; models: ProviderModelsDefinition }> => {
     const predefined = await resolveProvider(provider).models.getSupportedModels();
     readCustomModel(provider, recordId);
-    const removed = catalog.deleteCustomProviderModel(provider, recordId, predefined.DEFAULT);
+    // Sessions on the deleted model move to the default of the catalog left
+    // behind: the first remaining custom model (the new DEFAULT) while only
+    // custom models are listed, or the built-in default once none remain.
+    const fallbackModelId = mergeProviderModels(
+      provider,
+      predefined,
+      catalog.listCustomProviderModels(provider).filter((record) => record.recordId !== recordId),
+      isCustomModelsOnly(provider),
+    ).DEFAULT;
+    const removed = catalog.deleteCustomProviderModel(provider, recordId, fallbackModelId);
     if (!removed) {
       throw new AppError('Model not found.', {
         code: 'MODEL_NOT_FOUND',
@@ -207,7 +357,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
 
     return {
       model: toCustomProviderModelOption(removed),
-      models: mergeProviderModels(predefined, catalog.listCustomProviderModels(provider)),
+      models: readMergedCatalog(provider, predefined),
     };
   };
 
@@ -292,6 +442,77 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
   };
 
   /**
+   * Records the permission mode one session runs with.
+   *
+   * Like `setSessionEffort`, this ignores an id without a session row. A mode
+   * the provider does not offer is ignored too, so the row only ever holds a
+   * mode the composer can show again.
+   */
+  const setSessionPermissionMode = (
+    provider: LLMProvider,
+    sessionId: string,
+    permissionMode: string,
+  ): { provider: LLMProvider; sessionId: string; permissionMode: string; source: 'session' } | null => {
+    const normalizedSessionId = sessionId.trim();
+    const row = normalizedSessionId ? sessions.getSessionById(normalizedSessionId) : null;
+    // Checked against the session's own provider: the URL's can name another one.
+    const rowProvider = (row?.provider || provider) as LLMProvider;
+    if (!row || !providerCapabilitiesService.getProviderCapabilities(rowProvider).permissionModes.includes(permissionMode)) {
+      return null;
+    }
+
+    sessions.setSessionPermissionMode(normalizedSessionId, permissionMode);
+    return { provider: rowProvider, sessionId: normalizedSessionId, permissionMode, source: 'session' };
+  };
+
+  /**
+   * Records the model, effort and permission mode a session runs with, from an
+   * untrusted payload. Blank or missing values are skipped, so a partial
+   * payload never clears what the row already holds.
+   */
+  const recordSessionSelection = (
+    provider: LLMProvider,
+    sessionId: string,
+    selection: { model?: unknown; effort?: unknown; permissionMode?: unknown },
+  ): void => {
+    if (typeof selection.model === 'string' && selection.model.trim()) {
+      setSessionModel(provider, sessionId, selection.model);
+    }
+    if (typeof selection.effort === 'string' && selection.effort.trim()) {
+      setSessionEffort(provider, sessionId, selection.effort);
+    }
+    if (typeof selection.permissionMode === 'string') {
+      setSessionPermissionMode(provider, sessionId, selection.permissionMode);
+    }
+  };
+
+  /** Whether the session has a row the selection setters can write to. */
+  const hasSession = (sessionId: string): boolean => Boolean(sessions.getSessionById(sessionId.trim()));
+
+  /** The permission mode recorded on one session row, or null when none was. */
+  const readSessionPermissionMode = (sessionId: string): string | null => (
+    sessions.getSessionById(sessionId.trim())?.permission_mode?.trim() || null
+  );
+
+  /**
+   * What a new chat in a project starts with: the selection of the provider's
+   * most recently active session there. Nulls mean the project has no answer
+   * and the composer keeps its per-provider default.
+   */
+  const resolveProjectSelection = (
+    provider: LLMProvider,
+    projectPath: string,
+  ): { provider: LLMProvider; model: string | null; effort: string | null; permissionMode: string | null } => {
+    const row = sessions.getLatestProjectSelection(projectPath, provider);
+    return {
+      provider,
+      model: row?.model?.trim() || null,
+      effort: row?.effort?.trim() || null,
+      permissionMode: row?.permission_mode?.trim() || null,
+    };
+  };
+
+  /**
    * Answers "which model is this session using?" for every display surface.
    *
    * Precedence, highest first:
@@ -321,10 +542,14 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
         };
       }
 
-      const providerCatalog = await getProviderModels(provider);
+      const predefined = await resolveProvider(provider).models.getSupportedModels();
+      const providerCatalog = readMergedCatalog(provider, predefined);
       const providerModel = await getCurrentActiveModel(provider, normalizedSessionId);
       const resolvedProviderModel = providerModel.model?.trim();
-      if (resolvedProviderModel && resolvedProviderModel !== providerCatalog.DEFAULT) {
+      // Adapters flag the built-in default they answer with when they know
+      // nothing about the session; a session that really runs on that model
+      // (e.g. Cursor's `auto`) is still a provider answer.
+      if (resolvedProviderModel && !providerModel.isFallback) {
         return {
           provider,
           sessionId: normalizedSessionId,
@@ -387,11 +612,17 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
 
   return {
     getProviderModels,
+    setCustomModelsOnly,
     createCustomModel,
     updateCustomModel,
     deleteCustomModel,
     setSessionModel,
     setSessionEffort,
+    setSessionPermissionMode,
+    recordSessionSelection,
+    readSessionPermissionMode,
+    hasSession,
+    resolveProjectSelection,
     resolveSessionModel,
     resolveResumeModel,
   };

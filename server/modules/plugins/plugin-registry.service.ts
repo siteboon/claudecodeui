@@ -5,6 +5,10 @@ import os from 'os';
 
 import { spawn } from 'cross-spawn';
 
+import {
+  createPluginGitError, createPluginGitSpawnError, getPluginGitSpawnOptions, stopPluginGitOnServerExit,
+} from './plugin-git.service.js';
+
 const PLUGINS_DIR = path.join(os.homedir(), '.claude-code-ui', 'plugins');
 const PLUGINS_CONFIG_PATH = path.join(os.homedir(), '.claude-code-ui', 'plugins.json');
 
@@ -83,6 +87,15 @@ export function validateManifest(manifest) {
   if (manifest.server !== undefined && manifest.server !== null) {
     if (typeof manifest.server !== 'string' || manifest.server.includes('..') || path.isAbsolute(manifest.server)) {
       return { valid: false, error: 'Server entry must be a relative path string without ".."' };
+    }
+  }
+
+  if (manifest.toolRenderers !== undefined) {
+    // Tool names (e.g. `mcp__myserver__do_thing`) or prefixes ending in `*` that the plugin's
+    // frontend module renders in chat through its `renderTool` export.
+    if (!Array.isArray(manifest.toolRenderers) || manifest.toolRenderers.length > 50
+      || !manifest.toolRenderers.every(p => typeof p === 'string' && /^[A-Za-z0-9_.-]+\*?$/.test(p))) {
+      return { valid: false, error: 'toolRenderers must be an array of tool names or prefixes ending in "*"' };
     }
   }
 
@@ -212,6 +225,7 @@ export function scanPlugins() {
         entry: manifest.entry,
         server: manifest.server || null,
         permissions: manifest.permissions || [],
+        toolRenderers: manifest.toolRenderers || [],
         enabled: config[manifest.name]?.enabled !== false, // enabled by default
         dirName: entry.name,
         repoUrl,
@@ -297,15 +311,22 @@ export function installPluginFromGit(url) {
 
     const gitProcess = spawn('git', ['clone', '--depth', '1', '--', url, tempDir], {
       stdio: ['ignore', 'pipe', 'pipe'],
+      ...getPluginGitSpawnOptions(),
     });
+    stopPluginGitOnServerExit(gitProcess);
 
     let stderr = '';
+    // Node still emits 'close' after a failed spawn; the 'error' handler has answered by then.
+    let gitDidNotStart = false;
     gitProcess.stderr.on('data', (data) => { stderr += data.toString(); });
 
     gitProcess.on('close', (code) => {
+      if (gitDidNotStart) return;
       if (code !== 0) {
         cleanupTemp();
-        return reject(new Error(`git clone failed (exit code ${code}): ${stderr.trim()}`));
+        const error = createPluginGitError('install', code, stderr);
+        console.error(`[Plugins] git clone failed (exit code ${code}, ${error.code}):\n${error.details.gitOutput}`);
+        return reject(error);
       }
 
       // Validate manifest exists
@@ -363,8 +384,10 @@ export function installPluginFromGit(url) {
     });
 
     gitProcess.on('error', (err) => {
+      gitDidNotStart = true;
       cleanupTemp();
-      reject(new Error(`Failed to spawn git: ${err.message}`));
+      console.error('[Plugins] Failed to spawn git clone:', err.message);
+      reject(createPluginGitSpawnError('install', err));
     });
   });
 }
@@ -380,14 +403,21 @@ export function updatePluginFromGit(name) {
     const gitProcess = spawn('git', ['pull', '--ff-only', '--'], {
       cwd: pluginDir,
       stdio: ['ignore', 'pipe', 'pipe'],
+      ...getPluginGitSpawnOptions(),
     });
+    stopPluginGitOnServerExit(gitProcess);
 
     let stderr = '';
+    // Node still emits 'close' after a failed spawn; the 'error' handler has answered by then.
+    let gitDidNotStart = false;
     gitProcess.stderr.on('data', (data) => { stderr += data.toString(); });
 
     gitProcess.on('close', (code) => {
+      if (gitDidNotStart) return;
       if (code !== 0) {
-        return reject(new Error(`git pull failed (exit code ${code}): ${stderr.trim()}`));
+        const error = createPluginGitError('update', code, stderr);
+        console.error(`[Plugins] git pull failed (exit code ${code}, ${error.code}):\n${error.details.gitOutput}`);
+        return reject(error);
       }
 
       // Re-validate manifest after update
@@ -424,7 +454,9 @@ export function updatePluginFromGit(name) {
     });
 
     gitProcess.on('error', (err) => {
-      reject(new Error(`Failed to spawn git: ${err.message}`));
+      gitDidNotStart = true;
+      console.error('[Plugins] Failed to spawn git pull:', err.message);
+      reject(createPluginGitSpawnError('update', err));
     });
   });
 }
