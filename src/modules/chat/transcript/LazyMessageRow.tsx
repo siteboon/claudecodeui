@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 import type { ChatMessage } from '@/shared/types';
 import type { LazyRowObserver } from '@/modules/chat/hooks/useLazyRowObserver';
@@ -17,15 +17,29 @@ import type { LazyRowObserver } from '@/modules/chat/hooks/useLazyRowObserver';
  *
  * The placeholder reuses the row's last measured height, so scrolling back
  * through previously seen content changes no scroll geometry at all; rows
- * never yet measured use an estimate and rely on browser scroll anchoring
- * while they settle.
+ * never yet measured use an estimate. Where the browser does not anchor the
+ * scroll position across that height change (WebKit), the mounting row below
+ * restores the displaced offset itself — see the commit layout effect.
  */
 
 /** Placeholder height for rows that have never been measured. */
 const ESTIMATED_ROW_HEIGHT_PX = 100;
 
+/**
+ * Whether the engine keeps the viewport still on its own when content above it
+ * changes size (Blink and Gecko do, via `overflow-anchor`; WebKit does not, so
+ * the row restores the displaced scroll offset itself). Runtime probed, hence
+ * a function rather than a constant.
+ */
+const browserAnchorsScrollChanges = (): boolean =>
+  typeof CSS !== 'undefined'
+  && typeof CSS.supports === 'function'
+  && CSS.supports('overflow-anchor', 'auto');
+
 type LazyMessageRowProps = {
   lazyRows: LazyRowObserver | null;
+  /** The transcript's scroll container, used to restore offsets a mount displaces. */
+  scrollContainerRef: RefObject<HTMLDivElement>;
   /** Mirrors the row's own `data-message-timestamp`, present even while unmounted. */
   timestamp: ChatMessage['timestamp'] | undefined;
   /**
@@ -41,6 +55,7 @@ type LazyMessageRowProps = {
 
 export default function LazyMessageRow({
   lazyRows,
+  scrollContainerRef,
   timestamp,
   initiallyNearViewport,
   className,
@@ -49,8 +64,13 @@ export default function LazyMessageRow({
   const [isNearViewport, setIsNearViewport] = useState(initiallyNearViewport);
   const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
   const elementRef = useRef<HTMLDivElement | null>(null);
+  // The placeholder height captured when the row re-enters the band, so the
+  // commit that swaps in real content can restore the scroll offset the height
+  // change displaced. Null when the row was already mounted.
+  const mountBaseHeightRef = useRef<number | null>(null);
 
   const handleNearViewportChange = useCallback((nextIsNearViewport: boolean) => {
+    const element = elementRef.current;
     if (!nextIsNearViewport) {
       // Measured now, while the content is still in the DOM, so the
       // placeholder that replaces it occupies exactly the same space. That
@@ -59,11 +79,18 @@ export default function LazyMessageRow({
       // content, on a row just past the band's top edge, reaches back into the
       // band, remounts the content, drops out again, and repeats forever where
       // no scroll anchoring absorbs the shift (Safari).
-      const rect = elementRef.current?.getBoundingClientRect();
+      const rect = element?.getBoundingClientRect();
       // A 0x0 box means the row is not rendered at all (hidden tab), which
       // says nothing about its height, so the last measurement is kept.
       if (rect && (rect.width > 0 || rect.height > 0)) {
         setMeasuredHeight(rect.height);
+      }
+    } else if (element && element.style.height !== '') {
+      // Entering the band as a placeholder: remember the height the swap will
+      // remove, read again after the content commits (in the layout effect).
+      const rect = element.getBoundingClientRect();
+      if (rect && (rect.width > 0 || rect.height > 0)) {
+        mountBaseHeightRef.current = rect.height;
       }
     }
     setIsNearViewport(nextIsNearViewport);
@@ -76,6 +103,32 @@ export default function LazyMessageRow({
   }, [lazyRows, handleNearViewportChange]);
 
   const isMounted = lazyRows === null || isNearViewport;
+
+  // Runs after the content commits, before paint: if the placeholder-to-content
+  // swap changed this row's height while the row sat above the viewport top,
+  // shift the scroll offset by the same amount. Without it an engine without
+  // scroll anchoring (WebKit, i.e. iPhone Safari) jumps the viewport on every
+  // band entry during an upward scroll — and each jump re-arms this very
+  // observer, the mount/unmount churn iPhone users see as "glitter".
+  useLayoutEffect(() => {
+    const baseHeight = mountBaseHeightRef.current;
+    mountBaseHeightRef.current = null;
+    if (baseHeight === null || !isMounted) return;
+    const element = elementRef.current;
+    const container = scrollContainerRef.current;
+    if (!element || !container) return;
+    if (browserAnchorsScrollChanges()) return;
+    const elementRect = element.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
+    // A 0x0 box means the row is not rendered at all (hidden tab); nothing to restore.
+    if (!(elementRect.width > 0 || elementRect.height > 0)) return;
+    const heightDelta = elementRect.height - baseHeight;
+    // Only a row reaching above the viewport's visible top displaces content
+    // the user is looking at; growth below is naturally revealed by scrolling.
+    if (heightDelta !== 0 && elementRect.top < containerRect.top) {
+      container.scrollTop += heightDelta;
+    }
+  }, [isMounted, scrollContainerRef]);
 
   return (
     <div

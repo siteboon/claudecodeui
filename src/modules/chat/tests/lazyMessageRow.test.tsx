@@ -62,6 +62,7 @@ function Harness({
     <div ref={scrollContainerRef}>
       <LazyMessageRow
         lazyRows={lazyRows}
+        scrollContainerRef={scrollContainerRef}
         timestamp="2026-01-01T00:00:00.000Z"
         initiallyNearViewport={initiallyNearViewport}
       >
@@ -82,6 +83,30 @@ function modelRowLayout(wrapper: HTMLElement, contentHeight: number): () => numb
   Object.defineProperty(wrapper, 'offsetHeight', { get: () => Math.round(currentHeight()), configurable: true });
   wrapper.getBoundingClientRect = () => ({ width: 800, height: currentHeight() }) as DOMRect;
   return currentHeight;
+}
+
+/**
+ * Lays out a 600px-tall scroller and a row whose content renders 400px but
+ * whose placeholder is the 100px estimate, with the row's top edge fixed at
+ * `rowTop` screen coordinates — how a real layout behaves between the two
+ * states when nothing scrolls. jsdom has no layout, so every reading the
+ * component takes is derived from the placeholder's inline height.
+ */
+function modelScrollerAndRow(scroller: HTMLElement, wrapper: HTMLElement, rowTop: number): { get: () => number; set: (value: number) => void } {
+  scroller.getBoundingClientRect = () => ({ top: 0, bottom: 600, height: 600 }) as DOMRect;
+  const rowHeight = () => (wrapper.style.height === '' ? 400 : parseFloat(wrapper.style.height));
+  wrapper.getBoundingClientRect = () => {
+    const height = rowHeight();
+    return { width: 800, height, top: rowTop, bottom: rowTop + height } as DOMRect;
+  };
+  // Backed explicitly: jsdom's own scrollTop support is not relied on.
+  let scrollTop = 0;
+  Object.defineProperty(scroller, 'scrollTop', {
+    get: () => scrollTop,
+    set: (value: number) => { scrollTop = value; },
+    configurable: true,
+  });
+  return { get: () => scrollTop, set: (value: number) => { scrollTop = value; } };
 }
 
 /**
@@ -227,5 +252,62 @@ describe('LazyMessageRow', () => {
 
     expect(queryByTestId('row-content')).not.toBeNull();
     expect(StubIntersectionObserver.instances).toHaveLength(0);
+  });
+});
+
+describe('LazyMessageRow scroll restoration', () => {
+  it('restores the scroll offset a placeholder-to-content mount displaces above the viewport', () => {
+    vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
+    // WebKit-like probe: no scroll anchoring, so the row compensates itself.
+    vi.stubGlobal('CSS', { supports: () => false });
+
+    const { container: root, queryByTestId } = render(<Harness initiallyNearViewport={false} />);
+    const observer = StubIntersectionObserver.instances[0];
+    const wrapper = observer.observed[0] as HTMLElement;
+    const scroller = root.firstElementChild as HTMLElement;
+    const scrollOffset = modelScrollerAndRow(scroller, wrapper, -450);
+    scrollOffset.set(460);
+
+    fireIntersection(observer, wrapper, true);
+
+    // Placeholder 100px → content 400px displaced everything below by 300px.
+    expect(queryByTestId('row-content')).not.toBeNull();
+    expect(scrollOffset.get()).toBe(760);
+  });
+
+  it('leaves the offset alone where the browser anchors scroll changes itself', () => {
+    vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
+    vi.stubGlobal('CSS', { supports: (property: string) => property === 'overflow-anchor' });
+
+    const { container: root, queryByTestId } = render(<Harness initiallyNearViewport={false} />);
+    const observer = StubIntersectionObserver.instances[0];
+    const wrapper = observer.observed[0] as HTMLElement;
+    const scroller = root.firstElementChild as HTMLElement;
+    const scrollOffset = modelScrollerAndRow(scroller, wrapper, -450);
+    scrollOffset.set(460);
+
+    fireIntersection(observer, wrapper, true);
+
+    // Chrome and Firefox adjust the offset during layout; compensating again
+    // would double-shift the viewport.
+    expect(queryByTestId('row-content')).not.toBeNull();
+    expect(scrollOffset.get()).toBe(460);
+  });
+
+  it('does not compensate a mount below the viewport', () => {
+    vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
+    vi.stubGlobal('CSS', { supports: () => false });
+
+    const { container: root, queryByTestId } = render(<Harness initiallyNearViewport={false} />);
+    const observer = StubIntersectionObserver.instances[0];
+    const wrapper = observer.observed[0] as HTMLElement;
+    const scroller = root.firstElementChild as HTMLElement;
+    const scrollOffset = modelScrollerAndRow(scroller, wrapper, 700);
+
+    fireIntersection(observer, wrapper, true);
+
+    // Growth below the visible top is naturally revealed by scrolling.
+    expect(queryByTestId('row-content')).not.toBeNull();
+    expect(scrollOffset.get()).toBe(0);
   });
 });
