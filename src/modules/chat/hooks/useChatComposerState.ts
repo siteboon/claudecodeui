@@ -1012,7 +1012,7 @@ export function useChatComposerState({
     }
     setInput('');
     inputValueRef.current = '';
-    setPendingEdit(null);
+    setPendingEdit((current) => current?.sessionId === scope ? null : current);
     resetCommandMenuState();
     setIsTextareaExpanded(false);
     if (textareaRef.current) {
@@ -1076,7 +1076,11 @@ export function useChatComposerState({
   // steered message refused because its turn had ended — so whatever the user
   // has typed since stays where it is.
   const queueMessage = useCallback(
-    async (durableDraft: QueuedDraft, queuedSessionKey: string | null, { fromComposer = true } = {}) => {
+    async (durableDraft: QueuedDraft, queuedSessionKey: string | null, {
+      fromComposer = true,
+      submittedAttachmentScope = fromComposer ? attachmentScopeRef.current : queuedSessionKey,
+      submittedEditScope = null,
+    }: { fromComposer?: boolean; submittedAttachmentScope?: string | null; submittedEditScope?: string | null } = {}) => {
       const queuedFromOpenComposer = fromComposer
         && (!queuedSessionKey || sessionKeyRef.current === queuedSessionKey);
       // Attachments are not kept per chat: the queued ones leave even when another chat is
@@ -1131,6 +1135,7 @@ export function useChatComposerState({
               : `Failed to queue message: ${message}`,
             timestamp: new Date(),
           });
+          if (submittedEditScope && pendingEditRef.current?.attachmentScope !== submittedEditScope) return;
           const withTypedSince = (typedSince: string) => (
             [durableDraft.content, typedSince].filter((part) => part.trim()).join('\n\n')
           );
@@ -1140,13 +1145,18 @@ export function useChatComposerState({
             inputValueRef.current = restored;
             // The message's files come back with it, also after a switch away and back
             // and for a refused steer: all were taken from this composer.
-            restoreAttachmentsToCurrent(durableDraft.attachments);
+            updateAttachmentBucket(submittedAttachmentScope, (bucket) => ({
+              files: [...durableDraft.attachments, ...bucket.files], rejections: bucket.rejections,
+            }));
             if (draftScopeRef.current) {
               writeDraftText(draftScopeRef.current, restored);
             }
           } else {
             // Browser files cannot follow it into a composer that is not open.
             writeDraftText(queuedSessionKey, withTypedSince(readDraftText(queuedSessionKey)));
+            updateAttachmentBucket(submittedAttachmentScope, (bucket) => ({
+              files: [...durableDraft.attachments, ...bucket.files], rejections: bucket.rejections,
+            }));
           }
           return;
         }
@@ -1180,7 +1190,7 @@ export function useChatComposerState({
       recordSentMessage,
       removeAttachmentsEverywhere,
       resetCommandMenuState,
-      restoreAttachmentsToCurrent,
+      updateAttachmentBucket,
       setAttachmentRejections,
       setInput,
       t,
@@ -1360,6 +1370,7 @@ export function useChatComposerState({
       // The chat this send belongs to: the upload and session allocation below can outlast a
       // chat switch, and the cleanup at the end must not empty whichever chat is open by then.
       const submittedScope = draftScopeRef.current;
+      const submittedAttachmentScope = attachmentScopeRef.current;
 
       // `/btw <question>` never becomes a turn: checked before the in-flight
       // queue below, since that branch runs before slash-command
@@ -1414,6 +1425,7 @@ export function useChatComposerState({
           return;
         }
 
+        if (editingAnchorId && pendingEditRef.current?.attachmentScope !== pendingEdit?.attachmentScope) return;
         if (steersIntoTurn && queuedSessionKey) {
           steerIntoRunningTurn({
             content: currentInput,
@@ -1428,7 +1440,7 @@ export function useChatComposerState({
           attachments: currentAttachments,
           uploadedAttachments,
           options: queuedOptions,
-        }, queuedSessionKey);
+        }, queuedSessionKey, { submittedAttachmentScope, submittedEditScope: editingAnchorId ? pendingEdit?.attachmentScope : null });
         return;
       }
 
@@ -1495,6 +1507,7 @@ export function useChatComposerState({
       // via the session gateway. There is no client-visible session-id
       // handoff later — this id stays valid for the conversation's lifetime.
       // Built once: the new session row records the same selection the send carries.
+      if (editingAnchorId && pendingEditRef.current?.attachmentScope !== pendingEdit?.attachmentScope) return;
       const sendOptions = queuedSubmission?.options ?? buildSendOptions(messageContent);
       let targetSessionId = selectedSession?.id || currentSessionId || null;
       if (!targetSessionId) {
@@ -1564,6 +1577,7 @@ export function useChatComposerState({
         const work = ownBackgroundTasks(backgroundActivity.tasks ?? [])
           .map((task) => describeBackgroundTask(task, t));
         const choice = submitOptions?.presetBackgroundChoice ?? await askBeforeSendingOverBackgroundWork(work);
+        if (editingAnchorId && pendingEditRef.current?.attachmentScope !== pendingEdit?.attachmentScope) return;
         if (choice === 'cancel') {
           return;
         }
@@ -1583,7 +1597,7 @@ export function useChatComposerState({
             attachments: currentAttachments,
             uploadedAttachments,
             options: sendOptions,
-          }, targetSessionId);
+          }, targetSessionId, { submittedAttachmentScope, submittedEditScope: editingAnchorId ? pendingEdit?.attachmentScope : null });
           return;
         }
       }
@@ -1642,7 +1656,7 @@ export function useChatComposerState({
       setTimeout(() => scrollToBottom(), 100);
 
       // Only this send's edit: an edit begun in another chat during the upload stays.
-      setPendingEdit((current) => (current === pendingEdit ? null : current));
+      if (editingAnchorId) setPendingEdit((current) => (current === pendingEdit ? null : current));
 
       // Recorded under the (possibly just-allocated) session id, so the first
       // message of a new chat lands in the history of the session the user is
@@ -1660,11 +1674,14 @@ export function useChatComposerState({
           const promoted = previous.get(promotedScope);
           const target = previous.get(targetSessionId) ?? EMPTY_ATTACHMENT_BUCKET;
           if (!promoted) return previous;
+          const freeSlots = Math.max(0, MAX_CHAT_ATTACHMENT_COUNT - target.files.length);
           const buckets = new Map(previous);
           buckets.delete(promotedScope);
           buckets.set(targetSessionId, {
-            files: [...target.files, ...promoted.files],
-            rejections: promoted.rejections.length ? promoted.rejections : target.rejections,
+            files: editingAnchorId ? [...target.files, ...promoted.files.slice(0, freeSlots)] : [...target.files, ...promoted.files],
+            rejections: editingAnchorId ? [...target.rejections, ...promoted.rejections,
+              ...promoted.files.slice(freeSlots).map((file): AttachmentRejection => ({ fileName: file.name, reason: 'too-many' })),
+            ] : promoted.rejections.length ? promoted.rejections : target.rejections,
           });
           return buckets;
         });
@@ -1684,7 +1701,7 @@ export function useChatComposerState({
       setInput('');
       inputValueRef.current = '';
       resetCommandMenuState();
-      setAttachmentRejections([]);
+      if (!editingAnchorId) setAttachmentRejections([]);
       setIsTextareaExpanded(false);
 
       if (textareaRef.current) {

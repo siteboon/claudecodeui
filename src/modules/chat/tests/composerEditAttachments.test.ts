@@ -22,7 +22,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 });
 let fetchMock: ReturnType<typeof vi.fn>;
 
-const composer = (acceptSend = true) => {
+const composer = (acceptSend = true, background = false) => {
   const sent: Frame[] = [];
   const messages: ChatMessage[] = [];
   // 参数保持稳定，避免 hook 的订阅 effect 因测试本身反复换对象。
@@ -30,7 +30,8 @@ const composer = (acceptSend = true) => {
     selectedProject: PROJECT, provider: 'claude' as const, permissionMode: 'default',
     cyclePermissionMode: () => undefined, resolvePermissionModeForProvider: () => 'default' as const,
     currentProviderModel: 'test-model', currentProviderEffort: 'medium', isLoading: false,
-    processingSessions: new Map(), canAbortSession: false, tokenBudget: null, isConnected: true,
+    processingSessions: background ? new Map([[SESSION.id, { background: true, tasks: [], statusText: null, canInterrupt: false, startedAt: 1 }]]) : new Map(),
+    supportsSideQuestions: true, canAbortSession: false, tokenBudget: null, isConnected: true,
     sendMessage: (frame: unknown) => { if (acceptSend) sent.push(frame as Frame); return acceptSend; },
     scrollToBottom: () => undefined, addMessage: (message: ChatMessage) => { messages.push(message); },
     setIsUserScrolledUp: () => undefined, setPendingPermissionRequests: () => undefined,
@@ -38,7 +39,7 @@ const composer = (acceptSend = true) => {
   const view = renderHook(({ session }: { session: ProjectSession }) => useChatComposerState({
     ...args, selectedSession: session, currentSessionId: session.id,
   }), { initialProps: { session: SESSION } });
-  return { view, messages, editSends: () => sent.filter((frame) => frame.type === 'chat.edit-send') };
+  return { view, messages, sent, editSends: () => sent.filter((frame) => frame.type === 'chat.edit-send') };
 };
 type View = ReturnType<typeof composer>['view'];
 const edit = async (view: View, message = MESSAGE) => {
@@ -241,3 +242,107 @@ test('上传期间取消编辑，不再发出已取消的替换请求', async ()
   });
   assert.equal(editSends().length, 0);
 });
+
+for (const sideQuestion of [false, true]) {
+  test(`B 会话${sideQuestion ? '旁问' : '普通发送'}不清除 A 的编辑和原图`, async () => {
+    const { view, sent } = composer();
+    await edit(view);
+    const original = view.result.current.attachedFiles[0];
+    await act(async () => { view.rerender({ session: OTHER_SESSION }); });
+    await act(async () => { view.result.current.setInput('Other question'); });
+    if (sideQuestion) await act(async () => { await view.result.current.handleSendMenuChoice('sideQuestion'); });
+    else await submit(view);
+    assert.ok(sent.some((frame) => frame.type === (sideQuestion ? 'chat.side_question' : 'chat.send')));
+    await act(async () => { view.rerender({ session: SESSION }); });
+    assert.equal(view.result.current.editingAnchorId, 'original-anchor');
+    assert.deepEqual(view.result.current.attachedFiles, [original]);
+    assert.equal(view.result.current.input, MESSAGE.content);
+  });
+}
+
+for (const cancelDuringUpload of [false, true]) {
+  test(`后台编辑${cancelDuringUpload ? '上传中取消' : '等待选择时取消'}后不能进入队列`, async () => {
+    const { view } = composer(true, true);
+    await edit(view);
+    let resolve!: (response: Response) => void;
+    if (cancelDuringUpload) fetchMock.mockImplementation((url: RequestInfo | URL) => String(url) === '/api/assets/files'
+      ? new Promise<Response>((done) => { resolve = done; }) : Promise.resolve(json([])));
+    let sending!: Promise<void>;
+    await act(async () => { sending = cancelDuringUpload
+      ? view.result.current.handleSendMenuChoice('queue')
+      : view.result.current.handleSubmit({ preventDefault() {} } as never); });
+    if (!cancelDuringUpload) await waitFor(() => assert.ok(view.result.current.backgroundSendPrompt));
+    await act(async () => { view.result.current.cancelEditMessage(); });
+    await act(async () => {
+      if (cancelDuringUpload) resolve(json({ attachments: [{ path: '/assets/original.png', mimeType: 'image/png' }] }));
+      else view.result.current.resolveBackgroundSendPrompt('queue');
+      await sending;
+    });
+    assert.equal(fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith('/drafts/queued-message')
+      && (init as RequestInit)?.method === 'POST').length, 0);
+  });
+}
+
+for (const switched of [false, true]) {
+test(`后台编辑排队失败${switched ? '切走再返回' : ''}，重试仍带原图且普通草稿不混入`, async () => {
+  const { view } = composer(true, true);
+  const draft = new File(['d'], 'draft.png', { type: 'image/png' });
+  await act(async () => { view.result.current.setAttachedFiles([draft]); });
+  await edit(view);
+  const original = view.result.current.attachedFiles[0];
+  const upload = fetchMock.getMockImplementation()!;
+  let resolve!: (response: Response) => void;
+  fetchMock.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) => String(url).endsWith('/drafts/queued-message')
+    ? new Promise<Response>((done) => { resolve = done; }) : upload(url, init));
+  let sending!: Promise<void>;
+  await act(async () => { sending = view.result.current.handleSendMenuChoice('queue'); });
+  await waitFor(() => assert.ok(resolve));
+  if (switched) await act(async () => { view.rerender({ session: OTHER_SESSION }); });
+  await act(async () => { resolve(json({}, 500)); await sending; });
+  if (switched) await act(async () => { view.rerender({ session: SESSION }); });
+  assert.equal(view.result.current.editingAnchorId, 'original-anchor');
+  assert.deepEqual(view.result.current.attachedFiles, [original]);
+  await act(async () => { await view.result.current.handleSendMenuChoice('send'); });
+  assert.equal(uploadFiles()[1].length, 1);
+  assert.deepEqual(view.result.current.attachedFiles, [draft]);
+});
+}
+
+test('后台排队等待失败时取消，不复活旧编辑的文字和图片', async () => {
+  const { view } = composer(true, true);
+  await edit(view);
+  const upload = fetchMock.getMockImplementation()!;
+  let resolve!: (response: Response) => void;
+  fetchMock.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) => String(url).endsWith('/drafts/queued-message')
+    ? new Promise<Response>((done) => { resolve = done; }) : upload(url, init));
+  let sending!: Promise<void>;
+  await act(async () => { sending = view.result.current.handleSendMenuChoice('queue'); });
+  await waitFor(() => assert.ok(resolve));
+  await act(async () => { view.result.current.cancelEditMessage(); view.result.current.setInput('new draft'); });
+  await act(async () => { resolve(json({}, 500)); await sending; });
+  assert.equal(view.result.current.editingAnchorId, null);
+  assert.equal(view.result.current.input, 'new draft');
+  assert.equal(view.result.current.attachedFiles.length, 0);
+});
+
+for (const draftCount of [0, 10]) {
+  test(`编辑上传期间新增图片转入普通草稿，已有 ${draftCount} 张时遵守上限并提示`, async () => {
+    const { view } = composer();
+    const drafts = Array.from({ length: draftCount }, (_, index) => new File(['d'], `draft-${index}.png`, { type: 'image/png' }));
+    await act(async () => { view.result.current.setAttachedFiles(drafts); });
+    await edit(view);
+    let resolve!: (response: Response) => void;
+    fetchMock.mockImplementation((url: RequestInfo | URL) => String(url) === '/api/assets/files'
+      ? new Promise<Response>((done) => { resolve = done; }) : Promise.resolve(json([])));
+    let sending!: Promise<void>;
+    await act(async () => { sending = view.result.current.handleSubmit({ preventDefault() {} } as never); });
+    const late = new File(['late'], 'late.png', { type: 'image/png' });
+    await act(async () => { view.result.current.setAttachedFiles((files) => [...files, late]); });
+    await act(async () => { resolve(json({ attachments: [{ path: '/assets/original.png', mimeType: 'image/png' }] })); await sending; });
+    assert.equal(view.result.current.attachedFiles.length, draftCount === 10 ? 10 : 1);
+    if (draftCount === 10) {
+      assert.deepEqual(view.result.current.attachedFiles, drafts);
+      assert.deepEqual(view.result.current.attachmentRejections, [{ fileName: 'late.png', reason: 'too-many' }]);
+    } else assert.deepEqual(view.result.current.attachedFiles, [late]);
+  });
+}
