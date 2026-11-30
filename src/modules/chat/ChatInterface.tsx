@@ -251,6 +251,7 @@ function ChatInterface({
   const {
     input,
     setInput,
+    submitDraftAction,
     textareaRef,
     inputHighlightRef,
     isTextareaExpanded,
@@ -441,18 +442,13 @@ function ChatInterface({
    * the box as a send would — the message has left the composer either way.
    */
   const handleScheduleMessage = useCallback(async (scheduledFor: Date) => {
-    const content = input.trim();
-    if (!scheduledSessionId || !content) return;
-
-    const scheduled = await scheduleMessage({
+    if (!scheduledSessionId || (routeSessionId && routeSessionId !== scheduledSessionId)) return;
+    await submitDraftAction(async (content) => Boolean(await scheduleMessage({
       content,
       scheduledFor,
       options: { model: currentProviderModel, effort: currentProviderEffort, permissionMode },
-    });
-    if (scheduled) {
-      setInput('');
-    }
-  }, [currentProviderEffort, currentProviderModel, input, permissionMode, scheduledSessionId, scheduleMessage, setInput]);
+    })));
+  }, [currentProviderEffort, currentProviderModel, permissionMode, routeSessionId, scheduledSessionId, scheduleMessage, submitDraftAction]);
 
   const permissionContextValue = useMemo(() => ({
     pendingPermissionRequests,
