@@ -217,14 +217,22 @@ export const playChatCompletionSound = (options = {}): Promise<void> => playNoti
 const DEFAULT_PAGE_TITLE = 'CloudCLI UI';
 
 /**
- * Resolves the human-readable label for a session: the persisted `summary` (the custom
- * name the sessions API returns for every provider, Cursor included), else the `name` a
- * Cursor session object may carry locally, else the provider's placeholder. Reads the
- * same fields in the same order as the sidebar row, so the header, document title and
- * sidebar never disagree about a session's name.
+ * Reads a session's own name: the persisted `summary` (the custom name the sessions API
+ * returns for every provider, Cursor included), else the `name` a Cursor session object
+ * may carry locally, else ''. Used by `getSessionTitle` and by the spoken session name,
+ * which says nothing in place of a placeholder.
+ */
+export const getSessionOwnName = (session: ProjectSession): string =>
+  (session.summary as string) || (session.name as string) || '';
+
+/**
+ * Resolves the human-readable label for a session: its own name (`getSessionOwnName`),
+ * else the provider's placeholder. Reads the same fields in the same order as the
+ * sidebar row, so the header, document title and sidebar never disagree about a
+ * session's name.
  */
 export const getSessionTitle = (session: ProjectSession): string => {
-  const title = (session.summary as string) || (session.name as string);
+  const title = getSessionOwnName(session);
   if (session.__provider === 'cursor') {
     return title || 'Untitled Session';
   }
