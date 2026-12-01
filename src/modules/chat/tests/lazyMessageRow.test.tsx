@@ -49,25 +49,40 @@ function fireIntersection(
   });
 }
 
+/** One entry as the observer reports it; the widened parameter types keep the cast comparable. */
+function makeEntry(
+  target: Element,
+  isIntersecting: boolean,
+  rect: { width: number; height: number },
+): IntersectionObserverEntry {
+  return { target, isIntersecting, boundingClientRect: rect } as IntersectionObserverEntry;
+}
+
 function Harness({
   initiallyNearViewport,
   content = <span data-testid="row-content">expensive content</span>,
+  rows = 1,
 }: {
   initiallyNearViewport: boolean;
   content?: ReactNode;
+  /** How many transcript rows to render under one shared observer. */
+  rows?: number;
 }) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const lazyRows = useLazyRowObserver(scrollContainerRef);
   return (
     <div ref={scrollContainerRef}>
-      <LazyMessageRow
-        lazyRows={lazyRows}
-        scrollContainerRef={scrollContainerRef}
-        timestamp="2026-01-01T00:00:00.000Z"
-        initiallyNearViewport={initiallyNearViewport}
-      >
-        {content}
-      </LazyMessageRow>
+      {Array.from({ length: rows }, (_, index) => (
+        <LazyMessageRow
+          key={index}
+          lazyRows={lazyRows}
+          scrollContainerRef={scrollContainerRef}
+          timestamp={`2026-01-0${index + 1}T00:00:00.000Z`}
+          initiallyNearViewport={initiallyNearViewport}
+        >
+          {content}
+        </LazyMessageRow>
+      ))}
     </div>
   );
 }
@@ -344,5 +359,51 @@ describe('LazyMessageRow scroll restoration', () => {
     // subtract the 100px a second time and settle at 2200.
     expect(queryByTestId('row-content')).not.toBeNull();
     expect(scrollOffset.get()).toBe(2300);
+  });
+
+  it('combines corrections of rows mounting in one commit instead of overwriting', () => {
+    vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
+    vi.stubGlobal('CSS', { supports: () => false });
+
+    const { container: root, queryAllByTestId } = render(<Harness initiallyNearViewport={false} rows={2} />);
+    const observer = StubIntersectionObserver.instances[0];
+    const [firstRow, secondRow] = observer.observed as HTMLElement[];
+    const scroller = root.firstElementChild as HTMLElement;
+    scroller.getBoundingClientRect = () => ({ top: 0, bottom: 600, height: 600 }) as DOMRect;
+    Object.defineProperty(scroller, 'scrollHeight', { get: () => 2400 + 800 + 500, configurable: true });
+    Object.defineProperty(scroller, 'clientHeight', { get: () => 600, configurable: true });
+    let scrollTop = 0;
+    Object.defineProperty(scroller, 'scrollTop', {
+      get: () => scrollTop,
+      set: (value: number) => { scrollTop = value; },
+      configurable: true,
+    });
+    scrollTop = 460;
+    // The older row sits higher above the viewport; both are 100px placeholders
+    // rendering 400px of content.
+    const modelRow = (wrapper: HTMLElement, rowTop: number): void => {
+      const rowHeight = () => (wrapper.style.height === '' ? 400 : parseFloat(wrapper.style.height));
+      wrapper.getBoundingClientRect = () => {
+        const height = rowHeight();
+        return { width: 800, height, top: rowTop, bottom: rowTop + height } as DOMRect;
+      };
+    };
+    modelRow(firstRow, -560);
+    modelRow(secondRow, -450);
+
+    // One observer delivery is one commit: both rows mount their content in it.
+    const placeholderRect = { width: 800, height: 100 };
+    act(() => {
+      observer.callback(
+        [makeEntry(firstRow, true, placeholderRect), makeEntry(secondRow, true, placeholderRect)],
+        observer as unknown as IntersectionObserver,
+      );
+    });
+
+    expect(queryAllByTestId('row-content')).toHaveLength(2);
+    // Each row grows by 300px from the same captured offset 460: the combined
+    // displacement lands on 1060. Per-row absolute writes would each land on
+    // 760 and the last write would erase the first row's correction.
+    expect(scrollTop).toBe(1060);
   });
 });

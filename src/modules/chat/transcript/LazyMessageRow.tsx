@@ -36,6 +36,24 @@ const browserAnchorsScrollChanges = (): boolean =>
   && typeof CSS.supports === 'function'
   && CSS.supports('overflow-anchor', 'auto');
 
+/** Corrections being applied to one scroll container within a single commit. */
+type ScrollCorrectionLedger = {
+  /** The captured offset the commit's combined displacement starts from. */
+  baseTop: number | null;
+  /** Height changes contributed by the commit's rows so far. */
+  totalDelta: number;
+};
+
+/**
+ * Corrections per scroll container, shared by the rows whose content mounts in
+ * one commit: each contributes its height change to one combined displacement,
+ * so writing the offset from a shared base cannot let the last row overwrite
+ * the earlier rows' corrections. Cleared on a microtask after every apply —
+ * a commit's layout effects all run in one synchronous task, so the next
+ * commit seeds the ledger from its own captured offset.
+ */
+const correctionLedgers = new WeakMap<HTMLElement, ScrollCorrectionLedger>();
+
 type LazyMessageRowProps = {
   lazyRows: LazyRowObserver | null;
   /** The transcript's scroll container, used to restore offsets a mount displaces. */
@@ -129,13 +147,28 @@ export default function LazyMessageRow({
     // Only a row reaching above the viewport's visible top displaces content
     // the user is looking at; growth below is naturally revealed by scrolling.
     if (heightDelta === 0 || !(elementRect.top < containerRect.top)) return;
-    // Target computed from the offset captured at band entry, not the live
-    // one: the layout this measurement forces can itself clamp scrollTop
-    // (a shrinking row at the container's bottom edge already moved it to the
-    // new maximum, correctly), and adding the delta on top of the clamped
-    // value would correct twice. The result stays inside the new scroll range.
+    // Contribute to the commit's combined displacement instead of writing an
+    // absolute offset from this row's own capture: rows mounting in one commit
+    // would otherwise each write from the same captured offset and the last
+    // write would erase the earlier corrections. The target starts from the
+    // offset captured at band entry rather than the live one — the layout this
+    // measurement forces can itself clamp scrollTop (a shrinking row at the
+    // container's bottom edge already moved it to the new maximum, correctly),
+    // and a delta on top of the clamped value would correct twice. Clamped to
+    // the new scroll range.
+    let ledger = correctionLedgers.get(container);
+    if (!ledger) {
+      ledger = { baseTop: null, totalDelta: 0 };
+      correctionLedgers.set(container, ledger);
+    }
+    if (ledger.baseTop === null) ledger.baseTop = base.top;
+    ledger.totalDelta += heightDelta;
     const maxOffset = Math.max(container.scrollHeight - container.clientHeight, 0);
-    container.scrollTop = Math.min(Math.max(base.top + heightDelta, 0), maxOffset);
+    container.scrollTop = Math.min(Math.max(ledger.baseTop + ledger.totalDelta, 0), maxOffset);
+    queueMicrotask(() => {
+      ledger.baseTop = null;
+      ledger.totalDelta = 0;
+    });
   }, [isMounted, scrollContainerRef]);
 
   return (
