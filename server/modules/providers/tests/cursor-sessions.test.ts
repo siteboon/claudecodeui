@@ -593,6 +593,14 @@ test('Continuing a read-only session starts a linked chat that points at its tra
       assert.equal(continued.sessionName, 'Original question (CLI)');
 
       assert.equal(sessionsService.resolveContinuedTranscriptPath(continued.sessionId), transcriptPath);
+
+      // A restart before the first message must not give the pending chat a
+      // provider id, or it would resume a CLI chat that doesn't exist.
+      closeConnection();
+      await initializeDatabase();
+      assert.equal(sessionsDb.getSessionById(continued.sessionId)?.provider_session_id, null);
+      assert.equal(sessionsService.resolveContinuedTranscriptPath(continued.sessionId), transcriptPath);
+
       sessionsDb.assignProviderSessionId(continued.sessionId, 'new-cli-chat');
       assert.equal(sessionsService.resolveContinuedTranscriptPath(continued.sessionId), null);
 
