@@ -64,10 +64,11 @@ export default function LazyMessageRow({
   const [isNearViewport, setIsNearViewport] = useState(initiallyNearViewport);
   const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
   const elementRef = useRef<HTMLDivElement | null>(null);
-  // The placeholder height captured when the row re-enters the band, so the
-  // commit that swaps in real content can restore the scroll offset the height
-  // change displaced. Null when the row was already mounted.
-  const mountBaseHeightRef = useRef<number | null>(null);
+  // The placeholder height and the container offset captured together when the
+  // row re-enters the band, so the commit that swaps in real content can
+  // restore the scroll offset the height change displaced from a consistent
+  // snapshot. Null when the row was already mounted.
+  const mountBaseRef = useRef<{ height: number; top: number } | null>(null);
 
   const handleNearViewportChange = useCallback((nextIsNearViewport: boolean) => {
     const element = elementRef.current;
@@ -87,14 +88,16 @@ export default function LazyMessageRow({
       }
     } else if (element && element.style.height !== '') {
       // Entering the band as a placeholder: remember the height the swap will
-      // remove, read again after the content commits (in the layout effect).
+      // remove and the offset it displaces from, both read again after the
+      // content commits (in the layout effect).
+      const container = scrollContainerRef.current;
       const rect = element.getBoundingClientRect();
-      if (rect && (rect.width > 0 || rect.height > 0)) {
-        mountBaseHeightRef.current = rect.height;
+      if (container && rect && (rect.width > 0 || rect.height > 0)) {
+        mountBaseRef.current = { height: rect.height, top: container.scrollTop };
       }
     }
     setIsNearViewport(nextIsNearViewport);
-  }, []);
+  }, [scrollContainerRef]);
 
   useEffect(() => {
     const element = elementRef.current;
@@ -111,9 +114,9 @@ export default function LazyMessageRow({
   // band entry during an upward scroll — and each jump re-arms this very
   // observer, the mount/unmount churn iPhone users see as "glitter".
   useLayoutEffect(() => {
-    const baseHeight = mountBaseHeightRef.current;
-    mountBaseHeightRef.current = null;
-    if (baseHeight === null || !isMounted) return;
+    const base = mountBaseRef.current;
+    mountBaseRef.current = null;
+    if (!base || !isMounted) return;
     const element = elementRef.current;
     const container = scrollContainerRef.current;
     if (!element || !container) return;
@@ -122,12 +125,17 @@ export default function LazyMessageRow({
     const containerRect = container.getBoundingClientRect();
     // A 0x0 box means the row is not rendered at all (hidden tab); nothing to restore.
     if (!(elementRect.width > 0 || elementRect.height > 0)) return;
-    const heightDelta = elementRect.height - baseHeight;
+    const heightDelta = elementRect.height - base.height;
     // Only a row reaching above the viewport's visible top displaces content
     // the user is looking at; growth below is naturally revealed by scrolling.
-    if (heightDelta !== 0 && elementRect.top < containerRect.top) {
-      container.scrollTop += heightDelta;
-    }
+    if (heightDelta === 0 || !(elementRect.top < containerRect.top)) return;
+    // Target computed from the offset captured at band entry, not the live
+    // one: the layout this measurement forces can itself clamp scrollTop
+    // (a shrinking row at the container's bottom edge already moved it to the
+    // new maximum, correctly), and adding the delta on top of the clamped
+    // value would correct twice. The result stays inside the new scroll range.
+    const maxOffset = Math.max(container.scrollHeight - container.clientHeight, 0);
+    container.scrollTop = Math.min(Math.max(base.top + heightDelta, 0), maxOffset);
   }, [isMounted, scrollContainerRef]);
 
   return (

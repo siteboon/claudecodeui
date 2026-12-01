@@ -597,6 +597,15 @@ export function useChatSessionState({
     }
   }, [hasMoreMessages, isActive, isNearBottom, loadOlderMessages]);
 
+  // Latest raw handler for a coalesced frame to run. `processScrollEvent`'s
+  // identity changes with its pagination dependencies (for example when an
+  // older-page request settles); a frame armed before that change must process
+  // the newest closure rather than being cancelled with the stale one.
+  const processScrollRef = useRef(processScrollEvent);
+  useEffect(() => {
+    processScrollRef.current = processScrollEvent;
+  }, [processScrollEvent]);
+
   // Scroll, wheel and touchmove coalesced onto one run per frame. Each event
   // only arms the frame; a burst's trailing event re-arms once more so its
   // final geometry is processed.
@@ -607,14 +616,14 @@ export function useChatSessionState({
     }
     const runFrame = () => {
       scrollFrameRef.current = null;
-      void processScrollEvent();
+      void processScrollRef.current();
       if (scrollTrailingRef.current) {
         scrollTrailingRef.current = false;
         scrollFrameRef.current = requestAnimationFrame(runFrame);
       }
     };
     scrollFrameRef.current = requestAnimationFrame(runFrame);
-  }, [processScrollEvent]);
+  }, []);
 
   const wasChatActiveRef = useRef(isActive);
   useLayoutEffect(() => {
@@ -669,6 +678,13 @@ export function useChatSessionState({
     topLoadLockRef.current = false;
     pendingScrollRestoreRef.current = null;
     wasNearTopRef.current = false;
+    // A pending coalesced scroll frame was armed against the outgoing session;
+    // drop it so it does not process the incoming transcript's geometry.
+    if (scrollFrameRef.current !== null) {
+      cancelAnimationFrame(scrollFrameRef.current);
+      scrollFrameRef.current = null;
+    }
+    scrollTrailingRef.current = false;
     setIsUserScrolledUp(false);
   }, [selectedProject?.projectId, selectedSession?.id]);
 

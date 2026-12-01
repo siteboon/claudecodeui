@@ -86,15 +86,24 @@ function modelRowLayout(wrapper: HTMLElement, contentHeight: number): () => numb
 }
 
 /**
- * Lays out a 600px-tall scroller and a row whose content renders 400px but
- * whose placeholder is the 100px estimate, with the row's top edge fixed at
- * `rowTop` screen coordinates — how a real layout behaves between the two
- * states when nothing scrolls. jsdom has no layout, so every reading the
- * component takes is derived from the placeholder's inline height.
+ * Lays out a 600px-tall scroller and a row whose content renders `contentHeight`
+ * px but whose placeholder is the 100px estimate, with the row's top edge fixed
+ * at `rowTop` screen coordinates — how a real layout behaves between the two
+ * states when nothing scrolls. 2400px of content sits above the row and 500px
+ * below it, so the placeholder layout's maximum offset is exactly 2400.
+ * jsdom has no layout, so every reading the component takes is derived from the
+ * placeholder's inline height.
  */
-function modelScrollerAndRow(scroller: HTMLElement, wrapper: HTMLElement, rowTop: number): { get: () => number; set: (value: number) => void } {
+function modelScrollerAndRow(
+  scroller: HTMLElement,
+  wrapper: HTMLElement,
+  rowTop: number,
+  contentHeight = 400,
+): { get: () => number; set: (value: number) => void } {
   scroller.getBoundingClientRect = () => ({ top: 0, bottom: 600, height: 600 }) as DOMRect;
-  const rowHeight = () => (wrapper.style.height === '' ? 400 : parseFloat(wrapper.style.height));
+  const rowHeight = () => (wrapper.style.height === '' ? contentHeight : parseFloat(wrapper.style.height));
+  Object.defineProperty(scroller, 'scrollHeight', { get: () => 2400 + rowHeight() + 500, configurable: true });
+  Object.defineProperty(scroller, 'clientHeight', { get: () => 600, configurable: true });
   wrapper.getBoundingClientRect = () => {
     const height = rowHeight();
     return { width: 800, height, top: rowTop, bottom: rowTop + height } as DOMRect;
@@ -309,5 +318,31 @@ describe('LazyMessageRow scroll restoration', () => {
     // Growth below the visible top is naturally revealed by scrolling.
     expect(queryByTestId('row-content')).not.toBeNull();
     expect(scrollOffset.get()).toBe(0);
+  });
+
+  it('does not double-correct a shrinking row at the container bottom edge', () => {
+    vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
+    vi.stubGlobal('CSS', { supports: () => false });
+
+    const { container: root, queryByTestId } = render(
+      <Harness initiallyNearViewport={false} content={<span data-testid="row-content">nothing</span>} />,
+    );
+    const observer = StubIntersectionObserver.instances[0];
+    const wrapper = observer.observed[0] as HTMLElement;
+    const scroller = root.firstElementChild as HTMLElement;
+    // The model declares the mounted content 0px tall, the way a hidden
+    // thinking row renders nothing.
+    const scrollOffset = modelScrollerAndRow(scroller, wrapper, -80, 0);
+    scrollOffset.set(2400);
+
+    fireIntersection(observer, wrapper, true);
+
+    // The 100px placeholder shrinks to 0px content while the container sits at
+    // its maximum offset: the forced layout clamps scrollTop to the new
+    // maximum (2300), which already preserves the view. The correction must
+    // land on 2300 too — computing from the live (clamped) offset would
+    // subtract the 100px a second time and settle at 2200.
+    expect(queryByTestId('row-content')).not.toBeNull();
+    expect(scrollOffset.get()).toBe(2300);
   });
 });
