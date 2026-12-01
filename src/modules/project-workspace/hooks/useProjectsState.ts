@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
 import { api } from '@/shared/api';
+import { setProjectsForSpokenNames } from '@/shared/spokenSessionNames';
 import type { ServerEvent,
   AppTab,
   LLMProvider,
@@ -471,6 +472,15 @@ export function useProjectsState({
   projectsRef.current = projects;
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
+
+  // Chat holds only the viewed session, so the spoken session names read this
+  // list to name the run end of any loaded session. Withdrawn on unmount, so a
+  // later user never hears an earlier user's session names.
+  useEffect(() => {
+    setProjectsForSpokenNames(projects);
+    return () => setProjectsForSpokenNames([]);
+  }, [projects]);
+
   /** URL session id whose backend lookup already ran (or is in flight) — one attempt per id. */
   const sessionLookupRef = useRef<string | null>(null);
   /**
