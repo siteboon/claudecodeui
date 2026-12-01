@@ -165,6 +165,13 @@
     "loading": "Loading…"
   },
   "input": {
+    "annotations": "Quotes",
+    "selectedText": "Selected text",
+    "annotationComment": "Comment on quote",
+    "annotationCommentPlaceholder": "Add a comment (optional)",
+    "editAnnotation": "Edit comment",
+    "removeAnnotation": "Remove quote",
+    "addQuote": "Add quote",
     "placeholder": "Type / for commands, @ for files, or ask {{provider}} anything...",
     "placeholderDefault": "Type your message...",
     "disabled": "Input disabled",

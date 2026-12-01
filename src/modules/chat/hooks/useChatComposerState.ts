@@ -37,6 +37,7 @@ import { useFileMentions } from '@/modules/chat/hooks/useFileMentions';
 import { useInputHistory } from '@/modules/chat/hooks/useInputHistory';
 import { useSlashCommands } from '@/modules/chat/hooks/useSlashCommands';
 import { useAskSideQuestion } from '@/modules/chat/hooks/useSideQuestions';
+import { useQuoteAnnotations } from '@/modules/chat/hooks/useQuoteAnnotations';
 
 type UseChatComposerStateArgs = {
   selectedProject: Project | null;
@@ -334,6 +335,8 @@ export function useChatComposerState({
   // chat that has not been sent yet and so has no session id. Drafts used to be
   // keyed by project alone, so every session in a project shared one draft.
   const draftScope = sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}` : null);
+  const { annotations, add: addQuote, setComment: setQuoteComment, remove: removeQuote,
+    clear: clearQuotes, prepare: prepareQuoteMessage, clearSubmitted: clearSubmittedQuotes } = useQuoteAnnotations(draftScope);
   const draftScopeRef = useRef(draftScope);
   draftScopeRef.current = draftScope;
   // Composition is tracked on `window` in the capture phase rather than on the textarea, so a
@@ -855,7 +858,8 @@ export function useChatComposerState({
   // here, means every caller gets the same `noSession` message instead of
   // each needing its own copy of the check.
   const askSideQuestionAndClear = useCallback(
-    (sessionId: string | null, text: string, scope?: string | null) => {
+    (sessionId: string | null, text: string, scope?: string | null,
+      prepared?: ReturnType<typeof prepareQuoteMessage>) => {
       if (!supportsSideQuestions) {
         addMessage({
           type: 'error',
@@ -872,11 +876,13 @@ export function useChatComposerState({
         });
         return;
       }
-      if (askSideQuestion(sessionId, text, { model: currentProviderModel }, isConnected)) {
+      const quoted = prepared ?? prepareQuoteMessage(text, scope ?? draftScopeRef.current);
+      if (askSideQuestion(sessionId, quoted.content, { model: currentProviderModel }, isConnected)) {
         clearComposerAfterSideQuestion(text, scope);
+        clearSubmittedQuotes(quoted.scope, quoted.annotations);
       }
     },
-    [addMessage, askSideQuestion, clearComposerAfterSideQuestion, currentProviderModel, isConnected, supportsSideQuestions, t],
+    [addMessage, askSideQuestion, clearComposerAfterSideQuestion, clearSubmittedQuotes, currentProviderModel, isConnected, prepareQuoteMessage, supportsSideQuestions, t],
   );
 
   // Persist a message to send "when this finishes" and show it as the queued
@@ -900,7 +906,8 @@ export function useChatComposerState({
   // steered message refused because its turn had ended — so whatever the user
   // has typed since stays where it is.
   const queueMessage = useCallback(
-    async (durableDraft: QueuedDraft, queuedSessionKey: string | null, { fromComposer = true } = {}) => {
+    async (durableDraft: QueuedDraft, queuedSessionKey: string | null,
+      { fromComposer = true, sourceContent = durableDraft.content } = {}) => {
       const queuedFromOpenComposer = fromComposer
         && (!queuedSessionKey || sessionKeyRef.current === queuedSessionKey);
       // Attachments are not kept per chat: the queued ones leave even when another chat is
@@ -920,7 +927,7 @@ export function useChatComposerState({
         if (draftScopeRef.current) {
           writeDraftText(draftScopeRef.current, '');
         }
-      } else if (fromComposer && queuedSessionKey && readDraftText(queuedSessionKey) === durableDraft.content) {
+      } else if (fromComposer && queuedSessionKey && readDraftText(queuedSessionKey) === sourceContent) {
         // The user changed sessions during the upload. The composer they left
         // still holds the text as its draft: clear it, or going back and
         // pressing Enter would queue the same message a second time.
@@ -956,7 +963,7 @@ export function useChatComposerState({
             timestamp: new Date(),
           });
           const withTypedSince = (typedSince: string) => (
-            [durableDraft.content, typedSince].filter((part) => part.trim()).join('\n\n')
+            [sourceContent, typedSince].filter((part) => part.trim()).join('\n\n')
           );
           if (sessionKeyRef.current === queuedSessionKey) {
             const restored = withTypedSince(inputValueRef.current);
@@ -972,7 +979,7 @@ export function useChatComposerState({
             // Browser files cannot follow it into a composer that is not open.
             writeDraftText(queuedSessionKey, withTypedSince(readDraftText(queuedSessionKey)));
           }
-          return;
+          return false;
         }
       }
 
@@ -985,7 +992,7 @@ export function useChatComposerState({
       // sessions meanwhile, the durable record is already enough; do not
       // attach its UI card to the newly opened composer.
       if (queuedSessionKey && sessionKeyRef.current !== queuedSessionKey) {
-        return;
+        return true;
       }
 
       queuedDraftSessionRef.current = queuedSessionKey;
@@ -998,6 +1005,7 @@ export function useChatComposerState({
           ? [...previous.attachments, ...queuedCard.attachments]
           : queuedCard.attachments,
       }));
+      return true;
     },
     [addMessage, recordSentMessage, resetCommandMenuState, setInput, t],
   );
@@ -1015,7 +1023,8 @@ export function useChatComposerState({
   // composer at once, as a sent message does, and waits as a card until the
   // agent reads it. Attachments must already be uploaded.
   const steerIntoRunningTurn = useCallback(
-    (message: { content: string; attachments: File[]; uploadedAttachments: unknown[] }, steerSessionKey: string) => {
+    (message: { content: string; attachments: File[]; uploadedAttachments: unknown[] }, steerSessionKey: string,
+      sourceContent: string = message.content) => {
       const messageId = createSteerMessageId();
       updatePendingSteers((current) => [...current, {
         messageId,
@@ -1048,7 +1057,7 @@ export function useChatComposerState({
         if (draftScopeRef.current) {
           writeDraftText(draftScopeRef.current, '');
         }
-      } else if (readDraftText(steerSessionKey) === message.content) {
+      } else if (readDraftText(steerSessionKey) === sourceContent) {
         // The user changed sessions during the upload; the composer they left
         // must not still hold the message as its draft.
         writeDraftText(steerSessionKey, '');
@@ -1144,7 +1153,11 @@ export function useChatComposerState({
     ) => {
       event.preventDefault();
       const sendNewSessionTrigger = newSessionTriggerRef.current;
-      const currentInput = queuedSubmission?.content ?? inputValueRef.current;
+      // Capture the original chat and its excerpts before an upload can switch sessions.
+      const submittedScope = draftScopeRef.current;
+      const sourceContent = queuedSubmission?.content ?? inputValueRef.current;
+      const quoted = queuedSubmission ? null : prepareQuoteMessage(sourceContent, submittedScope);
+      const currentInput = quoted?.content ?? sourceContent;
       const currentAttachments = queuedSubmission?.attachments ?? attachedFiles;
       const previouslyUploadedAttachments = queuedSubmission?.uploadedAttachments ?? [];
       if (
@@ -1157,10 +1170,6 @@ export function useChatComposerState({
       ) {
         return;
       }
-      // The chat this send belongs to: the upload and session allocation below can outlast a
-      // chat switch, and the cleanup at the end must not empty whichever chat is open by then.
-      const submittedScope = draftScopeRef.current;
-
       // `/btw <question>` never becomes a turn: checked before the in-flight
       // queue below, since that branch runs before slash-command
       // interception ever would. Recognised in every state, including a
@@ -1171,7 +1180,7 @@ export function useChatComposerState({
       // as a turn. A queued re-dispatch never carries this prefix, so it is
       // skipped.
       if (!queuedSubmission && !submitOptions?.skipCommandInterception) {
-        const btwMatch = currentInput.trim().match(/^\/btw(?:\s+([\s\S]*))?$/i);
+        const btwMatch = sourceContent.trim().match(/^\/btw(?:\s+([\s\S]*))?$/i);
         if (btwMatch) {
           askSideQuestionAndClear(sessionKey, btwMatch[1] ?? '');
           return;
@@ -1219,22 +1228,24 @@ export function useChatComposerState({
             content: currentInput,
             attachments: currentAttachments,
             uploadedAttachments,
-          }, queuedSessionKey);
+          }, queuedSessionKey, sourceContent);
+          if (quoted) clearSubmittedQuotes(quoted.scope, quoted.annotations);
           return;
         }
 
-        await queueMessage({
+        const queued = await queueMessage({
           content: currentInput,
           attachments: currentAttachments,
           uploadedAttachments,
           options: queuedOptions,
-        }, queuedSessionKey);
+        }, queuedSessionKey, { sourceContent });
+        if (queued && quoted) clearSubmittedQuotes(quoted.scope, quoted.annotations);
         return;
       }
 
       // Intercept slash commands only when "/" is the first input character.
       // Also accept exact "help" as a convenience alias for users who expect CLI-style help.
-      const commandInput = currentInput.trimEnd();
+      const commandInput = sourceContent.trimEnd();
       const isHelpAlias = commandInput.trim().toLowerCase() === 'help';
       if (!submitOptions?.skipCommandInterception && (commandInput.startsWith('/') || isHelpAlias)) {
         // The name ends at the first whitespace of any kind, so "/cmd" followed
@@ -1255,7 +1266,7 @@ export function useChatComposerState({
             : undefined);
         if (matchedCommand && matchedCommand.type !== 'skill') {
           executeCommand(matchedCommand, isHelpAlias ? '/help' : commandInput);
-          recordSentMessage(currentInput);
+          recordSentMessage(sourceContent);
           setInput('');
           inputValueRef.current = '';
           setAttachedFiles([]);
@@ -1368,7 +1379,7 @@ export function useChatComposerState({
           return;
         }
         if (choice === 'sideQuestion') {
-          askSideQuestionAndClear(targetSessionId, currentInput, submittedScope);
+          askSideQuestionAndClear(targetSessionId, sourceContent, submittedScope, quoted ?? undefined);
           return;
         }
         if (choice === 'queue') {
@@ -1378,12 +1389,13 @@ export function useChatComposerState({
             return;
           }
           // Attachments were uploaded above; queue the same descriptors.
-          await queueMessage({
+          const queued = await queueMessage({
             content: currentInput,
             attachments: currentAttachments,
             uploadedAttachments,
             options: sendOptions,
-          }, targetSessionId);
+          }, targetSessionId, { sourceContent });
+          if (queued && quoted) clearSubmittedQuotes(quoted.scope, quoted.annotations);
           return;
         }
       }
@@ -1429,6 +1441,7 @@ export function useChatComposerState({
           attachments: uploadedAttachments,
         },
       });
+      if (quoted) clearSubmittedQuotes(quoted.scope, quoted.annotations);
       // Only this send's edit: an edit begun in another chat during the upload stays.
       setEditingAnchorId((current) => (current === editingAnchorId ? null : current));
 
@@ -1443,7 +1456,7 @@ export function useChatComposerState({
       const stillOpen = draftScopeRef.current === submittedScope || draftScopeRef.current === targetSessionId;
       if (!stillOpen) {
         // The chat left keeps text the user went back and edited during the upload.
-        if (submittedScope && readDraftText(submittedScope) === currentInput) {
+        if (submittedScope && readDraftText(submittedScope) === sourceContent) {
           writeDraftText(submittedScope, '');
         }
         return;
@@ -1486,6 +1499,8 @@ export function useChatComposerState({
       slashCommands,
       steerIntoRunningTurn,
       supportsSteering,
+      prepareQuoteMessage,
+      clearSubmittedQuotes,
       t,
     ],
   );
@@ -1806,6 +1821,7 @@ export function useChatComposerState({
   );
 
   const handleClearInput = useCallback(() => {
+    clearQuotes();
     setInput('');
     inputValueRef.current = '';
     resetCommandMenuState();
@@ -1814,7 +1830,7 @@ export function useChatComposerState({
       textareaRef.current.focus();
     }
     setIsTextareaExpanded(false);
-  }, [resetCommandMenuState]);
+  }, [clearQuotes, resetCommandMenuState]);
 
   const handleAbortSession = useCallback(() => {
     if (!canAbortSession) {
@@ -1893,14 +1909,21 @@ export function useChatComposerState({
   }, [setInput]);
 
   const cancelEditMessage = useCallback(() => {
+    clearQuotes();
     setEditingAnchorId(null);
     setInput('');
     inputValueRef.current = '';
-  }, [setInput]);
+  }, [clearQuotes, setInput]);
 
   return {
     input,
     setInput,
+    annotations,
+    addQuote,
+    setQuoteComment,
+    removeQuote,
+    prepareQuoteMessage,
+    clearSubmittedQuotes,
     editingAnchorId,
     beginEditMessage,
     cancelEditMessage,

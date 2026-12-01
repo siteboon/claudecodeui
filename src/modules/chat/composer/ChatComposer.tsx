@@ -15,7 +15,7 @@ import { EraserIcon, PaperclipIcon, MessageSquareIcon, XIcon, Loader2, PencilIco
 import { useVoiceInput } from '@/modules/chat/hooks/useVoiceInput';
 import { useVoiceAvailable } from '@/modules/chat/hooks/useVoiceAvailable';
 import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
-import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, PendingSteer, QueuedDraft, ScheduledMessage, SlashCommand,SessionActivity,PendingPermissionRequest,PermissionMode,ProviderModelOption } from '@/shared/types';
+import type { ChatAnnotation, AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, PendingSteer, QueuedDraft, ScheduledMessage, SlashCommand,SessionActivity,PendingPermissionRequest,PermissionMode,ProviderModelOption } from '@/shared/types';
 import {
   PromptInput,
   PromptInputHeader,
@@ -41,6 +41,7 @@ import { ScheduledMessageList } from '@/modules/chat/composer/ScheduledMessageLi
 import ComposerModelMenu from '@/modules/chat/composer/ComposerModelMenu';
 import ComposerPermissionMenu from '@/modules/chat/composer/ComposerPermissionMenu';
 import ComposerSendMenu from '@/modules/chat/composer/ComposerSendMenu';
+import QuoteAnnotations from '@/modules/chat/composer/QuoteAnnotations';
 
 type MentionableFile = {
   name: string;
@@ -81,6 +82,9 @@ type ChatComposerProps = {
   slashCommandsCount: number;
   onToggleCommandMenu: () => void;
   hasInput: boolean;
+  annotations?: ChatAnnotation[];
+  onChangeAnnotationComment?: (id: string, comment: string) => void;
+  onRemoveAnnotation?: (id: string) => void;
   onClearInput: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement> | MouseEvent<HTMLButtonElement> | TouchEvent<HTMLButtonElement>) => void;
   isDragActive: boolean;
@@ -170,6 +174,9 @@ export default function ChatComposer({
   slashCommandsCount,
   onToggleCommandMenu,
   hasInput,
+  annotations = [],
+  onChangeAnnotationComment,
+  onRemoveAnnotation,
   onClearInput,
   onSubmit,
   isDragActive,
@@ -287,7 +294,7 @@ export default function ChatComposer({
   const hasActivityIndicator = Boolean(activity && !hasPendingPermissions);
 
   const hasQueuedDraft = Boolean(queuedDraft);
-  const hasAnyInput = Boolean(input.trim() || attachedFiles.length > 0);
+  const hasAnyInput = Boolean(input.trim() || attachedFiles.length > 0 || annotations.length > 0);
   const canQueueDraft = isLoading && hasAnyInput;
   const submitHint = canQueueDraft
     ? hasQueuedDraft
@@ -351,7 +358,7 @@ export default function ChatComposer({
       <BackgroundSendDialog
         prompt={backgroundSendPrompt}
         supportsSideQuestions={supportsSideQuestions}
-        hasText={Boolean(input.trim())}
+        hasText={Boolean(input.trim() || annotations.length)}
         onResolve={onResolveBackgroundSendPrompt}
       />
 
@@ -426,6 +433,7 @@ export default function ChatComposer({
           className={[
             isTextareaExpanded ? 'chat-input-expanded' : '',
             hasActivityIndicator ? 'rounded-t-none' : '',
+            annotations.length ? '!overflow-visible' : '',
           ].filter(Boolean).join(' ')}
           {...getRootProps()}
         >
@@ -443,6 +451,16 @@ export default function ChatComposer({
                 <p className="text-sm font-medium">Drop files here</p>
               </div>
             </div>
+          )}
+
+          {annotations.length > 0 && onChangeAnnotationComment && onRemoveAnnotation && (
+            <PromptInputHeader>
+              <QuoteAnnotations
+                annotations={annotations}
+                onChangeComment={onChangeAnnotationComment}
+                onRemove={onRemoveAnnotation}
+              />
+            </PromptInputHeader>
           )}
 
           {(attachmentRejections.length > 0 || attachedFiles.length > 0) && (
@@ -549,7 +567,7 @@ export default function ChatComposer({
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
             <ScheduleMessagePopover
-              disabled={!input.trim()}
+              disabled={!input.trim() && annotations.length === 0}
               onSchedule={onScheduleMessage}
             />
 
@@ -578,7 +596,7 @@ export default function ChatComposer({
               <ComposerSendMenu
                 state={isLoading ? 'responding' : 'background'}
                 hasInput={hasAnyInput}
-                hasText={Boolean(input.trim())}
+                hasText={Boolean(input.trim() || annotations.length)}
                 canAbortSession={canAbortSession}
                 supportsSideQuestions={supportsSideQuestions}
                 supportsSteering={supportsSteering}

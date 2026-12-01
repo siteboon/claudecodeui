@@ -247,6 +247,12 @@ function ChatInterface({
   const {
     input,
     setInput,
+    annotations,
+    addQuote,
+    setQuoteComment,
+    removeQuote,
+    prepareQuoteMessage,
+    clearSubmittedQuotes,
     textareaRef,
     inputHighlightRef,
     isTextareaExpanded,
@@ -434,7 +440,8 @@ function ChatInterface({
    * the box as a send would — the message has left the composer either way.
    */
   const handleScheduleMessage = useCallback(async (scheduledFor: Date) => {
-    const content = input.trim();
+    const quoted = prepareQuoteMessage(input.trim());
+    const content = quoted.content;
     if (!content) return;
 
     const scheduled = await scheduleMessage({
@@ -443,9 +450,10 @@ function ChatInterface({
       options: { model: currentProviderModel, effort: currentProviderEffort, permissionMode },
     });
     if (scheduled) {
+      clearSubmittedQuotes(quoted.scope, quoted.annotations);
       setInput('');
     }
-  }, [currentProviderEffort, currentProviderModel, input, permissionMode, scheduleMessage, setInput]);
+  }, [clearSubmittedQuotes, currentProviderEffort, currentProviderModel, input, permissionMode, prepareQuoteMessage, scheduleMessage, setInput]);
 
   const permissionContextValue = useMemo(() => ({
     pendingPermissionRequests,
@@ -542,6 +550,7 @@ function ChatInterface({
               isTaskMasterInstalled={isTaskMasterInstalled}
               onShowAllTasks={onShowAllTasks}
               setInput={setInput}
+              onAddQuote={addQuote}
               isLoadingMoreMessages={isLoadingMoreMessages}
               hasMoreMessages={hasMoreMessages}
               totalMessages={totalMessages}
@@ -618,7 +627,10 @@ function ChatInterface({
           onCancelScheduledMessage={cancelScheduledMessage}
           slashCommandsCount={slashCommandsCount}
           onToggleCommandMenu={handleToggleCommandMenu}
-          hasInput={Boolean(input.trim())}
+          hasInput={Boolean(input.trim() || annotations.length)}
+          annotations={annotations}
+          onChangeAnnotationComment={setQuoteComment}
+          onRemoveAnnotation={removeQuote}
           onClearInput={handleClearInput}
           onSubmit={handleSubmit}
           isDragActive={isDragActive}

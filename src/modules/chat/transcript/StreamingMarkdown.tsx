@@ -8,6 +8,8 @@ type StreamingMarkdownProps = {
   /** False once the reply is complete, which stops the splitting. */
   isStreaming: boolean;
   className?: string;
+  /** Identifies rendered answer text that the chat can quote. */
+  quotable?: boolean;
 };
 
 /**
@@ -48,6 +50,7 @@ export default function StreamingMarkdown({
   content,
   isStreaming,
   className,
+  quotable = false,
 }: StreamingMarkdownProps) {
   const { settled, pending } = useMemo(
     () => (isStreaming ? splitStreamingMarkdown(content) : { settled: content, pending: '' }),
@@ -55,7 +58,7 @@ export default function StreamingMarkdown({
   );
 
   return (
-    <div className={className}>
+    <div className={className} data-chat-quote-source={quotable ? '' : undefined}>
       {settled && <MarkdownBody>{settled}</MarkdownBody>}
       {pending && <MarkdownBody>{pending}</MarkdownBody>}
     </div>

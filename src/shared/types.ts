@@ -2,6 +2,17 @@ import type { TFunction } from 'i18next';
 import type { CSSProperties } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
+//----------------- CHAT ANNOTATIONS ------------
+
+/** A selected excerpt and its optional comment, kept with an unsent chat draft. */
+export type ChatAnnotation = {
+  id: string;
+  text: string;
+  comment: string;
+};
+
+// ---------------------------
+
 //----------------- LLM PROVIDER MODEL CATALOG ------------
 
 /** Identifies which coding-agent CLI backs a session, project selection or model list. */

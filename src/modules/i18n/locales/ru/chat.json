@@ -136,6 +136,13 @@
     "technicalDetails": "Технические детали"
   },
   "input": {
+    "annotations": "Цитаты",
+    "selectedText": "Выделенный текст",
+    "annotationComment": "Комментарий к цитате",
+    "annotationCommentPlaceholder": "Добавьте комментарий (необязательно)",
+    "editAnnotation": "Изменить комментарий",
+    "removeAnnotation": "Удалить цитату",
+    "addQuote": "Добавить цитату",
     "placeholder": "Введите / для команд, @ для файлов, или спросите {{provider}} что угодно...",
     "placeholderDefault": "Введите ваше сообщение...",
     "disabled": "Ввод отключен",
