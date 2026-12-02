@@ -10,18 +10,57 @@ import {
   runProviderCliCommand,
 } from '@/shared/index.js';
 
-/** Only sibling variants actually present in the catalog are selectable. */
+const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const EFFORT_SUFFIX = /^(.*)-(low|medium|high|xhigh|max)$/;
+
+/**
+ * AGY lists one id per reasoning level (`gemini-4-hydrogen-high`, `-low`, ...).
+ * Siblings collapse into one option whose effort menu picks the level, so the
+ * model menu and the effort menu can't disagree. The first listed sibling is
+ * the default level.
+ */
 function withReasoningEffort(options: ProviderModelOption[]): ProviderModelOption[] {
-  const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
-  return options.map((option) => {
-    const match = /^(.*)-(low|medium|high|xhigh|max)$/.exec(option.value);
-    if (!match) return option;
-    const values = levels.filter((level) => options.some((sibling) => sibling.value === `${match[1]}-${level}`));
-    return values.length < 2 ? option : {
+  const result: ProviderModelOption[] = [];
+  const seen = new Set<string>();
+  for (const option of options) {
+    const match = EFFORT_SUFFIX.exec(option.value);
+    const siblings = match ? options.filter((other) => EFFORT_SUFFIX.exec(other.value)?.[1] === match[1]) : [];
+    if (!match || siblings.length < 2) {
+      result.push(option);
+      continue;
+    }
+    if (seen.has(match[1])) continue;
+    seen.add(match[1]);
+    const present = new Set(siblings.map((other) => EFFORT_SUFFIX.exec(other.value)![2]));
+    result.push({
       ...option,
-      effort: { default: match[2], values: values.map((value) => ({ value })) },
-    };
-  });
+      value: match[1],
+      label: option.label.replace(/\s*\((low|medium|high|xhigh|max)\)\s*$/i, '') || match[1],
+      effort: { default: match[2], values: EFFORT_LEVELS.filter((level) => present.has(level)).map((value) => ({ value })) },
+    });
+  }
+  return result;
+}
+
+/**
+ * Turns a model and a chosen effort into the single id AGY accepts. AGY rejects
+ * `--model x-high --effort low`, so a grouped model goes out as `<base>-<level>`.
+ * Ids saved before grouping (`x-high`) still resolve to their group. Fixed
+ * models ignore the effort.
+ */
+export function resolveAntigravityModelId(
+  catalog: ProviderModelsDefinition,
+  model: string,
+  effort: string,
+): string {
+  const match = EFFORT_SUFFIX.exec(model);
+  const option = catalog.OPTIONS.find((candidate) => candidate.value === model)
+    ?? (match ? catalog.OPTIONS.find((candidate) => candidate.value === match[1] && candidate.effort) : undefined);
+  if (!option?.effort) return model;
+  if (!option.effort.values.some((value) => value.value === effort)) {
+    throw new Error(`Unsupported Antigravity effort: ${effort}`);
+  }
+  return `${option.value}-${effort}`;
 }
 
 
@@ -99,7 +138,7 @@ export const ANTIGRAVITY_FALLBACK_MODELS: ProviderModelsDefinition = {
       description: 'Antigravity CLI model',
     },
   ]),
-  DEFAULT: 'gemini-3.8-flash-medium',
+  DEFAULT: 'gemini-3.8-flash',
 };
 
 const MODELS_TIMEOUT_MS = 20_000;
@@ -128,9 +167,10 @@ export const parseAntigravityModelsStdout = (stdout: string): ProviderModelsDefi
     return ANTIGRAVITY_FALLBACK_MODELS;
   }
 
+  const options = withReasoningEffort(models);
   return {
-    OPTIONS: withReasoningEffort(models),
-    DEFAULT: models[0].value,
+    OPTIONS: options,
+    DEFAULT: options[0].value,
   };
 };
 

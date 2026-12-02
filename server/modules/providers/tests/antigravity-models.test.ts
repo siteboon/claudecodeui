@@ -8,6 +8,7 @@ import {
   ANTIGRAVITY_FALLBACK_MODELS,
   AntigravityProviderModels,
   parseAntigravityModelsStdout,
+  resolveAntigravityModelId,
 } from '@/modules/providers/list/antigravity/antigravity-models.provider.js';
 
 test('parseAntigravityModelsStdout converts agy model lines to model options', () => {
@@ -42,25 +43,39 @@ test('parseAntigravityModelsStdout falls back when agy returns no models', () =>
   assert.deepEqual(parseAntigravityModelsStdout(''), ANTIGRAVITY_FALLBACK_MODELS);
 });
 
-test('effort menus expose only sibling variants available to the current account', () => {
-  const models = parseAntigravityModelsStdout('gemini-pro-low\tPro Low\ngemini-pro-high\tPro High\nfixed-thinking\tFixed\n');
-  assert.deepEqual(models.OPTIONS[0].effort, { default: 'low', values: [{ value: 'low' }, { value: 'high' }] });
-  assert.equal(models.OPTIONS[1].effort?.default, 'high');
+test('level variants collapse into one model whose effort menu lists only the levels present', () => {
+  const models = parseAntigravityModelsStdout(
+    'gemini-pro-high\tPro (High)\ngemini-pro-low\tPro (Low)\nfixed-thinking\tFixed\nsingle-high\tSingle (High)\n',
+  );
+  assert.deepEqual(models.OPTIONS.map((option) => option.value), ['gemini-pro', 'fixed-thinking', 'single-high']);
+  assert.equal(models.OPTIONS[0].label, 'Pro');
+  assert.deepEqual(models.OPTIONS[0].effort, { default: 'high', values: [{ value: 'low' }, { value: 'high' }] });
+  assert.equal(models.OPTIONS[1].effort, undefined);
   assert.equal(models.OPTIONS[2].effort, undefined);
-  assert.equal(parseAntigravityModelsStdout('single-high\tSingle').OPTIONS[0].effort, undefined);
+  assert.equal(models.DEFAULT, 'gemini-pro');
+});
+
+test('a grouped model and a level resolve to the one id AGY accepts', () => {
+  const catalog = parseAntigravityModelsStdout('gemini-pro-high\tPro (High)\ngemini-pro-low\tPro (Low)\nfixed\tFixed\n');
+  assert.equal(resolveAntigravityModelId(catalog, 'gemini-pro', 'low'), 'gemini-pro-low');
+  // Saved before grouping: the old id's level no longer fights the chosen one.
+  assert.equal(resolveAntigravityModelId(catalog, 'gemini-pro-high', 'low'), 'gemini-pro-low');
+  assert.equal(resolveAntigravityModelId(catalog, 'fixed', 'high'), 'fixed');
+  assert.equal(resolveAntigravityModelId(catalog, 'custom-model', 'high'), 'custom-model');
+  assert.throws(() => resolveAntigravityModelId(catalog, 'gemini-pro', 'xhigh'), /Unsupported Antigravity effort/);
 });
 
 test('fallback catalog includes every model family reported for Free and Plus accounts', () => {
-  const ids = new Set(ANTIGRAVITY_FALLBACK_MODELS.OPTIONS.map((model) => model.value));
+  const byId = new Map(ANTIGRAVITY_FALLBACK_MODELS.OPTIONS.map((model) => [model.value, model]));
   for (const version of ['3.8', '3.7', '3.6']) {
-    for (const effort of ['high', 'medium', 'low']) {
-      assert.ok(ids.has(`gemini-${version}-flash-${effort}`));
-    }
+    const levels = byId.get(`gemini-${version}-flash`)?.effort?.values.map((value) => value.value);
+    assert.deepEqual(levels, ['low', 'medium', 'high']);
   }
-  for (const id of ['gemini-3.1-pro-high', 'gemini-3.1-pro-low',
-    'claude-sonnet-4-6', 'claude-opus-4-6-thinking', 'gpt-oss-120b-medium']) {
-    assert.ok(ids.has(id));
+  assert.deepEqual(byId.get('gemini-3.1-pro')?.effort?.values.map((value) => value.value), ['low', 'high']);
+  for (const id of ['claude-sonnet-4-6', 'claude-opus-4-6-thinking', 'gpt-oss-120b-medium']) {
+    assert.ok(byId.has(id));
   }
+  assert.ok(byId.has(ANTIGRAVITY_FALLBACK_MODELS.DEFAULT));
 });
 
 test('live subscription catalogs are queried again after an account change', { concurrency: false }, async () => {

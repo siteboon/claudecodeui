@@ -5,6 +5,7 @@ import crossSpawn from 'cross-spawn';
 
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
 import { AntigravityForkProvider } from '@/modules/providers/list/antigravity/antigravity-fork.provider.js';
+import { resolveAntigravityModelId } from '@/modules/providers/list/antigravity/antigravity-models.provider.js';
 import { antigravityRunBindings } from '@/modules/providers/services/antigravity-run-bindings.service.js';
 import type {
   AnyRecord,
@@ -180,16 +181,13 @@ async function runAntigravity(
 
   const args = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
   if (providerSessionId) args.push('--conversation', providerSessionId);
-  if (resolvedModel) args.push('--model', resolvedModel);
   const effort = readStringOption(options, 'effort');
   try {
-    if (effort && effort !== 'default') {
-      const catalog = await context.getProviderModels();
-      const model = catalog.OPTIONS.find((option) => option.value === resolvedModel);
-      const allowed = model ? model.effort?.values.map((option) => option.value) ?? []
-        : [];
-      if (allowed.includes(effort)) args.push('--effort', effort);
-      else if (!model || allowed.length > 0) throw new Error(`Unsupported Antigravity effort: ${effort}`);
+    // The catalog costs an `agy models` run, so it is read only when a level was picked.
+    if (resolvedModel && effort && effort !== 'default') {
+      args.push('--model', resolveAntigravityModelId(await context.getProviderModels(), resolvedModel, effort));
+    } else if (resolvedModel) {
+      args.push('--model', resolvedModel);
     }
   } catch (error) {
     if (startup.aborted || sideQuestion?.signal.aborted) return;

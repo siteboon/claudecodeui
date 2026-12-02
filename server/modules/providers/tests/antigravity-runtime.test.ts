@@ -74,14 +74,15 @@ test('AGY forwards model effort and both attachment types through the shared pro
   const runtime = createAntigravityRuntime({ spawnProcess: (_command, flags) => { args = flags; return child as never; } });
   const { writer } = createWriter();
   const pending = runtime.run('Explain these', {
-    model: 'gemini-low', effort: 'high',
+    model: 'gemini', effort: 'high',
     images: [{ path: '/assets/screen.png', name: '화면.png' }],
     files: [{ path: '/assets/spec.txt', name: '요구사항.txt' }],
   }, writer, createRuntimeContext({ getProviderModels: async () => ({
-    DEFAULT: 'gemini-low', OPTIONS: [{ value: 'gemini-low', label: 'Gemini', effort: { values: [{ value: 'low' }, { value: 'high' }] } }],
+    DEFAULT: 'gemini', OPTIONS: [{ value: 'gemini', label: 'Gemini', effort: { default: 'low', values: [{ value: 'low' }, { value: 'high' }] } }],
   }) }));
   await tick();
-  assert.equal(args[args.indexOf('--effort') + 1], 'high');
+  assert.equal(args[args.indexOf('--model') + 1], 'gemini-high');
+  assert.equal(args.includes('--effort'), false, 'AGY rejects --effort next to a level-suffixed model');
   const prompt = JSON.parse(stdin).message.content;
   assert.match(prompt, /<images_input>[\s\S]*screen.png/);
   assert.match(prompt, /<files_input>[\s\S]*spec.txt/);
