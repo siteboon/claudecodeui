@@ -9,6 +9,7 @@ import {
   closeScheduledMessageDispatcher,
   dispatchDueScheduledMessages,
   dispatchQueuedMessages,
+  dispatchSessionCheckIns,
   initializeScheduledMessageDispatcher,
   runDispatchPass,
 } from '@/modules/scheduled-messages/services/scheduled-message-dispatcher.service.js';
@@ -850,5 +851,84 @@ test('a session\'s next due message stays pending while its earlier send is goin
     // The earlier pass sends it right after the first, not a poll later.
     assert.deepEqual(started, ['first', 'second']);
     assert.equal(await dispatchDueScheduledMessages(runtime), 0);
+  });
+});
+
+test('a check-in wakes an idle marked session with its own model and permission mode', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    sessionsDb.setSessionModel(SESSION_ID, 'claude-opus-5');
+    sessionsDb.setSessionPermissionMode(SESSION_ID, 'bypassPermissions');
+    scheduledMessagesService.setCheckIn(userId, SESSION_ID, true);
+
+    const runs: RunCall[] = [];
+    assert.equal(await dispatchSessionCheckIns(createRuntime(runs)), 1);
+    assert.equal(runs.length, 1);
+    assert.match(runs[0].command, /progress/i);
+    assert.equal(runs[0].options.model, 'claude-opus-5');
+    assert.equal(runs[0].options.permissionMode, 'bypassPermissions');
+  });
+});
+
+test('a check-in joins a running turn instead of interrupting it', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    scheduledMessagesService.setCheckIn(userId, SESSION_ID, true);
+    chatRunRegistry.startRun({
+      appSessionId: SESSION_ID,
+      provider: 'claude',
+      providerSessionId: null,
+      connection: null,
+      userId,
+    });
+
+    const runs: RunCall[] = [];
+    const aborts: string[] = [];
+    const steered: string[] = [];
+    const runtime = Object.assign(createRuntime(runs, 'ok', aborts), {
+      steer: async (_provider: string, sessionId: string) => {
+        steered.push(sessionId);
+        return true;
+      },
+    });
+
+    assert.equal(await dispatchSessionCheckIns(runtime), 1);
+    assert.deepEqual(steered, [SESSION_ID]);
+    assert.equal(runs.length, 0);
+    assert.deepEqual(aborts, []);
+  });
+});
+
+test('a check-in skips a session whose background work a new turn would stop', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    scheduledMessagesService.setCheckIn(userId, SESSION_ID, true);
+
+    const runs: RunCall[] = [];
+    assert.equal(await dispatchSessionCheckIns(createRuntime(runs, 'ok', [], () => true)), 0);
+    assert.equal(runs.length, 0);
+  });
+});
+
+test('no check-in goes to a session after it is turned off or archived', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const runs: RunCall[] = [];
+    scheduledMessagesService.setCheckIn(userId, SESSION_ID, true);
+    scheduledMessagesService.setCheckIn(userId, SESSION_ID, false);
+    assert.equal(await dispatchSessionCheckIns(createRuntime(runs)), 0);
+
+    scheduledMessagesService.setCheckIn(userId, SESSION_ID, true);
+    sessionsDb.updateSessionIsArchived(SESSION_ID, true);
+    assert.equal(await dispatchSessionCheckIns(createRuntime(runs)), 0);
+    assert.equal(runs.length, 0);
+  });
+});
+
+test('turning check-ins on updates the session row in open tabs', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const tab = openTab();
+    scheduledMessagesService.setCheckIn(userId, SESSION_ID, true);
+    await settle();
+
+    const upsert = tab.frames.find((frame) => frame.kind === 'session_upserted');
+    assert.equal((upsert?.session as Record<string, unknown> | undefined)?.checkIn, true);
+    assert.throws(() => scheduledMessagesService.setCheckIn(userId, 'missing-session', true), /not found/i);
   });
 });

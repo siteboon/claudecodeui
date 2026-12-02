@@ -1,6 +1,6 @@
 import { memo, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { Archive, Check, CheckSquare, Edit2, GitBranch, Loader2, MoreHorizontal, Square, Trash2, X } from 'lucide-react';
+import { AlarmClock, Archive, Check, CheckSquare, Edit2, GitBranch, Loader2, MoreHorizontal, Square, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { Badge, Dialog, DialogContent, DialogTitle, LLMProviderLogo, Tooltip, buttonVariants } from '@/shared/ui';
@@ -496,6 +496,11 @@ function SidebarSessionItem({
                 >
                   {sessionView.sessionName}
                 </div>
+                {session.checkIn && (
+                  <span className="flex-shrink-0 text-primary" title="Progress check-ins are on">
+                    <AlarmClock className="h-3 w-3" />
+                  </span>
+                )}
                 {isProcessing ? (
                   <span
                     className={cn(
@@ -544,6 +549,7 @@ function SidebarSessionItem({
             onArchiveSession={onArchiveSession}
             onDeleteSession={onDeleteSession}
             onFork={onForkSession ? () => onForkSession(session) : undefined}
+            checkIn={Boolean(session.checkIn)}
             t={t}
           />
         )}

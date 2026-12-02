@@ -417,6 +417,8 @@ export type SessionUpsertedEvent = {
     forkedFromSessionId?: string | null;
     /** Active ancestors outside the current page, for the Projects tree only. */
     forkAncestors?: SessionForkAncestor[];
+    /** Whether the session gets periodic progress check-ins. */
+    checkIn?: boolean;
   };
   project: SessionUpsertedProject | null;
   timestamp: string;

@@ -7,6 +7,8 @@ import { test, vi } from 'vitest';
 
 import SessionOptions from '@/modules/sidebar/SessionOptions';
 
+const { setCheckIn } = vi.hoisted(() => ({ setCheckIn: vi.fn(async () => ({ ok: true })) }));
+
 vi.mock('@/shared/api', () => ({
   api: {
     providerSessionId: async () => ({
@@ -18,6 +20,7 @@ vi.mock('@/shared/api', () => ({
         json: async () => ({ success: true, data: { providers: [] } }),
       }),
     },
+    scheduledMessages: { setCheckIn },
   },
 }));
 
@@ -76,6 +79,24 @@ test('archive archives directly and delete asks for the permanent delete', async
   fireEvent.click(screen.getByRole('menuitem', { name: /Delete session/ }));
   assert.deepEqual(onDeleteSession.mock.calls, [['session-1', 'Session one']]);
   assert.equal(onArchiveSession.mock.calls.length, 1);
+});
+
+test('the menu turns progress check-ins on and off', async () => {
+  const { rerender } = render(<SessionOptions {...optionsProps({ checkIn: false })} />);
+  await openMenu();
+  fireEvent.click(screen.getByRole('menuitem', { name: /Check in on progress/ }));
+  assert.deepEqual(setCheckIn.mock.calls, [['session-1', true]]);
+
+  rerender(<SessionOptions {...optionsProps({ checkIn: true })} />);
+  await openMenu();
+  fireEvent.click(screen.getByRole('menuitem', { name: /Stop progress check-ins/ }));
+  assert.deepEqual(setCheckIn.mock.calls[1], ['session-1', false]);
+});
+
+test('a row that does not know the check-in state offers no check-in item', async () => {
+  render(<SessionOptions {...optionsProps()} />);
+  await openMenu();
+  assert.equal(screen.queryByRole('menuitem', { name: /progress check-ins|Check in on progress/ }), null);
 });
 
 test('a running session offers neither archive nor delete', async () => {

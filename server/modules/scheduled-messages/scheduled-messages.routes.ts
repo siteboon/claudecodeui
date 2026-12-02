@@ -65,4 +65,16 @@ router.delete(
   }),
 );
 
+router.put(
+  '/check-ins/:sessionId',
+  asyncHandler(async (req: Request, res: Response) => {
+    const enabled: unknown = (req.body as Record<string, unknown> | undefined)?.enabled;
+    if (typeof enabled !== 'boolean') {
+      throw new AppError('enabled must be a boolean.', { code: 'INVALID_REQUEST_BODY', statusCode: 400 });
+    }
+    const sessionId = readString(req.params.sessionId, 'sessionId');
+    res.json(createApiSuccessResponse(scheduledMessagesService.setCheckIn(readUserId(req), sessionId, enabled)));
+  }),
+);
+
 export default router;

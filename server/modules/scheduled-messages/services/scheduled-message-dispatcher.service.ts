@@ -1,8 +1,11 @@
-import { scheduledMessagesDb, sessionDraftsDb } from '@/modules/database/index.js';
+import { randomUUID } from 'node:crypto';
+
+import { scheduledMessagesDb, sessionDraftsDb, sessionsDb } from '@/modules/database/index.js';
 import type { QueuedSessionMessageRecord, ScheduledMessageRow } from '@/modules/database/index.js';
 import { announceScheduledMessagesChanged } from '@/modules/scheduled-messages/services/scheduled-messages.service.js';
 import { chatRunRegistry, onRunSettled, runDetachedChatTurn } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
+import type { LLMProvider } from '@/shared/types.js';
 import { readQueuedChatMessage } from '@/shared/utils.js';
 
 /**
@@ -28,6 +31,11 @@ let unsubscribeRunSettled: (() => void) | null = null;
  * those sends finish, so they neither overtake nor interrupt them.
  */
 const sessionsSending = new Set<string>();
+
+/** Minutes between progress check-ins, from SESSION_CHECK_IN_MINUTES (default 30). */
+const CHECK_IN_MINUTES = Math.max(1, Number(process.env.SESSION_CHECK_IN_MINUTES) || 30);
+const CHECK_IN_PROMPT = `Progress check-in (sent every ${CHECK_IN_MINUTES} min): in a few lines, report what you did since the last check-in, what is running now and what comes next. Then carry on with your task.`;
+let checkInTimer: ReturnType<typeof setInterval> | null = null;
 
 function readOptions(raw: string): Record<string, unknown> {
   try {
@@ -206,6 +214,43 @@ export async function dispatchDueScheduledMessages(
   return sent;
 }
 
+/**
+ * Sends the progress check-in to every session marked for it, and returns how
+ * many it reached. Exported so a test can drive one round without the timer.
+ */
+export async function dispatchSessionCheckIns(runtime: ProviderRuntimeGateway): Promise<number> {
+  let reached = 0;
+  await Promise.all(sessionsDb.listCheckInSessions().map(async (session) => {
+    const sessionId = session.session_id;
+    if (chatRunRegistry.getRun(sessionId)?.status === 'running') {
+      // A turn is going: the check-in joins it between two tool calls.
+      const steered = await runtime.steer(session.provider as LLMProvider, sessionId, CHECK_IN_PROMPT, {
+        images: [],
+        files: [],
+        messageId: randomUUID(),
+      });
+      if (steered) reached += 1;
+    } else if (!isSessionBusy(sessionId, runtime)) {
+      // Idle, or its process has exited: a new turn wakes it, with the model,
+      // effort and permission mode it last ran with.
+      const result = await runDetachedChatTurn({
+        sessionId,
+        userId: session.check_in_user_id,
+        content: CHECK_IN_PROMPT,
+        options: {
+          model: session.model ?? undefined,
+          effort: session.effort ?? undefined,
+          permissionMode: session.permission_mode ?? undefined,
+        },
+      }, { runtime });
+      if (result.started) reached += 1;
+    }
+    // Otherwise background work holds the session's process, and a new turn
+    // would replace that process and stop the work: wait for the next round.
+  }));
+  return reached;
+}
+
 function logPassFailure(error: unknown): void {
   const message = error instanceof Error ? error.message : String(error);
   console.error('[ScheduledMessages] Dispatch pass failed', { error: message });
@@ -248,6 +293,11 @@ export function initializeScheduledMessageDispatcher(runtime: ProviderRuntimeGat
   // Never keep the process alive just to poll for scheduled messages.
   pollTimer.unref?.();
 
+  checkInTimer = setInterval(() => {
+    void dispatchSessionCheckIns(runtime).catch(logPassFailure);
+  }, CHECK_IN_MINUTES * 60_000);
+  checkInTimer.unref?.();
+
   // A message queued during a turn is sent as soon as that turn ends. Without
   // this the only sender is the poll above, so the user watches an idle
   // session for up to POLL_INTERVAL_MS before their queued turn starts — the
@@ -276,5 +326,9 @@ export function closeScheduledMessageDispatcher(): void {
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;
+  }
+  if (checkInTimer) {
+    clearInterval(checkInTimer);
+    checkInTimer = null;
   }
 }

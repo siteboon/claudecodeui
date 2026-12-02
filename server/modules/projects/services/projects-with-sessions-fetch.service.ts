@@ -15,6 +15,7 @@ type SessionSummary = {
   lastActivity: string;
   forkedFromSessionId: string | null;
   forkAncestors: SessionForkAncestor[];
+  checkIn: boolean;
 };
 
 type SessionRepositoryRow = {
@@ -24,6 +25,7 @@ type SessionRepositoryRow = {
   updated_at?: string | null;
   created_at?: string | null;
   forked_from_session_id?: string | null;
+  check_in_user_id?: number | null;
 };
 
 export type ProjectListItem = {
@@ -129,6 +131,7 @@ function mapSessionRowToSummary(row: SessionRepositoryRow): SessionSummary {
     lastActivity: row.updated_at ?? row.created_at ?? new Date().toISOString(),
     forkedFromSessionId: row.forked_from_session_id ?? null,
     forkAncestors: row.forked_from_session_id ? sessionsDb.getForkAncestors(row.session_id) : [],
+    checkIn: row.check_in_user_id != null,
   };
 }
 
