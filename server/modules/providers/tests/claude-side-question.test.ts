@@ -237,8 +237,10 @@ test('the fork resumes the session read-only with every measured option', { time
 
 test('the fork gets the env block of ~/.claude/settings.json, so a login set there still works', { timeout: 5000 }, async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'claude-side-question-home-'));
-  const originalHome = process.env.HOME;
-  process.env.HOME = homeDir;
+  // os.homedir() reads HOME, or USERPROFILE on Windows.
+  const homeVars = ['HOME', 'USERPROFILE'] as const;
+  const originalValues = homeVars.map((name) => process.env[name]);
+  for (const name of homeVars) process.env[name] = homeDir;
   try {
     await mkdir(path.join(homeDir, '.claude'));
     await writeFile(path.join(homeDir, '.claude', 'settings.json'), JSON.stringify({
@@ -257,11 +259,13 @@ test('the fork gets the env block of ~/.claude/settings.json, so a login set the
     script.emit(result('success', 'ok'));
     await outcome;
   } finally {
-    if (originalHome === undefined) {
-      delete process.env.HOME;
-    } else {
-      process.env.HOME = originalHome;
-    }
+    homeVars.forEach((name, index) => {
+      if (originalValues[index] === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = originalValues[index];
+      }
+    });
     await rm(homeDir, { recursive: true, force: true });
   }
 });
