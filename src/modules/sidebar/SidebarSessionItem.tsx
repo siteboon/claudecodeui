@@ -549,7 +549,7 @@ function SidebarSessionItem({
             onArchiveSession={onArchiveSession}
             onDeleteSession={onDeleteSession}
             onFork={onForkSession ? () => onForkSession(session) : undefined}
-            checkIn={Boolean(session.checkIn)}
+            checkIn={session.checkIn}
             t={t}
           />
         )}

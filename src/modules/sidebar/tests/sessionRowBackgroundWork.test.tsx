@@ -98,3 +98,8 @@ test('a session with progress check-ins on shows the alarm clock and tells its m
   assert.ok(getByTitle('Progress check-ins are on'));
   assert.equal(recordedOptionsProps.at(-1)?.checkIn, true);
 });
+
+test('a session whose check-in state is unknown keeps it unknown for its menu', () => {
+  renderRow({ isProcessing: false, hasBackgroundWork: false });
+  assert.equal(recordedOptionsProps.at(-1)?.checkIn, undefined);
+});

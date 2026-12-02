@@ -200,7 +200,12 @@ export default function SessionOptions({
               label: checkIn ? 'Stop progress check-ins' : 'Check in on progress',
               description: checkIn ? undefined : 'Wake this session on a timer and ask for a progress report.',
               icon: AlarmClock,
-              onSelect: () => { void api.scheduledMessages.setCheckIn(sessionId, !checkIn); },
+              // The row changes through the server's session update; only a failure is handled here.
+              onSelect: () => {
+                api.scheduledMessages.setCheckIn(sessionId, !checkIn)
+                  .then((response) => { if (!response.ok) throw new Error(`HTTP ${response.status}`); })
+                  .catch(() => alert('Failed to change progress check-ins. Please try again.'));
+              },
             }] : []),
             ...(canDelete && !isProcessing ? [{
               key: 'archive',

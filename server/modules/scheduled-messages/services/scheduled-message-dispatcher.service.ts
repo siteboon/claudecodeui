@@ -32,8 +32,11 @@ let unsubscribeRunSettled: (() => void) | null = null;
  */
 const sessionsSending = new Set<string>();
 
-/** Minutes between progress check-ins, from SESSION_CHECK_IN_MINUTES (default 30). */
-const CHECK_IN_MINUTES = Math.max(1, Number(process.env.SESSION_CHECK_IN_MINUTES) || 30);
+/**
+ * Minutes between progress check-ins, from SESSION_CHECK_IN_MINUTES (default 30).
+ * Capped at 35791 minutes, because setInterval turns a longer delay into 1 ms.
+ */
+const CHECK_IN_MINUTES = Math.min(35_791, Math.max(1, Number(process.env.SESSION_CHECK_IN_MINUTES) || 30));
 const CHECK_IN_PROMPT = `Progress check-in (sent every ${CHECK_IN_MINUTES} min): in a few lines, report what you did since the last check-in, what is running now and what comes next. Then carry on with your task.`;
 let checkInTimer: ReturnType<typeof setInterval> | null = null;
 

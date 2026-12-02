@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import type { TFunction } from 'i18next';
 import { test, vi } from 'vitest';
@@ -91,6 +91,16 @@ test('the menu turns progress check-ins on and off', async () => {
   await openMenu();
   fireEvent.click(screen.getByRole('menuitem', { name: /Stop progress check-ins/ }));
   assert.deepEqual(setCheckIn.mock.calls[1], ['session-1', false]);
+});
+
+test('a failed check-in change is reported, so the user can try again', async () => {
+  const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+  setCheckIn.mockResolvedValueOnce({ ok: false });
+  render(<SessionOptions {...optionsProps({ checkIn: false })} />);
+  await openMenu();
+  fireEvent.click(screen.getByRole('menuitem', { name: /Check in on progress/ }));
+  await waitFor(() => assert.equal(alertSpy.mock.calls.length, 1));
+  alertSpy.mockRestore();
 });
 
 test('a row that does not know the check-in state offers no check-in item', async () => {
