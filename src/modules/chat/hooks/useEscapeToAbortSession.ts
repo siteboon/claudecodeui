@@ -45,14 +45,20 @@ function isEscapeOwnedElsewhere(event: KeyboardEvent, composer: HTMLTextAreaElem
 type UseEscapeToAbortSessionArgs = {
   /** The listener is only attached while there is a running turn to stop. */
   canAbortSession: boolean;
+  /**
+   * Whether the chat is the visible workspace tab. The chat stays mounted while
+   * Shell, Files, Git or a plugin tab is shown, and an Escape pressed there
+   * belongs to that tab, not to a turn the user cannot see.
+   */
+  isActive: boolean;
   onAbortSession: () => void;
   /** The chat composer, the one text field where Escape stops the turn. */
   composerRef: RefObject<HTMLTextAreaElement>;
 };
 
 /**
- * Lets Escape stop the running turn from anywhere in the page, except where
- * Escape already means something else.
+ * Lets Escape stop the running turn from anywhere in the page while the chat
+ * tab is shown, except where Escape already means something else.
  *
  * The listener runs in the document's capture phase, ahead of every handler on
  * the focused element, so a rename input calling `stopPropagation` cannot
@@ -62,11 +68,12 @@ type UseEscapeToAbortSessionArgs = {
  */
 export function useEscapeToAbortSession({
   canAbortSession,
+  isActive,
   onAbortSession,
   composerRef,
 }: UseEscapeToAbortSessionArgs) {
   useEffect(() => {
-    if (!canAbortSession) {
+    if (!canAbortSession || !isActive) {
       return;
     }
 
@@ -86,5 +93,5 @@ export function useEscapeToAbortSession({
     return () => {
       document.removeEventListener('keydown', handleGlobalEscape, { capture: true });
     };
-  }, [canAbortSession, onAbortSession, composerRef]);
+  }, [canAbortSession, isActive, onAbortSession, composerRef]);
 }

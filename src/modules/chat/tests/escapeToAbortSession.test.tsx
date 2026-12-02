@@ -23,12 +23,14 @@ function appendElement<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
-function renderEscapeToAbort({ canAbortSession = true } = {}) {
+function renderEscapeToAbort({ canAbortSession = true, isActive = true } = {}) {
   const composer = appendElement('textarea');
   const composerRef: RefObject<HTMLTextAreaElement> = { current: composer };
   const onAbortSession = vi.fn();
-  renderHook(() => useEscapeToAbortSession({ canAbortSession, onAbortSession, composerRef }));
-  return { composer, onAbortSession };
+  const hook = renderHook((props: { isActive: boolean }) =>
+    useEscapeToAbortSession({ canAbortSession, isActive: props.isActive, onAbortSession, composerRef }),
+  { initialProps: { isActive } });
+  return { composer, onAbortSession, rerender: hook.rerender };
 }
 
 afterEach(() => {
@@ -36,6 +38,26 @@ afterEach(() => {
 });
 
 describe('Escape to stop the running turn', () => {
+  // The chat stays mounted, hidden, while another workspace tab (Shell, Files,
+  // Git, a plugin) is shown. Escape pressed there belongs to that tab: it must
+  // not stop a turn the user cannot even see, such as an orchestrator waiting
+  // on its workers.
+  it('leaves the turn running while the chat tab is hidden', () => {
+    const { onAbortSession, rerender } = renderEscapeToAbort({ isActive: false });
+    // e.g. the page itself right after switching tabs, or a terminal pane.
+    const otherTabPane = appendElement('div', { tabindex: '0' });
+
+    // fireEvent returns false when a listener called preventDefault: the key
+    // must reach the other tab untouched, not just leave the turn running.
+    expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(true);
+    expect(fireEvent.keyDown(otherTabPane, { key: 'Escape' })).toBe(true);
+    expect(onAbortSession).not.toHaveBeenCalled();
+
+    rerender({ isActive: true });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onAbortSession).toHaveBeenCalledTimes(1);
+  });
+
   it('stops the turn from the composer and from the page itself', () => {
     const { composer, onAbortSession } = renderEscapeToAbort();
 
