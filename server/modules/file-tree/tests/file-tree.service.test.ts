@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { createFileTreeService } from '@/modules/file-tree/file-tree.service.js';
@@ -203,6 +204,59 @@ test('listProjectFiles excludes gitignored entries only when requested', async (
   assert.deepEqual(tree.map((entry) => entry.name), ['src', '.gitignore', 'keep.log']);
   assert.deepEqual(tree[0]?.children?.map((entry) => entry.name), ['index.ts']);
   assert.equal(readDirectories.includes(cacheDirectory), false);
+});
+
+for (const [label, gitignore, fileNames] of [
+  ['one name against many wildcards', `${'*a'.repeat(40)}b\n`, ['a'.repeat(200)]],
+  ['many names against few wildcards', '*a*a*a*a*b\n', Array.from({ length: 300 }, (_, index) => `${'a'.repeat(200)}${index}`)],
+] as const) {
+  test(`listProjectFiles stays bounded and leaves the server responsive: ${label}`, async () => {
+    const projectRoot = path.resolve('file-tree-test-project');
+    const fileSystem = createFakeFileSystem({
+      access: async () => undefined,
+      readTextFile: async () => gitignore,
+      openDirectory: createDirectoryReader(() => [
+        createDirectoryEntry('node_modules', true),
+        ...fileNames.map((name) => createDirectoryEntry(name, false)),
+      ]),
+      lstat: async () => createStats(false, 0o644),
+    });
+    const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
+
+    let listed = false;
+    let longestPauseMs = 0;
+    const listing = service.listProjectFiles('project-1', { respectGitignore: true })
+      .finally(() => { listed = true; });
+    const startedAt = performance.now();
+    while (!listed) {
+      const tickedAt = performance.now();
+      await delay(20);
+      longestPauseMs = Math.max(longestPauseMs, performance.now() - tickedAt);
+    }
+    const tree = await listing;
+
+    assert.ok(performance.now() - startedAt < 8_000, 'the listing has to settle');
+    assert.ok(longestPauseMs < 1_500, `the event loop was blocked for ${longestPauseMs} ms`);
+    // The patterns match none of the names; `node_modules` is always excluded.
+    assert.deepEqual(tree.map((entry) => entry.name).sort(), [...fileNames].sort());
+  });
+}
+
+test('listProjectFiles falls back to conventional directory names for an oversized gitignore', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const fileSystem = createFakeFileSystem({
+    access: async () => undefined,
+    readTextFile: async () => 'kept.txt\n'.repeat(100_000),
+    openDirectory: createDirectoryReader(() => [
+      createDirectoryEntry('dist', true),
+      createDirectoryEntry('kept.txt', false),
+    ]),
+    lstat: async () => createStats(false, 0o644),
+  });
+  const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
+
+  const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
+  assert.deepEqual(tree.map((entry) => entry.name), ['kept.txt']);
 });
 
 test('listProjectFiles falls back to conventional directory names when no gitignore exists', async () => {
