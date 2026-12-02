@@ -7,8 +7,9 @@ import path from 'node:path';
 // cross-spawn: drop-in spawn with Windows .cmd/PATHEXT resolution.
 import spawn from 'cross-spawn';
 
-import { appConfigDb } from '@/modules/database/index.js';
+import { appConfigDb, getDatabasePath, projectsDb } from '@/modules/database/index.js';
 import { providerMcpService } from '@/modules/providers/index.js';
+import { getGlobalImageAssetsDir } from '@/shared/image-attachments.js';
 import { getModuleDirectory } from '@/shared/utils.js';
 
 import { getBrowserUseRuntime } from './browser-use-runtime.js';
@@ -371,6 +372,51 @@ const MAX_UPLOAD_FILE_BYTES = 25 * 1024 * 1024;
  * Only absolute paths to existing regular files within the size cap are accepted, and symlinks are
  * resolved so the size/type checks apply to the real target.
  */
+function realPathOrNull(filePath: string): string | null {
+  try {
+    return fs.realpathSync(filePath);
+  } catch {
+    return null;
+  }
+}
+
+function isInsideDirectory(directory: string, candidate: string): boolean {
+  const relative = path.relative(directory, candidate);
+  return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+function isDatabaseFile(realPath: string): boolean {
+  const info = fs.statSync(realPath);
+  return ['', '-wal', '-shm', '-journal'].some((suffix) => {
+    const candidate = fs.statSync(`${getDatabasePath()}${suffix}`, { throwIfNoEntry: false });
+    // Identity, not the name: a hard link elsewhere is the same database.
+    return candidate !== undefined && candidate.dev === info.dev && candidate.ino === info.ino;
+  });
+}
+
+/**
+ * Whether an agent may attach this file to a page: project content and chat
+ * attachments, never the server's own data. The page is the caller's choice, so
+ * an upload sends the file to whoever runs it.
+ */
+function isUploadableFile(realPath: string): boolean {
+  const attachmentsDir = realPathOrNull(getGlobalImageAssetsDir());
+  if (attachmentsDir && isInsideDirectory(attachmentsDir, realPath)) {
+    return true;
+  }
+
+  // A registered project may contain the server's data folder (a home directory does).
+  const dataDir = realPathOrNull(path.join(os.homedir(), '.cloudcli'));
+  if ((dataDir && isInsideDirectory(dataDir, realPath)) || isDatabaseFile(realPath)) {
+    return false;
+  }
+
+  return projectsDb.getProjectPaths().some((project) => {
+    const root = realPathOrNull(project.project_path);
+    return root !== null && isInsideDirectory(root, realPath);
+  });
+}
+
 function resolveUploadFiles(rawPaths: string[]): string[] {
   if (rawPaths.length === 0) {
     throw new Error('Provide at least one file path.');
@@ -382,14 +428,13 @@ function resolveUploadFiles(rawPaths: string[]): string[] {
     if (!path.isAbsolute(rawPath)) {
       throw new Error(`File path must be absolute: ${rawPath}`);
     }
-    let realPath: string;
-    let stat: fs.Stats;
-    try {
-      realPath = fs.realpathSync(rawPath);
-      stat = fs.statSync(realPath);
-    } catch {
-      throw new Error(`File not found: ${rawPath}`);
+    const realPath = realPathOrNull(rawPath);
+    // One message for a missing file and for one outside the roots, so the tool
+    // does not report which files exist elsewhere on the host.
+    if (!realPath || !isUploadableFile(realPath)) {
+      throw new Error(`Only files of a registered project or chat attachments can be uploaded: ${rawPath}`);
     }
+    const stat = fs.statSync(realPath);
     if (!stat.isFile()) {
       throw new Error(`Not a regular file: ${rawPath}`);
     }
