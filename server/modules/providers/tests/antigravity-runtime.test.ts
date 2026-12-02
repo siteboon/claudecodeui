@@ -6,6 +6,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 
+import { parseAntigravityModelsStdout } from '@/modules/providers/list/antigravity/antigravity-models.provider.js';
 import { AntigravitySessionsProvider } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import { createAntigravityRuntime, resolveAntigravityPermissionArgs } from '@/modules/providers/list/antigravity/antigravity-runtime.provider.js';
 import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/index.js';
@@ -78,7 +79,9 @@ test('AGY forwards model effort and both attachment types through the shared pro
     images: [{ path: '/assets/screen.png', name: '화면.png' }],
     files: [{ path: '/assets/spec.txt', name: '요구사항.txt' }],
   }, writer, createRuntimeContext({ getProviderModels: async () => ({
-    DEFAULT: 'gemini', OPTIONS: [{ value: 'gemini', label: 'Gemini', effort: { default: 'low', values: [{ value: 'low' }, { value: 'high' }] } }],
+    DEFAULT: 'gemini', OPTIONS: [{ value: 'gemini', label: 'Gemini', effort: {
+      default: 'low', values: [{ value: 'low', modelId: 'gemini-low' }, { value: 'high', modelId: 'gemini-high' }],
+    } }],
   }) }));
   await tick();
   assert.equal(args[args.indexOf('--model') + 1], 'gemini-high');
@@ -130,6 +133,41 @@ test('AGY does not pass effort to fixed models and rejects unsupported adjustabl
   assert.equal(launches, 1);
 });
 
+test('AGY starts a resumed run when the recorded model and requested level used to conflict', async () => {
+  const catalog = parseAntigravityModelsStdout(
+    'gemini-4-hydrogen-high\tHydrogen (High)\ngemini-4-hydrogen-low\tHydrogen (Low)\n',
+  );
+  for (const selection of [
+    { recordedModel: 'gemini-4-hydrogen-high', request: 'low', recorded: 'high', nativeModel: 'gemini-4-hydrogen-low', probes: 1 },
+    { recordedModel: 'gemini-4-hydrogen', request: 'default', recorded: 'low', nativeModel: 'gemini-4-hydrogen', probes: 0 },
+    { recordedModel: 'gemini-4-hydrogen', request: undefined, recorded: 'low', nativeModel: 'gemini-4-hydrogen-low', probes: 1 },
+    { recordedModel: 'gemini-4-hydrogen', request: undefined, recorded: 'max', nativeModel: 'gemini-4-hydrogen', probes: 1 },
+    { recordedModel: 'gemini-4-hydrogen-low', request: undefined, recorded: undefined, nativeModel: 'gemini-4-hydrogen-low', probes: 0 },
+  ]) {
+    const child = createFakeProcess();
+    let args: string[] = [];
+    let probes = 0;
+    const runtime = createAntigravityRuntime({ spawnProcess: (_command, flags) => {
+      args = flags;
+      return child as never;
+    } });
+    const { writer } = createWriter();
+    const pending = runtime.run('Continue', { sessionId: 'app-id', effort: selection.request }, writer, createRuntimeContext({
+      resolveProviderSessionId: () => 'native-id',
+      resolveResumeModel: async () => selection.recordedModel,
+      readRecordedEffort: (sessionId) => sessionId === 'app-id' ? selection.recorded : undefined,
+      getProviderModels: async () => { probes += 1; return catalog; },
+    }));
+    await tick();
+    assert.equal(args[args.indexOf('--conversation') + 1], 'native-id');
+    assert.equal(args[args.indexOf('--model') + 1], selection.nativeModel);
+    assert.equal(args.includes('--effort'), false);
+    assert.equal(probes, selection.probes);
+    finish(child);
+    await pending;
+  }
+});
+
 function sideQuestion(overrides: Partial<SideQuestionRequest> = {}): SideQuestionRequest {
   return {
     appSessionId: 'parent-app', providerSessionId: 'parent-native', projectPath: '/workspace',
@@ -152,10 +190,14 @@ test('AGY side questions stream on an independent native snapshot with enforced 
     spawnProcess: (_command, flags) => { args = flags; return child as never; },
   });
   const chunks: string[] = [];
-  const pending = runtime.askSideQuestion!(sideQuestion(), { delta: (text) => chunks.push(text) }, createRuntimeContext());
+  const pending = runtime.askSideQuestion!(sideQuestion(), { delta: (text) => chunks.push(text) }, createRuntimeContext({
+    readRecordedEffort: (sessionId) => sessionId === 'parent-app' ? 'low' : undefined,
+    getProviderModels: async () => parseAntigravityModelsStdout('agy-model-low\tModel (Low)\nagy-model-high\tModel (High)'),
+  }));
   await tick();
   assert.equal(args[args.indexOf('--conversation') + 1], 'side-native');
-  assert.equal(args[args.indexOf('--model') + 1], 'agy-model');
+  assert.equal(args[args.indexOf('--model') + 1], 'agy-model-low');
+  assert.equal(args.includes('--effort'), false);
   assert.equal(args[args.indexOf('--mode') + 1], 'plan');
   assert.equal(args[args.indexOf('--agent') + 1], 'readonly-agent');
   assert.equal(args[args.indexOf('--add-dir') + 1], '/workspace');

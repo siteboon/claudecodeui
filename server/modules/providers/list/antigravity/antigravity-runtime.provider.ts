@@ -5,7 +5,7 @@ import crossSpawn from 'cross-spawn';
 
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
 import { AntigravityForkProvider } from '@/modules/providers/list/antigravity/antigravity-fork.provider.js';
-import { resolveAntigravityModelId } from '@/modules/providers/list/antigravity/antigravity-models.provider.js';
+import { resolveAntigravityModelArgs } from '@/modules/providers/list/antigravity/antigravity-models.provider.js';
 import { antigravityRunBindings } from '@/modules/providers/services/antigravity-run-bindings.service.js';
 import type {
   AnyRecord,
@@ -181,11 +181,12 @@ async function runAntigravity(
 
   const args = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
   if (providerSessionId) args.push('--conversation', providerSessionId);
-  const effort = readStringOption(options, 'effort');
+  const requestedEffort = readStringOption(options, 'effort');
   try {
-    // The catalog costs an `agy models` run, so it is read only when a level was picked.
-    if (resolvedModel && effort && effort !== 'default') {
-      args.push('--model', resolveAntigravityModelId(await context.getProviderModels(), resolvedModel, effort));
+    const effort = requestedEffort ?? context.readRecordedEffort?.(appSessionId ?? undefined);
+    // Only a selected level needs native catalog discovery.
+    if (effort && effort !== 'default') {
+      args.push(...resolveAntigravityModelArgs(await context.getProviderModels(), resolvedModel, effort, !requestedEffort));
     } else if (resolvedModel) {
       args.push('--model', resolvedModel);
     }
@@ -474,7 +475,11 @@ export function createAntigravityRuntime(overrides: Partial<AntigravityRuntimeDe
               sink.delta(message.content);
             }
           },
-        }, { ...context, resolveResumeModel: async () => model }, fork.providerSessionId,
+        }, {
+          ...context,
+          resolveResumeModel: async () => model,
+          readRecordedEffort: () => context.readRecordedEffort?.(request.appSessionId),
+        }, fork.providerSessionId,
         dependencies, new Map(), { aborted: false }, () => {}, {
           signal: request.signal, agentName: fork.agentName, projectPath: request.projectPath ?? process.cwd(),
         });

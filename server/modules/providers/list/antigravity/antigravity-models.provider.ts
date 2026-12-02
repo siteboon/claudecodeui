@@ -11,58 +11,72 @@ import {
 } from '@/shared/index.js';
 
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
-const EFFORT_SUFFIX = /^(.*)-(low|medium|high|xhigh|max)$/;
+const EFFORT_SUFFIX = /^(.+)-(low|medium|high|xhigh|max)$/;
 
-/**
- * AGY lists one id per reasoning level (`gemini-4-hydrogen-high`, `-low`, ...).
- * Siblings collapse into one option whose effort menu picks the level, so the
- * model menu and the effort menu can't disagree. The first listed sibling is
- * the default level.
- */
+/** Lists a reasoning family once and retains the exact ID for each available level. */
 function withReasoningEffort(options: ProviderModelOption[]): ProviderModelOption[] {
-  const result: ProviderModelOption[] = [];
-  const seen = new Set<string>();
-  for (const option of options) {
-    const match = EFFORT_SUFFIX.exec(option.value);
-    const siblings = match ? options.filter((other) => EFFORT_SUFFIX.exec(other.value)?.[1] === match[1]) : [];
-    if (!match || siblings.length < 2) {
-      result.push(option);
+  const byId = new Map(options.map((option) => [option.value, option]));
+  const families = new Map<string, Map<string, ProviderModelOption>>();
+  for (const option of byId.values()) {
+    const variant = EFFORT_SUFFIX.exec(option.value);
+    if (!variant) continue;
+    const [, family, level] = variant;
+    const members = families.get(family) ?? new Map<string, ProviderModelOption>();
+    members.set(level, option);
+    families.set(family, members);
+  }
+
+  const visible = new Map<string, ProviderModelOption>();
+  for (const option of byId.values()) {
+    const variant = EFFORT_SUFFIX.exec(option.value);
+    const family = variant?.[1] ?? option.value;
+    const members = families.get(family);
+    const baseOption = byId.get(family);
+    if (!members || (members.size < 2 && !baseOption)) {
+      visible.set(option.value, option);
       continue;
     }
-    if (seen.has(match[1])) continue;
-    seen.add(match[1]);
-    const present = new Set(siblings.map((other) => EFFORT_SUFFIX.exec(other.value)![2]));
-    result.push({
-      ...option,
-      value: match[1],
-      label: option.label.replace(/\s*\((low|medium|high|xhigh|max)\)\s*$/i, '') || match[1],
-      effort: { default: match[2], values: EFFORT_LEVELS.filter((level) => present.has(level)).map((value) => ({ value })) },
+    if (visible.has(family)) continue;
+
+    const [defaultLevel, defaultOption] = members.entries().next().value!;
+    const label = defaultOption.label === defaultOption.value
+      ? family
+      : defaultOption.label.replace(/\s*\((low|medium|high|xhigh|max)\)\s*$/i, '');
+    visible.set(family, {
+      ...defaultOption,
+      ...baseOption,
+      value: family,
+      label: baseOption?.label || label || family,
+      effort: {
+        default: defaultLevel,
+        values: EFFORT_LEVELS.flatMap((value) => {
+          const member = members.get(value);
+          return member ? [{ value, modelId: member.value }] : [];
+        }),
+      },
     });
   }
-  return result;
+  return [...visible.values()];
 }
 
-/**
- * Turns a model and a chosen effort into the single id AGY accepts. AGY rejects
- * `--model x-high --effort low`, so a grouped model goes out as `<base>-<level>`.
- * Ids saved before grouping (`x-high`) still resolve to their group. Fixed
- * models ignore the effort.
- */
-export function resolveAntigravityModelId(
+/** Used by the Antigravity runtime and its tests to translate a selection to CLI flags. */
+export function resolveAntigravityModelArgs(
   catalog: ProviderModelsDefinition,
-  model: string,
+  model: string | undefined,
   effort: string,
-): string {
-  const match = EFFORT_SUFFIX.exec(model);
+  allowUnavailableEffort = false,
+): string[] {
   const option = catalog.OPTIONS.find((candidate) => candidate.value === model)
-    ?? (match ? catalog.OPTIONS.find((candidate) => candidate.value === match[1] && candidate.effort) : undefined);
-  if (!option?.effort) return model;
-  if (!option.effort.values.some((value) => value.value === effort)) {
+    ?? catalog.OPTIONS.find((candidate) => model && candidate.effort?.values.some((level) => level.modelId === model));
+  const selectedLevel = option?.effort?.values.find((level) => level.value === effort);
+  if (selectedLevel?.modelId) return ['--model', selectedLevel.modelId];
+  if (selectedLevel && model) return ['--model', model, '--effort', effort];
+
+  if ((!option || option.effort) && !allowUnavailableEffort) {
     throw new Error(`Unsupported Antigravity effort: ${effort}`);
   }
-  return `${option.value}-${effort}`;
+  return model ? ['--model', model] : [];
 }
-
 
 /** Used by AntigravityProviderModels and its tests when live discovery is unavailable; not an entitlement check. */
 export const ANTIGRAVITY_FALLBACK_MODELS: ProviderModelsDefinition = {

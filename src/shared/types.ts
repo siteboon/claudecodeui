@@ -19,6 +19,8 @@ export type ProviderModelOption = {
     values: {
       value: string;
       description?: string;
+      /** Native model ID used to select this level when the CLI lists separate variants. */
+      modelId?: string;
     }[];
   };
 };

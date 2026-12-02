@@ -8,7 +8,7 @@ import {
   ANTIGRAVITY_FALLBACK_MODELS,
   AntigravityProviderModels,
   parseAntigravityModelsStdout,
-  resolveAntigravityModelId,
+  resolveAntigravityModelArgs,
 } from '@/modules/providers/list/antigravity/antigravity-models.provider.js';
 
 test('parseAntigravityModelsStdout converts agy model lines to model options', () => {
@@ -49,20 +49,43 @@ test('level variants collapse into one model whose effort menu lists only the le
   );
   assert.deepEqual(models.OPTIONS.map((option) => option.value), ['gemini-pro', 'fixed-thinking', 'single-high']);
   assert.equal(models.OPTIONS[0].label, 'Pro');
-  assert.deepEqual(models.OPTIONS[0].effort, { default: 'high', values: [{ value: 'low' }, { value: 'high' }] });
+  assert.deepEqual(models.OPTIONS[0].effort, {
+    default: 'high',
+    values: [{ value: 'low', modelId: 'gemini-pro-low' }, { value: 'high', modelId: 'gemini-pro-high' }],
+  });
   assert.equal(models.OPTIONS[1].effort, undefined);
   assert.equal(models.OPTIONS[2].effort, undefined);
   assert.equal(models.DEFAULT, 'gemini-pro');
 });
 
-test('a grouped model and a level resolve to the one id AGY accepts', () => {
+test('a family present as both a bare ID and level variants appears once with its native label', () => {
+  const models = parseAntigravityModelsStdout('gemini-pro-low\nfixed\tFixed\ngemini-pro\tPro\ngemini-pro-low\n');
+  assert.deepEqual(models.OPTIONS.map((model) => model.value), ['gemini-pro', 'fixed']);
+  assert.equal(models.OPTIONS[0].label, 'Pro');
+  assert.deepEqual(models.OPTIONS[0].effort?.values, [{ value: 'low', modelId: 'gemini-pro-low' }]);
+});
+
+test('a grouped model selects a native level and a custom model still uses the separate effort flag', () => {
   const catalog = parseAntigravityModelsStdout('gemini-pro-high\tPro (High)\ngemini-pro-low\tPro (Low)\nfixed\tFixed\n');
-  assert.equal(resolveAntigravityModelId(catalog, 'gemini-pro', 'low'), 'gemini-pro-low');
-  // Saved before grouping: the old id's level no longer fights the chosen one.
-  assert.equal(resolveAntigravityModelId(catalog, 'gemini-pro-high', 'low'), 'gemini-pro-low');
-  assert.equal(resolveAntigravityModelId(catalog, 'fixed', 'high'), 'fixed');
-  assert.equal(resolveAntigravityModelId(catalog, 'custom-model', 'high'), 'custom-model');
-  assert.throws(() => resolveAntigravityModelId(catalog, 'gemini-pro', 'xhigh'), /Unsupported Antigravity effort/);
+  catalog.OPTIONS.push({ value: 'custom', label: 'Custom', isCustom: true, effort: { values: [{ value: 'low' }] } });
+  assert.deepEqual(resolveAntigravityModelArgs(catalog, 'gemini-pro', 'low'), ['--model', 'gemini-pro-low']);
+  assert.deepEqual(resolveAntigravityModelArgs(catalog, 'gemini-pro-high', 'low'), ['--model', 'gemini-pro-low']);
+  assert.deepEqual(resolveAntigravityModelArgs(catalog, 'fixed', 'high'), ['--model', 'fixed']);
+  assert.deepEqual(resolveAntigravityModelArgs(catalog, 'custom', 'low'), ['--model', 'custom', '--effort', 'low']);
+  assert.throws(() => resolveAntigravityModelArgs(catalog, 'unknown', 'high'), /Unsupported Antigravity effort/);
+  assert.throws(() => resolveAntigravityModelArgs(catalog, 'gemini-pro', 'xhigh'), /Unsupported Antigravity effort/);
+  assert.deepEqual(resolveAntigravityModelArgs(catalog, 'gemini-pro', 'xhigh', true), ['--model', 'gemini-pro']);
+});
+
+test('all supported effort levels use the corresponding published CLI ID', () => {
+  const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const catalog = parseAntigravityModelsStdout(
+    levels.map((level) => `test-model-${level}\tTest (${level})`).join('\n'),
+  );
+  assert.deepEqual(catalog.OPTIONS[0].effort?.values.map(({ value }) => value), levels);
+  for (const level of levels) {
+    assert.deepEqual(resolveAntigravityModelArgs(catalog, 'test-model', level), ['--model', `test-model-${level}`]);
+  }
 });
 
 test('fallback catalog includes every model family reported for Free and Plus accounts', () => {
