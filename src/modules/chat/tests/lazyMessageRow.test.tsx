@@ -444,4 +444,76 @@ describe('LazyMessageRow scroll restoration', () => {
     expect(queryByTestId('row-content')).not.toBeNull();
     expect(writtenOffset).toBe(700);
   });
+
+  it('restores the displacement a layout clamp leaves behind on a partway offset', () => {
+    vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
+    vi.stubGlobal('CSS', { supports: () => false });
+
+    const { container: root, queryByTestId } = render(
+      <Harness initiallyNearViewport={false} content={<span data-testid="row-content">nothing</span>} />,
+    );
+    const observer = StubIntersectionObserver.instances[0];
+    const wrapper = observer.observed[0] as HTMLElement;
+    const scroller = root.firstElementChild as HTMLElement;
+    // 50px above the bottom edge, not parked on it. The model declares the
+    // mounted content 0px tall, the way a hidden thinking row renders nothing.
+    const scrollOffset = modelScrollerAndRow(scroller, wrapper, -80, 0);
+    scrollOffset.set(2350);
+
+    fireIntersection(observer, wrapper, true);
+
+    // The 100px shrink pulls the maximum 2400 → 2300 and layout clamps the
+    // parked offset onto it, but preserving the visible content needs the full
+    // displacement: 2350 − 100 = 2250. Skipping the clamped row entirely would
+    // leave 2300; correcting from the clamped live offset would land on 2200.
+    expect(queryByTestId('row-content')).not.toBeNull();
+    expect(scrollOffset.get()).toBe(2250);
+  });
+
+  it('carries viewport drift into the commit so later rows keep it', () => {
+    vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
+    vi.stubGlobal('CSS', { supports: () => false });
+
+    const { container: root, queryAllByTestId } = render(<Harness initiallyNearViewport={false} rows={2} />);
+    const observer = StubIntersectionObserver.instances[0];
+    const [firstRow, secondRow] = observer.observed as HTMLElement[];
+    const scroller = root.firstElementChild as HTMLElement;
+    scroller.getBoundingClientRect = () => ({ top: 0, bottom: 600, height: 600 }) as DOMRect;
+    Object.defineProperty(scroller, 'scrollHeight', { get: () => 2400 + 800 + 500, configurable: true });
+    Object.defineProperty(scroller, 'clientHeight', { get: () => 600, configurable: true });
+    // Both captures read the offset at band entry (460); by the time the
+    // commit runs, momentum has moved the viewport to 400. After a row writes
+    // its correction, reads report that written offset — the state a real
+    // container would have.
+    const capturedReads = [460, 460];
+    let writtenOffset = 0;
+    Object.defineProperty(scroller, 'scrollTop', {
+      get: () => (capturedReads.length > 0 ? (capturedReads.shift() as number) : (writtenOffset || 400)),
+      set: (value: number) => { writtenOffset = value; },
+      configurable: true,
+    });
+    const modelRow = (wrapper: HTMLElement, rowTop: number): void => {
+      const rowHeight = () => (wrapper.style.height === '' ? 400 : parseFloat(wrapper.style.height));
+      wrapper.getBoundingClientRect = () => {
+        const height = rowHeight();
+        return { width: 800, height, top: rowTop, bottom: rowTop + height } as DOMRect;
+      };
+    };
+    modelRow(firstRow, -560);
+    modelRow(secondRow, -450);
+
+    const placeholderRect = { width: 800, height: 100 };
+    act(() => {
+      observer.callback(
+        [makeEntry(firstRow, true, placeholderRect), makeEntry(secondRow, true, placeholderRect)],
+        observer as unknown as IntersectionObserver,
+      );
+    });
+
+    expect(queryAllByTestId('row-content')).toHaveLength(2);
+    // Combined displacement 600 from the moved viewport 400 = 1000. Measuring
+    // the second row against the first row's write would recompute from the
+    // shared base and land on 1060, 60px past where the user scrolled to.
+    expect(writtenOffset).toBe(1000);
+  });
 });

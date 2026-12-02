@@ -40,7 +40,10 @@ const browserAnchorsScrollChanges = (): boolean =>
 type ScrollCorrectionLedger = {
   /** The captured offset the commit's combined displacement starts from. */
   baseTop: number | null;
-  /** Height changes contributed by the commit's rows so far. */
+  /**
+   * Height changes contributed by the commit's rows so far, plus any viewport
+   * drift the commit has absorbed.
+   */
   totalDelta: number;
   /**
    * The offset the ledger last wrote for this commit, after clamping. A row's
@@ -155,11 +158,15 @@ export default function LazyMessageRow({
     // the user is looking at; growth below is naturally revealed by scrolling.
     if (heightDelta === 0 || !(elementRect.top < containerRect.top)) return;
     const maxOffset = Math.max(container.scrollHeight - container.clientHeight, 0);
-    // The layout this measurement forces can itself clamp scrollTop (a
-    // shrinking row at the container's bottom edge already moved it to the new
-    // maximum, which is exactly the correction we would apply) — adding the
-    // delta again there would correct twice.
-    if (base.top > maxOffset && container.scrollTop === maxOffset) return;
+    // Layout clamps the offset into the changed scroll range when the change
+    // pulled the maximum under a parked offset (a shrinking row at or near the
+    // bottom edge). The clamp erases the drift signal, so a clamped row
+    // targets the captured offset without drift rather than skipping the
+    // correction: at the bottom edge the clamp alone already preserves the
+    // view, and a partway offset would otherwise keep a double-counted
+    // remainder — while applying the delta to the live offset would correct
+    // the bottom edge twice.
+    const clampedByLayout = base.top > maxOffset && container.scrollTop === maxOffset;
     // Contribute to the commit's combined displacement instead of writing an
     // absolute offset from this row's own capture: rows mounting in one commit
     // would otherwise each write from the same captured offset and the last
@@ -171,15 +178,15 @@ export default function LazyMessageRow({
     }
     if (ledger.baseTop === null) ledger.baseTop = base.top;
     // Momentum scrolling moves the viewport between the band-entry capture and
-    // this commit (React can run the observer's update in a later task), and
-    // rows earlier in this commit have already written their share. Measure
-    // the drift against the offset the ledger last wrote: the movement is
-    // included in the target, without misreading an earlier row's write as
-    // user scrolling.
-    const referenceOffset = ledger.lastWritten ?? ledger.baseTop;
-    const drift = container.scrollTop - referenceOffset;
-    ledger.totalDelta += heightDelta;
-    const target = Math.min(Math.max(ledger.baseTop + drift + ledger.totalDelta, 0), maxOffset);
+    // this commit (React can run the observer's update in a later task).
+    // Measure the drift against the offset the ledger last wrote and carry it
+    // into the accumulated displacement: the commit keeps the movement once,
+    // instead of later rows recomputing against the shared base and dropping
+    // it — or re-reading it from an earlier row's write and doubling it.
+    const referenceOffset = clampedByLayout ? null : (ledger.lastWritten ?? ledger.baseTop);
+    const drift = referenceOffset === null ? 0 : container.scrollTop - referenceOffset;
+    ledger.totalDelta += drift + heightDelta;
+    const target = Math.min(Math.max(ledger.baseTop + ledger.totalDelta, 0), maxOffset);
     ledger.lastWritten = target;
     container.scrollTop = target;
     queueMicrotask(() => {
