@@ -1,9 +1,10 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import fs from 'node:fs';
+import fs, { constants as fsConstants } from 'node:fs';
 import {
   access,
   lstat,
   mkdir,
+  open,
   readFile,
   readdir,
   readlink,
@@ -487,6 +488,55 @@ export async function validateWorkspacePath(requestedPath: string): Promise<Work
       valid: false,
       error: `Path validation failed: ${(error as Error).message}`,
     };
+  }
+}
+
+// ---------------------------
+//----------------- UNTRUSTED FILE READING UTILITIES ------------
+/**
+ * Reads a file whose path or content another party controls.
+ *
+ * The file is opened without blocking and must be a regular file, so a FIFO or
+ * a device (reached directly or through a link) cannot hold a thread of the
+ * filesystem pool. The size is limited on the open handle and again while
+ * reading, so a file that grows, or one such as `/proc` entries that reports
+ * size 0, stays bounded.
+ *
+ * Throws an `AppError` with code `NOT_REGULAR_FILE` (422) or `FILE_TOO_LARGE`
+ * (413); filesystem errors keep their own `code`.
+ *
+ * Used by the Projects module (TaskMaster summary, display name from
+ * `package.json`) and the TaskMaster routes, which read files a repository
+ * supplies.
+ */
+export async function readRegularFile(filePath: string, maxBytes: number): Promise<Buffer> {
+  const handle = await open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      throw new AppError('Not a regular file', { code: 'NOT_REGULAR_FILE', statusCode: 422 });
+    }
+    const tooLarge = () => new AppError('File is too large', { code: 'FILE_TOO_LARGE', statusCode: 413 });
+    if (info.size > maxBytes) {
+      throw tooLarge();
+    }
+
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for (;;) {
+      const chunk = Buffer.allocUnsafe(64 * 1024);
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (bytesRead === 0) {
+        return Buffer.concat(chunks, total);
+      }
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw tooLarge();
+      }
+      chunks.push(chunk.subarray(0, bytesRead));
+    }
+  } finally {
+    await handle.close();
   }
 }
 
