@@ -157,7 +157,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
   },
   antigravity: {
     provider: 'antigravity',
-    permissionModes: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
+    permissionModes: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
     defaultPermissionMode: 'default',
     // Like Cursor's text transport, validated assets are passed as references
     // for native file/image tools, rather than unsupported stream-json blocks.

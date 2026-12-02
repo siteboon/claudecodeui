@@ -19,6 +19,8 @@ type AcpTurnOptions = {
   providerSessionId: string | null;
   model: string | undefined;
   effort: string | undefined;
+  /** Native ACP mode id (`default`, `accept-edits`, `auto`, `plan`) applied before the prompt. */
+  mode: string;
   prompt: string;
   send(message: AnyRecord): void;
   end(): void;
@@ -223,7 +225,14 @@ export class AntigravityAcpTurn {
     const effortConfig = (updatedConfig.length ? updatedConfig : config).find((option) => option?.id === 'thought_level');
     // Selecting a model can reset thinking even if the previous level matched.
     await select(effortConfig, this.options.effort ?? variant?.level, Boolean(selectedModel && selectedModel !== modelConfig?.currentValue));
-    if (!this.stopped) await this.request('session/set_mode', { sessionId: this.sessionId, modeId: 'default' });
+    // An older CLI may not offer every mode; fall back to stream-json instead of running in the wrong one.
+    const modes = readObjectRecord(session.modes);
+    const available = Array.isArray(modes?.availableModes)
+      ? modes.availableModes.map((mode: unknown) => readObjectRecord(mode)?.id) : null;
+    if (available && !available.includes(this.options.mode)) {
+      throw new AntigravityAcpUnavailable(`This Antigravity CLI has no ACP mode "${this.options.mode}".`);
+    }
+    if (!this.stopped) await this.request('session/set_mode', { sessionId: this.sessionId, modeId: this.options.mode });
   }
 
   start(): void {

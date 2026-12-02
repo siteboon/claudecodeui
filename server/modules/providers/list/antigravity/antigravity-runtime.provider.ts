@@ -97,11 +97,16 @@ function createAntigravityStdoutFilter(sendVisibleText: (text: string) => void) 
   };
 }
 
+const ACP_MODE_BY_PERMISSION_MODE: Record<string, string> = {
+  default: 'default', acceptEdits: 'accept-edits', auto: 'auto', plan: 'plan',
+};
+
 /** Providers module runtime tests consume the native permission flag mapping. */
 export function resolveAntigravityPermissionArgs(permissionMode: unknown): string[] {
   switch (permissionMode) {
     case 'plan': return ['--mode', 'plan'];
     case 'acceptEdits': return ['--mode', 'accept-edits'];
+    case 'auto': return ['--mode', 'auto'];
     case 'bypassPermissions': return ['--dangerously-skip-permissions'];
     // Native auto mode can approve edits; explicitly select review mode.
     // https://antigravity.google/docs/cli/modes documents agentMode: ''.
@@ -132,7 +137,7 @@ function reportDeniedActions(actions: unknown, writer: ProviderRuntimeWriter, se
   const blocked = names.size ? `Antigravity blocked these actions: ${[...names].join(', ')}.` : 'Antigravity blocked one or more actions.';
   writer.send(createNormalizedMessage({
     kind: 'error', provider: 'antigravity', sessionId,
-    content: `${blocked} Headless runs automatically deny actions that require approval. Review the Antigravity permission rules, or use Default mode with an ACP-capable Antigravity CLI to approve individual actions in chat.`,
+    content: `${blocked} Headless runs automatically deny actions that require approval. Review the Antigravity permission rules, or run the chat in any mode except Bypass with an ACP-capable Antigravity CLI to approve individual actions.`,
   }));
 }
 
@@ -206,6 +211,8 @@ async function runAntigravity(
   const args = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
   const permissionMode = options.permissionMode;
   const useDefaultPermissions = permissionMode !== 'plan' && permissionMode !== 'acceptEdits' && permissionMode !== 'bypassPermissions';
+  // Every mode except bypass can stop to ask, so it runs over ACP when the chat can show the prompt.
+  const acpMode = ACP_MODE_BY_PERMISSION_MODE[String(permissionMode)] ?? (permissionMode === 'bypassPermissions' ? null : 'default');
   if (providerSessionId) args.push('--conversation', providerSessionId);
   const requestedEffort = readStringOption(options, 'effort');
   let modelArgs: string[];
@@ -496,7 +503,7 @@ async function runAntigravity(
         child.stdin?.end();
       };
       acp = new AntigravityAcpTurn({
-        cwd: workingDirectory, appSessionId, providerSessionId, model, effort,
+        cwd: workingDirectory, appSessionId, providerSessionId, model, effort, mode: acpMode ?? 'default',
         prompt, permissions, onEvent: readEvent,
         onPermission: (event) => writer.send(createNormalizedMessage({
           ...event, provider: 'antigravity', sessionId: nativeSessionId ?? fallbackSessionId,
@@ -520,7 +527,7 @@ async function runAntigravity(
     }
   });
 
-  const interactive = Boolean(permissions && appSessionId && writer.isWebSocketWriter && useDefaultPermissions);
+  const interactive = Boolean(permissions && appSessionId && writer.isWebSocketWriter && acpMode);
   try {
     await runAttempt(interactive);
   } catch (error) {
