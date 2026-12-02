@@ -226,6 +226,29 @@ test('a steer is refused once the turn has been reported complete', async () => 
   });
 });
 
+test('after the turn, a steer reaches a process held for background work in a follow-up turn', async () => {
+  await withRun(async ({ script, sent }) => {
+    script.emit(init());
+    script.emit({
+      type: 'assistant', session_id: NATIVE_ID, parent_tool_use_id: null,
+      message: { role: 'assistant', content: [{ type: 'tool_use', id: 'bg', name: 'Bash', input: { command: 'sleep 60', run_in_background: true } }] },
+    });
+    script.emit(toolResult('bg'));
+    script.emit(result());
+    await waitFor(() => sent.some((message) => message.kind === 'complete'));
+    assert.equal(script.released(), false, 'the background command holds the process open');
+
+    assert.equal(await steerClaudeSDKSession(SESSION_ID, 'progress please', { messageId: STEER_ID }), true);
+    await waitFor(() => script.stdin.length === 2);
+
+    script.emit(init());
+    script.emit(echo(STEER_ID, 'progress please'));
+    script.emit(result());
+    await settle();
+    assert.equal(userTexts(sent).length, 1, 'the follow-up turn shows the message when Claude reads it');
+  });
+});
+
 test('a steer is refused for a session with no live run', async () => {
   assert.equal(await steerClaudeSDKSession('no-such-session', 'hello', { messageId: STEER_ID }), false);
 });

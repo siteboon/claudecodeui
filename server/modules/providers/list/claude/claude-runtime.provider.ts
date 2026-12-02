@@ -1297,13 +1297,17 @@ async function queryClaudeSDK(
   // turn; a turn that ends before one runs it as a follow-up turn instead.
   // Refused once the turn has been reported complete: the client then sends
   // it as an ordinary new turn.
+  // After the turn is reported complete, only a process held open for
+  // background work can still take a message: the CLI reads it in a
+  // follow-up turn, the way it relays a finished task.
+  const steerClosed = () => turnCompleteSent && !heldForBackgroundWork;
   const steerIntoTurn: SteerInput = async ({ command: steerCommand, images, files, messageId }) => {
-    if (turnCompleteSent) {
+    if (steerClosed()) {
       return false;
     }
     const [steerMessage] = await buildPromptMessages(steerCommand, images, files, options.cwd);
     // Reading attachments takes a moment; the turn may have ended meanwhile.
-    if (turnCompleteSent || !steerMessage) {
+    if (steerClosed() || !steerMessage) {
       return false;
     }
     pendingSteerIds.add(messageId);
@@ -1924,9 +1928,10 @@ async function abortClaudeSDKSession(sessionId: string) {
  * follow-up turn on the same process, and the run is not reported complete
  * until it has.
  *
- * Resolves false when the session has no live run or its turn has already been
- * reported complete — the message could only start a new turn then, which is
- * the caller's to send.
+ * Resolves false when the session has no live run, or its turn has already been
+ * reported complete and nothing holds its process open — the message could
+ * only start a new turn then, which is the caller's to send. A process held for
+ * background work reads it in a follow-up turn.
  * @param {string} sessionId - App session identifier
  * @param {string} command - The message text
  * @param {Object} options - `images`, `files` (verified descriptors) and `messageId`

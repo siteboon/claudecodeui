@@ -225,8 +225,10 @@ export async function dispatchSessionCheckIns(runtime: ProviderRuntimeGateway): 
   let reached = 0;
   await Promise.all(sessionsDb.listCheckInSessions().map(async (session) => {
     const sessionId = session.session_id;
-    if (chatRunRegistry.getRun(sessionId)?.status === 'running') {
-      // A turn is going: the check-in joins it between two tool calls.
+    if (chatRunRegistry.getRun(sessionId)?.status === 'running' || runtime.hasBackgroundWork(sessionId)) {
+      // A turn is going, or background work holds the process open: the
+      // check-in goes into that process (between two tool calls, or as a
+      // follow-up turn), because a new turn would replace it and stop the work.
       const steered = await runtime.steer(session.provider as LLMProvider, sessionId, CHECK_IN_PROMPT, {
         images: [],
         files: [],
@@ -248,8 +250,7 @@ export async function dispatchSessionCheckIns(runtime: ProviderRuntimeGateway): 
       }, { runtime });
       if (result.started) reached += 1;
     }
-    // Otherwise background work holds the session's process, and a new turn
-    // would replace that process and stop the work: wait for the next round.
+    // Otherwise a scheduled send for the session is still going: next round.
   }));
   return reached;
 }

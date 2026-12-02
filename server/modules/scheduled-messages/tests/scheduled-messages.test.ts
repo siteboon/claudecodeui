@@ -897,13 +897,22 @@ test('a check-in joins a running turn instead of interrupting it', async () => {
   });
 });
 
-test('a check-in skips a session whose background work a new turn would stop', async () => {
+test('a check-in goes into a process held for background work instead of starting a new turn', async () => {
   await withIsolatedDatabase(async (userId) => {
     scheduledMessagesService.setCheckIn(userId, SESSION_ID, true);
 
     const runs: RunCall[] = [];
-    assert.equal(await dispatchSessionCheckIns(createRuntime(runs, 'ok', [], () => true)), 0);
-    assert.equal(runs.length, 0);
+    const steered: string[] = [];
+    const runtime = Object.assign(createRuntime(runs, 'ok', [], () => true), {
+      steer: async (_provider: string, sessionId: string) => {
+        steered.push(sessionId);
+        return true;
+      },
+    });
+
+    assert.equal(await dispatchSessionCheckIns(runtime), 1);
+    assert.deepEqual(steered, [SESSION_ID]);
+    assert.equal(runs.length, 0, 'a new turn would replace the process and stop its work');
   });
 });
 
