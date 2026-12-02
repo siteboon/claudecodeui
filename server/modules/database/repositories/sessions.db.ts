@@ -692,6 +692,9 @@ export const sessionsDb = {
    * and may live in any project and run on any provider. Archived children
    * and children in archived projects are left out, together with their
    * subtrees, which `attachedChildSql` lists in their own projects instead.
+   * An archived parent, or one in an archived project, has no tree: its
+   * children are not attached and list in their own projects. Sessions
+   * created in the same second keep their insertion (rowid) order.
    *
    * One recursive query for any number of parents. `UNION` stops it on a
    * parent loop in damaged data, and each session is placed under one parent
@@ -709,12 +712,14 @@ export const sessionsDb = {
          LEFT JOIN projects AS child_project ON child_project.project_path = child.project_path
          WHERE child.parent_session_id IN (SELECT value FROM json_each(?))
            AND ${visibleChildSql('child')}
+           AND ${attachedChildSql('child')}
          UNION
          SELECT child.session_id
          FROM sessions AS child
          JOIN descendants ON child.parent_session_id = descendants.session_id
          LEFT JOIN projects AS child_project ON child_project.project_path = child.project_path
          WHERE ${visibleChildSql('child')}
+           AND ${attachedChildSql('child')}
        )
        SELECT sessions.session_id, sessions.provider, sessions.custom_name, sessions.project_path,
               projects.project_id, sessions.parent_session_id, sessions.forked_from_session_id,
@@ -722,7 +727,7 @@ export const sessionsDb = {
        FROM descendants
        JOIN sessions ON sessions.session_id = descendants.session_id
        LEFT JOIN projects ON projects.project_path = sessions.project_path
-       ORDER BY julianday(sessions.created_at) ASC, sessions.session_id ASC`
+       ORDER BY julianday(sessions.created_at) ASC, sessions.rowid ASC`
     ).all(JSON.stringify(roots)) as ChildSessionRow[];
 
     const rowsByParent = new Map<string, ChildSessionRow[]>();

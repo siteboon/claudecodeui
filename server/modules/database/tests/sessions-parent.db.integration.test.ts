@@ -136,6 +136,35 @@ test('child trees nest recursively in creation order, skip archived children and
   });
 });
 
+test('an archived parent or a parent in an archived project has no tree, so its children are listed once', async () => {
+  await withDatabase(() => {
+    sessionsDb.createAppSession('lead', 'claude', '/workspace/app', 'Lead');
+    sessionsDb.createAppSession('worker', 'codex', '/workspace/app-wt', 'Worker', 'lead');
+    assert.deepEqual(sessionsDb.getChildSessionsByParentIds(['lead']).get('lead')?.map((child) => child.id), ['worker']);
+
+    projectsDb.updateProjectIsArchived('/workspace/app', true);
+    assert.equal(sessionsDb.getChildSessionsByParentIds(['lead']).has('lead'), false);
+    assert.deepEqual(sessionsDb.getSessionsByProjectPathPage('/workspace/app-wt', 20, 0).map((row) => row.session_id), ['worker']);
+
+    projectsDb.updateProjectIsArchived('/workspace/app', false);
+    sessionsDb.updateSessionIsArchived('lead', true);
+    assert.equal(sessionsDb.getChildSessionsByParentIds(['lead']).has('lead'), false);
+    assert.deepEqual(sessionsDb.getSessionsByProjectPathPage('/workspace/app-wt', 20, 0).map((row) => row.session_id), ['worker']);
+  });
+});
+
+test('siblings started in the same second keep their start order', async () => {
+  await withDatabase(() => {
+    const db = getConnection();
+    sessionsDb.createAppSession('lead', 'claude', '/workspace/app', 'Lead');
+    // Ids that sort against the start order, as random UUIDs may.
+    const started = ['w-z', 'w-a', 'w-m'];
+    for (const id of started) sessionsDb.createAppSession(id, 'codex', '/workspace/app-wt', id, 'lead');
+    db.prepare("UPDATE sessions SET created_at = '2026-11-01 00:00:00' WHERE parent_session_id = 'lead'").run();
+    assert.deepEqual(sessionsDb.getChildSessionsByParentIds(['lead']).get('lead')?.map((child) => child.id), started);
+  });
+});
+
 test('a chain deeper than any fixed limit is walked to its end, so no generation drops out of every list', async () => {
   await withDatabase(() => {
     const db = getConnection();
