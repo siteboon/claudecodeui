@@ -9,14 +9,10 @@ import {
   findFilesRecursivelyCreatedAfter,
   normalizeSessionName,
   readFileTimestamps,
+  readOptionalString,
 } from '@/shared/utils.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
-
-type ParsedSession = {
-  sessionId: string;
-  projectPath: string;
-  sessionName?: string;
-};
+import type { ProviderTranscriptSession } from '@/shared/types.js';
 
 /**
  * Session indexer for Codex transcript artifacts.
@@ -60,7 +56,8 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
         parsed.sessionName,
         timestamps.createdAt,
         timestamps.updatedAt,
-        filePath
+        filePath,
+        parsed.nativeForkParentId
       );
       processed += 1;
     }
@@ -90,7 +87,8 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       parsed.sessionName,
       timestamps.createdAt,
       timestamps.updatedAt,
-      filePath
+      filePath,
+      parsed.nativeForkParentId
     );
   }
 
@@ -100,7 +98,7 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
   private async processSessionFile(
     filePath: string,
     nameMap: Map<string, string>
-  ): Promise<ParsedSession | null> {
+  ): Promise<ProviderTranscriptSession | null> {
     const parsed = await extractFirstValidJsonlData(filePath, (rawData) => {
       const data = rawData as Record<string, unknown>;
       const payload = data.payload as Record<string, unknown> | undefined;
@@ -114,6 +112,8 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       return {
         sessionId,
         projectPath,
+        nativeForkParentId: data.type === 'session_meta'
+          ? readOptionalString(payload?.forked_from_id) : undefined,
         isSubagent: payload ? this.isSubagentSessionMeta(payload) : false,
       };
     });
@@ -128,6 +128,9 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
     // itself discovered from disk, whose app id is its original thread id, it
     // would hand the row back to that thread.
     if (sessionsDb.isProviderSessionSuperseded(parsed.sessionId, this.provider)) {
+      if (parsed.nativeForkParentId) {
+        sessionsDb.recordSupersededNativeForkParent(this.provider, parsed.sessionId, parsed.nativeForkParentId);
+      }
       return null;
     }
 

@@ -436,6 +436,15 @@ export type SessionForkAncestor = {
   forkedFromSessionId: string | null;
 };
 
+/** Metadata read from a provider transcript before indexing it as a CloudCLI session. */
+export type ProviderTranscriptSession = {
+  sessionId: string;
+  projectPath: string;
+  sessionName?: string;
+  /** Source session in the provider's own id space, when the transcript records a fork. */
+  nativeForkParentId?: string;
+};
+
 //----------------- SESSION PINS ------------
 
 /**

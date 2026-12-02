@@ -107,7 +107,7 @@ let watcherRescheduleAfterRefresh = false;
  */
 function isWatcherTargetFile(provider: LLMProvider, filePath: string): boolean {
   if (provider === 'opencode') {
-    return path.basename(filePath) === 'opencode.db';
+    return ['opencode.db', 'opencode.db-wal'].includes(path.basename(filePath));
   }
 
   return filePath.endsWith('.jsonl');
@@ -220,6 +220,9 @@ async function onUpdate(
       sessionId: result.sessionId,
     });
     queuePendingWatcherUpdate(eventType, provider, result.sessionId);
+    for (const forkId of result.linkedForkIds) {
+      queuePendingWatcherUpdate(eventType, provider, forkId);
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`Session watcher sync failed for provider "${provider}"`, {

@@ -104,6 +104,8 @@ async function runSessionSynchronization(): Promise<SessionSynchronizeResult> {
     failures.push(reason);
   }
 
+  sessionsDb.reconcileNativeForks();
+
   // Pruning is skipped after a partial sync: a provider that just failed may
   // not have re-indexed transcripts it would otherwise have re-created.
   const prunedOrphans = failures.length === 0 ? await pruneOrphanedSessions() : 0;
@@ -149,13 +151,14 @@ export const sessionSynchronizerService = {
   async synchronizeProviderFile(
     provider: LLMProvider,
     filePath: string
-  ): Promise<{ provider: LLMProvider; indexed: boolean; sessionId: string | null }> {
+  ): Promise<{ provider: LLMProvider; indexed: boolean; sessionId: string | null; linkedForkIds: string[] }> {
     const resolvedProvider = providerRegistry.resolveProvider(provider);
     const sessionId = await resolvedProvider.sessionSynchronizer.synchronizeFile(filePath);
     return {
       provider,
       indexed: Boolean(sessionId),
       sessionId,
+      linkedForkIds: sessionId ? sessionsDb.reconcileNativeForks(sessionId) : [],
     };
   },
 };
