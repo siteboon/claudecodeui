@@ -2,6 +2,8 @@ import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import TOML from '@iarna/toml';
+
 import { resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import type { IProviderAuth } from '@/shared/interfaces.js';
 import type { CliVersionProbe, ProviderAuthStatus } from '@/shared/types.js';
@@ -13,6 +15,13 @@ type CodexCredentialsStatus = {
   method: string | null;
   error?: string;
 };
+
+/**
+ * Codex's built-in model providers that authenticate with AWS:
+ * `amazon-bedrock` calls Bedrock Mantle, `amazon-bedrock-runtime` calls
+ * Bedrock Runtime.
+ */
+const CODEX_BEDROCK_PROVIDERS = ['amazon-bedrock', 'amazon-bedrock-runtime'];
 
 export class CodexProviderAuth implements IProviderAuth {
   /**
@@ -43,9 +52,58 @@ export class CodexProviderAuth implements IProviderAuth {
   }
 
   /**
-   * Reads Codex auth.json and checks OAuth tokens or an API key fallback.
+   * Reads ~/.codex/config.toml. A missing or unreadable file reads as empty.
+   */
+  private async loadConfig(): Promise<Record<string, unknown>> {
+    try {
+      const configPath = path.join(os.homedir(), '.codex', 'config.toml');
+      return readObjectRecord(TOML.parse(await readFile(configPath, 'utf8'))) ?? {};
+    } catch {
+      return {};
+    }
+  }
+
+  /**
+   * Returns the status label for an Amazon Bedrock setup, or null when
+   * config.toml selects another model provider. On Bedrock the CLI
+   * authenticates with AWS, and the label names the credential in the order
+   * the CLI picks it: `aws.profile` of the provider in config.toml, then a
+   * Bedrock API key, then the AWS SDK credential chain with `AWS_PROFILE`.
+   * Only the provider is checked here. The AWS credential itself is not resolved.
+   */
+  private async findBedrockLabel(): Promise<string | null> {
+    const config = await this.loadConfig();
+    const providerId = readOptionalString(config.model_provider);
+    if (!providerId || !CODEX_BEDROCK_PROVIDERS.includes(providerId)) {
+      return null;
+    }
+
+    const provider = readObjectRecord(readObjectRecord(config.model_providers)?.[providerId]);
+    const configProfile = readOptionalString(readObjectRecord(provider?.aws)?.profile);
+    if (configProfile) {
+      return `Amazon Bedrock, AWS profile ${configProfile}`;
+    }
+
+    if (process.env.AWS_BEARER_TOKEN_BEDROCK?.trim()) {
+      return 'Amazon Bedrock, API key';
+    }
+
+    const envProfile = readOptionalString(process.env.AWS_PROFILE);
+    return envProfile ? `Amazon Bedrock, AWS profile ${envProfile}` : 'Amazon Bedrock';
+  }
+
+  /**
+   * Checks the model provider first, then reads Codex auth.json for OAuth
+   * tokens or an API key fallback.
    */
   private async checkCredentials(): Promise<CodexCredentialsStatus> {
+    // The model provider decides how the CLI authenticates. On Bedrock a
+    // ChatGPT login or an API key in auth.json is unused.
+    const bedrockLabel = await this.findBedrockLabel();
+    if (bedrockLabel) {
+      return { authenticated: true, email: bedrockLabel, method: 'bedrock' };
+    }
+
     try {
       const authPath = path.join(os.homedir(), '.codex', 'auth.json');
       const content = await readFile(authPath, 'utf8');

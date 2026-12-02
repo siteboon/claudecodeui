@@ -6,8 +6,8 @@ import '@/modules/i18n';
 import AccountContent from '@/modules/settings/tabs/agents-settings/sections/content/AccountContent';
 import type { ProviderAuthStatus } from '@/shared/types';
 
-// Claude Code on Amazon Bedrock authenticates with AWS. The account panel shows
-// the server's Bedrock label as its status line and offers no `claude /login`.
+// Claude Code and Codex on Amazon Bedrock authenticate with AWS. The account
+// panel shows the server's Bedrock label as its status line and offers no login.
 
 // The panel's CLI version row asks the server for the CLI status. That request
 // never answers here.
@@ -42,6 +42,14 @@ describe('AccountContent on Amazon Bedrock', () => {
   it('offers no login', () => {
     renderClaudeAccount(bedrockStatus);
 
+    expect(screen.queryByRole('button', { name: /login/i })).toBeNull();
+  });
+
+  it('shows the Codex panel the same way', () => {
+    render(<AccountContent agent="codex" authStatus={bedrockStatus} onLogin={() => {}} />);
+
+    expect(screen.getByText('Connected')).toBeTruthy();
+    expect(screen.getByText('Amazon Bedrock, AWS profile example-profile')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /login/i })).toBeNull();
   });
 

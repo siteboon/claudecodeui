@@ -100,7 +100,7 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
   const { t } = useTranslation('settings');
   const config = agentConfig[agent];
   // On Amazon Bedrock the CLI authenticates with AWS. The server's label names
-  // the provider and its credential source. `claude /login` changes nothing there.
+  // the provider and its credential source. A CLI login changes nothing there.
   const usesBedrock = authStatus.method === 'bedrock';
 
   return (
