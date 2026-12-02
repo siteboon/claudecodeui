@@ -1,7 +1,7 @@
 import { getConnection } from '@/modules/database/connection.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { normalizeProjectPath } from '@/shared/index.js';
-import type { ClearedContextSegment, SessionForkAncestor } from '@/shared/index.js';
+import type { ChildSessionSummary, ClearedContextSegment, SessionForkAncestor } from '@/shared/index.js';
 
 type SessionRow = {
   session_id: string;
@@ -18,6 +18,8 @@ type SessionRow = {
   permission_mode: string | null;
   /** The app session this one was branched from; NULL unless it is a fork. */
   forked_from_session_id: string | null;
+  /** The app session that started this one; NULL unless it is a child session. */
+  parent_session_id: string | null;
   isArchived: number;
   created_at: string;
   updated_at: string;
@@ -41,7 +43,48 @@ function preservePinsOnReplacement(sourceId: string, targetId: string, replace: 
 }
 
 const SESSION_ROW_COLUMNS =
-  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, model, effort, permission_mode, forked_from_session_id, isArchived, created_at, updated_at';
+  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, model, effort, permission_mode, forked_from_session_id, parent_session_id, isArchived, created_at, updated_at';
+
+/**
+ * True for a row (aliased `alias`) that is nested under its parent in the
+ * sidebar: it names a parent, and that parent is an active session in an
+ * active project. Such rows are listed only under their parent, never in their
+ * own project's session page. A child whose parent is archived or deleted is
+ * not attached and lists in its own project again.
+ */
+const attachedChildSql = (alias: string) => `(
+  ${alias}.parent_session_id IS NOT NULL AND EXISTS (
+    SELECT 1 FROM sessions AS attached_parent
+    LEFT JOIN projects AS attached_parent_project ON attached_parent_project.project_path = attached_parent.project_path
+    WHERE attached_parent.session_id = ${alias}.parent_session_id
+      AND attached_parent.session_id <> ${alias}.session_id
+      AND attached_parent.isArchived = 0
+      AND COALESCE(attached_parent_project.isArchived, 0) = 0
+  )
+)`;
+
+/**
+ * The child rows a parent's tree may hold: active sessions in active projects
+ * (aliased `alias`, project joined as `${alias}_project`). The same rule as
+ * `attachedChildSql` applied from the parent's side, so a session is either
+ * reachable from its parent's tree or listed in its own project, never neither.
+ */
+const visibleChildSql = (alias: string) => `
+  ${alias}.session_id <> ${alias}.parent_session_id
+  AND ${alias}.isArchived = 0
+  AND COALESCE(${alias}_project.isArchived, 0) = 0`;
+
+type ChildSessionRow = {
+  session_id: string;
+  provider: string;
+  custom_name: string | null;
+  project_path: string | null;
+  project_id: string | null;
+  parent_session_id: string;
+  forked_from_session_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
 
 const SQLITE_UTC_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 
@@ -195,6 +238,7 @@ export const sessionsDb = {
     provider: string,
     projectPath: string,
     customName?: string,
+    parentSessionId?: string | null,
   ): string {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPathForProvider(provider, projectPath);
@@ -202,9 +246,9 @@ export const sessionsDb = {
     projectsDb.createProjectPath(normalizedProjectPath);
 
     db.prepare(
-      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, isArchived, created_at, updated_at)
-       VALUES (?, ?, NULL, ?, ?, NULL, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
-    ).run(sessionId, provider, customName ?? null, normalizedProjectPath);
+      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, parent_session_id, isArchived, created_at, updated_at)
+       VALUES (?, ?, NULL, ?, ?, NULL, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+    ).run(sessionId, provider, customName ?? null, normalizedProjectPath, parentSessionId ?? null);
 
     return sessionId;
   },
@@ -216,6 +260,9 @@ export const sessionsDb = {
    * `jsonl_path` immediately, because a fork's transcript file exists before
    * the row does — and the filesystem watcher would otherwise index it as an
    * unrelated session under its own id.
+   *
+   * A fork of a child session keeps the child's parent, so it is listed among
+   * that parent's children and nests under its source there.
    */
   createForkedSession(input: {
     sessionId: string;
@@ -225,6 +272,7 @@ export const sessionsDb = {
     providerSessionId: string;
     jsonlPath: string;
     forkedFromSessionId: string;
+    parentSessionId?: string | null;
     model: string | null;
     effort: string | null;
     permissionMode?: string | null;
@@ -241,8 +289,8 @@ export const sessionsDb = {
       db.prepare('DELETE FROM sessions WHERE session_id = ? AND session_id <> ?')
         .run(input.providerSessionId, input.sessionId);
       db.prepare(
-        `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, model, effort, permission_mode, forked_from_session_id, isArchived, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+        `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, model, effort, permission_mode, forked_from_session_id, parent_session_id, isArchived, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
       ).run(
         input.sessionId,
         input.provider,
@@ -254,6 +302,7 @@ export const sessionsDb = {
         input.effort,
         input.permissionMode ?? null,
         input.forkedFromSessionId,
+        input.parentSessionId ?? null,
       );
     }))();
 
@@ -624,6 +673,105 @@ export const sessionsDb = {
   },
 
   /**
+   * The parent a session is nested under in the sidebar: its stored
+   * `parent_session_id` while that parent is an active session in an active
+   * project, otherwise null (see `attachedChildSql`).
+   */
+  getAttachedParentId(sessionId: string): string | null {
+    const row = getConnection().prepare(
+      `SELECT sessions.parent_session_id AS parent_session_id FROM sessions
+       WHERE sessions.session_id = ? AND ${attachedChildSql('sessions')}`
+    ).get(sessionId) as { parent_session_id: string } | undefined;
+    return row?.parent_session_id ?? null;
+  },
+
+  /**
+   * The active children of each given session, recursively and to any depth,
+   * keyed by parent id; parents without children are absent from the map.
+   * Children are ordered by creation (the order their parent started them)
+   * and may live in any project and run on any provider. Archived children
+   * and children in archived projects are left out, together with their
+   * subtrees, which `attachedChildSql` lists in their own projects instead.
+   *
+   * One recursive query for any number of parents. `UNION` stops it on a
+   * parent loop in damaged data, and each session is placed under one parent
+   * only, so the returned tree is always finite.
+   */
+  getChildSessionsByParentIds(parentSessionIds: readonly string[]): Map<string, ChildSessionSummary[]> {
+    const result = new Map<string, ChildSessionSummary[]>();
+    const roots = [...new Set(parentSessionIds)];
+    if (roots.length === 0) return result;
+
+    const rows = getConnection().prepare(
+      `WITH RECURSIVE descendants(session_id) AS (
+         SELECT child.session_id
+         FROM sessions AS child
+         LEFT JOIN projects AS child_project ON child_project.project_path = child.project_path
+         WHERE child.parent_session_id IN (SELECT value FROM json_each(?))
+           AND ${visibleChildSql('child')}
+         UNION
+         SELECT child.session_id
+         FROM sessions AS child
+         JOIN descendants ON child.parent_session_id = descendants.session_id
+         LEFT JOIN projects AS child_project ON child_project.project_path = child.project_path
+         WHERE ${visibleChildSql('child')}
+       )
+       SELECT sessions.session_id, sessions.provider, sessions.custom_name, sessions.project_path,
+              projects.project_id, sessions.parent_session_id, sessions.forked_from_session_id,
+              sessions.created_at, sessions.updated_at
+       FROM descendants
+       JOIN sessions ON sessions.session_id = descendants.session_id
+       LEFT JOIN projects ON projects.project_path = sessions.project_path
+       ORDER BY julianday(sessions.created_at) ASC, sessions.session_id ASC`
+    ).all(JSON.stringify(roots)) as ChildSessionRow[];
+
+    const rowsByParent = new Map<string, ChildSessionRow[]>();
+    for (const row of rows) {
+      const siblings = rowsByParent.get(row.parent_session_id) ?? [];
+      siblings.push(row);
+      rowsByParent.set(row.parent_session_id, siblings);
+    }
+
+    // Each requested parent's own child list. A requested parent that is also
+    // another one's descendant shares this list rather than being walked twice.
+    const rootLists = new Map(roots.map((id) => [id, [] as ChildSessionSummary[]]));
+    const placed = new Set<string>();
+    for (const root of roots) {
+      const stack: Array<{ parentId: string; into: ChildSessionSummary[] }> = [{ parentId: root, into: rootLists.get(root)! }];
+      while (stack.length) {
+        const { parentId, into } = stack.pop()!;
+        for (const row of rowsByParent.get(parentId) ?? []) {
+          // Placed once only; a loop back to the root being walked is cut.
+          if (placed.has(row.session_id) || row.session_id === root) continue;
+          placed.add(row.session_id);
+          const createdAt = normalizeTimestamp(row.created_at) ?? row.created_at;
+          const ownList = rootLists.get(row.session_id);
+          const child: ChildSessionSummary = {
+            id: row.session_id,
+            provider: row.provider as ChildSessionSummary['provider'],
+            summary: row.custom_name || '',
+            lastActivity: normalizeTimestamp(row.updated_at) ?? createdAt,
+            createdAt,
+            projectId: row.project_id ?? null,
+            projectPath: row.project_path ?? null,
+            parentSessionId: row.parent_session_id,
+            forkedFromSessionId: row.forked_from_session_id ?? null,
+            childSessions: ownList ?? [],
+          };
+          into.push(child);
+          // A requested parent fills its shared list when its own turn comes.
+          if (!ownList) stack.push({ parentId: row.session_id, into: child.childSessions });
+        }
+      }
+    }
+
+    for (const [root, children] of rootLists) {
+      if (children.length) result.set(root, children);
+    }
+    return result;
+  },
+
+  /**
    * Resolves one session row through the provider-native id.
    *
    * The filesystem watcher only knows provider ids (they come from transcript
@@ -795,6 +943,7 @@ export const sessionsDb = {
          FROM sessions
          WHERE project_path = ?
            AND isArchived = 0
+           AND NOT ${attachedChildSql('sessions')}
          ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC
          LIMIT ? OFFSET ?`
       )
@@ -803,6 +952,10 @@ export const sessionsDb = {
     return normalizeSessionRows(rows);
   },
 
+  /**
+   * Counts the sessions a project's paginated session list holds: active
+   * ones, less the child sessions that are listed under their parent instead.
+   */
   countSessionsByProjectPath(projectPath: string): number {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
@@ -811,11 +964,40 @@ export const sessionsDb = {
         `SELECT COUNT(*) AS count
          FROM sessions
          WHERE project_path = ?
-           AND isArchived = 0`
+           AND isArchived = 0
+           AND NOT ${attachedChildSql('sessions')}`
       )
       .get(normalizedProjectPath) as { count: number } | undefined;
 
     return Number(row?.count ?? 0);
+  },
+
+  /**
+   * Counts, per project path, the active sessions listed under a parent
+   * session rather than in the project's own list, in one grouped query for
+   * the whole project list. Paths without any are absent. The sidebar hides a
+   * project whose only sessions are such children.
+   */
+  countAttachedChildSessionsByProjectPaths(projectPaths: readonly string[]): Map<string, number> {
+    const counts = new Map<string, number>();
+    if (projectPaths.length === 0) return counts;
+    const rows = getConnection()
+      .prepare(
+        `SELECT project_path, COUNT(*) AS count
+         FROM sessions
+         WHERE project_path IN (SELECT value FROM json_each(?))
+           AND isArchived = 0
+           AND ${attachedChildSql('sessions')}
+         GROUP BY project_path`
+      )
+      .all(JSON.stringify([...new Set(projectPaths.map((projectPath) => normalizeProjectPath(projectPath)))])) as Array<{ project_path: string; count: number }>;
+    for (const row of rows) counts.set(row.project_path, Number(row.count));
+    return counts;
+  },
+
+  /** One project's count of `countAttachedChildSessionsByProjectPaths`. */
+  countAttachedChildSessionsByProjectPath(projectPath: string): number {
+    return sessionsDb.countAttachedChildSessionsByProjectPaths([projectPath]).get(normalizeProjectPath(projectPath)) ?? 0;
   },
 
   deleteSessionsByProjectPath(projectPath: string): void {
