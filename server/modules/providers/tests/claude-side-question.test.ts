@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import { askClaudeSideQuestion } from '@/modules/providers/list/claude/claude-side-question.provider.js';
@@ -230,6 +233,37 @@ test('the fork resumes the session read-only with every measured option', { time
   script.emit(assistantText('In src/router.ts.'));
   script.emit(result('success', 'In src/router.ts.'));
   await outcome;
+});
+
+test('the fork gets the env block of ~/.claude/settings.json, so a login set there still works', { timeout: 5000 }, async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), 'claude-side-question-home-'));
+  const originalHome = process.env.HOME;
+  process.env.HOME = homeDir;
+  try {
+    await mkdir(path.join(homeDir, '.claude'));
+    await writeFile(path.join(homeDir, '.claude', 'settings.json'), JSON.stringify({
+      env: { ANTHROPIC_BASE_URL: 'http://gateway.test', ANTHROPIC_AUTH_TOKEN: 'settings-token' },
+    }));
+
+    const { script, outcome } = startFork();
+    await waitFor(() => script.calls.length === 1);
+    const { options } = script.calls[0]!;
+    assert.equal(options.env?.ANTHROPIC_BASE_URL, 'http://gateway.test');
+    assert.equal(options.env?.ANTHROPIC_AUTH_TOKEN, 'settings-token');
+    assert.equal(options.env?.PATH, process.env.PATH, 'the server env is kept');
+    assert.deepEqual(options.settingSources, [], 'settings files stay off');
+
+    script.emit(assistantText('ok'));
+    script.emit(result('success', 'ok'));
+    await outcome;
+  } finally {
+    if (originalHome === undefined) {
+      delete process.env.HOME;
+    } else {
+      process.env.HOME = originalHome;
+    }
+    await rm(homeDir, { recursive: true, force: true });
+  }
 });
 
 test('the fork leaves the model to the SDK when the request names none', { timeout: 5000 }, async () => {
