@@ -323,11 +323,36 @@ function resolveToolApproval(requestId: string, decision: ToolApprovalDecision) 
   }
 }
 
-// Match stored permission entries against a tool + input combo.
-// This only supports exact tool names and the Bash(command:*) shorthand
-// used by the UI; it intentionally does not implement full glob semantics,
-// introduced to stay consistent with the UI's "Allow rule" format.
-function matchesToolPermission(entry: string, toolName: string, input: unknown) {
+/** Reads the shell command out of a Bash tool call's input. */
+function readBashCommand(input: unknown): string {
+  if (typeof input === 'string') {
+    return input;
+  }
+  const command = input && typeof input === 'object' ? (input as AnyRecord).command : undefined;
+  return typeof command === 'string' ? command : '';
+}
+
+// Characters that let one command line run something besides the program it
+// starts with, or that change how the shell splits it: separators, pipes,
+// redirections, substitutions, escapes and control characters. Quotes are not
+// here: without any of these they can only group the arguments of that one
+// program.
+// eslint-disable-next-line no-control-regex
+const COMPOUND_SHELL_SYNTAX = /[;&|<>`$()\\\u0000-\u0008\u000a-\u001f\u007f]/;
+
+// `NAME=value command` starts `command` with a changed environment (PATH,
+// LD_PRELOAD), so its first word says nothing about what runs.
+const LEADING_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
+
+/**
+ * Whether an allow entry covers a tool call without asking.
+ *
+ * Supports exact tool names and the `Bash(prefix:*)` shorthand the UI saves, not
+ * full glob semantics. A Bash entry covers one simple command, and its prefix
+ * ends at a word boundary: `Bash(git status:*)` covers `git status -s` but
+ * neither `git statusfoo` nor `git status; ls`. Everything else goes to the person.
+ */
+function isAllowedByEntry(entry: string, toolName: string, input: unknown): boolean {
   if (!entry || !toolName) {
     return false;
   }
@@ -336,25 +361,32 @@ function matchesToolPermission(entry: string, toolName: string, input: unknown) 
     return true;
   }
 
-  const bashMatch = entry.match(/^Bash\((.+):\*\)$/);
-  if (toolName === 'Bash' && bashMatch) {
-    const allowedPrefix = bashMatch[1];
-    let command = '';
-
-    if (typeof input === 'string') {
-      command = input.trim();
-    } else if (input && typeof input === 'object' && typeof (input as AnyRecord).command === 'string') {
-      command = (input as AnyRecord).command.trim();
-    }
-
-    if (!command) {
-      return false;
-    }
-
-    return command.startsWith(allowedPrefix);
+  const prefix = toolName === 'Bash' ? /^Bash\((.+):\*\)$/.exec(entry)?.[1]?.trimEnd() : undefined;
+  const command = readBashCommand(input).replace(/^[ \t\n]+|[ \t\n]+$/g, '');
+  if (!prefix || !command || COMPOUND_SHELL_SYNTAX.test(command) || LEADING_ASSIGNMENT.test(command)) {
+    return false;
   }
 
-  return false;
+  return command === prefix || command.startsWith(`${prefix} `) || command.startsWith(`${prefix}\t`);
+}
+
+/**
+ * Whether a blocked entry refuses a tool call. Deliberately looser than
+ * `isAllowedByEntry`: no word boundary and no look at what follows the prefix,
+ * so a command that starts with a blocked one is refused whatever comes after.
+ */
+function isBlockedByEntry(entry: string, toolName: string, input: unknown): boolean {
+  if (!entry || !toolName) {
+    return false;
+  }
+
+  if (entry === toolName) {
+    return true;
+  }
+
+  const prefix = toolName === 'Bash' ? /^Bash\((.+):\*\)$/.exec(entry)?.[1] : undefined;
+  const command = readBashCommand(input).trim();
+  return Boolean(prefix && command && command.startsWith(prefix));
 }
 
 /**
@@ -1443,14 +1475,14 @@ async function queryClaudeSDK(
         }
 
         const isDisallowed = (sdkOptions.disallowedTools || []).some((entry: string) =>
-          matchesToolPermission(entry, toolName, input)
+          isBlockedByEntry(entry, toolName, input)
         );
         if (isDisallowed) {
           return { behavior: 'deny', message: 'Tool disallowed by settings' };
         }
 
         const isAllowed = (sdkOptions.allowedTools || []).some((entry: string) =>
-          matchesToolPermission(entry, toolName, input)
+          isAllowedByEntry(entry, toolName, input)
         );
         if (isAllowed) {
           return { behavior: 'allow', updatedInput: input };
