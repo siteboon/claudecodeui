@@ -42,6 +42,13 @@ type ScrollCorrectionLedger = {
   baseTop: number | null;
   /** Height changes contributed by the commit's rows so far. */
   totalDelta: number;
+  /**
+   * The offset the ledger last wrote for this commit, after clamping. A row's
+   * drift is measured against it, so the ledger's own writes are not misread
+   * as user scrolling. Null until the first write, when the base is the
+   * reference.
+   */
+  lastWritten: number | null;
 };
 
 /**
@@ -147,27 +154,38 @@ export default function LazyMessageRow({
     // Only a row reaching above the viewport's visible top displaces content
     // the user is looking at; growth below is naturally revealed by scrolling.
     if (heightDelta === 0 || !(elementRect.top < containerRect.top)) return;
+    const maxOffset = Math.max(container.scrollHeight - container.clientHeight, 0);
+    // The layout this measurement forces can itself clamp scrollTop (a
+    // shrinking row at the container's bottom edge already moved it to the new
+    // maximum, which is exactly the correction we would apply) — adding the
+    // delta again there would correct twice.
+    if (base.top > maxOffset && container.scrollTop === maxOffset) return;
     // Contribute to the commit's combined displacement instead of writing an
     // absolute offset from this row's own capture: rows mounting in one commit
     // would otherwise each write from the same captured offset and the last
-    // write would erase the earlier corrections. The target starts from the
-    // offset captured at band entry rather than the live one — the layout this
-    // measurement forces can itself clamp scrollTop (a shrinking row at the
-    // container's bottom edge already moved it to the new maximum, correctly),
-    // and a delta on top of the clamped value would correct twice. Clamped to
-    // the new scroll range.
+    // write would erase the earlier corrections.
     let ledger = correctionLedgers.get(container);
     if (!ledger) {
-      ledger = { baseTop: null, totalDelta: 0 };
+      ledger = { baseTop: null, totalDelta: 0, lastWritten: null };
       correctionLedgers.set(container, ledger);
     }
     if (ledger.baseTop === null) ledger.baseTop = base.top;
+    // Momentum scrolling moves the viewport between the band-entry capture and
+    // this commit (React can run the observer's update in a later task), and
+    // rows earlier in this commit have already written their share. Measure
+    // the drift against the offset the ledger last wrote: the movement is
+    // included in the target, without misreading an earlier row's write as
+    // user scrolling.
+    const referenceOffset = ledger.lastWritten ?? ledger.baseTop;
+    const drift = container.scrollTop - referenceOffset;
     ledger.totalDelta += heightDelta;
-    const maxOffset = Math.max(container.scrollHeight - container.clientHeight, 0);
-    container.scrollTop = Math.min(Math.max(ledger.baseTop + ledger.totalDelta, 0), maxOffset);
+    const target = Math.min(Math.max(ledger.baseTop + drift + ledger.totalDelta, 0), maxOffset);
+    ledger.lastWritten = target;
+    container.scrollTop = target;
     queueMicrotask(() => {
       ledger.baseTop = null;
       ledger.totalDelta = 0;
+      ledger.lastWritten = null;
     });
   }, [isMounted, scrollContainerRef]);
 

@@ -406,4 +406,36 @@ describe('LazyMessageRow scroll restoration', () => {
     // 760 and the last write would erase the first row's correction.
     expect(scrollTop).toBe(1060);
   });
+
+  it('includes scroll movement made between band entry and the commit', () => {
+    vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
+    vi.stubGlobal('CSS', { supports: () => false });
+
+    const { container: root, queryByTestId } = render(<Harness initiallyNearViewport={false} />);
+    const observer = StubIntersectionObserver.instances[0];
+    const wrapper = observer.observed[0] as HTMLElement;
+    const scroller = root.firstElementChild as HTMLElement;
+    modelScrollerAndRow(scroller, wrapper, -450);
+    // The observer callback captures the offset at band entry (460); by the
+    // time React commits the mounted content — a later task — momentum
+    // scrolling has moved the viewport up to 400. Every read after the first
+    // (the capture) reports the moved viewport.
+    let reads = 0;
+    let writtenOffset = 0;
+    Object.defineProperty(scroller, 'scrollTop', {
+      get: () => {
+        reads += 1;
+        return reads === 1 ? 460 : 400;
+      },
+      set: (value: number) => { writtenOffset = value; },
+      configurable: true,
+    });
+
+    fireIntersection(observer, wrapper, true);
+
+    // Target = 400 (the moved viewport) + 300 (growth). Writing the stale
+    // captured base alone would land on 760 and jump the viewport back by 60px.
+    expect(queryByTestId('row-content')).not.toBeNull();
+    expect(writtenOffset).toBe(700);
+  });
 });
