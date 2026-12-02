@@ -29,6 +29,8 @@ export const authenticatedFetch = (
   if (!IS_PLATFORM && token) {
     defaultHeaders['Authorization'] = `Bearer ${token}`;
   }
+  // Platform builds always carry their session, as a cookie.
+  const carriesSession = IS_PLATFORM || Boolean(token);
 
   return fetch(url, {
     ...options,
@@ -51,7 +53,10 @@ export const authenticatedFetch = (
     // real rejection ends the session. Note that a revalidated response surfaces
     // its stored status (typically 200), not the 304 from the wire, so the
     // header alone says nothing about the current request.
-    if (response.status === 401 && response.headers.get('X-Auth-Error')) {
+    // A request that carried no token had no session to expire either: a
+    // provider above the login gate fetching before sign-in drew a 401 that
+    // put "Your session expired" on a fresh login screen.
+    if (carriesSession && response.status === 401 && response.headers.get('X-Auth-Error')) {
       expireAuthSession();
     }
     return response;
