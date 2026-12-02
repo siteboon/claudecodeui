@@ -117,17 +117,23 @@ function modelScrollerAndRow(
 ): { get: () => number; set: (value: number) => void } {
   scroller.getBoundingClientRect = () => ({ top: 0, bottom: 600, height: 600 }) as DOMRect;
   const rowHeight = () => (wrapper.style.height === '' ? contentHeight : parseFloat(wrapper.style.height));
+  const maxOffset = () => 2400 + rowHeight() + 500 - 600;
   Object.defineProperty(scroller, 'scrollHeight', { get: () => 2400 + rowHeight() + 500, configurable: true });
   Object.defineProperty(scroller, 'clientHeight', { get: () => 600, configurable: true });
+  let scrollTop = 0;
   wrapper.getBoundingClientRect = () => {
+    // Reading a rect forces layout, and layout is when a browser clamps the
+    // offset into the changed scroll range (the shrinking row pulls the
+    // maximum down under a viewport parked at it).
+    scrollTop = Math.min(Math.max(scrollTop, 0), maxOffset());
     const height = rowHeight();
     return { width: 800, height, top: rowTop, bottom: rowTop + height } as DOMRect;
   };
-  // Backed explicitly: jsdom's own scrollTop support is not relied on.
-  let scrollTop = 0;
+  // Backed explicitly: jsdom's own scrollTop support is not relied on, and the
+  // setter clamps like a browser would when the written offset exceeds the range.
   Object.defineProperty(scroller, 'scrollTop', {
     get: () => scrollTop,
-    set: (value: number) => { scrollTop = value; },
+    set: (value: number) => { scrollTop = Math.min(Math.max(value, 0), maxOffset()); },
     configurable: true,
   });
   return { get: () => scrollTop, set: (value: number) => { scrollTop = value; } };
