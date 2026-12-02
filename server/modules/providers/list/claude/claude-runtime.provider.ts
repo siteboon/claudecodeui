@@ -1210,9 +1210,11 @@ async function queryClaudeSDK(
   // True while the process is being held open for background work, so a later
   // `result` can be recognised as that work reporting back.
   let heldForBackgroundWork = false;
-  // Set when a message is steered into the held process. Its turn is not the
-  // held work reporting back, so its `result` keeps the hold.
-  let steeredIntoHold = false;
+  // Set when a message is steered into a process held with no tracked task
+  // outstanding, so the hold rests on untracked work (a Monitor emits no task
+  // events). That turn cannot be the work reporting back, so its `result`
+  // keeps the hold, whatever tracked tools the turn itself runs.
+  let steeredIntoUntrackedHold = false;
   // Set once a turn publishes a budget read from an assistant message, so the
   // turn-ending `result` is only mined for usage when nothing better arrived.
   let assistantBudgetSent = false;
@@ -1319,8 +1321,8 @@ async function queryClaudeSDK(
     if (!pushed) {
       pendingSteerIds.delete(messageId);
       steeredMessageIds.delete(messageId);
-    } else if (turnCompleteSent) {
-      steeredIntoHold = true;
+    } else if (turnCompleteSent && !backgroundWork.hasOutstanding(sessionKey()!)) {
+      steeredIntoUntrackedHold = true;
     }
     return pushed;
   };
@@ -1572,7 +1574,7 @@ async function queryClaudeSDK(
           sessionName: sessionSummary,
           stopReason: 'completed'
         });
-      } else if (heldForBackgroundWork && !abortPending && !stillOutstanding && !steeredIntoHold) {
+      } else if (heldForBackgroundWork && !abortPending && !stillOutstanding && !steeredIntoUntrackedHold) {
         // A result after the turn already reported complete means the work we
         // held the process open for has finished and pushed a follow-up turn
         // — the last of it, when nothing else is still running. A turn for a
@@ -1600,10 +1602,11 @@ async function queryClaudeSDK(
       // `startsBackgroundWork`, but the CLI runs it in the foreground and
       // it has settled before this `result` — holding for it kept a process
       // alive for the full ceiling with nothing outstanding.
-      const holdForTurn = sawTaskEventThisTurn ? stillOutstanding : backgroundWorkPending || stillOutstanding || steeredIntoHold;
+      const holdForTurn = steeredIntoUntrackedHold
+        || (sawTaskEventThisTurn ? stillOutstanding : backgroundWorkPending || stillOutstanding);
       backgroundWorkPending = false;
       sawTaskEventThisTurn = false;
-      steeredIntoHold = false;
+      steeredIntoUntrackedHold = false;
       if (holdForTurn) {
         heldForBackgroundWork = true;
         scheduleRelease();
