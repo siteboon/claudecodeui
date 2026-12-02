@@ -649,3 +649,165 @@ test('review-7 regression: a failed stdin prompt terminates the child but settle
   child.emit('close', 1, null); await rejected;
   assert.equal(await runtime.abort('failed-stdin'), false);
 });
+
+function createAcpHarness(providerSessionId: string | null = null) {
+  const child = createFakeProcess();
+  const sent: AnyRecord[] = [];
+  const nativeId = providerSessionId ?? 'acp-native';
+  let args: string[] = [];
+  const reply = (id: number | string, result: AnyRecord) => emitEvent(child, { jsonrpc: '2.0', id, result });
+  child.stdin.on('data', (data) => {
+    const frame = JSON.parse(String(data));
+    sent.push(frame);
+    if (frame.method === 'initialize') {
+      reply(frame.id, { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } } });
+    } else if (frame.method === 'session/new' || frame.method === 'session/resume') {
+      reply(frame.id, { ...(providerSessionId ? {} : { sessionId: nativeId }) });
+    } else if (frame.method === 'session/set_mode' || frame.method === 'session/close') {
+      reply(frame.id, {});
+    }
+  });
+  child.stdin.on('finish', () => child.emit('close', 0, null));
+  const runtime = createAntigravityRuntime({ spawnProcess: (_command, flags) => {
+    args = flags;
+    return child as never;
+  } });
+  const { messages, writer, getProviderSessionId } = createWriter();
+  writer.isWebSocketWriter = true;
+  const run = runtime.run('please run the tool', { sessionId: 'app', permissionMode: 'default' },
+    writer, createRuntimeContext({ resolveProviderSessionId: () => providerSessionId }));
+  const ask = (id: string, sessionId = nativeId, options = [
+    { optionId: 'always', kind: 'allow_always' },
+    { optionId: 'yes', kind: 'allow_once' },
+    { optionId: 'no', kind: 'reject_once' },
+  ]) => emitEvent(child, {
+    jsonrpc: '2.0', id, method: 'session/request_permission',
+    params: { sessionId, options, toolCall: {
+      name: 'run_command', toolCallId: 'tool-1', rawInput: { CommandLine: 'printf hello' },
+    } },
+  });
+  const result = (id: string) => sent.find((frame) => frame.id === id && !frame.method)?.result;
+  return { child, sent, messages, getProviderSessionId, runtime, run, ask, result, reply, flags: () => args };
+}
+
+test('AGY ACP default mode exposes one-time approvals and binds the native session before prompting', async () => {
+  const acp = createAcpHarness();
+  await tick();
+  assert.deepEqual(acp.flags(), ['acp', '--dangerously-skip-permissions=false']);
+  assert.equal(acp.getProviderSessionId(), 'acp-native');
+  assert.equal(acp.sent.find((frame) => frame.method === 'session/set_mode')?.params.modeId, 'default');
+  assert.equal(acp.sent.find((frame) => frame.method === 'session/prompt')?.params.prompt[0].text, 'please run the tool');
+
+  acp.ask('permit-1');
+  acp.ask('permit-2');
+  assert.equal(acp.result('permit-1'), undefined, 'the tool must wait for explicit approval');
+  assert.equal(acp.result('permit-2'), undefined);
+  const pending = acp.runtime.permissions?.listPending('app') as AnyRecord[];
+  assert.equal(pending.length, 2);
+  assert.deepEqual(pending[0].context, { onceOnly: true });
+  assert.deepEqual(pending[0].input, { CommandLine: 'printf hello' });
+  assert.equal(pending[0].answer, undefined, 'do not expose the internal resolver to clients');
+  assert.deepEqual(acp.runtime.permissions?.listPending('other-app'), []);
+  acp.runtime.permissions?.resolve(pending[0].requestId, { allow: true, rememberEntry: 'always' });
+  acp.runtime.permissions?.resolve(pending[1].requestId, { allow: false });
+  acp.runtime.permissions?.resolve(pending[1].requestId, { allow: true });
+  assert.deepEqual(acp.result('permit-1'), { outcome: { outcome: 'selected', optionId: 'yes' } });
+  assert.deepEqual(acp.result('permit-2'), { outcome: { outcome: 'selected', optionId: 'no' } });
+  assert.equal(acp.messages.filter((message) => message.kind === 'permission_resolved').length, 2);
+  assert.deepEqual(acp.runtime.permissions?.listPending('app'), []);
+
+  const prompt = acp.sent.find((frame) => frame.method === 'session/prompt');
+  acp.reply(prompt?.id, { stopReason: 'end_turn' });
+  await acp.run;
+  assert.ok(acp.sent.some((frame) => frame.method === 'session/close'));
+  assert.equal(acp.messages.at(-1)?.kind, 'complete');
+  assert.equal(acp.messages.at(-1)?.success, true);
+});
+
+test('AGY ACP resumes the same conversation, refuses unsafe options and retracts a pending request on abort', async () => {
+  const acp = createAcpHarness('existing-native');
+  await tick();
+  assert.equal(acp.getProviderSessionId(), 'existing-native');
+  assert.equal(acp.sent.find((frame) => frame.method === 'session/resume')?.params.sessionId, 'existing-native');
+  assert.equal(acp.messages.some((message) => message.kind === 'session_created'), false);
+
+  acp.ask('wrong-session', 'other-native');
+  acp.ask('scope-too-wide', 'existing-native', [{ optionId: 'yes', kind: 'allow_always' }]);
+  for (const id of ['wrong-session', 'scope-too-wide']) {
+    assert.deepEqual(acp.result(id), { outcome: { outcome: 'cancelled' } });
+  }
+  assert.deepEqual(acp.runtime.permissions?.listPending('app'), []);
+
+  acp.ask('ambiguous-rejection', 'existing-native', [
+    { optionId: 'approve', kind: 'allow_once' },
+    { optionId: 'other', kind: 'reject_once' },
+    { optionId: 'other', kind: 'allow_always' },
+  ]);
+  const [ambiguous] = (acp.runtime.permissions?.listPending('app') ?? []) as AnyRecord[];
+  assert.ok(ambiguous);
+  acp.runtime.permissions?.resolve(ambiguous.requestId, { allow: false });
+  assert.deepEqual(acp.result('ambiguous-rejection'), { outcome: { outcome: 'cancelled' } });
+
+  acp.ask('withdrawn');
+  emitEvent(acp.child, { jsonrpc: '2.0', method: '$/cancel_request', params: { requestId: 'withdrawn' } });
+  assert.deepEqual(acp.result('withdrawn'), { outcome: { outcome: 'cancelled' } });
+  acp.ask('waiting');
+  const [request] = (acp.runtime.permissions?.listPending('app') ?? []) as AnyRecord[];
+  assert.ok(request);
+  assert.equal(await acp.runtime.abort('app'), true);
+  await acp.run;
+  acp.runtime.permissions?.resolve(request.requestId, { allow: true });
+  assert.ok(acp.sent.some((frame) => frame.method === 'session/cancel'));
+  assert.deepEqual(acp.result('waiting'), { outcome: { outcome: 'cancelled' } });
+  assert.equal(acp.messages.filter((message) => message.kind === 'permission_cancelled').length, 2);
+  assert.deepEqual(acp.runtime.permissions?.listPending('app'), []);
+  assert.deepEqual(acp.child.signals, [], 'give ACP a chance to save the cancelled conversation before sending signals');
+});
+
+test('AGY without ACP uses protected headless mode and surfaces native denied actions without failing the turn', async () => {
+  const probe = createFakeProcess();
+  const print = createFakeProcess();
+  const args: string[][] = [];
+  const runtime = createAntigravityRuntime({ spawnProcess: (_command, flags) => {
+    args.push(flags);
+    return (args.length === 1 ? probe : print) as never;
+  } });
+  const { writer, messages } = createWriter();
+  writer.isWebSocketWriter = true;
+  const run = runtime.run('print fallback', { sessionId: 'app' }, writer, createRuntimeContext());
+  await tick();
+  probe.stderr.write('agy: unknown command "acp"');
+  probe.emit('close', 1, null);
+  await tick();
+  assert.equal(args.length, 2);
+  const flags = args[1];
+  assert.equal(flags.includes('--dangerously-skip-permissions'), false);
+  assert.equal(flags.includes('--dangerously-skip-permissions=false'), true);
+  assert.deepEqual(JSON.parse(flags[flags.indexOf('--settings') + 1]), { agentMode: '', toolPermission: 'request-review' });
+  emitInit(print);
+  emitEvent(print, { event: 'result', result: {
+    conversation_id: 'native-id', status: 'SUCCESS', response: 'response still delivered',
+    denied_actions: [{ action: 'command', display_name: 'Bash' }, { action: 'write_file' }],
+  } });
+  print.emit('close', 0, null);
+  await run;
+  const notice = messages.find((message) => message.kind === 'error');
+  assert.match(notice?.content, /blocked these actions: Bash, write_file/);
+  assert.match(notice?.content, /Headless runs automatically deny/);
+  assert.match(notice?.content, /permission rules/);
+  assert.equal(messages.some((message) => message.kind === 'permission_request'), false);
+  assert.equal(messages.find((message) => message.kind === 'stream_delta')?.content, 'response still delivered');
+  assert.equal(messages.at(-1)?.kind, 'complete');
+  assert.equal(messages.at(-1)?.success, true);
+});
+
+test('AGY does not replay a submitted ACP turn through headless mode', async () => {
+  const acp = createAcpHarness();
+  await tick();
+  const prompt = acp.sent.find((frame) => frame.method === 'session/prompt');
+  const failure = assert.rejects(acp.run, /prompt unsupported/);
+  emitEvent(acp.child, { jsonrpc: '2.0', id: prompt?.id, error: { code: -32601, message: 'prompt unsupported' } });
+  await failure;
+  assert.equal(acp.sent.filter((frame) => frame.method === 'session/prompt').length, 1);
+  assert.deepEqual(acp.flags(), ['acp', '--dangerously-skip-permissions=false']);
+});
