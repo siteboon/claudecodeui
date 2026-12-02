@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { closeConnection, getConnection } from '@/modules/database/connection.js';
+import { initializeDatabase } from '@/modules/database/init-db.js';
+
+const isWindows = process.platform === 'win32';
+const modeOf = (filePath: string) => fs.statSync(filePath).mode & 0o777;
+
+async function withUmask(run: (directory: string) => void | Promise<void>): Promise<void> {
+  const previousPath = process.env.DATABASE_PATH;
+  const directory = fs.mkdtempSync(path.join(tmpdir(), 'database-connection-'));
+  const previousUmask = process.umask(0o022);
+  closeConnection();
+  try {
+    await run(directory);
+  } finally {
+    closeConnection();
+    process.umask(previousUmask);
+    if (previousPath === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousPath;
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test('a new data directory and its database files are owner-only', { skip: isWindows }, async () => {
+  await withUmask(async (directory) => {
+    const databasePath = path.join(directory, 'data', 'auth.db');
+    process.env.DATABASE_PATH = databasePath;
+    await initializeDatabase();
+    getConnection().pragma('journal_mode = WAL');
+    getConnection().exec('CREATE TABLE wal_probe (id INTEGER)');
+
+    assert.equal(modeOf(path.dirname(databasePath)), 0o700);
+    for (const suffix of ['', '-wal', '-shm']) {
+      assert.equal(modeOf(databasePath + suffix), 0o600, `auth.db${suffix}`);
+    }
+  });
+});
+
+test('files of an earlier version are tightened, a directory the user made is not', { skip: isWindows }, async () => {
+  await withUmask(async (directory) => {
+    const shared = path.join(directory, 'shared');
+    fs.mkdirSync(shared, { mode: 0o755 });
+    const databasePath = path.join(shared, 'auth.db');
+    process.env.DATABASE_PATH = databasePath;
+    await initializeDatabase();
+    closeConnection();
+    fs.chmodSync(databasePath, 0o644);
+
+    getConnection();
+    assert.equal(modeOf(databasePath), 0o600);
+    assert.equal(modeOf(shared), 0o755);
+  });
+});

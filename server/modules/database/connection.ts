@@ -54,8 +54,40 @@ function resolveLegacyDatabasePath(): string {
 function ensureDatabaseDirectory(dbPath: string): void {
   const dir = path.dirname(dbPath);
   if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     console.log('Created database directory:', dir);
+  }
+}
+
+/**
+ * Limits the database files to their owner. They hold the token signing secret,
+ * API keys and git credentials in plain text. A directory that already existed
+ * keeps its mode: it can be a shared one the user picked. A file the process
+ * may not change (another owner, a read-only mount) is reported, not fatal.
+ * Windows has no POSIX modes; there the profile directory's ACL applies.
+ */
+function restrictDatabaseFiles(databasePath: string): void {
+  if (process.platform === 'win32') return;
+
+  // SQLite gives -journal, -wal and -shm the mode of the database, but files
+  // written by an earlier version can still carry the old one.
+  for (const suffix of ['', '-journal', '-wal', '-shm']) {
+    const filePath = databasePath + suffix;
+    try {
+      const stats = fs.statSync(filePath, { throwIfNoEntry: false });
+      if (stats?.isFile() && (stats.mode & 0o077) !== 0) {
+        fs.chmodSync(filePath, 0o600);
+      }
+    } catch (err: any) {
+      console.warn('Could not restrict database file permissions', { file: filePath, error: err.message });
+    }
+  }
+}
+
+/** Creates a missing database file owner-only, before SQLite would create it with the umask's mode. */
+function createDatabaseFile(dbPath: string): void {
+  if (!fs.existsSync(dbPath)) {
+    fs.closeSync(fs.openSync(dbPath, 'a', 0o600));
   }
 }
 
@@ -102,9 +134,9 @@ let instance: Database.Database | null = null;
  *   1. Resolves the target database path
  *   2. Ensures the parent directory exists
  *   3. Migrates from the legacy install-directory path if needed
- *   4. Opens the SQLite connection
- *   5. Eagerly creates the app_config table (auth reads JWT secret at import time)
- *   6. Logs the database location
+ *   4. Limits the database files to their owner
+ *   5. Opens the SQLite connection
+ *   6. Eagerly creates the app_config table (auth reads JWT secret at import time)
  */
 export function getConnection(): Database.Database {
   if (instance) return instance;
@@ -112,7 +144,11 @@ export function getConnection(): Database.Database {
   const dbPath = resolveDatabasePath();
 
   ensureDatabaseDirectory(dbPath);
+  // Before the migration, whose copy keeps the mode of the file it leaves behind.
+  restrictDatabaseFiles(resolveLegacyDatabasePath());
   migrateLegacyDatabase(dbPath);
+  createDatabaseFile(dbPath);
+  restrictDatabaseFiles(dbPath);
 
   instance = new Database(dbPath);
 
