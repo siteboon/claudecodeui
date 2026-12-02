@@ -28,6 +28,12 @@ const hasErrorCode = (error: unknown, code: string): boolean => (
   error instanceof Error && 'code' in error && error.code === code
 );
 
+/**
+ * Values the Claude Code CLI reads as "on" for a boolean switch such as
+ * `CLAUDE_CODE_USE_BEDROCK`, compared after trimming and lower-casing.
+ */
+const CLI_TRUTHY_VALUES = ['1', 'true', 'yes', 'on'];
+
 export class ClaudeProviderAuth implements IProviderAuth {
   /**
    * Checks whether the Claude Code CLI that chats run is available on this
@@ -90,6 +96,34 @@ export class ClaudeProviderAuth implements IProviderAuth {
   }
 
   /**
+   * Reads one variable as the CLI sees it. The CLI assigns the settings.json
+   * env block over the env it inherits from the server process.
+   */
+  private readCliEnv(name: string, settingsEnv: Record<string, unknown>): string | undefined {
+    return readOptionalString(name in settingsEnv ? settingsEnv[name] : process.env[name]);
+  }
+
+  /**
+   * Returns the status label for an Amazon Bedrock setup, or null when the CLI
+   * is not switched to Bedrock. On Bedrock the CLI authenticates with AWS: a
+   * Bedrock API key when one is set, the AWS SDK credential chain otherwise.
+   * Only the switch is checked here. The AWS credential itself is not resolved.
+   */
+  private findBedrockLabel(settingsEnv: Record<string, unknown>): string | null {
+    const flag = this.readCliEnv('CLAUDE_CODE_USE_BEDROCK', settingsEnv);
+    if (!flag || !CLI_TRUTHY_VALUES.includes(flag.toLowerCase())) {
+      return null;
+    }
+
+    if (this.readCliEnv('AWS_BEARER_TOKEN_BEDROCK', settingsEnv)) {
+      return 'Amazon Bedrock, API key';
+    }
+
+    const profile = this.readCliEnv('AWS_PROFILE', settingsEnv);
+    return profile ? `Amazon Bedrock, AWS profile ${profile}` : 'Amazon Bedrock';
+  }
+
+  /**
    * Finds an API-key style credential in the same order Claude Code checks them:
    * process env first (auth token, then API key), then the settings.json env block.
    */
@@ -118,6 +152,14 @@ export class ClaudeProviderAuth implements IProviderAuth {
    */
   private async checkCredentials(): Promise<ClaudeCredentialsStatus> {
     const settingsEnv = await this.loadSettingsEnv();
+
+    // The CLI picks its model provider before it reads any Anthropic
+    // credential. With Bedrock on, an API key or a `claude /login` session set
+    // alongside is unused. No subscription override is reported.
+    const bedrockLabel = this.findBedrockLabel(settingsEnv);
+    if (bedrockLabel) {
+      return { authenticated: true, email: bedrockLabel, method: 'bedrock' };
+    }
 
     const apiKey = this.findApiKeyCredential(settingsEnv);
     if (apiKey) {

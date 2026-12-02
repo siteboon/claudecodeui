@@ -39,7 +39,16 @@ const validSubscriptionCredentials = (email?: string) => ({
   ...(email ? { email } : {}),
 });
 
-const ENV_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'] as const;
+// The Bedrock and AWS variables are cleared per test as well. A shell that runs
+// Claude Code on Bedrock exports them. They outrank every other credential.
+const ENV_KEYS = [
+  'CLAUDE_CODE_OAUTH_TOKEN',
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'AWS_PROFILE',
+  'AWS_BEARER_TOKEN_BEDROCK',
+] as const;
 
 const withEnv = async (
   overrides: Partial<Record<(typeof ENV_KEYS)[number], string>>,
@@ -326,6 +335,84 @@ test('checkCredentials: a valid subscription login with no API key reports crede
       assert.equal(status.method, 'credentials_file');
       assert.equal(status.email, 'someone@example.com');
       assert.equal(status.subscriptionOverride, undefined);
+    });
+  });
+});
+
+// With CLAUDE_CODE_USE_BEDROCK on, Claude Code authenticates with AWS and reads
+// no Anthropic credential. A Bedrock host has no `claude /login` session. The
+// status reports connected.
+
+test('checkCredentials: CLAUDE_CODE_USE_BEDROCK in settings.json env with AWS_PROFILE is authenticated via bedrock and names the profile', async () => {
+  await withTempHome(async (homeDir) => {
+    await writeSettingsFile(homeDir, { CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'example-profile' });
+
+    await withEnv({}, async () => {
+      const status = await checkCredentials(new ClaudeProviderAuth());
+      assert.equal(status.authenticated, true);
+      assert.equal(status.method, 'bedrock');
+      assert.equal(status.email, 'Amazon Bedrock, AWS profile example-profile');
+      assert.equal(status.error, undefined);
+    });
+  });
+});
+
+test('checkCredentials: CLAUDE_CODE_USE_BEDROCK in the process env with no named AWS credential reports plain Amazon Bedrock', async () => {
+  await withTempHome(async () => {
+    await withEnv({ CLAUDE_CODE_USE_BEDROCK: 'true' }, async () => {
+      const status = await checkCredentials(new ClaudeProviderAuth());
+      assert.equal(status.authenticated, true);
+      assert.equal(status.method, 'bedrock');
+      assert.equal(status.email, 'Amazon Bedrock');
+    });
+  });
+});
+
+test('checkCredentials: AWS_BEARER_TOKEN_BEDROCK is named ahead of AWS_PROFILE', async () => {
+  await withTempHome(async () => {
+    await withEnv(
+      { CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'example-profile', AWS_BEARER_TOKEN_BEDROCK: 'test-bedrock-key' },
+      async () => {
+        const status = await checkCredentials(new ClaudeProviderAuth());
+        assert.equal(status.method, 'bedrock');
+        assert.equal(status.email, 'Amazon Bedrock, API key');
+      },
+    );
+  });
+});
+
+test('checkCredentials: Bedrock outranks ANTHROPIC_API_KEY and reports no subscription override', async () => {
+  await withTempHome(async (homeDir) => {
+    await writeCredentialsFile(homeDir, validSubscriptionCredentials('someone@example.com'));
+
+    await withEnv({ CLAUDE_CODE_USE_BEDROCK: '1', ANTHROPIC_API_KEY: 'test-api-key' }, async () => {
+      const status = await checkCredentials(new ClaudeProviderAuth());
+      assert.equal(status.authenticated, true);
+      assert.equal(status.method, 'bedrock');
+      assert.equal(status.subscriptionOverride, undefined);
+    });
+  });
+});
+
+test('checkCredentials: a falsy CLAUDE_CODE_USE_BEDROCK leaves the Anthropic credential checks in charge', async () => {
+  await withTempHome(async () => {
+    await withEnv({ CLAUDE_CODE_USE_BEDROCK: '0', AWS_PROFILE: 'example-profile' }, async () => {
+      const status = await checkCredentials(new ClaudeProviderAuth());
+      assert.equal(status.authenticated, false);
+      assert.equal(status.method, null);
+    });
+  });
+});
+
+test('checkCredentials: CLAUDE_CODE_USE_BEDROCK in settings.json env overrides the process env', async () => {
+  await withTempHome(async (homeDir) => {
+    // The CLI assigns the settings.json env block over the env it inherits.
+    await writeSettingsFile(homeDir, { CLAUDE_CODE_USE_BEDROCK: '0' });
+
+    await withEnv({ CLAUDE_CODE_USE_BEDROCK: '1' }, async () => {
+      const status = await checkCredentials(new ClaudeProviderAuth());
+      assert.equal(status.authenticated, false);
+      assert.equal(status.method, null);
     });
   });
 });
