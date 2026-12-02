@@ -1212,8 +1212,8 @@ async function queryClaudeSDK(
   let heldForBackgroundWork = false;
   // Set when a message is steered into a process held with no tracked task
   // outstanding, so the hold rests on untracked work (a Monitor emits no task
-  // events). That turn cannot be the work reporting back, so its `result`
-  // keeps the hold, whatever tracked tools the turn itself runs.
+  // events). Nothing reports when that work ends, so from then on no `result`
+  // or stopped task releases the process; the idle ceiling or a new turn does.
   let steeredIntoUntrackedHold = false;
   // Set once a turn publishes a budget read from an assistant message, so the
   // turn-ending `result` is only mined for usage when nothing better arrived.
@@ -1606,7 +1606,6 @@ async function queryClaudeSDK(
         || (sawTaskEventThisTurn ? stillOutstanding : backgroundWorkPending || stillOutstanding);
       backgroundWorkPending = false;
       sawTaskEventThisTurn = false;
-      steeredIntoUntrackedHold = false;
       if (holdForTurn) {
         heldForBackgroundWork = true;
         scheduleRelease();
@@ -1769,6 +1768,7 @@ async function queryClaudeSDK(
         && message.subtype === 'task_notification'
         && message.status === 'stopped'
         && !backgroundWork.hasOutstanding(sessionKey()!)
+        && !steeredIntoUntrackedHold
       ) {
         heldForBackgroundWork = false;
         maybeReleasePromptStream();

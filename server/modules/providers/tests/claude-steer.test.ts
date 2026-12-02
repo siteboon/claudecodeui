@@ -258,6 +258,41 @@ test('after the turn, a steer reaches a process held for background work in a fo
   });
 });
 
+for (const status of ['completed', 'stopped'] as const) {
+  test(`an untracked hold outlasts a tracked task that a steered turn started, once that task is ${status}`, async () => {
+    await withRun(async ({ script, sent }) => {
+      script.emit(init());
+      script.emit({
+        type: 'assistant', session_id: NATIVE_ID, parent_tool_use_id: null,
+        message: { role: 'assistant', content: [{ type: 'tool_use', id: 'bg', name: 'Bash', input: { command: 'sleep 60', run_in_background: true } }] },
+      });
+      script.emit(toolResult('bg'));
+      script.emit(result());
+      await waitFor(() => sent.some((message) => message.kind === 'complete'));
+      assert.equal(await steerClaudeSDKSession(SESSION_ID, 'progress please', { messageId: STEER_ID }), true);
+
+      script.emit(init());
+      script.emit(echo(STEER_ID, 'progress please'));
+      script.emit({
+        type: 'assistant', session_id: NATIVE_ID, parent_tool_use_id: null,
+        message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_agent', name: 'Agent', input: { prompt: 'check', run_in_background: true } }] },
+      });
+      script.emit({ type: 'system', subtype: 'task_started', session_id: NATIVE_ID, task_id: 'a2', tool_use_id: 'toolu_agent', description: 'check', task_type: 'local_agent' });
+      script.emit(toolResult('toolu_agent'));
+      script.emit(result());
+      await settle();
+      script.emit({ type: 'system', subtype: 'task_notification', session_id: NATIVE_ID, task_id: 'a2', tool_use_id: 'toolu_agent', status, summary: status, output_file: '' });
+      if (status === 'completed') {
+        // The CLI relays a completed task in a turn of its own.
+        script.emit(init());
+        script.emit(result());
+      }
+      await settle();
+      assert.equal(script.released(), false, 'the untracked work may still be running');
+    });
+  });
+}
+
 test('a steered turn still lets the process go once the tracked task that held it settles', async () => {
   await withRun(async ({ script, sent }) => {
     script.emit(init());
