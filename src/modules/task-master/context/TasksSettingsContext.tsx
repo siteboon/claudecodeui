@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 
 import { api } from '@/shared/api';
+import { useAuth } from '@/modules/auth';
 import {
   readUserPreference,
   subscribeToUserPreferences,
@@ -54,6 +55,9 @@ export const useTasksSettings = () => {
 
 /** Mounted by App.tsx; supplies the tasks-enabled preference and TaskMaster installation status that the chat, sidebar, settings and project-workspace modules read through useTasksSettings. */
 export const TasksSettingsProvider = ({ children }: { children: ReactNode }) => {
+  const { user, isLoading: isAuthLoading } = useAuth();
+  const userKey = user ? String(user.id ?? user.username) : null;
+
   const [tasksEnabled, setTasksEnabled] = useState<boolean>(
     () => readUserPreference('tasksEnabled', TASKS_ENABLED_DEFAULT),
   );
@@ -80,8 +84,14 @@ export const TasksSettingsProvider = ({ children }: { children: ReactNode }) => 
     setTasksEnabled(readUserPreference('tasksEnabled', TASKS_ENABLED_DEFAULT));
   }), []);
 
-  // Check TaskMaster installation status asynchronously on component mount
+  // Check TaskMaster installation status once someone is signed in. This
+  // provider sits above the login gate, and a tokenless request is a
+  // guaranteed 401; keying on the user re-checks right after login.
   useEffect(() => {
+    if (isAuthLoading || !userKey) {
+      return;
+    }
+
     const checkInstallation = async () => {
       try {
         const response = await api.taskmaster.installationStatus();
@@ -114,7 +124,7 @@ export const TasksSettingsProvider = ({ children }: { children: ReactNode }) => 
 
     // Run check asynchronously without blocking initial render
     setTimeout(checkInstallation, 0);
-  }, []);
+  }, [isAuthLoading, userKey]);
 
   const toggleTasksEnabled = useCallback(() => {
     chooseTasksEnabled(prev => !prev);
