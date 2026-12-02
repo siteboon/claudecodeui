@@ -118,6 +118,48 @@ test('AGY emits live tool calls/results once and reports usage without double-co
   assert.equal(budget.total, undefined);
 });
 
+test('AGY live tool events select the shared rows and preserve literal argument text', async () => {
+  const child = createFakeProcess();
+  const runtime = createAntigravityRuntime({ spawnProcess: () => child as never });
+  const { writer, messages } = createWriter();
+  const pending = runtime.run('Use tools', { sessionId: 'app-id' }, writer, createRuntimeContext());
+  await tick();
+  emitInit(child);
+
+  const command = { CommandLine: '"./script with spaces"', toolSummary: 'Run script', WaitMsBeforeAsync: 500 };
+  const view = { AbsolutePath: '/project/file with spaces.ts', StartLine: 2, EndLine: 4 };
+  const edit = { Path: '/project/file.ts', Target: '"old"', Replacement: '', ArtifactMetadata: { purpose: 'fixture' } };
+  const write = { TargetFile: '/project/new.ts', CodeContent: '"use strict";\n', Overwrite: false };
+  const fallback = JSON.stringify({ nested: { value: '"keep the original"' } });
+  const tools = [
+    { name: 'run_command', parameters: command },
+    { name: 'view_file', parameters: JSON.stringify(JSON.stringify(view)) },
+    { name: 'edit_file', parameters: edit },
+    { name: 'write_to_file', parameters: write },
+    { name: 'mcp_example_read_file', parameters: fallback },
+  ];
+  for (const [index, tool_info] of tools.entries()) {
+    emitEvent(child, { event: 'step_update', step_update: {
+      step_type: 'tool', step_index: index + 1, state: 'DONE',
+      tool_info: { ...tool_info, output: 'tool output' },
+    } });
+  }
+  finish(child);
+  await pending;
+
+  const calls = messages.filter((message) => message.kind === 'tool_use');
+  const results = messages.filter((message) => message.kind === 'tool_result');
+  assert.deepEqual(calls.map(({ toolName, toolInput }) => [toolName, toolInput]), [
+    ['Bash', { ...command, command: command.CommandLine, description: command.toolSummary }],
+    ['Read', { ...view, file_path: view.AbsolutePath }],
+    ['Edit', { ...edit, file_path: edit.Path, old_string: edit.Target, new_string: edit.Replacement }],
+    ['Write', { ...write, file_path: write.TargetFile, content: write.CodeContent }],
+    ['mcp_example_read_file', fallback],
+  ]);
+  assert.deepEqual(results.map(({ toolId }) => toolId), calls.map(({ toolId }) => toolId));
+  assert.equal(results[0]?.content, 'tool output');
+});
+
 test('AGY does not pass effort to fixed models and rejects unsupported adjustable levels before spawning', async () => {
   let launches = 0;
   const child = createFakeProcess();

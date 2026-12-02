@@ -22,6 +22,7 @@ import {
   createNormalizedMessage,
   readObjectRecord,
   normalizeAntigravityTokenUsage,
+  normalizeAntigravityToolCall,
   resolveConfiguredCliExecutable,
   SIDE_CONVERSATION_DEVELOPER_INSTRUCTIONS,
   SIDE_CONVERSATION_BOUNDARY_PROMPT,
@@ -346,10 +347,10 @@ async function runAntigravity(
         const toolId = `${resultId}-call`;
         if (tool && !toolSteps.has(index)) {
           toolSteps.add(index);
+          const toolName = readStringOption(tool, 'name') ?? readStringOption(step, 'tool_name') ?? 'Antigravity Tool';
           writer.send(createNormalizedMessage({
             id: toolId, kind: 'tool_use', provider: 'antigravity', sessionId: nativeSessionId ?? fallbackSessionId,
-            toolId, toolName: readStringOption(tool, 'name') ?? readStringOption(step, 'tool_name') ?? 'Antigravity Tool',
-            toolInput: tool.parameters ?? {},
+            toolId, ...normalizeAntigravityToolCall(toolName, tool.parameters, 'live'),
           }));
         }
         if (tool && step.state === 'DONE' && !completedToolSteps.has(index)) {

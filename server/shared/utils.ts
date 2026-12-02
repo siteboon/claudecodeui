@@ -98,6 +98,76 @@ export function normalizeAntigravityTokenUsage(raw: unknown) {
 }
 
 // ---------------------------
+//----------------- ANTIGRAVITY TOOL DISPLAY ------------
+const ANTIGRAVITY_TOOL_ROWS = new Map<string, 'Bash' | 'Read' | 'Edit' | 'Write'>([
+  ['run_command', 'Bash'],
+  ['read_file', 'Read'],
+  ['view_file', 'Read'],
+  ['edit_file', 'Edit'],
+  ['replace_file_content', 'Edit'],
+  ['write_file', 'Write'],
+  ['write_to_file', 'Write'],
+]);
+
+/**
+ * Used by the providers module's Antigravity runtime and transcript reader to
+ * supply shared chat tool rows. The transcript serializes string arguments
+ * individually, while the live stream preserves literal string contents.
+ * Keep the native arguments and use the original tool row when the payload
+ * cannot faithfully be represented by a shared renderer.
+ */
+export function normalizeAntigravityToolCall(
+  toolName: string,
+  rawInput: unknown,
+  source: 'live' | 'history',
+): { toolName: string; toolInput: unknown } {
+  const fallback = { toolName, toolInput: rawInput ?? {} };
+  const row = ANTIGRAVITY_TOOL_ROWS.get(toolName);
+  if (!row) return fallback;
+  const input = readJsonRecord(typeof rawInput === 'string' ? unwrapJsonStringLiteral(rawInput) : rawInput);
+  if (!input) return fallback;
+
+  const readString = (...keys: string[]) => {
+    for (const key of keys) {
+      const value: unknown = input[key];
+      if (typeof value === 'string') {
+        if (source === 'live') return value;
+        const decoded = unwrapJsonStringLiteral(value);
+        // A clipped JSON string cannot provide a copyable command or an exact diff.
+        if (decoded === value && value.startsWith('"') && /<truncated \d+ bytes>/.test(value)) return undefined;
+        return decoded;
+      }
+    }
+    return undefined;
+  };
+
+  if (row === 'Bash') {
+    const command = readString('command', 'CommandLine');
+    if (!command) return fallback;
+    const description = readString('description', 'toolSummary');
+    return { toolName: row, toolInput: { ...input, command, ...(description !== undefined && { description }) } };
+  }
+
+  const filePath = readString('file_path', 'Path', 'AbsolutePath', 'TargetFile', 'path');
+  if (!filePath) return fallback;
+  const fileInput = { ...input, file_path: filePath };
+  if (row === 'Read') return { toolName: row, toolInput: fileInput };
+
+  if (row === 'Edit') {
+    const oldText = readString('old_string', 'Target', 'TargetContent');
+    const newText = readString('new_string', 'Replacement', 'ReplacementContent');
+    if (oldText === undefined || newText === undefined) return fallback;
+    return { toolName: row, toolInput: { ...fileInput, old_string: oldText, new_string: newText } };
+  }
+
+  // The full-file preview would show appended text as the whole file.
+  if (input.Append === true || input.Append === 'true') return fallback;
+  const content = readString('content', 'Content', 'CodeContent');
+  if (content === undefined) return fallback;
+  return { toolName: row, toolInput: { ...fileInput, content } };
+}
+
+// ---------------------------
 //----------------- ENVIRONMENT UTILITIES ------------
 /**
  * Indicates whether the backend is running in hosted Platform mode rather than
@@ -1150,14 +1220,12 @@ export function getOpenCodeDatabasePath(): string {
 }
 
 /**
- * Decodes an OpenCode text payload that was persisted as a JSON string literal.
+ * Unwraps one complete JSON string literal, preserving all other input.
  *
- * OpenCode can store the first user prompt (and other text parts) as `"hello"`
- * instead of `hello`. Used by both the OpenCode session reader (transcript
- * history) and the OpenCode synchronizer (session titling) so a session name or
- * message body never surfaces with surrounding quote characters. Only fully
- * quoted, valid JSON string literals are unwrapped; ordinary prose that merely
- * happens to start/end with a quote is returned untouched.
+ * OpenCode history and session titles may serialize text parts this way.
+ * Antigravity transcript arguments use the same encoding. Use this only when
+ * the source can contain serialized fields, since literal quotes in raw text
+ * can otherwise look like an encoded value.
  */
 export function unwrapJsonStringLiteral(value: string): string {
   const trimmed = value.trim();

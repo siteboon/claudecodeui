@@ -43,7 +43,60 @@ test('AGY history restores attachment cards, native anchors, thinking and paired
     assert.equal(history.messages[3].toolId, history.messages[4].toolId);
     assert.equal(history.messages[3].id, 'app-2-call', 'tool cards use the same result-step identity as live events');
     assert.equal(history.messages[4].id, 'app-2');
-    assert.equal(history.messages[3].toolName, 'read_file');
+    assert.equal(history.messages[3].toolName, 'Read');
+    assert.equal(history.messages[4].toolName, 'Read');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('AGY restored tool rows decode native argument wrappers and retain metadata and result pairing', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'agy-history-tool-rows-'));
+  try {
+    const transcript = path.join(root, 'transcript.jsonl');
+    const shell = 'printf "%s\\n" "two words"';
+    const command = { CommandLine: JSON.stringify(shell), toolSummary: '"Print two words"', WaitMsBeforeAsync: '500' };
+    const read = { Path: '"/project/a b.ts"', StartLine: '3' };
+    const edit = {
+      TargetFile: '"/project/a b.ts"', TargetContent: JSON.stringify('"kept quotes"'),
+      ReplacementContent: JSON.stringify('replace\nwith two lines\n'), AllowMultiple: 'false',
+    };
+    const write = { Path: '"/project/empty.txt"', Content: '""', Overwrite: 'false' };
+    const append = { ...write, Append: 'true' };
+    const multi = { TargetFile: edit.TargetFile, ReplacementChunks: '[{"TargetContent":"first"}]' };
+    const clippedCommand = { CommandLine: '"echo first... <truncated 1100 bytes> ...last' };
+    const calls = [
+      { name: 'run_command', args: command },
+      { name: 'read_file', args: read },
+      { name: 'replace_file_content', args: JSON.stringify(JSON.stringify(edit)) },
+      { name: 'write_file', args: write },
+      { name: 'write_file', args: append },
+      { name: 'multi_replace_file_content', args: multi },
+      { name: 'run_command', args: '{"CommandLine":' },
+      { name: 'run_command', args: clippedCommand },
+    ];
+    await writeFile(transcript, [
+      { step_index: 8, source: 'MODEL', type: 'PLANNER_RESPONSE', tool_calls: calls },
+      ...calls.map((_, index) => ({
+        step_index: 9 + index, source: 'MODEL', type: index === 0 ? 'ERROR_MESSAGE' : 'GENERIC', content: 'result',
+      })),
+    ].map((row) => JSON.stringify(row)).join('\n'));
+
+    const history = await new AntigravitySessionsProvider().fetchHistory('app', { transcriptPath: transcript });
+    const toolUses = history.messages.filter((message) => message.kind === 'tool_use');
+    const toolResults = history.messages.filter((message) => message.kind === 'tool_result');
+    assert.deepEqual(toolUses.map(({ toolName, toolInput }) => [toolName, toolInput]), [
+      ['Bash', { ...command, command: shell, description: 'Print two words' }],
+      ['Read', { ...read, file_path: '/project/a b.ts' }],
+      ['Edit', { ...edit, file_path: '/project/a b.ts', old_string: '"kept quotes"', new_string: 'replace\nwith two lines\n' }],
+      ['Write', { ...write, file_path: '/project/empty.txt', content: '' }],
+      ['write_file', append],
+      ['multi_replace_file_content', multi],
+      ['run_command', '{"CommandLine":'],
+      ['run_command', clippedCommand],
+    ]);
+    assert.deepEqual(toolResults.map(({ toolName, toolId }) => [toolName, toolId]),
+      toolUses.map(({ toolName, toolId }) => [toolName, toolId]));
+    assert.equal(toolUses[0]?.id, 'app-9-call');
+    assert.equal(toolResults[0]?.isError, true);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

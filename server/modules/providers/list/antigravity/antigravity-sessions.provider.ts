@@ -10,6 +10,7 @@ import type { FetchHistoryOptions, FetchHistoryResult, IProviderSessions, Normal
 import {
   createNormalizedMessage,
   AppError,
+  normalizeAntigravityToolCall,
   parseFilesInputTag,
   parseImagesInputTag,
   readProtobufFields,
@@ -196,11 +197,12 @@ function normalizeAntigravityHistoryStep(
       const toolName = readOptionalString(call?.name);
       if (!toolName) continue;
       const toolId = `${baseId}-tool-${index}`;
+      const normalizedTool = normalizeAntigravityToolCall(toolName, call?.args, 'history');
       const message = createNormalizedMessage({
         id: toolId, sessionId, timestamp, provider: PROVIDER, kind: 'tool_use', role: 'assistant',
-        toolId, toolName, toolInput: call?.args ?? {},
+        toolId, ...normalizedTool,
       });
-      pendingTools.push({ message, toolName });
+      pendingTools.push({ message, toolName: normalizedTool.toolName });
       messages.push(message);
     }
     return messages;
