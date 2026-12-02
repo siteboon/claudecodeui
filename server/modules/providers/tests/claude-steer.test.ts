@@ -246,6 +246,7 @@ test('after the turn, a steer reaches a process held for background work in a fo
     script.emit(result());
     await settle();
     assert.equal(userTexts(sent).length, 1, 'the follow-up turn shows the message when Claude reads it');
+    assert.equal(script.released(), false, 'the steered turn is not the work reporting back, so the hold stays');
   });
 });
 
