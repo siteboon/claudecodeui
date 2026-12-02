@@ -40,7 +40,7 @@ type SidebarSessionItemProps = {
   isSelecting: boolean;
   /** Ticked for the pending bulk delete. Resolved by the list, which never ticks a running row. */
   isChecked: boolean;
-  /** Project fork trees use denser rows so indentation does not consume the title's space. */
+  /** Project fork trees use tighter horizontal spacing to give indented titles more room. */
   treeRow?: boolean;
   /** Takes the owning projectId so this memoized row binds itself without the list making a closure per row. */
   onToggleSessionSelected: (projectId: string, sessionId: string) => void;
@@ -190,9 +190,10 @@ function SidebarSessionItem({
           aria-disabled={isSelecting && !isSelectable ? true : undefined}
           tabIndex={isSelecting ? 0 : undefined}
           className={cn(
+            'relative rounded-md border py-2 duration-150 active:scale-[0.98]',
             treeRow
-              ? 'mx-0.5 my-px rounded-md border border-transparent bg-transparent px-1.5 py-1 active:scale-[0.98] transition-colors duration-150 relative'
-              : 'mx-3 my-0.5 rounded-md bg-card border p-2 active:scale-[0.98] transition-all duration-150 relative',
+              ? 'mx-0.5 border-transparent bg-transparent px-1.5 transition-colors'
+              : 'mx-3 bg-card px-2 transition-all',
             isSelected ? 'bg-primary/5 border-primary/20' : '',
             !treeRow && (!isSelected && isProcessing
               ? 'border-border/60 bg-muted/20'
@@ -253,8 +254,8 @@ function SidebarSessionItem({
                 aria-haspopup="dialog"
                 aria-expanded={isMobileOptionsOpen}
                 className={cn(
-                  'ml-1 flex flex-shrink-0 items-center justify-center text-muted-foreground transition-colors hover:bg-muted active:scale-95',
-                  treeRow ? '-mr-0.5 h-7 w-7 rounded-md' : 'h-8 w-8 rounded-lg',
+                  'ml-1 flex h-8 flex-shrink-0 items-center justify-center text-muted-foreground transition-colors hover:bg-muted active:scale-95',
+                  treeRow ? '-mr-0.5 w-7 rounded-md' : 'w-8 rounded-lg',
                 )}
                 onClick={(event) => {
                   event.stopPropagation();
@@ -441,9 +442,10 @@ function SidebarSessionItem({
           aria-disabled={isSelecting && !isSelectable ? true : undefined}
           className={cn(
             buttonVariants({ variant: 'ghost' }),
+            'h-auto w-full justify-start rounded-md border py-2 text-left font-normal duration-150',
             treeRow
-              ? 'h-auto w-full justify-start rounded-md border border-transparent bg-transparent px-1.5 py-1 text-left font-normal transition-colors duration-150'
-              : 'h-auto w-full justify-start rounded-md border bg-card p-2 text-left font-normal transition-all duration-150',
+              ? 'border-transparent bg-transparent px-1.5 transition-colors'
+              : 'bg-card px-2 transition-all',
             isSelecting ? 'pr-2' : pins ? 'pr-[4.5rem]' : 'pr-11',
             isSelected ? 'border-primary/20 bg-primary/5' : 'border-border/30',
             !treeRow && (!isSelected && isProcessing
