@@ -34,6 +34,8 @@ async function requestJson(url, { method = 'POST', body = null, headers = {} } =
   try {
     const response = await fetch(url, {
       method,
+      // fetch drops Authorization when a redirect changes origin, but not X-API-Key.
+      redirect: 'error',
       signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
