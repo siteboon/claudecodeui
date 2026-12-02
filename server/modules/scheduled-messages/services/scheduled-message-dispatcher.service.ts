@@ -225,19 +225,20 @@ export async function dispatchSessionCheckIns(runtime: ProviderRuntimeGateway): 
   let reached = 0;
   await Promise.all(sessionsDb.listCheckInSessions().map(async (session) => {
     const sessionId = session.session_id;
-    if (chatRunRegistry.getRun(sessionId)?.status === 'running' || runtime.hasBackgroundWork(sessionId)) {
-      // A turn is going, or background work holds the process open: the
-      // check-in goes into that process (between two tool calls, or as a
-      // follow-up turn), because a new turn would replace it and stop the work.
-      const steered = await runtime.steer(session.provider as LLMProvider, sessionId, CHECK_IN_PROMPT, {
-        images: [],
-        files: [],
-        messageId: randomUUID(),
-      });
-      if (steered) reached += 1;
+    // A live process takes the check-in first: a running turn reads it between
+    // two tool calls, and a process held open for background work (tracked
+    // tasks or not) reads it in a follow-up turn. A new turn would replace
+    // that process and stop its work.
+    const steered = await runtime.steer(session.provider as LLMProvider, sessionId, CHECK_IN_PROMPT, {
+      images: [],
+      files: [],
+      messageId: randomUUID(),
+    });
+    if (steered) {
+      reached += 1;
     } else if (!isSessionBusy(sessionId, runtime)) {
-      // Idle, or its process has exited: a new turn wakes it, with the model,
-      // effort and permission mode it last ran with.
+      // No live process took it: a new turn wakes the session, with the
+      // model, effort and permission mode it last ran with.
       const result = await runDetachedChatTurn({
         sessionId,
         userId: session.check_in_user_id,
@@ -250,7 +251,7 @@ export async function dispatchSessionCheckIns(runtime: ProviderRuntimeGateway): 
       }, { runtime });
       if (result.started) reached += 1;
     }
-    // Otherwise a scheduled send for the session is still going: next round.
+    // Otherwise work that cannot take a message still runs: next round.
   }));
   return reached;
 }

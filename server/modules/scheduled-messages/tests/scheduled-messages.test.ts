@@ -67,6 +67,8 @@ function createRuntime(
   return {
     hasRuntime: () => true,
     hasBackgroundWork,
+    // No live process to write into; a test that has one overrides this.
+    steer: async () => false,
     run: async (provider: string, command: string, options: Record<string, unknown>) => {
       if (behaviour === 'throw') {
         throw new Error('provider exploded');
@@ -901,9 +903,11 @@ test('a check-in goes into a process held for background work instead of startin
   await withIsolatedDatabase(async (userId) => {
     scheduledMessagesService.setCheckIn(userId, SESSION_ID, true);
 
+    // A Monitor holds the process without task events, so no tracked task
+    // shows; the process itself still takes the message.
     const runs: RunCall[] = [];
     const steered: string[] = [];
-    const runtime = Object.assign(createRuntime(runs, 'ok', [], () => true), {
+    const runtime = Object.assign(createRuntime(runs), {
       steer: async (_provider: string, sessionId: string) => {
         steered.push(sessionId);
         return true;
