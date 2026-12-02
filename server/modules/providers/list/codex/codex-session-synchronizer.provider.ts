@@ -10,9 +10,8 @@ import {
   normalizeSessionName,
   readFileTimestamps,
   readOptionalString,
-} from '@/shared/utils.js';
-import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
-import type { ProviderTranscriptSession } from '@/shared/types.js';
+} from '@/shared/index.js';
+import type { IProviderSessionSynchronizer, ProviderTranscriptSession } from '@/shared/index.js';
 
 /**
  * Session indexer for Codex transcript artifacts.

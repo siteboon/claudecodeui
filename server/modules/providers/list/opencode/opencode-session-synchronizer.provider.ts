@@ -4,7 +4,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 
 import { sessionsDb } from '@/modules/database/index.js';
-import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
+import type { IProviderSessionSynchronizer } from '@/shared/index.js';
 import {
   getOpenCodeDatabasePath,
   normalizeProviderTimestamp,
@@ -12,7 +12,7 @@ import {
   readJsonRecord,
   readOptionalString,
   unwrapJsonStringLiteral,
-} from '@/shared/utils.js';
+} from '@/shared/index.js';
 
 import { opencodeSideQuestionForks } from './opencode-side-question-forks.js';
 
