@@ -40,8 +40,6 @@ type SidebarSessionItemProps = {
   isSelecting: boolean;
   /** Ticked for the pending bulk delete. Resolved by the list, which never ticks a running row. */
   isChecked: boolean;
-  /** Project fork trees use tighter horizontal spacing to give indented titles more room. */
-  treeRow?: boolean;
   /** Takes the owning projectId so this memoized row binds itself without the list making a closure per row. */
   onToggleSessionSelected: (projectId: string, sessionId: string) => void;
   t: TFunction;
@@ -69,7 +67,6 @@ function SidebarSessionItem({
   onForkSession,
   isSelecting,
   isChecked,
-  treeRow = false,
   onToggleSessionSelected,
   t,
 }: SidebarSessionItemProps) {
@@ -190,22 +187,19 @@ function SidebarSessionItem({
           aria-disabled={isSelecting && !isSelectable ? true : undefined}
           tabIndex={isSelecting ? 0 : undefined}
           className={cn(
-            'relative rounded-md border py-2 duration-150 active:scale-[0.98]',
-            treeRow
-              ? 'mx-0.5 border-transparent bg-transparent px-1.5 transition-colors'
-              : 'mx-3 bg-card px-2 transition-all',
+            'relative rounded-md border bg-card p-2 transition-all duration-150 active:scale-[0.98]',
             isSelected ? 'bg-primary/5 border-primary/20' : '',
-            !treeRow && (!isSelected && isProcessing
+            !isSelected && isProcessing
               ? 'border-border/60 bg-muted/20'
               : !isSelected && sessionView.isActive
                 ? 'border-green-500/30 bg-green-50/5 dark:bg-green-900/5'
-                : 'border-border/30'),
+                : 'border-border/30',
             isChecked && 'border-primary/40 bg-primary/10',
           )}
           onClick={isSelecting ? (isSelectable ? toggleSelected : undefined) : selectMobileSession}
           onKeyDown={isSelecting ? handleSelectionKeyDown : undefined}
         >
-          <div className={cn('flex items-center', treeRow ? 'gap-1.5' : 'gap-2')}>
+          <div className="flex items-center gap-2">
             {selectionIcon}
             <div
               className={cn(
@@ -232,7 +226,7 @@ function SidebarSessionItem({
                       </span>
                     </Tooltip>
                   </span>
-                ) : !treeRow && compactSessionAge && (
+                ) : compactSessionAge && (
                   <span className="ml-auto flex-shrink-0 text-[11px] text-muted-foreground">{compactSessionAge}</span>
                 )}
               </div>
@@ -253,10 +247,7 @@ function SidebarSessionItem({
                 aria-label={`Session options for ${sessionView.sessionName}`}
                 aria-haspopup="dialog"
                 aria-expanded={isMobileOptionsOpen}
-                className={cn(
-                  'ml-1 flex h-8 flex-shrink-0 items-center justify-center text-muted-foreground transition-colors hover:bg-muted active:scale-95',
-                  treeRow ? '-mr-0.5 w-7 rounded-md' : 'w-8 rounded-lg',
-                )}
+                className="ml-1 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted active:scale-95"
                 onClick={(event) => {
                   event.stopPropagation();
                   setMobileOptionsOpen(true);
@@ -442,18 +433,14 @@ function SidebarSessionItem({
           aria-disabled={isSelecting && !isSelectable ? true : undefined}
           className={cn(
             buttonVariants({ variant: 'ghost' }),
-            'h-auto w-full justify-start rounded-md border py-2 text-left font-normal duration-150',
-            treeRow
-              ? 'border-transparent bg-transparent px-1.5 transition-colors'
-              : 'bg-card px-2 transition-all',
+            'h-auto w-full justify-start rounded-md border bg-card p-2 text-left font-normal transition-all duration-150',
             isSelecting ? 'pr-2' : pins ? 'pr-[4.5rem]' : 'pr-11',
             isSelected ? 'border-primary/20 bg-primary/5' : 'border-border/30',
-            !treeRow && (!isSelected && isProcessing
+            !isSelected && isProcessing
               ? 'border-border/60 bg-muted/20 hover:bg-muted/25'
               : !isSelected && sessionView.isActive
                 ? 'border-green-500/30 bg-green-50/5 hover:bg-green-50/10 dark:bg-green-900/5 dark:hover:bg-green-900/10'
-                : 'hover:bg-accent/50'),
-            treeRow && !isSelected && 'hover:bg-accent/50',
+                : 'hover:bg-accent/50',
             isChecked && 'border-primary/40 bg-primary/10',
           )}
           // Left-click keeps in-app navigation; Ctrl/Cmd/middle-click and the
@@ -474,7 +461,7 @@ function SidebarSessionItem({
           }}
           onKeyDown={isSelecting ? handleSelectionKeyDown : undefined}
         >
-          <div className={cn('flex w-full min-w-0 items-center', treeRow ? 'gap-1.5' : 'gap-2')}>
+          <div className="flex w-full min-w-0 items-center gap-2">
             {selectionIcon}
             <div
               className={cn(
