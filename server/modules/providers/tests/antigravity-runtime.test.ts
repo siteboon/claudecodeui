@@ -182,6 +182,7 @@ test('AGY starts a resumed run when the recorded model and requested level used 
   for (const selection of [
     { recordedModel: 'gemini-4-hydrogen-high', request: 'low', recorded: 'high', nativeModel: 'gemini-4-hydrogen-low', probes: 1 },
     { recordedModel: 'gemini-4-hydrogen', request: 'default', recorded: 'low', nativeModel: 'gemini-4-hydrogen', probes: 0 },
+    { recordedModel: 'gemini-4-hydrogen-high', request: 'default', recorded: 'high', nativeModel: 'gemini-4-hydrogen', probes: 1 },
     { recordedModel: 'gemini-4-hydrogen', request: undefined, recorded: 'low', nativeModel: 'gemini-4-hydrogen-low', probes: 1 },
     { recordedModel: 'gemini-4-hydrogen', request: undefined, recorded: 'max', nativeModel: 'gemini-4-hydrogen', probes: 1 },
     { recordedModel: 'gemini-4-hydrogen-low', request: undefined, recorded: undefined, nativeModel: 'gemini-4-hydrogen-low', probes: 0 },
@@ -692,7 +693,11 @@ test('review-7 regression: a failed stdin prompt terminates the child but settle
   assert.equal(await runtime.abort('failed-stdin'), false);
 });
 
-function createAcpHarness(providerSessionId: string | null = null) {
+function createAcpHarness(
+  providerSessionId: string | null = null,
+  options: AnyRecord = {},
+  configOptions: AnyRecord[] = [],
+) {
   const child = createFakeProcess();
   const sent: AnyRecord[] = [];
   const nativeId = providerSessionId ?? 'acp-native';
@@ -704,8 +709,8 @@ function createAcpHarness(providerSessionId: string | null = null) {
     if (frame.method === 'initialize') {
       reply(frame.id, { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } } });
     } else if (frame.method === 'session/new' || frame.method === 'session/resume') {
-      reply(frame.id, { ...(providerSessionId ? {} : { sessionId: nativeId }) });
-    } else if (frame.method === 'session/set_mode' || frame.method === 'session/close') {
+      reply(frame.id, { ...(providerSessionId ? {} : { sessionId: nativeId }), configOptions });
+    } else if (['session/set_mode', 'session/set_config_option', 'session/close'].includes(frame.method)) {
       reply(frame.id, {});
     }
   });
@@ -716,8 +721,13 @@ function createAcpHarness(providerSessionId: string | null = null) {
   } });
   const { messages, writer, getProviderSessionId } = createWriter();
   writer.isWebSocketWriter = true;
-  const run = runtime.run('please run the tool', { sessionId: 'app', permissionMode: 'default' },
-    writer, createRuntimeContext({ resolveProviderSessionId: () => providerSessionId }));
+  const run = runtime.run('please run the tool', { sessionId: 'app', permissionMode: 'default', ...options },
+    writer, createRuntimeContext({
+      resolveProviderSessionId: () => providerSessionId,
+      getProviderModels: async () => parseAntigravityModelsStdout(
+        'gemini-4-hydrogen-high\tHydrogen (High)\ngemini-4-hydrogen-low\tHydrogen (Low)',
+      ),
+    }));
   const ask = (id: string, sessionId = nativeId, options = [
     { optionId: 'always', kind: 'allow_always' },
     { optionId: 'yes', kind: 'allow_once' },
@@ -764,6 +774,39 @@ test('AGY ACP default mode exposes one-time approvals and binds the native sessi
   assert.ok(acp.sent.some((frame) => frame.method === 'session/close'));
   assert.equal(acp.messages.at(-1)?.kind, 'complete');
   assert.equal(acp.messages.at(-1)?.success, true);
+});
+
+test('AGY ACP applies the selected variant and waits for tool arguments before rendering a Bash row', async () => {
+  const acp = createAcpHarness('existing-native', { model: 'gemini-4-hydrogen-high', effort: 'low' }, [
+    { id: 'model', category: 'model', currentValue: 'neon', options: [{ value: 'gemini-4-hydrogen' }] },
+    { id: 'thought_level', currentValue: 'high', options: [{ value: 'high' }, { value: 'low' }] },
+  ]);
+  await tick();
+  assert.deepEqual(acp.sent.filter((frame) => frame.method === 'session/set_config_option')
+    .map(({ params }) => [params.configId, params.value]), [
+    ['model', 'gemini-4-hydrogen'],
+    ['thought_level', 'low'],
+  ]);
+
+  const sendUpdate = (update: AnyRecord) => emitEvent(acp.child, {
+    jsonrpc: '2.0', method: 'session/update',
+    params: { sessionId: 'existing-native', update: { toolCallId: 'tool-1', ...update } },
+  });
+  sendUpdate({ sessionUpdate: 'tool_call', name: 'run_command', status: 'pending' });
+  assert.equal(acp.messages.some((message) => message.kind === 'tool_use'), false);
+  sendUpdate({ sessionUpdate: 'tool_call_update', rawInput: { CommandLine: 'printf hello' }, status: 'in_progress' });
+  sendUpdate({ sessionUpdate: 'tool_call_update', rawOutput: 'hello', status: 'completed' });
+
+  const calls = acp.messages.filter((message) => message.kind === 'tool_use');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.toolName, 'Bash');
+  assert.equal(calls[0]?.toolInput.command, 'printf hello');
+  const result = acp.messages.find((message) => message.kind === 'tool_result');
+  assert.equal(result?.toolId, calls[0]?.toolId);
+  assert.equal(result?.content, 'hello');
+  const prompt = acp.sent.find((frame) => frame.method === 'session/prompt');
+  acp.reply(prompt?.id, { stopReason: 'end_turn' });
+  await acp.run;
 });
 
 test('AGY ACP resumes the same conversation, refuses unsafe options and retracts a pending request on abort', async () => {

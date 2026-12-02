@@ -98,6 +98,18 @@ export function normalizeAntigravityTokenUsage(raw: unknown) {
 }
 
 // ---------------------------
+//----------------- ANTIGRAVITY MODEL VARIANTS ------------
+/**
+ * Reads the level suffix of an Antigravity model ID. The provider's model
+ * catalog and runtimes use this to identify possible variants. Callers must
+ * still confirm family membership in the applicable catalog or ACP selector.
+ */
+export function parseAntigravityModelVariant(model: string): { family: string; level: string } | null {
+  const match = /^(.+)-(low|medium|high|xhigh|max)$/.exec(model);
+  return match ? { family: match[1], level: match[2] } : null;
+}
+
+// ---------------------------
 //----------------- ANTIGRAVITY TOOL DISPLAY ------------
 const ANTIGRAVITY_TOOL_ROWS = new Map<string, 'Bash' | 'Read' | 'Edit' | 'Write'>([
   ['run_command', 'Bash'],

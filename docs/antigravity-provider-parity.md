@@ -10,11 +10,11 @@ session, model, MCP, skills, and synchronization interfaces.
 | Edit a persisted prompt using the pencil, then resend | Supported | Native step anchor, independent prefix snapshot, common edit gateway |
 | Whole-session and message-point forks | Supported | Independent native SQLite snapshot and artifacts |
 | Model picker and per-session model changes | Supported | Account-specific native catalog, refreshed on read |
-| Reasoning effort, saved per session and browser default | Supported | `--effort`; only available sibling variants or declared custom levels |
+| Reasoning effort, saved per session and browser default | Supported | One entry per model family, with native level IDs or declared custom levels |
 | Custom model library and custom effort metadata | Supported | Common model library and provider validation |
 | Image and file uploads, paste/drop, restored history cards | Supported | Common validated file references; native file/image tools read the assets |
-| Live tool invocation, arguments, output and failures | Supported | Native stream-json tool events, deduplicated by step |
-| Persisted thinking and tool activity | Supported | Native planner thinking and calls, paired transcript results |
+| Live tool invocation, arguments, output and failures | Supported | Native ACP and stream-json tool events, with shared chat rows for supported tools |
+| Persisted thinking and tool activity | Supported | Native planner thinking and calls, with decoded arguments and paired transcript results |
 | Live and restored token counts | Supported | Native counters, with cached input/thinking already included |
 | Stop a managed run | Supported | Process ownership retained until exit, with escalation |
 | Persisted follow-up queue and send admission | Supported | Common queue; also waits for externally owned AGY turns |

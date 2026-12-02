@@ -694,6 +694,7 @@ test('a new AGY chat restores its project model family and recorded effort', asy
 
 test('opening an AGY session restores a legacy variant and allows choosing the native default', async () => {
   backend.row = { model: 'gemini-4-hydrogen-low', effort: null, permissionMode: null };
+  backend.project = { model: 'gemini-4-hydrogen', effort: 'high', permissionMode: null };
   const { result } = await renderProviderState({ id: 'agy-session', __provider: 'antigravity' } as ProjectSession);
   await waitFor(() => {
     assert.equal(result.current.currentProviderModel, 'gemini-4-hydrogen');

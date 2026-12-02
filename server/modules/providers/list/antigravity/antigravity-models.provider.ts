@@ -7,20 +7,20 @@ import type {
 import {
   buildDefaultProviderCurrentActiveModel,
   resolveConfiguredCliExecutable,
+  parseAntigravityModelVariant,
   runProviderCliCommand,
 } from '@/shared/index.js';
 
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
-const EFFORT_SUFFIX = /^(.+)-(low|medium|high|xhigh|max)$/;
 
 /** Lists a reasoning family once and retains the exact ID for each available level. */
 function withReasoningEffort(options: ProviderModelOption[]): ProviderModelOption[] {
   const byId = new Map(options.map((option) => [option.value, option]));
   const families = new Map<string, Map<string, ProviderModelOption>>();
   for (const option of byId.values()) {
-    const variant = EFFORT_SUFFIX.exec(option.value);
+    const variant = parseAntigravityModelVariant(option.value);
     if (!variant) continue;
-    const [, family, level] = variant;
+    const { family, level } = variant;
     const members = families.get(family) ?? new Map<string, ProviderModelOption>();
     members.set(level, option);
     families.set(family, members);
@@ -28,8 +28,8 @@ function withReasoningEffort(options: ProviderModelOption[]): ProviderModelOptio
 
   const visible = new Map<string, ProviderModelOption>();
   for (const option of byId.values()) {
-    const variant = EFFORT_SUFFIX.exec(option.value);
-    const family = variant?.[1] ?? option.value;
+    const variant = parseAntigravityModelVariant(option.value);
+    const family = variant?.family ?? option.value;
     const members = families.get(family);
     const baseOption = byId.get(family);
     if (!members || (members.size < 2 && !baseOption)) {
@@ -68,6 +68,11 @@ export function resolveAntigravityModelArgs(
 ): string[] {
   const option = catalog.OPTIONS.find((candidate) => candidate.value === model)
     ?? catalog.OPTIONS.find((candidate) => model && candidate.effort?.values.some((level) => level.modelId === model));
+  if (effort === 'default') {
+    const family = option?.value ?? model;
+    return family ? ['--model', family] : [];
+  }
+
   const selectedLevel = option?.effort?.values.find((level) => level.value === effort);
   if (selectedLevel?.modelId) return ['--model', selectedLevel.modelId];
   if (selectedLevel && model) return ['--model', model, '--effort', effort];

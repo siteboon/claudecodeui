@@ -1055,7 +1055,8 @@ export function useChatProviderState({
   const modelOption = getModelOption(provider, storedModel);
   const currentProviderModel = modelOption?.value ?? storedModel;
   const variantEffort = storedVariantEffort(modelOption, storedModel);
-  const inheritedEffort = variantEffort && (sessionModel || projectModel)
+  const sessionVariantEffort = sessionModel ? variantEffort : undefined;
+  const inheritedEffort = !sessionModel && projectModel && variantEffort
     ? variantEffort
     : providerEfforts[provider] ?? variantEffort;
   const displayedProviderModels = useMemo(() => {
@@ -1074,12 +1075,14 @@ export function useChatProviderState({
       provider,
       currentProviderModel,
       activeSessionSelection?.effort
+        ?? sessionVariantEffort
         ?? projectEffort
         ?? inheritedEffort
         ?? DEFAULT_EFFORT_VALUE,
     );
   }, [
     activeSessionSelection?.effort,
+    sessionVariantEffort,
     projectEffort,
     inheritedEffort,
     currentProviderModel,

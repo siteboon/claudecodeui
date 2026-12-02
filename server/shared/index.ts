@@ -64,6 +64,7 @@ export {
   readProtobufFields,
   normalizeAntigravityTokenUsage,
   normalizeAntigravityToolCall,
+  parseAntigravityModelVariant,
   readOptionalString,
   readStringArray,
   readStringRecord,

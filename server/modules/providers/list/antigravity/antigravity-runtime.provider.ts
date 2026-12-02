@@ -22,6 +22,7 @@ import {
   createNormalizedMessage,
   readObjectRecord,
   normalizeAntigravityTokenUsage,
+  parseAntigravityModelVariant,
   normalizeAntigravityToolCall,
   resolveConfiguredCliExecutable,
   SIDE_CONVERSATION_DEVELOPER_INSTRUCTIONS,
@@ -210,8 +211,8 @@ async function runAntigravity(
   let modelArgs: string[];
   try {
     const effort = requestedEffort ?? context.readRecordedEffort?.(appSessionId ?? undefined);
-    // Only a selected level needs native catalog discovery.
-    modelArgs = effort && effort !== 'default'
+    // A legacy variant also needs catalog discovery when switching to Default.
+    modelArgs = effort && (effort !== 'default' || (resolvedModel && parseAntigravityModelVariant(resolvedModel)))
       ? resolveAntigravityModelArgs(await context.getProviderModels(), resolvedModel, effort, !requestedEffort)
       : resolvedModel ? ['--model', resolvedModel] : [];
     args.push(...modelArgs);

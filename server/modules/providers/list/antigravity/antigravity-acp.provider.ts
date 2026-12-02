@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { AnyRecord, NormalizedMessage, ProviderPermissionDecision } from '@/shared/index.js';
-import { readObjectRecord } from '@/shared/index.js';
+import { parseAntigravityModelVariant, readObjectRecord } from '@/shared/index.js';
 
 type PendingPermission = {
   requestId: string;
@@ -63,7 +63,7 @@ export class AntigravityAcpTurn {
   private nextId = 0;
   private readonly requests = new Map<number, { resolve(result: AnyRecord): void; reject(error: Error): void }>();
   private readonly permissions = new Map<string | number, (outcome?: 'allow_once' | 'reject_once') => void>();
-  private readonly toolIndices = new Map<string, number>();
+  private readonly tools = new Map<string, { index: number; name?: string; input?: unknown }>();
   private sessionId: string | null = null;
   private acceptsUpdates = false;
   private promptSubmitted = false;
@@ -168,13 +168,19 @@ export class AntigravityAcpTurn {
       this.options.onEvent({ event: 'step_update', step_update: { step_type: 'agent_response', text_delta: content.text } });
     } else if ((update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')
       && typeof update.toolCallId === 'string') {
-      const index = this.toolIndices.get(update.toolCallId) ?? this.toolIndices.size;
-      this.toolIndices.set(update.toolCallId, index);
+      const tool = this.tools.get(update.toolCallId) ?? { index: this.tools.size };
+      if (typeof update.name === 'string' && update.name) tool.name = update.name;
+      const input = update.rawInput ?? update.args;
+      if (input !== undefined) tool.input = input;
+      this.tools.set(update.toolCallId, tool);
       const completed = update.status === 'completed' || update.status === 'failed';
+      // ACP can announce a tool before its arguments arrive. Let the common
+      // tool renderer see the arguments before it deduplicates the first row.
+      if (!completed && (!tool.name || tool.input === undefined)) return;
       this.options.onEvent({ event: 'step_update', step_update: {
-        step_type: 'tool', step_index: index, state: completed ? 'DONE' : 'ACTIVE',
+        step_type: 'tool', step_index: tool.index, state: completed ? 'DONE' : 'ACTIVE',
         tool_info: {
-          name: update.name, parameters: update.rawInput ?? update.args,
+          name: tool.name ?? update.title, parameters: tool.input,
           output: typeof update.rawOutput === 'string' ? update.rawOutput : JSON.stringify(update.rawOutput),
           error: update.status === 'failed' ? {} : undefined,
         },
@@ -211,12 +217,12 @@ export class AntigravityAcpTurn {
     const config = configOptions(session);
     const modelConfig = config.find((option) => option?.category === 'model');
     const model = this.options.model;
-    const variant = !choices(modelConfig).includes(model) ? model?.match(/^(.+)-(low|medium|high|xhigh|max)$/) : null;
-    const selectedModel = variant?.[1] ?? model;
+    const variant = model && !choices(modelConfig).includes(model) ? parseAntigravityModelVariant(model) : null;
+    const selectedModel = variant?.family ?? model;
     const updatedConfig = await select(modelConfig, selectedModel);
     const effortConfig = (updatedConfig.length ? updatedConfig : config).find((option) => option?.id === 'thought_level');
     // Selecting a model can reset thinking even if the previous level matched.
-    await select(effortConfig, this.options.effort ?? variant?.[2], Boolean(selectedModel && selectedModel !== modelConfig?.currentValue));
+    await select(effortConfig, this.options.effort ?? variant?.level, Boolean(selectedModel && selectedModel !== modelConfig?.currentValue));
     if (!this.stopped) await this.request('session/set_mode', { sessionId: this.sessionId, modeId: 'default' });
   }
 
