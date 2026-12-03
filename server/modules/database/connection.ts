@@ -147,10 +147,11 @@ export function getConnection(): Database.Database {
   const dbPath = resolveDatabasePath();
 
   ensureDatabaseDirectory(dbPath);
-  // Before the migration, whose copy keeps the mode of the file it leaves behind.
-  restrictDatabaseFiles(resolveLegacyDatabasePath());
-  // An in-memory database has no file to migrate into, create or restrict.
+  // An in-memory database has no file to migrate into, create or restrict,
+  // and opening one leaves the files on disk as they are.
   if (dbPath !== IN_MEMORY_DATABASE) {
+    // Before the migration, whose copy keeps the mode of the file it leaves behind.
+    restrictDatabaseFiles(resolveLegacyDatabasePath());
     migrateLegacyDatabase(dbPath);
     createDatabaseFile(dbPath);
     restrictDatabaseFiles(dbPath);
