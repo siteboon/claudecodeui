@@ -38,7 +38,7 @@ afterEach(() => {
 
 describe('ShellFileUploadButton', () => {
   it('pastes each stored path, escaped and without submitting', async () => {
-    const paths = ['/a/1.png', '/my home/$x/2.pdf', 'C:/Users/J Doe/3.txt'];
+    const paths = ['/a/1.png', '/my home/$x/2.pdf', 'C:/Users/J Doe/3.txt', "C:/Users/$O'Brien/4.txt"];
     const upload = vi
       .spyOn(api.assets, 'uploadFilesWithProgress')
       .mockResolvedValue(json({ attachments: paths.map((path) => ({ path })) }));
@@ -50,7 +50,8 @@ describe('ShellFileUploadButton', () => {
     expect(terminal.paste.mock.calls.flat().filter((text) => text !== ' ')).toEqual([
       '/a/1.png',
       '/my\\ home/\\$x/2.pdf',
-      '"C:/Users/J Doe/3.txt"',
+      "'C:/Users/J Doe/3.txt'",
+      "'C:/Users/$O''Brien/4.txt'",
     ]);
     expect((upload.mock.calls[0][0].get('files') as File).name).toBe('notes.pdf');
   });
