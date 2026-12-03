@@ -56,3 +56,19 @@ test('files of an earlier version are tightened, a directory the user made is no
     assert.equal(modeOf(shared), 0o755);
   });
 });
+
+test('an in-memory database leaves no file behind', async () => {
+  await withUmask(async (directory) => {
+    const previousDirectory = process.cwd();
+    process.chdir(directory);
+    try {
+      process.env.DATABASE_PATH = ':memory:';
+      await initializeDatabase();
+
+      assert.equal(getConnection().memory, true);
+      assert.deepEqual(fs.readdirSync(directory), []);
+    } finally {
+      process.chdir(previousDirectory);
+    }
+  });
+});

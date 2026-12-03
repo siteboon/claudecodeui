@@ -84,6 +84,9 @@ function restrictDatabaseFiles(databasePath: string): void {
   }
 }
 
+/** The name SQLite opens as a private in-memory database instead of a file. */
+const IN_MEMORY_DATABASE = ':memory:';
+
 /** Creates a missing database file owner-only, before SQLite would create it with the umask's mode. */
 function createDatabaseFile(dbPath: string): void {
   if (!fs.existsSync(dbPath)) {
@@ -146,9 +149,12 @@ export function getConnection(): Database.Database {
   ensureDatabaseDirectory(dbPath);
   // Before the migration, whose copy keeps the mode of the file it leaves behind.
   restrictDatabaseFiles(resolveLegacyDatabasePath());
-  migrateLegacyDatabase(dbPath);
-  createDatabaseFile(dbPath);
-  restrictDatabaseFiles(dbPath);
+  // An in-memory database has no file to migrate into, create or restrict.
+  if (dbPath !== IN_MEMORY_DATABASE) {
+    migrateLegacyDatabase(dbPath);
+    createDatabaseFile(dbPath);
+    restrictDatabaseFiles(dbPath);
+  }
 
   instance = new Database(dbPath);
 
