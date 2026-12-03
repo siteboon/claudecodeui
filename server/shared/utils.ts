@@ -1,9 +1,10 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import fs from 'node:fs';
+import fs, { constants as fsConstants } from 'node:fs';
 import {
   access,
   lstat,
   mkdir,
+  open,
   readFile,
   readdir,
   readlink,
@@ -491,6 +492,60 @@ export async function validateWorkspacePath(requestedPath: string): Promise<Work
 }
 
 // ---------------------------
+//----------------- UNTRUSTED FILE READING UTILITIES ------------
+// Upper bound for a provider configuration file; ~/.claude.json grows with use,
+// but real ones stay far below this.
+const MAXIMUM_JSON_CONFIG_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Reads a file whose path or content another party controls.
+ *
+ * The file is opened without blocking and must be a regular file, so a FIFO or
+ * a device (reached directly or through a link) cannot hold a thread of the
+ * filesystem pool. The size is limited on the open handle and again while
+ * reading, so a file that grows, or one such as `/proc` entries that reports
+ * size 0, stays bounded.
+ *
+ * Throws an `AppError` with code `NOT_REGULAR_FILE` (422) or `FILE_TOO_LARGE`
+ * (413); filesystem errors keep their own `code`.
+ *
+ * Used by the Projects module (TaskMaster summary, display name from
+ * `package.json`), the TaskMaster routes (tasks and PRD documents), the
+ * OpenCode MCP provider and `readJsonConfig`, which read files a repository
+ * supplies.
+ */
+export async function readRegularFile(filePath: string, maxBytes: number): Promise<Buffer> {
+  const handle = await open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      throw new AppError('Not a regular file', { code: 'NOT_REGULAR_FILE', statusCode: 422 });
+    }
+    const tooLarge = () => new AppError('File is too large', { code: 'FILE_TOO_LARGE', statusCode: 413 });
+    if (info.size > maxBytes) {
+      throw tooLarge();
+    }
+
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for (;;) {
+      const chunk = Buffer.allocUnsafe(64 * 1024);
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (bytesRead === 0) {
+        return Buffer.concat(chunks, total);
+      }
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw tooLarge();
+      }
+      chunks.push(chunk.subarray(0, bytesRead));
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+// ---------------------------
 //----------------- NORMALIZED PROVIDER MESSAGE UTILITIES ------------
 /**
  * Generates a stable unique id for normalized provider messages.
@@ -803,11 +858,13 @@ export const parseIncomingJsonObject = (payload: unknown): AnyRecord | null => {
  * Missing files are treated as an empty config object so provider-specific MCP
  * readers can operate against first-run environments without special-case file
  * existence checks. If the file exists but contains invalid JSON, the parse error
- * is preserved and rethrown.
+ * is preserved and rethrown, and so is the `AppError` of `readRegularFile` for a
+ * file that is not regular or larger than 64 MB.
  */
 export const readJsonConfig = async (filePath: string): Promise<Record<string, unknown>> => {
   try {
-    const content = await readFile(filePath, 'utf8');
+    // Project-scope files (.mcp.json, .cursor/mcp.json) come from the repository.
+    const content = (await readRegularFile(filePath, MAXIMUM_JSON_CONFIG_BYTES)).toString('utf8');
     const parsed = JSON.parse(content) as Record<string, unknown>;
     return readObjectRecord(parsed) ?? {};
   } catch (error) {

@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -8,6 +8,7 @@ import {
   AppError,
   readObjectRecord,
   readOptionalString,
+  readRegularFile,
   readStringArray,
   readStringRecord,
   stripJsonComments,
@@ -18,6 +19,9 @@ type OpenCodeConfigPath = {
   filePath: string;
   exists: boolean;
 };
+
+// Real configuration files are a few KiB.
+const OPENCODE_CONFIG_MAXIMUM_BYTES = 4 * 1024 * 1024;
 
 const fileExists = async (filePath: string): Promise<boolean> => {
   try {
@@ -30,7 +34,8 @@ const fileExists = async (filePath: string): Promise<boolean> => {
 
 const readOpenCodeConfig = async (filePath: string): Promise<Record<string, unknown>> => {
   try {
-    const content = await readFile(filePath, 'utf8');
+    // The workspace file comes from the repository.
+    const content = (await readRegularFile(filePath, OPENCODE_CONFIG_MAXIMUM_BYTES)).toString('utf8');
     const parsed = JSON.parse(stripTrailingCommas(stripJsonComments(content))) as unknown;
     return readObjectRecord(parsed) ?? {};
   } catch (error) {
