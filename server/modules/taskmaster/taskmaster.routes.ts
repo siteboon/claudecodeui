@@ -20,7 +20,7 @@ import type { createTaskmasterService } from './taskmaster.service.js';
 // cross-spawn: drop-in spawn with Windows .cmd/PATHEXT resolution — required
 // here since task-master/npx are .cmd shims on Windows.
 
-// The file belongs to the repository; real ones are well below this.
+// Tasks and PRD documents belong to the repository; real ones are well below this.
 const MAXIMUM_TASKS_FILE_BYTES = 10 * 1024 * 1024;
 
 type TaskmasterRouterDependencies = {
@@ -541,7 +541,7 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
 
             // Read file content
             try {
-                const content = await fsPromises.readFile(filePath, 'utf8');
+                const content = (await readRegularFile(filePath, MAXIMUM_TASKS_FILE_BYTES)).toString('utf8');
                 const stats = await fsPromises.stat(filePath);
 
                 res.json({

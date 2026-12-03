@@ -18,6 +18,8 @@ async function createProject(context: TestContext): Promise<string> {
 
 test('a repository file that is not a regular file does not hold a filesystem thread', {
   skip: process.platform === 'win32',
+  // Without the fix the reads never settle; fail instead of hanging.
+  timeout: 15_000,
 }, async (context) => {
   const projectPath = await createProject(context);
   execFileSync('mkfifo', [path.join(projectPath, 'pipe')]);

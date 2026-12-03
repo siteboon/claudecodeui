@@ -493,6 +493,10 @@ export async function validateWorkspacePath(requestedPath: string): Promise<Work
 
 // ---------------------------
 //----------------- UNTRUSTED FILE READING UTILITIES ------------
+// Upper bound for a provider configuration file; ~/.claude.json grows with use,
+// but real ones stay far below this.
+const MAXIMUM_JSON_CONFIG_BYTES = 64 * 1024 * 1024;
+
 /**
  * Reads a file whose path or content another party controls.
  *
@@ -506,7 +510,8 @@ export async function validateWorkspacePath(requestedPath: string): Promise<Work
  * (413); filesystem errors keep their own `code`.
  *
  * Used by the Projects module (TaskMaster summary, display name from
- * `package.json`) and the TaskMaster routes, which read files a repository
+ * `package.json`), the TaskMaster routes (tasks and PRD documents), the
+ * OpenCode MCP provider and `readJsonConfig`, which read files a repository
  * supplies.
  */
 export async function readRegularFile(filePath: string, maxBytes: number): Promise<Buffer> {
@@ -853,11 +858,13 @@ export const parseIncomingJsonObject = (payload: unknown): AnyRecord | null => {
  * Missing files are treated as an empty config object so provider-specific MCP
  * readers can operate against first-run environments without special-case file
  * existence checks. If the file exists but contains invalid JSON, the parse error
- * is preserved and rethrown.
+ * is preserved and rethrown, and so is the `AppError` of `readRegularFile` for a
+ * file that is not regular or larger than 64 MB.
  */
 export const readJsonConfig = async (filePath: string): Promise<Record<string, unknown>> => {
   try {
-    const content = await readFile(filePath, 'utf8');
+    // Project-scope files (.mcp.json, .cursor/mcp.json) come from the repository.
+    const content = (await readRegularFile(filePath, MAXIMUM_JSON_CONFIG_BYTES)).toString('utf8');
     const parsed = JSON.parse(content) as Record<string, unknown>;
     return readObjectRecord(parsed) ?? {};
   } catch (error) {
