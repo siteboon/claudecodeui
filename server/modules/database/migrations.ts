@@ -395,17 +395,27 @@ const rebuildSessionsTableWithProjectSchema = (db: Database): void => {
  * Rows that existed before this migration were always keyed directly by the
  * provider-native session id, so backfilling `provider_session_id` with
  * `session_id` keeps every legacy row resolvable through the new mapping.
+ *
+ * The backfill runs only when the column is added. Once it exists, a NULL
+ * marks an app session whose provider hasn't announced its id yet, and
+ * filling it on a later start would make that chat resume a provider session
+ * that doesn't exist.
  */
 const addProviderSessionIdMapping = (db: Database): void => {
   const sessionsTableInfo = getTableInfo(db, 'sessions');
   const columnNames = sessionsTableInfo.map((column) => column.name);
+  if (columnNames.includes('provider_session_id')) {
+    return;
+  }
 
-  addColumnToTableIfNotExists(db, 'sessions', columnNames, 'provider_session_id', 'TEXT');
-  db.exec(`
-    UPDATE sessions
-    SET provider_session_id = session_id
-    WHERE provider_session_id IS NULL
-  `);
+  db.transaction(() => {
+    addColumnToTableIfNotExists(db, 'sessions', columnNames, 'provider_session_id', 'TEXT');
+    db.exec(`
+      UPDATE sessions
+      SET provider_session_id = session_id
+      WHERE provider_session_id IS NULL
+    `);
+  })();
 };
 
 /**
@@ -440,6 +450,19 @@ const addSupersededReasonColumn = (db: Database): void => {
 const addForkedFromSessionIdColumn = (db: Database): void => {
   const columnNames = getTableInfo(db, 'sessions').map((column) => column.name);
   addColumnToTableIfNotExists(db, 'sessions', columnNames, 'forked_from_session_id', 'TEXT');
+};
+
+/**
+ * Adds the `read_only` column marking sessions that can be read but not
+ * continued (Cursor IDE chats).
+ *
+ * Existing rows default to 0. The Cursor synchronizer sets the flag on every
+ * IDE chat it indexes, and its next full scan removes older Cursor transcript
+ * rows it cannot account for, so nothing needs backfilling here.
+ */
+const addSessionReadOnlyColumn = (db: Database): void => {
+  const columnNames = getTableInfo(db, 'sessions').map((column) => column.name);
+  addColumnToTableIfNotExists(db, 'sessions', columnNames, 'read_only', 'BOOLEAN DEFAULT 0');
 };
 
 /**
@@ -562,6 +585,7 @@ export const runMigrations = (db: Database) => {
     addForkedFromSessionIdColumn(db);
     // Create after legacy session-table repairs so the foreign key names the canonical app id.
     db.exec(SESSION_PINS_TABLE_SCHEMA_SQL);
+    addSessionReadOnlyColumn(db);
     ensureProjectsForSessionPaths(db);
     db.exec(SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL);
 
