@@ -89,6 +89,8 @@
   "terminalShortcuts": {
     "uploadFile": "Nahrát soubor",
     "uploadFileFailed": "Nahrání souboru selhalo",
+    "uploadFileCount": "Soubory: {{total}}",
+    "uploadFileDone": "Hotovo",
     "uploadFileNotInserted": "Soubor byl nahrán, ale nevložen, protože se změnilo připojení terminálu.",
     "title": "Klávesové zkratky terminálu",
     "sectionKeys": "Klávesy",

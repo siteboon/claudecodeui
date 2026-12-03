@@ -93,6 +93,8 @@
   "terminalShortcuts": {
     "uploadFile": "Загрузить файл",
     "uploadFileFailed": "Не удалось загрузить файл",
+    "uploadFileCount": "Файлов: {{total}}",
+    "uploadFileDone": "Готово",
     "uploadFileNotInserted": "Файл загружен, но не вставлен: подключение терминала изменилось.",
     "title": "Горячие клавиши терминала",
     "sectionKeys": "Клавиши",

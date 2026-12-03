@@ -7,6 +7,12 @@ import type { Terminal } from '@xterm/xterm';
 import { api } from '@/shared/api';
 
 const ERROR_VISIBLE_MS = 6000;
+const DONE_VISIBLE_MS = 2000;
+const TOAST_CLASS = 'fixed inset-x-4 top-16 z-50 mx-auto max-w-md rounded-md border px-3 py-2 text-xs shadow-lg';
+
+type UploadToast =
+  | { status: 'uploading' | 'done'; summary: string; progress: number }
+  | { status: 'error'; message: string };
 
 // The path lands on a shell or CLI prompt line, so spaces and metacharacters must stay literal.
 // Stored paths are posix-normalized; a drive letter marks Windows, where backslash is no escape.
@@ -35,16 +41,17 @@ export default function ShellFileUploadButton({
 }: ShellFileUploadButtonProps) {
   const { t } = useTranslation('settings');
   const inputRef = useRef<HTMLInputElement>(null);
-  // Blocks a second selection while one is in flight and drives the spinner.
-  const [isUploading, setIsUploading] = useState(false);
-  // The failure shown to the user; nothing is written into the terminal, which would corrupt a full-screen CLI.
-  const [error, setError] = useState<string | null>(null);
+  // Progress, completion or failure of the last upload. It is shown outside the terminal, since
+  // writing into it would corrupt a full-screen CLI.
+  const [toast, setToast] = useState<UploadToast | null>(null);
+  const isUploading = toast?.status === 'uploading';
 
   useEffect(() => {
-    if (!error) return;
-    const timeoutId = window.setTimeout(() => setError(null), ERROR_VISIBLE_MS);
+    if (!toast || toast.status === 'uploading') return;
+    const delay = toast.status === 'done' ? DONE_VISIBLE_MS : ERROR_VISIBLE_MS;
+    const timeoutId = window.setTimeout(() => setToast(null), delay);
     return () => window.clearTimeout(timeoutId);
-  }, [error]);
+  }, [toast]);
 
   const handleChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
@@ -55,13 +62,16 @@ export default function ShellFileUploadButton({
     const socket = wsRef.current;
     if (files.length === 0 || !terminal) return;
 
-    setIsUploading(true);
-    setError(null);
+    const summary =
+      files.length === 1 ? files[0].name : t('terminalShortcuts.uploadFileCount', { total: files.length });
+    setToast({ status: 'uploading', summary, progress: 0 });
     try {
       const formData = new FormData();
       for (const file of files) formData.append('files', file);
 
-      const response = await api.assets.uploadFiles(formData);
+      const response = await api.assets.uploadFilesWithProgress(formData, (progress) =>
+        setToast({ status: 'uploading', summary, progress }),
+      );
       const body = (await response.json().catch(() => null)) as
         | { attachments?: { path: string }[]; error?: string }
         | null;
@@ -76,7 +86,7 @@ export default function ShellFileUploadButton({
         wsRef.current !== socket ||
         socket?.readyState !== WebSocket.OPEN
       ) {
-        setError(t('terminalShortcuts.uploadFileNotInserted'));
+        setToast({ status: 'error', message: t('terminalShortcuts.uploadFileNotInserted') });
         return;
       }
 
@@ -87,11 +97,10 @@ export default function ShellFileUploadButton({
         terminal.paste(' ');
       }
       terminal.focus();
+      setToast({ status: 'done', summary, progress: 100 });
     } catch (uploadError) {
       const reason = uploadError instanceof Error ? uploadError.message : String(uploadError);
-      setError(`${t('terminalShortcuts.uploadFileFailed')}: ${reason}`);
-    } finally {
-      setIsUploading(false);
+      setToast({ status: 'error', message: `${t('terminalShortcuts.uploadFileFailed')}: ${reason}` });
     }
   };
 
@@ -124,14 +133,36 @@ export default function ShellFileUploadButton({
           void handleChange(event);
         }}
       />
-      {error &&
+      {toast &&
         createPortal(
-          <div
-            role="alert"
-            className="fixed inset-x-4 top-16 z-50 mx-auto max-w-md rounded-md bg-red-600 px-3 py-2 text-xs text-white shadow-lg"
-          >
-            {error}
-          </div>,
+          toast.status === 'error' ? (
+            <div role="alert" className={`${TOAST_CLASS} border-red-700 bg-red-600 text-white`}>
+              {toast.message}
+            </div>
+          ) : (
+            <div role="status" className={`${TOAST_CLASS} border-border bg-card text-foreground`}>
+              <div className="flex items-center justify-between gap-3">
+                <span className="truncate font-medium">{toast.summary}</span>
+                <span className="shrink-0 tabular-nums text-muted-foreground">
+                  {toast.status === 'done' ? t('terminalShortcuts.uploadFileDone') : `${toast.progress}%`}
+                </span>
+              </div>
+              <div
+                role="progressbar"
+                aria-valuenow={toast.progress}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"
+              >
+                <div
+                  className={`h-full rounded-full transition-[width] duration-200 ${
+                    toast.status === 'done' ? 'bg-emerald-500' : 'bg-primary'
+                  }`}
+                  style={{ width: `${toast.progress}%` }}
+                />
+              </div>
+            </div>
+          ),
           document.body,
         )}
     </>

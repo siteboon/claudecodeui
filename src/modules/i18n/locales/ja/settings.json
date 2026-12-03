@@ -93,6 +93,8 @@
   "terminalShortcuts": {
     "uploadFile": "ファイルをアップロード",
     "uploadFileFailed": "ファイルのアップロードに失敗しました",
+    "uploadFileCount": "ファイル {{total}} 件",
+    "uploadFileDone": "完了",
     "uploadFileNotInserted": "ファイルはアップロードされましたが、ターミナル接続が変わったため挿入されませんでした。",
     "title": "ターミナルショートカット",
     "sectionKeys": "キー",

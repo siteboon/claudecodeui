@@ -110,6 +110,8 @@
   "terminalShortcuts": {
     "uploadFile": "Subir archivo",
     "uploadFileFailed": "Error al subir el archivo",
+    "uploadFileCount": "Archivos: {{total}}",
+    "uploadFileDone": "Listo",
     "uploadFileNotInserted": "El archivo se subió, pero no se insertó porque cambió la conexión del terminal.",
     "title": "Atajos de terminal",
     "sectionKeys": "Teclas",

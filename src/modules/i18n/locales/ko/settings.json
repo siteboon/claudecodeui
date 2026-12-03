@@ -110,6 +110,8 @@
   "terminalShortcuts": {
     "uploadFile": "파일 업로드",
     "uploadFileFailed": "파일 업로드 실패",
+    "uploadFileCount": "파일 {{total}}개",
+    "uploadFileDone": "완료",
     "uploadFileNotInserted": "파일은 업로드되었지만 터미널 연결이 변경되어 삽입되지 않았습니다.",
     "title": "터미널 단축키",
     "sectionKeys": "키",

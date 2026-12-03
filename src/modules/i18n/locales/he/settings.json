@@ -110,6 +110,8 @@
   "terminalShortcuts": {
     "uploadFile": "העלאת קובץ",
     "uploadFileFailed": "העלאת הקובץ נכשלה",
+    "uploadFileCount": "קבצים: {{total}}",
+    "uploadFileDone": "הושלם",
     "uploadFileNotInserted": "הקובץ הועלה אך לא הוכנס, כי חיבור המסוף השתנה.",
     "title": "קיצורי טרמינל",
     "sectionKeys": "מקשים",

@@ -517,6 +517,35 @@ export const api = {
         headers: requestId ? { 'X-Upload-Request-ID': requestId } : {},
         body: formData,
       }),
+    // Same upload over XMLHttpRequest, because fetch reports no upload progress.
+    uploadFilesWithProgress: (formData: FormData, onProgress: (percent: number) => void) =>
+      new Promise<Response>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/assets/files');
+        const token = getStoredAuthToken();
+        if (!IS_PLATFORM && token) {
+          xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        }
+        xhr.upload.onprogress = (event) => {
+          // 100% is left to the server's answer, which follows the transfer.
+          if (event.lengthComputable) {
+            onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+          }
+        };
+        xhr.onload = () => {
+          const refreshedToken = xhr.getResponseHeader('X-Refreshed-Token');
+          if (refreshedToken) {
+            storeAuthToken(refreshedToken);
+          }
+          if (xhr.status === 401 && xhr.getResponseHeader('X-Auth-Error')) {
+            expireAuthSession();
+          }
+          resolve(new Response(xhr.responseText, { status: xhr.status }));
+        };
+        xhr.onerror = () => reject(new Error('Network error'));
+        xhr.onabort = () => reject(new Error('Upload canceled'));
+        xhr.send(formData);
+      }),
     file: (storedName: string) => get(`/api/assets/files/${encodeURIComponent(storedName)}`),
     image: (filename: string, options: ApiRequestOptions = {}) =>
       get(`/api/assets/images/${encodeURIComponent(filename)}`, options),

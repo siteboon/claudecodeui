@@ -110,6 +110,8 @@
   "terminalShortcuts": {
     "uploadFile": "Unggah berkas",
     "uploadFileFailed": "Gagal mengunggah berkas",
+    "uploadFileCount": "{{total}} berkas",
+    "uploadFileDone": "Selesai",
     "uploadFileNotInserted": "Berkas terunggah tetapi tidak disisipkan karena koneksi terminal berubah.",
     "title": "Pintasan Terminal",
     "sectionKeys": "Tombol",

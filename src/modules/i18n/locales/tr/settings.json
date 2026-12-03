@@ -110,6 +110,8 @@
   "terminalShortcuts": {
     "uploadFile": "Dosya yükle",
     "uploadFileFailed": "Dosya yüklenemedi",
+    "uploadFileCount": "{{total}} dosya",
+    "uploadFileDone": "Tamamlandı",
     "uploadFileNotInserted": "Dosya yüklendi ancak terminal bağlantısı değiştiği için eklenmedi.",
     "title": "Terminal Kısayolları",
     "sectionKeys": "Tuşlar",

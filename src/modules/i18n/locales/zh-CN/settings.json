@@ -110,6 +110,8 @@
   "terminalShortcuts": {
     "uploadFile": "上传文件",
     "uploadFileFailed": "文件上传失败",
+    "uploadFileCount": "{{total}} 个文件",
+    "uploadFileDone": "完成",
     "uploadFileNotInserted": "文件已上传，但由于终端连接已更改而未插入。",
     "title": "终端快捷键",
     "sectionKeys": "按键",

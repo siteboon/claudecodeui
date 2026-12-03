@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Terminal } from '@xterm/xterm';
 
@@ -27,7 +27,7 @@ function setup() {
 
 function deferUpload() {
   let resolve!: (response: Response) => void;
-  vi.spyOn(api.assets, 'uploadFiles').mockReturnValue(new Promise((done) => (resolve = done)));
+  vi.spyOn(api.assets, 'uploadFilesWithProgress').mockReturnValue(new Promise((done) => (resolve = done)));
   return () => resolve(json({ attachments: [{ path: '/a/1.pdf' }] }));
 }
 
@@ -40,7 +40,7 @@ describe('ShellFileUploadButton', () => {
   it('pastes each stored path, escaped and without submitting', async () => {
     const paths = ['/a/1.png', '/my home/$x/2.pdf', 'C:/Users/J Doe/3.txt'];
     const upload = vi
-      .spyOn(api.assets, 'uploadFiles')
+      .spyOn(api.assets, 'uploadFilesWithProgress')
       .mockResolvedValue(json({ attachments: paths.map((path) => ({ path })) }));
     const { terminal, pick } = setup();
 
@@ -55,8 +55,27 @@ describe('ShellFileUploadButton', () => {
     expect((upload.mock.calls[0][0].get('files') as File).name).toBe('notes.pdf');
   });
 
+  it('shows the upload progress and then completion', async () => {
+    let report!: (percent: number) => void;
+    let resolve!: (response: Response) => void;
+    vi.spyOn(api.assets, 'uploadFilesWithProgress').mockImplementation((_data, onProgress) => {
+      report = onProgress;
+      return new Promise((done) => (resolve = done));
+    });
+    const { pick } = setup();
+
+    pick();
+    act(() => report(40));
+
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('40');
+    expect(screen.getByRole('status').textContent).toContain('notes.pdf');
+    resolve(json({ attachments: [{ path: '/a/1.pdf' }] }));
+    await waitFor(() => expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100'));
+    expect(screen.getByRole('status').textContent).toContain('terminalShortcuts.uploadFileDone');
+  });
+
   it('shows the server error and types nothing', async () => {
-    vi.spyOn(api.assets, 'uploadFiles').mockResolvedValue(json({ error: 'too large' }, 413));
+    vi.spyOn(api.assets, 'uploadFilesWithProgress').mockResolvedValue(json({ error: 'too large' }, 413));
     const { terminal, pick } = setup();
 
     pick();

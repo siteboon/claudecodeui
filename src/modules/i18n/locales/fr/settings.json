@@ -93,6 +93,8 @@
   "terminalShortcuts": {
     "uploadFile": "Téléverser un fichier",
     "uploadFileFailed": "Échec du téléversement du fichier",
+    "uploadFileCount": "Fichiers : {{total}}",
+    "uploadFileDone": "Terminé",
     "uploadFileNotInserted": "Le fichier a été téléversé mais pas inséré, car la connexion du terminal a changé.",
     "title": "Raccourcis terminal",
     "sectionKeys": "Touches",
