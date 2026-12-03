@@ -15,14 +15,16 @@ import express from 'express';
 
 import { WS_OPEN_STATE, connectedClients } from '@/modules/websocket/index.js';
 
+import type { createTaskmasterCliService } from './taskmaster-cli.service.js';
 import type { createTaskmasterService } from './taskmaster.service.js';
 // cross-spawn: drop-in spawn with Windows .cmd/PATHEXT resolution — required
-// here since task-master/npx are .cmd shims on Windows.
+// here since the installed task-master is a .cmd shim on Windows.
 
 type TaskmasterRouterDependencies = {
     fileSystem: typeof import('node:fs');
     fileSystemPromises: typeof import('node:fs/promises');
     spawnProcess: typeof import('cross-spawn').default;
+    taskmasterCli: ReturnType<typeof createTaskmasterCliService>;
     resolveProjectPathById(projectId: string): string | null;
     taskmasterService: ReturnType<typeof createTaskmasterService>;
 };
@@ -75,14 +77,35 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
     const fs = dependencies.fileSystem;
     const fsPromises = dependencies.fileSystemPromises;
     const spawn = dependencies.spawnProcess;
+    // Read once: the add-task handler has a request field named `dependencies`.
+    const taskmasterCli = dependencies.taskmasterCli;
     const taskmasterService = dependencies.taskmasterService;
     const resolveProjectPathFromId = async (projectId) => projectId
         ? dependencies.resolveProjectPathById(projectId)
         : null;
     const router = express.Router();
 
-    function runTaskmasterProcess(command, args, options, onComplete) {
-        const child = spawn(command, args, options);
+    /**
+     * Runs the installed TaskMaster CLI in a project, never a program of the
+     * project itself, and sends `input` to it. Calls `onComplete` once.
+     */
+    function runTaskmasterProcess(projectPath, args, onComplete, input = '') {
+        const cli = taskmasterCli.resolve(projectPath);
+        if (!cli) {
+            process.nextTick(() => onComplete({
+                code: null,
+                error: new Error('TaskMaster CLI not found in PATH. Install it with: npm install -g task-master-ai'),
+                stdout: '',
+                stderr: ''
+            }));
+            return;
+        }
+
+        const child = spawn(cli.executable, args, {
+            cwd: projectPath,
+            env: cli.environment,
+            stdio: ['pipe', 'pipe', 'pipe']
+        });
         let stdout = '';
         let stderr = '';
         let settled = false;
@@ -102,7 +125,9 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
 
         child.once('error', (error) => settle(null, error));
         child.once('close', (code) => settle(code));
-        return child;
+        // A process that never started, or ended early, closes its input.
+        child.stdin.on('error', () => {});
+        child.stdin.end(input);
     }
 
     /**
@@ -110,73 +135,38 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
      * @returns {Promise<Object>} Installation status result
      */
     async function checkTaskMasterInstallation() {
+        // The same lookup the routes run the CLI with, so the status matches.
+        const cli = taskmasterCli.resolve();
+        if (!cli) {
+            return {
+                isInstalled: false,
+                installPath: null,
+                version: null,
+                initCommand: null,
+                reason: 'TaskMaster CLI not found in PATH'
+            };
+        }
+
         return new Promise((resolve) => {
-            // Check if task-master command is available
-            const child = spawn('which', ['task-master'], {
-                stdio: ['ignore', 'pipe', 'pipe'],
-                shell: true
+            const versionChild = spawn(cli.executable, ['--version'], {
+                env: cli.environment,
+                stdio: ['ignore', 'pipe', 'pipe']
             });
 
-            let output = '';
-            let errorOutput = '';
-
-            child.stdout.on('data', (data) => {
-                output += data.toString();
+            let versionOutput = '';
+            versionChild.stdout.on('data', (data) => {
+                versionOutput += data.toString();
             });
 
-            child.stderr.on('data', (data) => {
-                errorOutput += data.toString();
+            const settle = (version) => resolve({
+                isInstalled: true,
+                installPath: cli.executable,
+                version,
+                initCommand: taskmasterCli.buildInitCommand(cli.executable),
+                reason: null
             });
-
-            child.on('close', (code) => {
-                if (code === 0 && output.trim()) {
-                    // TaskMaster is installed, get version
-                    const versionChild = spawn('task-master', ['--version'], {
-                        stdio: ['ignore', 'pipe', 'pipe'],
-                        shell: true
-                    });
-
-                    let versionOutput = '';
-
-                    versionChild.stdout.on('data', (data) => {
-                        versionOutput += data.toString();
-                    });
-
-                    versionChild.on('close', (versionCode) => {
-                        resolve({
-                            isInstalled: true,
-                            installPath: output.trim(),
-                            version: versionCode === 0 ? versionOutput.trim() : 'unknown',
-                            reason: null
-                        });
-                    });
-
-                    versionChild.on('error', () => {
-                        resolve({
-                            isInstalled: true,
-                            installPath: output.trim(),
-                            version: 'unknown',
-                            reason: null
-                        });
-                    });
-                } else {
-                    resolve({
-                        isInstalled: false,
-                        installPath: null,
-                        version: null,
-                        reason: 'TaskMaster CLI not found in PATH'
-                    });
-                }
-            });
-
-            child.on('error', (error) => {
-                resolve({
-                    isInstalled: false,
-                    installPath: null,
-                    version: null,
-                    reason: `Error checking installation: ${error.message}`
-                });
-            });
+            versionChild.once('close', (versionCode) => settle(versionCode === 0 ? versionOutput.trim() : 'unknown'));
+            versionChild.once('error', () => settle('unknown'));
         });
     }
 
@@ -598,10 +588,7 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
             }
 
             // Run taskmaster init command
-            const initProcess = runTaskmasterProcess('npx', ['task-master', 'init'], {
-                cwd: projectPath,
-                stdio: ['pipe', 'pipe', 'pipe']
-            }, ({ code, error, stdout, stderr }) => {
+            runTaskmasterProcess(projectPath, ['init'], ({ code, error, stdout, stderr }) => {
                 if (code === 0) {
                     // Broadcast TaskMaster project update via WebSocket. The
                     // WebSocket payload keeps using `projectId` so the frontend
@@ -623,11 +610,7 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
                         code
                     });
                 }
-            });
-
-            // Send 'yes' responses to automated prompts
-            initProcess.stdin.write('yes\n');
-            initProcess.stdin.end();
+            }, 'yes\n'); // Answers the CLI's prompts.
 
         } catch (error) {
             console.error('TaskMaster init error:', error);
@@ -663,7 +646,7 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
             }
 
             // Build the task-master add-task command
-            const args = ['task-master-ai', 'add-task'];
+            const args = ['add-task'];
 
             if (prompt) {
                 args.push('--prompt', prompt);
@@ -681,10 +664,7 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
             }
 
             // Run task-master add-task command
-            const addTaskProcess = runTaskmasterProcess('npx', args, {
-                cwd: projectPath,
-                stdio: ['pipe', 'pipe', 'pipe']
-            }, ({ code, error, stdout, stderr }) => {
+            runTaskmasterProcess(projectPath, args, ({ code, error, stdout, stderr }) => {
                 console.log('Add task process completed with code:', code);
                 console.log('Stdout:', stdout);
                 console.log('Stderr:', stderr);
@@ -710,8 +690,6 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
                     });
                 }
             });
-
-            addTaskProcess.stdin.end();
 
         } catch (error) {
             console.error('Add task error:', error);
@@ -741,10 +719,7 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
 
             // If only updating status, use set-status command
             if (status && Object.keys(req.body).length === 1) {
-                const setStatusProcess = runTaskmasterProcess('npx', ['task-master-ai', 'set-status', `--id=${taskId}`, `--status=${status}`], {
-                    cwd: projectPath,
-                    stdio: ['pipe', 'pipe', 'pipe']
-                }, ({ code, error, stdout, stderr }) => {
+                runTaskmasterProcess(projectPath, ['set-status', `--id=${taskId}`, `--status=${status}`], ({ code, error, stdout, stderr }) => {
                     if (code === 0) {
                         // Broadcast task update via WebSocket
                         broadcastTaskMasterTasksUpdate(projectId);
@@ -766,8 +741,6 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
                         });
                     }
                 });
-
-                setStatusProcess.stdin.end();
             } else {
                 // For other updates, use update-task command with a prompt describing the changes
                 const updates = [];
@@ -778,10 +751,7 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
 
                 const prompt = `Update task with the following changes: ${updates.join(', ')}`;
 
-                const updateProcess = runTaskmasterProcess('npx', ['task-master-ai', 'update-task', `--id=${taskId}`, `--prompt=${prompt}`], {
-                    cwd: projectPath,
-                    stdio: ['pipe', 'pipe', 'pipe']
-                }, ({ code, error, stdout, stderr }) => {
+                runTaskmasterProcess(projectPath, ['update-task', `--id=${taskId}`, `--prompt=${prompt}`], ({ code, error, stdout, stderr }) => {
                     if (code === 0) {
                         // Broadcast task update via WebSocket
                         broadcastTaskMasterTasksUpdate(projectId);
@@ -803,8 +773,6 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
                         });
                     }
                 });
-
-                updateProcess.stdin.end();
             }
 
         } catch (error) {
@@ -846,7 +814,7 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
             }
 
             // Build the command args
-            const args = ['task-master-ai', 'parse-prd', prdPath];
+            const args = ['parse-prd', prdPath];
 
             if (numTasks) {
                 args.push('--num-tasks', numTasks.toString());
@@ -859,10 +827,7 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
             args.push('--research'); // Use research for better PRD parsing
 
             // Run task-master parse-prd command
-            const parsePRDProcess = runTaskmasterProcess('npx', args, {
-                cwd: projectPath,
-                stdio: ['pipe', 'pipe', 'pipe']
-            }, ({ code, error, stdout, stderr }) => {
+            runTaskmasterProcess(projectPath, args, ({ code, error, stdout, stderr }) => {
                 if (code === 0) {
                     // Broadcast task update via WebSocket
                     broadcastTaskMasterTasksUpdate(projectId);
@@ -884,8 +849,6 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
                     });
                 }
             });
-
-            parsePRDProcess.stdin.end();
 
         } catch (error) {
             console.error('Parse PRD error:', error);
