@@ -106,6 +106,26 @@ test('upload refuses the server data even when a project contains it', { skip: p
   });
 });
 
+test('a project that contains the home directory opens nothing for upload', { skip: process.platform === 'win32' }, async () => {
+  await withUploadFixture(async ({ home }) => {
+    const sshKey = path.join(home, '.ssh', 'id_rsa');
+    await mkdir(path.dirname(sshKey), { recursive: true });
+    await writeFile(sshKey, 'secret');
+    const homeProject = path.join(home, 'work');
+    await mkdir(homeProject);
+    await writeFile(path.join(homeProject, 'banner.png'), 'x');
+
+    projectsDb.createProjectPath(home);
+    projectsDb.createProjectPath(path.dirname(home));
+    await assert.rejects(upload([sshKey]), REFUSED);
+    await assert.rejects(upload([path.join(homeProject, 'banner.png')]), REFUSED);
+
+    // A project inside the home directory is still a project.
+    projectsDb.createProjectPath(homeProject);
+    await assert.rejects(upload([path.join(homeProject, 'banner.png')]), ACCEPTED);
+  });
+});
+
 test('upload refuses a database kept inside the attachment store', { skip: process.platform === 'win32' }, async () => {
   await withUploadFixture(async ({ home }) => {
     const databasePath = path.join(home, '.cloudcli', 'assets', 'auth.db');

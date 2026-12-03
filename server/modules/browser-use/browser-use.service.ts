@@ -372,11 +372,6 @@ const MAX_UPLOAD_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_UPLOAD_TOTAL_BYTES = 50 * 1024 * 1024;
 const MEGABYTE = 1024 * 1024;
 
-/**
- * Validates file paths an agent wants to attach to a page's file input.
- * Only absolute paths to existing regular files within the size cap are accepted, and symlinks are
- * resolved so the size/type checks apply to the real target.
- */
 function realPathOrNull(filePath: string): string | null {
   try {
     return fs.realpathSync(filePath);
@@ -410,15 +405,23 @@ function isUploadableLocation(realPath: string): boolean {
     return true;
   }
 
-  // A registered project may contain the server's data folder (a home directory does).
+  // A registered project may contain the server's data folder.
   const dataDir = realPathOrNull(path.join(os.homedir(), '.cloudcli'));
   if (dataDir && isInsideDirectory(dataDir, realPath)) {
     return false;
   }
 
+  // Every working directory of a session becomes a project, the home directory
+  // included when a CLI was started there. A project that contains the home
+  // directory (or the filesystem root) would open ~/.ssh and every other
+  // credential store, so it is not a place uploads may come from.
+  const homeDir = realPathOrNull(os.homedir()) ?? path.resolve(os.homedir());
   return projectsDb.getProjectPaths().some((project) => {
     const root = realPathOrNull(project.project_path);
-    return root !== null && isInsideDirectory(root, realPath);
+    return root !== null
+      && root !== homeDir
+      && !isInsideDirectory(root, homeDir)
+      && isInsideDirectory(root, realPath);
   });
 }
 
@@ -503,6 +506,10 @@ async function readUploadFile(rawPath: string): Promise<UploadFilePayload> {
   }
 }
 
+/**
+ * Checks and reads the files an agent wants to attach to a page's file input:
+ * at most ten absolute paths to regular files of up to 25 MB each, 50 MB in all.
+ */
 async function readUploadFiles(rawPaths: string[]): Promise<UploadFilePayload[]> {
   if (rawPaths.length === 0) {
     throw new Error('Provide at least one file path.');
