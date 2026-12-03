@@ -516,4 +516,45 @@ describe('LazyMessageRow scroll restoration', () => {
     // shared base and land on 1060, 60px past where the user scrolled to.
     expect(writtenOffset).toBe(1000);
   });
+
+  it('corrects a shrinking row that layout clamping moved below the viewport top', () => {
+    vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
+    vi.stubGlobal('CSS', { supports: () => false });
+
+    const { container: root, queryByTestId } = render(
+      <Harness initiallyNearViewport={false} content={<span data-testid="row-content">nothing</span>} />,
+    );
+    const observer = StubIntersectionObserver.instances[0];
+    const wrapper = observer.observed[0] as HTMLElement;
+    const scroller = root.firstElementChild as HTMLElement;
+    scroller.getBoundingClientRect = () => ({ top: 0, bottom: 600, height: 600 }) as DOMRect;
+    // The 100px placeholder is on screen while the inline height is present;
+    // once mounted, the row renders 0px.
+    const rowHeight = () => (wrapper.style.height === '' ? 0 : 100);
+    const maxOffset = () => 2400 + rowHeight() + 500 - 600;
+    Object.defineProperty(scroller, 'scrollHeight', { get: () => 2400 + rowHeight() + 500, configurable: true });
+    Object.defineProperty(scroller, 'clientHeight', { get: () => 600, configurable: true });
+    let scrollTop = 2350;
+    Object.defineProperty(scroller, 'scrollTop', {
+      get: () => scrollTop,
+      set: (value: number) => { scrollTop = Math.min(Math.max(value, 0), maxOffset()); },
+      configurable: true,
+    });
+    // The row sits at document offset 2320, anchored to document space like a
+    // real layout: -30px on screen before the swap, +20px once the shrink
+    // pulls the maximum to 2300 and layout clamps the parked 2350 onto it.
+    wrapper.getBoundingClientRect = () => {
+      scrollTop = Math.min(Math.max(scrollTop, 0), maxOffset());
+      const top = 2320 - scrollTop;
+      return { width: 800, height: rowHeight(), top, bottom: top + rowHeight() } as DOMRect;
+    };
+
+    fireIntersection(observer, wrapper, true);
+
+    // Content below the row was 70px from the viewport top and must stay
+    // there: 2350 − 100 = 2250. Judging eligibility from the post-clamp
+    // (+20px) position would skip the correction and leave 2300.
+    expect(queryByTestId('row-content')).not.toBeNull();
+    expect(scrollTop).toBe(2250);
+  });
 });

@@ -92,11 +92,13 @@ export default function LazyMessageRow({
   const [isNearViewport, setIsNearViewport] = useState(initiallyNearViewport);
   const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
   const elementRef = useRef<HTMLDivElement | null>(null);
-  // The placeholder height and the container offset captured together when the
-  // row re-enters the band, so the commit that swaps in real content can
-  // restore the scroll offset the height change displaced from a consistent
-  // snapshot. Null when the row was already mounted.
-  const mountBaseRef = useRef<{ height: number; top: number } | null>(null);
+  // The placeholder height, the container offset, and the row's screen
+  // position captured together when the row re-enters the band, so the commit
+  // that swaps in real content can restore the scroll offset the height
+  // change displaced from a consistent snapshot — and judge eligibility from
+  // a position the swap and its clamp have not yet moved. Null when the row
+  // was already mounted.
+  const mountBaseRef = useRef<{ height: number; top: number; rowTop: number } | null>(null);
 
   const handleNearViewportChange = useCallback((nextIsNearViewport: boolean) => {
     const element = elementRef.current;
@@ -121,7 +123,7 @@ export default function LazyMessageRow({
       const container = scrollContainerRef.current;
       const rect = element.getBoundingClientRect();
       if (container && rect && (rect.width > 0 || rect.height > 0)) {
-        mountBaseRef.current = { height: rect.height, top: container.scrollTop };
+        mountBaseRef.current = { height: rect.height, top: container.scrollTop, rowTop: rect.top };
       }
     }
     setIsNearViewport(nextIsNearViewport);
@@ -156,7 +158,11 @@ export default function LazyMessageRow({
     const heightDelta = elementRect.height - base.height;
     // Only a row reaching above the viewport's visible top displaces content
     // the user is looking at; growth below is naturally revealed by scrolling.
-    if (heightDelta === 0 || !(elementRect.top < containerRect.top)) return;
+    // Eligibility uses the position captured at band entry: the swap and the
+    // layout clamp it triggers can move a row that was above the top below it
+    // (a shrink near the bottom pulls the offset up under the row), and that
+    // row still needs its correction.
+    if (heightDelta === 0 || !(base.rowTop < containerRect.top)) return;
     const maxOffset = Math.max(container.scrollHeight - container.clientHeight, 0);
     // Layout clamps the offset into the changed scroll range when the change
     // pulled the maximum under a parked offset (a shrinking row at or near the
