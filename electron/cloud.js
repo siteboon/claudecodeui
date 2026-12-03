@@ -152,6 +152,9 @@ export class CloudController {
     if (!this.cloudAccount?.apiKey) {
       throw new Error('Connect your CloudCLI account first.');
     }
+    // `cloudAccount` is replaced whenever the account changes, so this tells
+    // whether the answer still concerns the account that asked.
+    const account = this.cloudAccount;
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), CLOUD_API_TIMEOUT_MS);
@@ -178,7 +181,8 @@ export class CloudController {
 
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
-      if (response.status === 401 || response.status === 403) {
+      // A rejection of a previous account's key says nothing about the current one.
+      if ((response.status === 401 || response.status === 403) && this.cloudAccount === account) {
         await this.invalidateCloudAccount();
       }
       throw new Error(body.error || `CloudCLI API request failed: ${response.status}`);
@@ -194,7 +198,12 @@ export class CloudController {
       return [];
     }
 
+    const account = this.cloudAccount;
     const data = await this.cloudApi('/api/v1/environments');
+    // A list requested before an account change belongs to the previous account.
+    if (this.cloudAccount !== account) {
+      return this.cloudEnvironments;
+    }
     this.cloudEnvironments = data.environments || [];
     this.onChange?.();
     return this.cloudEnvironments;
@@ -217,10 +226,14 @@ export class CloudController {
   }
 
   async startEnvironmentAndWait(environment, timeoutMs) {
+    const account = this.cloudAccount;
     await this.startEnvironment(environment);
 
     const startedAt = Date.now();
     while (Date.now() - startedAt < timeoutMs) {
+      if (this.cloudAccount !== account) {
+        throw new Error(`The CloudCLI account changed while ${environment.name} was starting.`);
+      }
       const environments = await this.refreshCloudEnvironments();
       const current = environments.find((env) => env.id === environment.id);
       if (current?.status === 'running') {
@@ -249,9 +262,9 @@ export class CloudController {
     return connectUrl.toString();
   }
 
-  async saveFromCallback({ apiKey, email }) {
+  async saveFromCallback({ apiKey, email, deviceId = this.cloudAccount?.deviceId }) {
     await this.saveCloudAccount({
-      deviceId: this.cloudAccount?.deviceId || crypto.randomUUID(),
+      deviceId: deviceId || crypto.randomUUID(),
       email,
       apiKey,
     });
