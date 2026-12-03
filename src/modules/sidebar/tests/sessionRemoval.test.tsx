@@ -120,10 +120,12 @@ test('delete initially focuses Cancel and disables the choice that would break r
   const cancel = screen.getByRole('button', { name: 'actions.cancel' });
   await waitFor(() => assert.ok(document.activeElement === cancel));
   const single = screen.getByRole<HTMLButtonElement>('button', { name: 'deleteConfirmation.deleteThisSession' });
+  const branch = screen.getByRole('button', { name: 'deleteConfirmation.deleteBranch 3' });
+  assert.deepEqual(screen.getAllByRole('button'), [single, branch, cancel]);
   assert.equal(single.disabled, true);
   fireEvent.click(single);
   assert.equal(onConfirm.mock.calls.length, 0);
-  fireEvent.click(screen.getByRole('button', { name: 'deleteConfirmation.deleteBranch 3' }));
+  fireEvent.click(branch);
   assert.deepEqual(onConfirm.mock.calls, [[true]]);
 });
 
@@ -135,6 +137,11 @@ test('archive initially focuses the single-session action', async () => {
   />);
   const single = screen.getByRole('button', { name: 'deleteConfirmation.archiveThisSession' });
   await waitFor(() => assert.ok(document.activeElement === single));
+  assert.deepEqual(screen.getAllByRole('button'), [
+    single,
+    screen.getByRole('button', { name: 'deleteConfirmation.archiveBranch 3' }),
+    screen.getByRole('button', { name: 'actions.cancel' }),
+  ]);
   fireEvent.click(single);
   assert.deepEqual(onConfirm.mock.calls, [[false]]);
 });

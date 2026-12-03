@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import type { TFunction } from 'i18next';
 
 import type { PendingSessionRemoval } from '@/shared/types';
@@ -16,13 +16,13 @@ type SessionRemovalDialogProps = {
 export function SessionRemovalDialog({ removal, onClose, onConfirm, onRetry, t }: SessionRemovalDialogProps) {
   const titleId = useId();
   const descriptionId = useId();
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const { hardDelete, preview, sessionTitle, status } = removal;
   const branch = Boolean(preview && preview.sessionCount > 1);
   const submitting = status === 'submitting';
 
   const singleAction = (
     <Button
-      key="session-only"
       type="button"
       variant={hardDelete ? 'destructive' : 'default'}
       disabled={submitting || Boolean(preview?.singleBlockers.length)}
@@ -34,11 +34,6 @@ export function SessionRemovalDialog({ removal, onClose, onConfirm, onRetry, t }
         : t('deleteConfirmation.archiveThisSession')}
     </Button>
   );
-  const cancelAction = (
-    <Button key="cancel" type="button" variant="ghost" disabled={submitting} onClick={onClose}>
-      {t('actions.cancel')}
-    </Button>
-  );
   const blockers = preview?.branchBlockers.length ? preview.branchBlockers : preview?.singleBlockers;
   const blockerTitles = blockers?.slice(0, 3).map((session) => session.title).join(', ');
   const additionalBlockers = (blockers?.length ?? 0) - 3;
@@ -46,6 +41,7 @@ export function SessionRemovalDialog({ removal, onClose, onConfirm, onRetry, t }
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !submitting) onClose(); }}>
       <DialogContent
+        initialFocusRef={hardDelete ? cancelRef : undefined}
         role="alertdialog"
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
@@ -80,11 +76,10 @@ export function SessionRemovalDialog({ removal, onClose, onConfirm, onRetry, t }
           </div>
         </div>
         <div className="flex flex-wrap justify-end gap-2 border-t border-border bg-muted/25 p-4">
-          {hardDelete || !preview ? cancelAction : singleAction}
+          {preview && singleAction}
           {status === 'failed' && (
             <Button type="button" onClick={onRetry}>{t('deleteConfirmation.retryRemovalPreview')}</Button>
           )}
-          {hardDelete && preview && singleAction}
           {branch && preview && (
             <Button
               type="button"
@@ -96,7 +91,9 @@ export function SessionRemovalDialog({ removal, onClose, onConfirm, onRetry, t }
               {t(hardDelete ? 'deleteConfirmation.deleteBranch' : 'deleteConfirmation.archiveBranch', { count: preview.sessionCount })}
             </Button>
           )}
-          {!hardDelete && preview && cancelAction}
+          <Button ref={cancelRef} type="button" variant="ghost" disabled={submitting} onClick={onClose}>
+            {t('actions.cancel')}
+          </Button>
         </div>
       </DialogContent>
     </Dialog>
