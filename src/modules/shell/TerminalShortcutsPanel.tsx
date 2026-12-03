@@ -109,12 +109,14 @@ export default function TerminalShortcutsPanel({
     const textarea = terminalRef.current?.textarea;
     if ((!ctrlActive && !altActive) || !textarea) return;
     let done = false;
+    let lengthBeforeKey = textarea.value.length;
 
     const apply = (text: string) => {
       done = true;
       let first = text[0];
-      if (ctrlActive && /^[a-z]$/i.test(first)) {
-        first = String.fromCharCode(first.toLowerCase().charCodeAt(0) - 96);
+      // The C0 control codes a hardware Ctrl produces: Ctrl+A..Z, Ctrl+@ [ \ ] ^ _ and Ctrl+Space.
+      if (ctrlActive && /^[ @-_a-z]$/.test(first)) {
+        first = String.fromCharCode(first.charCodeAt(0) & 0x1f);
       }
       sendInput(`${altActive ? '\x1b' : ''}${first}${text.slice(1)}`);
       setCtrlActive(false);
@@ -129,6 +131,7 @@ export default function TerminalShortcutsPanel({
         // see the keydown either: it would compare the textarea afterwards and send a DEL for the
         // text cleared below.
         if (keyCode === 229) {
+          lengthBeforeKey = textarea.value.length;
           event.stopPropagation();
           return;
         }
@@ -141,8 +144,16 @@ export default function TerminalShortcutsPanel({
       // Composing keyboards hold a letter back until the word is finished. Keeping the
       // composition from xterm and ending it here delivers the character at once.
       event.stopPropagation();
-      const { data } = event as InputEvent;
-      if (event.type !== 'input' || done || !data) return;
+      const { data, inputType } = event as InputEvent;
+      if (event.type !== 'input' || done) return;
+      // Deleting is not a character: pass it on, since xterm missed the keydown, and stay armed.
+      if (inputType?.startsWith('delete')) {
+        const removed = Math.max(1, lengthBeforeKey - textarea.value.length);
+        lengthBeforeKey = textarea.value.length;
+        sendInput('\x7f'.repeat(removed));
+        return;
+      }
+      if (!data) return;
       apply(data);
       textarea.value = '';
       endComposition(textarea);
