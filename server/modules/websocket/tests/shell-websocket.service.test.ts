@@ -789,19 +789,11 @@ const MINUTE_MS = 60 * 1000;
 
 /**
  * Starts a plain shell on a fake pty with the clock and timers mocked, so a
- * test can detach it and step through the timeout. `timeoutSetting` is the
- * PTY_SESSION_TIMEOUT_MS value to run with; leave it out for an unset variable.
+ * test can detach it and step through the 30 minute timeout.
  */
-function startShellWithMockedClock(t: TestContext, timeoutSetting?: string) {
+function startShellWithMockedClock(t: TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const log = t.mock.method(console, 'log', () => undefined);
-
-  const previousTimeoutSetting = process.env.PTY_SESSION_TIMEOUT_MS;
-  if (timeoutSetting === undefined) {
-    delete process.env.PTY_SESSION_TIMEOUT_MS;
-  } else {
-    process.env.PTY_SESSION_TIMEOUT_MS = timeoutSetting;
-  }
 
   const pty = createFakePty();
   const dependencies = {
@@ -829,11 +821,6 @@ function startShellWithMockedClock(t: TestContext, timeoutSetting?: string) {
   t.after(() => {
     // Drops the session from the module's registry so tests stay independent.
     pty.emitExit();
-    if (previousTimeoutSetting === undefined) {
-      delete process.env.PTY_SESSION_TIMEOUT_MS;
-    } else {
-      process.env.PTY_SESSION_TIMEOUT_MS = previousTimeoutSetting;
-    }
   });
 
   return {
@@ -848,7 +835,7 @@ function startShellWithMockedClock(t: TestContext, timeoutSetting?: string) {
   };
 }
 
-test('a detached pty that stays quiet is ended after 30 minutes by default', (t) => {
+test('a detached pty that stays quiet is ended after 30 minutes', (t) => {
   const shell = startShellWithMockedClock(t);
 
   shell.socket.emit('close');
@@ -859,7 +846,7 @@ test('a detached pty that stays quiet is ended after 30 minutes by default', (t)
   shell.tick(1);
   assert.equal(shell.pty.killed, true);
   assert.equal(shell.cleanupLogs().length, 1);
-  assert.match(shell.cleanupLogs()[0], /1800s without a client or output/);
+  assert.match(shell.cleanupLogs()[0], /30 minutes without a client or output/);
 });
 
 test('output from a detached pty restarts its countdown', (t) => {
@@ -930,70 +917,3 @@ test('reattaching cancels the cleanup and replays what the pty printed meanwhile
   shell.tick(1);
   assert.equal(shell.pty.killed, true);
 });
-
-test('PTY_SESSION_TIMEOUT_MS sets how long a detached pty may stay quiet', (t) => {
-  const shell = startShellWithMockedClock(t, '5000');
-
-  shell.socket.emit('close');
-  shell.tick(4000);
-  shell.pty.emitData('still working');
-  shell.tick(4999);
-  assert.equal(shell.pty.killed, false);
-
-  shell.tick(1);
-  assert.equal(shell.pty.killed, true);
-  assert.match(shell.cleanupLogs()[0], /5s without a client or output/);
-});
-
-test('PTY_SESSION_TIMEOUT_MS=0 keeps a detached pty until its process exits', (t) => {
-  const shell = startShellWithMockedClock(t, '0');
-
-  shell.socket.emit('close');
-  shell.tick(30 * 24 * 60 * MINUTE_MS);
-  assert.equal(shell.pty.killed, false);
-
-  const returningSocket = shell.attach();
-  assert.ok(returningSocket.frames.some((frame) => frame.includes('Reconnected to existing session')));
-});
-
-test('a PTY_SESSION_TIMEOUT_MS beyond the timer limit is clamped instead of firing at once', (t) => {
-  const maxTimerDelayMs = 2_147_483_647;
-  const shell = startShellWithMockedClock(t, '99999999999');
-
-  shell.socket.emit('close');
-  shell.tick(maxTimerDelayMs - 1);
-  assert.equal(shell.pty.killed, false);
-
-  shell.tick(1);
-  assert.equal(shell.pty.killed, true);
-});
-
-test('an unusable PTY_SESSION_TIMEOUT_MS falls back to 30 minutes and is reported once', (t) => {
-  const warn = t.mock.method(console, 'warn', () => undefined);
-  const shell = startShellWithMockedClock(t, '24h');
-
-  shell.socket.emit('close');
-  const returningSocket = shell.attach();
-  returningSocket.emit('close');
-
-  assert.equal(warn.mock.callCount(), 1);
-  assert.match(String(warn.mock.calls[0].arguments[0]), /PTY_SESSION_TIMEOUT_MS="24h"/);
-
-  shell.tick(30 * MINUTE_MS - 1);
-  assert.equal(shell.pty.killed, false);
-  shell.tick(1);
-  assert.equal(shell.pty.killed, true);
-});
-
-for (const unusableValue of ['-1', '1.5', '30m', '1e6']) {
-  test(`PTY_SESSION_TIMEOUT_MS="${unusableValue}" is not read as a timeout`, (t) => {
-    t.mock.method(console, 'warn', () => undefined);
-    const shell = startShellWithMockedClock(t, unusableValue);
-
-    shell.socket.emit('close');
-    shell.tick(30 * MINUTE_MS - 1);
-    assert.equal(shell.pty.killed, false);
-    shell.tick(1);
-    assert.equal(shell.pty.killed, true);
-  });
-}

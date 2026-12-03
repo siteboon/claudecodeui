@@ -197,7 +197,7 @@ Stores up to 5000 chunks for replay on reconnect.
 Strips ANSI, accumulates text buffer, extracts URLs, emits `auth_url` once per normalized URL, supports `autoOpen`.
 7. Close behavior:
 Socket disconnect does not instantly kill PTY; the session is kept alive and ended once it has gone the whole timeout with no client and no output.
-The timeout is `PTY_SESSION_TIMEOUT_MS` (milliseconds, default 30 minutes, capped at Node's timer limit of 2147483647, `0` = never end a detached PTY). It is read on each detach; a value that is not a whole number is ignored with one warning.
+The timeout is 30 minutes (`PTY_SESSION_TIMEOUT`).
 PTY output restarts the countdown, so a detached CLI that is still working is left alone while one idling at its prompt is ended. A program that never stops printing (`top`, `tail -f`, a chatty dev server) is therefore never ended while detached.
 Ending a detached PTY writes an `[INFO] Ending detached shell session ...` log line naming the project and session.
 

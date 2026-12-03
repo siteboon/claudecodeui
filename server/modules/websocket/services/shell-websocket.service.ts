@@ -44,12 +44,8 @@ type PtySessionEntry = {
 };
 
 const ptySessionsMap = new Map<string, PtySessionEntry>();
-const DEFAULT_PTY_SESSION_TIMEOUT_MS = 30 * 60 * 1000;
-// Node runs a timer at once when its delay does not fit a signed 32-bit integer.
-const MAX_TIMER_DELAY_MS = 2_147_483_647;
-// The last PTY_SESSION_TIMEOUT_MS value that was rejected, so a bad setting is
-// reported once instead of on every detach.
-let reportedInvalidPtySessionTimeout: string | null = null;
+// How long a detached pty may go without output before it is ended.
+const PTY_SESSION_TIMEOUT = 30 * 60 * 1000;
 const SHELL_URL_PARSE_BUFFER_LIMIT = 32768;
 const TRAILING_URL_PUNCTUATION_REGEX = /[)\]}>.,;:!?]+$/;
 
@@ -545,34 +541,8 @@ function prioritizeUserNpmGlobalBin(env: NodeJS.ProcessEnv): { key: string; valu
 }
 
 /**
- * How long a detached pty may stay quiet before it is ended, in milliseconds.
- * Read from PTY_SESSION_TIMEOUT_MS on every detach, so the value in effect is
- * the one in the environment at that moment. 0 means a detached pty is never
- * ended; anything that is not a whole number of milliseconds falls back to the
- * 30 minute default.
- */
-function readPtySessionTimeoutMs(): number {
-  const configuredValue = process.env.PTY_SESSION_TIMEOUT_MS?.trim();
-  if (!configuredValue) {
-    return DEFAULT_PTY_SESSION_TIMEOUT_MS;
-  }
-
-  if (!/^\d+$/.test(configuredValue)) {
-    if (reportedInvalidPtySessionTimeout !== configuredValue) {
-      reportedInvalidPtySessionTimeout = configuredValue;
-      console.warn(
-        `[WARN] Ignoring PTY_SESSION_TIMEOUT_MS="${configuredValue}": expected a whole number of milliseconds (0 = never). Using the 30 minute default.`
-      );
-    }
-    return DEFAULT_PTY_SESSION_TIMEOUT_MS;
-  }
-
-  return Math.min(Number(configuredValue), MAX_TIMER_DELAY_MS);
-}
-
-/**
  * Arms the timer that ends a detached pty once it has been quiet for
- * `timeoutMs`. Output does not touch the timer: it only moves
+ * PTY_SESSION_TIMEOUT. Output does not touch the timer: it only moves
  * `lastActivityAt`, and the timer re-arms itself for the time still left when
  * it finds the pty was active in the meantime. That keeps the per-chunk cost of
  * a busy pty at a single timestamp write.
@@ -580,7 +550,6 @@ function readPtySessionTimeoutMs(): number {
 function scheduleDetachedPtyCleanup(
   ptySessionKey: string,
   session: PtySessionEntry,
-  timeoutMs: number,
   delayMs: number
 ): void {
   session.timeoutId = setTimeout(() => {
@@ -592,14 +561,17 @@ function scheduleDetachedPtyCleanup(
 
     // Capped at the full timeout so a clock that jumped backwards cannot keep
     // the pty alive for longer than one extra timeout.
-    const remainingMs = Math.min(timeoutMs - (Date.now() - session.lastActivityAt), timeoutMs);
+    const remainingMs = Math.min(
+      PTY_SESSION_TIMEOUT - (Date.now() - session.lastActivityAt),
+      PTY_SESSION_TIMEOUT
+    );
     if (remainingMs > 0) {
-      scheduleDetachedPtyCleanup(ptySessionKey, session, timeoutMs, remainingMs);
+      scheduleDetachedPtyCleanup(ptySessionKey, session, remainingMs);
       return;
     }
 
     console.log(
-      `[INFO] Ending detached shell session after ${Math.round(timeoutMs / 1000)}s without a client or output (PTY_SESSION_TIMEOUT_MS): project=${session.projectPath} session=${session.sessionId ?? 'default'}`
+      `[INFO] Ending detached shell session after ${PTY_SESSION_TIMEOUT / 60000} minutes without a client or output: project=${session.projectPath} session=${session.sessionId ?? 'default'}`
     );
     session.pty.kill();
     ptySessionsMap.delete(ptySessionKey);
@@ -938,18 +910,12 @@ export function handleShellConnection(
     session.ws = null;
     if (session.timeoutId) {
       clearTimeout(session.timeoutId);
-      session.timeoutId = null;
-    }
-
-    const timeoutMs = readPtySessionTimeoutMs();
-    if (timeoutMs === 0) {
-      return;
     }
 
     // The quiet period starts at the detach: output from before it does not
     // shorten the time a client has to come back.
     session.lastActivityAt = Date.now();
-    scheduleDetachedPtyCleanup(ptySessionKey, session, timeoutMs, timeoutMs);
+    scheduleDetachedPtyCleanup(ptySessionKey, session, PTY_SESSION_TIMEOUT);
   });
 
   ws.on('error', (error) => {
