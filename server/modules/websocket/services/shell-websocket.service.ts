@@ -31,6 +31,10 @@ type PtySessionEntry = {
   ws: WebSocket | null;
   buffer: string[];
   timeoutId: NodeJS.Timeout | null;
+  // When the pty last showed signs of life (ms since the epoch): its latest
+  // output, or the moment its client detached if that came later. A detached
+  // pty is only ended once it has been quiet for the whole timeout.
+  lastActivityAt: number;
   projectPath: string;
   sessionId: string | null;
   // The app theme a Claude CLI in this pty was launched for; null for any other
@@ -40,7 +44,12 @@ type PtySessionEntry = {
 };
 
 const ptySessionsMap = new Map<string, PtySessionEntry>();
-const PTY_SESSION_TIMEOUT = 30 * 60 * 1000;
+const DEFAULT_PTY_SESSION_TIMEOUT_MS = 30 * 60 * 1000;
+// Node runs a timer at once when its delay does not fit a signed 32-bit integer.
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+// The last PTY_SESSION_TIMEOUT_MS value that was rejected, so a bad setting is
+// reported once instead of on every detach.
+let reportedInvalidPtySessionTimeout: string | null = null;
 const SHELL_URL_PARSE_BUFFER_LIMIT = 32768;
 const TRAILING_URL_PUNCTUATION_REGEX = /[)\]}>.,;:!?]+$/;
 
@@ -536,6 +545,68 @@ function prioritizeUserNpmGlobalBin(env: NodeJS.ProcessEnv): { key: string; valu
 }
 
 /**
+ * How long a detached pty may stay quiet before it is ended, in milliseconds.
+ * Read from PTY_SESSION_TIMEOUT_MS on every detach, so the value in effect is
+ * the one in the environment at that moment. 0 means a detached pty is never
+ * ended; anything that is not a whole number of milliseconds falls back to the
+ * 30 minute default.
+ */
+function readPtySessionTimeoutMs(): number {
+  const configuredValue = process.env.PTY_SESSION_TIMEOUT_MS?.trim();
+  if (!configuredValue) {
+    return DEFAULT_PTY_SESSION_TIMEOUT_MS;
+  }
+
+  if (!/^\d+$/.test(configuredValue)) {
+    if (reportedInvalidPtySessionTimeout !== configuredValue) {
+      reportedInvalidPtySessionTimeout = configuredValue;
+      console.warn(
+        `[WARN] Ignoring PTY_SESSION_TIMEOUT_MS="${configuredValue}": expected a whole number of milliseconds (0 = never). Using the 30 minute default.`
+      );
+    }
+    return DEFAULT_PTY_SESSION_TIMEOUT_MS;
+  }
+
+  return Math.min(Number(configuredValue), MAX_TIMER_DELAY_MS);
+}
+
+/**
+ * Arms the timer that ends a detached pty once it has been quiet for
+ * `timeoutMs`. Output does not touch the timer: it only moves
+ * `lastActivityAt`, and the timer re-arms itself for the time still left when
+ * it finds the pty was active in the meantime. That keeps the per-chunk cost of
+ * a busy pty at a single timestamp write.
+ */
+function scheduleDetachedPtyCleanup(
+  ptySessionKey: string,
+  session: PtySessionEntry,
+  timeoutMs: number,
+  delayMs: number
+): void {
+  session.timeoutId = setTimeout(() => {
+    // A reconnect may win just as this timer becomes runnable. Re-check the
+    // active socket so a queued cleanup can never kill a reattached PTY.
+    if (ptySessionsMap.get(ptySessionKey) !== session || session.ws !== null) {
+      return;
+    }
+
+    // Capped at the full timeout so a clock that jumped backwards cannot keep
+    // the pty alive for longer than one extra timeout.
+    const remainingMs = Math.min(timeoutMs - (Date.now() - session.lastActivityAt), timeoutMs);
+    if (remainingMs > 0) {
+      scheduleDetachedPtyCleanup(ptySessionKey, session, timeoutMs, remainingMs);
+      return;
+    }
+
+    console.log(
+      `[INFO] Ending detached shell session after ${Math.round(timeoutMs / 1000)}s without a client or output (PTY_SESSION_TIMEOUT_MS): project=${session.projectPath} session=${session.sessionId ?? 'default'}`
+    );
+    session.pty.kill();
+    ptySessionsMap.delete(ptySessionKey);
+  }, delayMs);
+}
+
+/**
  * Used by this module's websocket gateway to connect the standalone Shell UI
  * to a retained PTY while keeping process lifecycle ownership on the server.
  */
@@ -682,6 +753,7 @@ export function handleShellConnection(
           ws,
           buffer: [],
           timeoutId: null,
+          lastActivityAt: Date.now(),
           projectPath,
           sessionId,
           claudeColorScheme,
@@ -696,6 +768,10 @@ export function handleShellConnection(
           if (!session) {
             return;
           }
+
+          // Output counts as activity, so a detached pty that is still working
+          // is not ended; see scheduleDetachedPtyCleanup.
+          session.lastActivityAt = Date.now();
 
           if (session.buffer.length < 5000) {
             session.buffer.push(chunk);
@@ -862,17 +938,18 @@ export function handleShellConnection(
     session.ws = null;
     if (session.timeoutId) {
       clearTimeout(session.timeoutId);
+      session.timeoutId = null;
     }
-    session.timeoutId = setTimeout(() => {
-      // A reconnect may win just as this timer becomes runnable. Re-check the
-      // active socket so a queued cleanup can never kill a reattached PTY.
-      if (ptySessionsMap.get(ptySessionKey as string) !== session || session.ws !== null) {
-        return;
-      }
 
-      session.pty.kill();
-      ptySessionsMap.delete(ptySessionKey as string);
-    }, PTY_SESSION_TIMEOUT);
+    const timeoutMs = readPtySessionTimeoutMs();
+    if (timeoutMs === 0) {
+      return;
+    }
+
+    // The quiet period starts at the detach: output from before it does not
+    // shorten the time a client has to come back.
+    session.lastActivityAt = Date.now();
+    scheduleDetachedPtyCleanup(ptySessionKey, session, timeoutMs, timeoutMs);
   });
 
   ws.on('error', (error) => {
