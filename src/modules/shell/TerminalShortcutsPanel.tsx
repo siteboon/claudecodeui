@@ -1,4 +1,4 @@
-import { type MutableRefObject, useCallback, useState } from 'react';
+import { type MutableRefObject, useCallback, useEffect, useState } from 'react';
 import {
   Clipboard,
   ArrowDownToLine,
@@ -46,6 +46,19 @@ type TerminalShortcutsPanelProps = {
 
 const preventFocusSteal = (e: React.PointerEvent) => e.preventDefault();
 
+// Ends a running composition by moving focus away and back. xterm must not see that: on blur it
+// empties the textarea, losing the composed word, and it reports the focus change to the CLI.
+function endComposition(textarea: HTMLTextAreaElement) {
+  const mute = (event: Event) => {
+    if (event.target === textarea) event.stopPropagation();
+  };
+  const types = ['blur', 'focus', 'focusout', 'focusin'];
+  types.forEach((type) => document.addEventListener(type, mute, true));
+  textarea.blur();
+  textarea.focus();
+  types.forEach((type) => document.removeEventListener(type, mute, true));
+}
+
 const KEY_BTN =
   'shrink-0 rounded-md border border-border bg-muted px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors select-none active:bg-blue-600 active:text-white active:border-blue-600 disabled:cursor-not-allowed disabled:opacity-40';
 const KEY_BTN_ACTIVE =
@@ -90,6 +103,68 @@ export default function TerminalShortcutsPanel({
     }
   }, [sendInput]);
 
+  // The bar has no letter keys, so an armed modifier has to catch the next character from the
+  // keyboard. The listeners sit on the document in the capture phase to run before xterm's.
+  useEffect(() => {
+    const textarea = terminalRef.current?.textarea;
+    if ((!ctrlActive && !altActive) || !textarea) return;
+    let done = false;
+
+    const apply = (text: string) => {
+      done = true;
+      let first = text[0];
+      if (ctrlActive && /^[a-z]$/i.test(first)) {
+        first = String.fromCharCode(first.toLowerCase().charCodeAt(0) - 96);
+      }
+      sendInput(`${altActive ? '\x1b' : ''}${first}${text.slice(1)}`);
+      setCtrlActive(false);
+      setAltActive(false);
+    };
+
+    const handle = (event: Event) => {
+      if (event.target !== textarea) return;
+      if (event.type === 'keydown') {
+        const { key, keyCode, ctrlKey, metaKey } = event as KeyboardEvent;
+        // Soft keyboards report no usable key here; their text arrives as `input`. xterm must not
+        // see the keydown either: it would compare the textarea afterwards and send a DEL for the
+        // text cleared below.
+        if (keyCode === 229) {
+          event.stopPropagation();
+          return;
+        }
+        if (done || key.length !== 1 || ctrlKey || metaKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        apply(key);
+        return;
+      }
+      // Composing keyboards hold a letter back until the word is finished. Keeping the
+      // composition from xterm and ending it here delivers the character at once.
+      event.stopPropagation();
+      const { data } = event as InputEvent;
+      if (event.type !== 'input' || done || !data) return;
+      apply(data);
+      textarea.value = '';
+      endComposition(textarea);
+    };
+
+    const types = ['keydown', 'input', 'compositionstart', 'compositionupdate', 'compositionend'];
+    types.forEach((type) => document.addEventListener(type, handle, true));
+    return () => types.forEach((type) => document.removeEventListener(type, handle, true));
+  }, [ctrlActive, altActive, sendInput, terminalRef]);
+
+  const toggleModifier = useCallback(
+    (modifier: 'ctrl' | 'alt') => {
+      const textarea = terminalRef.current?.textarea;
+      // Lets a word still being composed reach the terminal before the modifier is armed.
+      if (textarea && document.activeElement === textarea) {
+        endComposition(textarea);
+      }
+      (modifier === 'ctrl' ? setCtrlActive : setAltActive)((active) => !active);
+    },
+    [terminalRef],
+  );
+
   const handleKeyPress = useCallback(
     (seq: string) => {
       let finalSeq = seq;
@@ -129,16 +204,13 @@ export default function TerminalShortcutsPanel({
         {MOBILE_KEYS.map((key) => {
           if (key.type === 'modifier') {
             const isActive = key.modifier === 'ctrl' ? ctrlActive : altActive;
-            const toggle =
-              key.modifier === 'ctrl'
-                ? () => setCtrlActive((v) => !v)
-                : () => setAltActive((v) => !v);
             return (
               <button
                 type="button"
                 key={key.id}
                 onPointerDown={preventFocusSteal}
-                onClick={toggle}
+                aria-pressed={isActive}
+                onClick={() => toggleModifier(key.modifier)}
                 disabled={!isConnected}
                 className={isActive ? KEY_BTN_ACTIVE : KEY_BTN}
               >
