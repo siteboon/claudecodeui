@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -52,7 +53,8 @@ test('upload rejects empty and oversized lists, relative paths, missing files an
     await assert.rejects(upload(Array.from({ length: 11 }, () => path.join(project, 'a'))), /at most 10/i);
     await assert.rejects(upload(['banner.png']), /must be absolute/i);
     await assert.rejects(upload([path.join(project, 'nope.png')]), REFUSED);
-    await assert.rejects(upload([path.join(project, 'folder')]), /not a regular file/i);
+    // Windows cannot open a folder as a file, so there it is refused before the type check.
+    await assert.rejects(upload([path.join(project, 'folder')]), /not a regular file|only files of a registered project/i);
   });
 });
 
@@ -95,8 +97,28 @@ test('upload refuses the server data even when a project contains it', { skip: p
     const hardLink = path.join(project, 'data.bin');
     await link(databasePath, hardLink);
 
-    for (const refused of [serverFile, databasePath, hardLink]) {
+    const attachmentLink = path.join(home, '.cloudcli', 'assets', 'data.bin');
+    await link(databasePath, attachmentLink);
+
+    for (const refused of [serverFile, databasePath, hardLink, attachmentLink]) {
       await assert.rejects(upload([refused]), REFUSED, refused);
     }
+  });
+});
+
+test('upload refuses a database kept inside the attachment store', { skip: process.platform === 'win32' }, async () => {
+  await withUploadFixture(async ({ home }) => {
+    const databasePath = path.join(home, '.cloudcli', 'assets', 'auth.db');
+    await writeFile(databasePath, 'x');
+    process.env.DATABASE_PATH = databasePath;
+    await assert.rejects(upload([databasePath]), REFUSED);
+  });
+});
+
+test('upload refuses a FIFO without waiting for a writer', { skip: process.platform === 'win32' }, async () => {
+  await withUploadFixture(async ({ project }) => {
+    const fifo = path.join(project, 'pipe');
+    execFileSync('mkfifo', [fifo]);
+    await assert.rejects(upload([fifo]), /not a regular file/i);
   });
 });
