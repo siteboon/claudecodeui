@@ -171,6 +171,7 @@ CloudCLI, kendi frontend UI'sı ve isteğe bağlı Node.js arka ucu olan özel s
 | **[Task Queue](https://github.com/TadMSTR/cloudcli-plugin-task-queue)** | Ajan görevlerini görüntülemek, filtrelemek ve başlatmak için görev kuyruğu paneli |
 | **[GitHub Issues Board](https://github.com/szmidtpiotr/claude-github-issue)** | GitHub Issues için Kanban panosu; çift yönlü TaskMaster senkronizasyonu ve /github-task CLI becerisi otomatik kurulumu içerir |
 | **[ccx](https://github.com/AaronWong1999/cloudcli-plugin-ccx)** | Claude ve Codex kullanımını gösterir ve açık oturumu konuşma geçmişiyle birlikte diğer ajana devreder (macOS, ccx gerekir) |
+| **[CoAgent](https://github.com/hectorqin/cloudcli-plugin-coagent)** | Bir Claude veya Codex oturumunun, her iki sağlayıcıdaki çalışan oturumlarını yönetmesini sağlar (her yazıcı çalışan kendi git worktree'sinde); plan, inceleme ve birleştirme onayları bir zaman çizelgesi sekmesinde yapılır |
 
 ### Kendi Eklentini Yaz
 
