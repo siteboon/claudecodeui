@@ -28,26 +28,55 @@ function readJsonMessage(raw) {
   }
 }
 
+const MAX_REDIRECTS = 5;
+
 async function requestJson(url, { method = 'POST', body = null, headers = {} } = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TARGET_REGISTER_TIMEOUT_MS);
   try {
-    const response = await fetch(url, {
-      method,
-      // fetch drops Authorization when a redirect changes origin, but not X-API-Key.
-      redirect: 'error',
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        ...headers,
-      },
-      ...(body == null ? {} : { body: JSON.stringify(body) }),
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(payload.error || `Request failed with status ${response.status}`);
+    let currentUrl = new URL(url);
+    let currentMethod = method;
+    let currentBody = body;
+    for (let redirects = 0; ; redirects += 1) {
+      const response = await fetch(currentUrl, {
+        method: currentMethod,
+        // Redirects are followed below, within the same origin only. fetch drops
+        // Authorization when a redirect leaves the origin, but it keeps
+        // X-API-Key, which carries the account key.
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          ...headers,
+        },
+        ...(currentBody == null ? {} : { body: JSON.stringify(currentBody) }),
+      });
+
+      const location = response.headers.get('location');
+      if (response.status >= 300 && response.status < 400 && location) {
+        await response.body?.cancel();
+        const nextUrl = new URL(location, currentUrl);
+        if (nextUrl.origin !== currentUrl.origin) {
+          throw new Error(`Refused a redirect to another origin: ${nextUrl.origin}`);
+        }
+        if (redirects >= MAX_REDIRECTS) {
+          throw new Error('Too many redirects');
+        }
+        // As fetch does: a 303, or a 301/302 answering a POST, continues as a GET.
+        if (response.status === 303 || ((response.status === 301 || response.status === 302) && currentMethod === 'POST')) {
+          currentMethod = 'GET';
+          currentBody = null;
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload.error || `Request failed with status ${response.status}`);
+      }
+      return payload;
     }
-    return payload;
   } finally {
     clearTimeout(timeout);
   }
