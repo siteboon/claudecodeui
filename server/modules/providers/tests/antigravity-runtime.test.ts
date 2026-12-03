@@ -320,6 +320,7 @@ test('AGY side-question startup failures and dismiss during snapshot always disp
 test('Antigravity permission modes map to native controls', () => {
   assert.deepEqual(resolveAntigravityPermissionArgs('plan'), ['--mode', 'plan']);
   assert.deepEqual(resolveAntigravityPermissionArgs('acceptEdits'), ['--mode', 'accept-edits']);
+  assert.deepEqual(resolveAntigravityPermissionArgs('auto'), ['--mode', 'auto']);
   assert.deepEqual(resolveAntigravityPermissionArgs('bypassPermissions'), ['--dangerously-skip-permissions']);
   assert.deepEqual(resolveAntigravityPermissionArgs('default'), ['--settings', JSON.stringify({ agentMode: '', toolPermission: 'request-review' })]);
 });
@@ -697,6 +698,7 @@ function createAcpHarness(
   providerSessionId: string | null = null,
   options: AnyRecord = {},
   configOptions: AnyRecord[] = [],
+  sessionExtra: AnyRecord = {},
 ) {
   const child = createFakeProcess();
   const sent: AnyRecord[] = [];
@@ -709,7 +711,7 @@ function createAcpHarness(
     if (frame.method === 'initialize') {
       reply(frame.id, { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } } });
     } else if (frame.method === 'session/new' || frame.method === 'session/resume') {
-      reply(frame.id, { ...(providerSessionId ? {} : { sessionId: nativeId }), configOptions });
+      reply(frame.id, { ...(providerSessionId ? {} : { sessionId: nativeId }), configOptions, ...sessionExtra });
     } else if (['session/set_mode', 'session/set_config_option', 'session/close'].includes(frame.method)) {
       reply(frame.id, {});
     }
@@ -895,4 +897,61 @@ test('AGY does not replay a submitted ACP turn through headless mode', async () 
   await failure;
   assert.equal(acp.sent.filter((frame) => frame.method === 'session/prompt').length, 1);
   assert.deepEqual(acp.flags(), ['acp', '--dangerously-skip-permissions=false']);
+});
+
+test('AGY runs every mode except bypass over ACP and switches the native session to it', async () => {
+  for (const [permissionMode, modeId] of [['auto', 'auto'], ['acceptEdits', 'accept-edits'], ['plan', 'plan']]) {
+    const acp = createAcpHarness(null, { permissionMode });
+    await tick();
+    assert.deepEqual(acp.flags(), ['acp', '--dangerously-skip-permissions=false'], permissionMode);
+    assert.equal(acp.sent.find((frame) => frame.method === 'session/set_mode')?.params.modeId, modeId);
+    const prompt = acp.sent.find((frame) => frame.method === 'session/prompt');
+    acp.reply(prompt?.id, { stopReason: 'end_turn' });
+    await acp.run;
+  }
+});
+
+test('AGY falls back to headless mode when the ACP session does not offer the chosen mode', async () => {
+  const probe = createFakeProcess();
+  const print = createFakeProcess();
+  const sent: AnyRecord[] = [];
+  const args: string[][] = [];
+  probe.stdin.on('data', (data) => {
+    const frame = JSON.parse(String(data));
+    sent.push(frame);
+    if (frame.method === 'initialize') {
+      emitEvent(probe, { jsonrpc: '2.0', id: frame.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+    } else if (frame.method === 'session/new') {
+      emitEvent(probe, { jsonrpc: '2.0', id: frame.id, result: {
+        sessionId: 'acp-native', modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'plan' }] },
+      } });
+    }
+  });
+  probe.stdin.on('finish', () => probe.emit('close', 0, null));
+  const runtime = createAntigravityRuntime({ spawnProcess: (_command, flags) => {
+    args.push(flags);
+    return (args.length === 1 ? probe : print) as never;
+  } });
+  const { writer } = createWriter();
+  writer.isWebSocketWriter = true;
+  const run = runtime.run('hi', { sessionId: 'app', permissionMode: 'auto' }, writer, createRuntimeContext());
+  for (let i = 0; i < 5 && args.length < 2; i += 1) await tick();
+  assert.equal(sent.some((frame) => frame.method === 'session/set_mode'), false);
+  assert.equal(sent.some((frame) => frame.method === 'session/prompt'), false, 'never prompt in the wrong mode');
+  assert.equal(args.length, 2);
+  assert.equal(args[1][args[1].indexOf('--mode') + 1], 'auto');
+  finish(print); await run;
+});
+
+test('AGY bypass mode keeps the headless skip-permissions run', async () => {
+  const child = createFakeProcess();
+  let args: string[] = [];
+  const runtime = createAntigravityRuntime({ spawnProcess: (_command, flags) => { args = flags; return child as never; } });
+  const { writer } = createWriter();
+  writer.isWebSocketWriter = true;
+  const run = runtime.run('hi', { sessionId: 'app', permissionMode: 'bypassPermissions' }, writer, createRuntimeContext());
+  await tick();
+  assert.equal(args.includes('acp'), false);
+  assert.equal(args.includes('--dangerously-skip-permissions'), true);
+  finish(child); await run;
 });
