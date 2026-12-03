@@ -624,6 +624,44 @@ export const sessionsDb = {
   },
 
   /**
+   * Used by the providers module to resolve a whole fork branch, including
+   * archived links and rows outside the sidebar's loaded pages.
+   */
+  getForkDescendants(sessionId: string): SessionRow[] {
+    const rows = getConnection().prepare(
+      `WITH RECURSIVE descendants AS (
+         SELECT session_id, provider, project_path FROM sessions WHERE session_id = ?
+         UNION
+         SELECT child.session_id, child.provider, child.project_path
+         FROM sessions AS child
+         JOIN descendants AS parent
+           ON child.forked_from_session_id = parent.session_id
+          AND child.project_path IS parent.project_path
+          AND child.provider = parent.provider
+       )
+       SELECT sessions.* FROM sessions JOIN descendants USING (session_id) WHERE session_id <> ?`
+    ).all(sessionId, sessionId) as SessionRow[];
+    return normalizeSessionRows(rows);
+  },
+
+  /** Archives a prevalidated fork branch atomically for the providers module. */
+  archiveSessions(sessionIds: readonly string[]): void {
+    getConnection().transaction(() => {
+      for (const sessionId of sessionIds) sessionsDb.updateSessionIsArchived(sessionId, true);
+    })();
+  },
+
+  /** Removes a prevalidated branch and its superseded mappings for the providers module. */
+  deleteSessions(sessionIds: readonly string[]): void {
+    getConnection().transaction(() => {
+      for (const sessionId of sessionIds) {
+        sessionsDb.clearSupersededProviderSessions(sessionId);
+        sessionsDb.deleteSessionById(sessionId);
+      }
+    })();
+  },
+
+  /**
    * Resolves one session row through the provider-native id.
    *
    * The filesystem watcher only knows provider ids (they come from transcript
@@ -861,6 +899,19 @@ export const sessionsDb = {
     return db
       .prepare('DELETE FROM sessions WHERE provider_session_id = ? AND provider = ?')
       .run(providerSessionId, provider).changes > 0;
+  },
+
+  /** Lists transcripts still read as conversation history for the providers module. */
+  getHistoryTranscriptPaths(provider: string): Array<{ session_id: string; jsonl_path: string }> {
+    return getConnection().prepare(
+      `SELECT session_id, jsonl_path FROM sessions
+       WHERE provider = ? AND jsonl_path IS NOT NULL AND jsonl_path <> ''
+       UNION
+       SELECT segments.session_id, segments.jsonl_path FROM superseded_provider_sessions AS segments
+       JOIN sessions USING (session_id)
+       WHERE segments.provider = ? AND segments.reason = 'context_cleared'
+         AND segments.jsonl_path IS NOT NULL AND segments.jsonl_path <> ''`
+    ).all(provider, provider) as Array<{ session_id: string; jsonl_path: string }>;
   },
 
   /**

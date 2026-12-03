@@ -74,7 +74,7 @@ test.each([root, leaf])('the mobile fork tree archives $id without selecting or 
   });
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Archive session' }));
 
-  assert.deepEqual(onArchiveSession.mock.calls, [[session.id]]);
+  assert.deepEqual(onArchiveSession.mock.calls, [[session.id, session.summary]]);
   assert.equal(onDeleteSession.mock.calls.length, 0);
   assert.equal(onSessionSelect.mock.calls.length, 0);
   assert.equal(screen.queryByRole('dialog'), null);

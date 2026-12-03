@@ -69,7 +69,7 @@ test('archive archives directly and delete asks for the permanent delete', async
 
   await openMenu();
   fireEvent.click(screen.getByRole('menuitem', { name: /Archive session/ }));
-  assert.deepEqual(onArchiveSession.mock.calls, [['session-1']]);
+  assert.deepEqual(onArchiveSession.mock.calls, [['session-1', 'Session one']]);
   assert.equal(onDeleteSession.mock.calls.length, 0);
 
   await openMenu();

@@ -11,6 +11,8 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import providerRouter from '@/modules/providers/provider.routes.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import type { sessionsService } from '@/modules/providers/services/sessions.service.js';
+import type { createApiSuccessResponse } from '@/shared/index.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type { BackgroundTaskSummary, WorkflowAgentActivity } from '@/shared/types.js';
 import { AppError, IS_PLATFORM } from '@/shared/utils.js';
@@ -666,5 +668,158 @@ test('the workflow agent route reads an agent\'s timeline and status from its ru
     const missing = await missingResponse.json() as { error: { code: string } };
     assert.equal(missingResponse.status, 404);
     assert.equal(missing.error.code, 'WORKFLOW_AGENT_NOT_FOUND');
+  });
+});
+
+type SessionRemovalPreviewResponse = ReturnType<typeof createApiSuccessResponse<
+  Awaited<ReturnType<typeof sessionsService.getSessionRemovalPreview>>
+>>;
+type SessionRemovalResponse = ReturnType<typeof createApiSuccessResponse<
+  Awaited<ReturnType<typeof sessionsService.deleteOrArchiveSessionById>>
+>>;
+type SessionRemovalErrorResponse = { error: { code: string } };
+
+test('session removal previews and archives an entire fork branch beyond the loaded sidebar', async () => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    const endpoint = `${baseUrl}/api/providers/sessions/root`;
+    sessionsDb.createSession('root', 'claude', workspacePath, 'Root');
+    for (const [id, parent] of [['child', 'root'], ['grandchild', 'child'], ['sibling', 'root']]) {
+      sessionsDb.createForkedSession({
+        sessionId: id, forkedFromSessionId: parent, provider: 'claude', projectPath: workspacePath,
+        providerSessionId: `${id}-native`, jsonlPath: path.join(workspacePath, `${id}.jsonl`),
+        customName: id, model: null, effort: null,
+      });
+    }
+    sessionsDb.createSession('other', 'claude', workspacePath, 'Other');
+    sessionsDb.updateSessionIsArchived('child', true);
+
+    const previewResponse = await fetch(`${endpoint}/removal`);
+    assert.equal(previewResponse.status, 200);
+    const { data: preview } = await previewResponse.json() as SessionRemovalPreviewResponse;
+    assert.equal(preview.sessionCount, 3);
+    assert.equal(preview.archivedDescendantCount, 0);
+    assert.equal((await fetch(`${endpoint}?includeDescendants=true`, { method: 'DELETE' })).status, 400);
+
+    const singleResponse = await fetch(endpoint, { method: 'DELETE' });
+    assert.equal(singleResponse.status, 200);
+    const { data: single } = await singleResponse.json() as SessionRemovalResponse;
+    assert.deepEqual(single.sessionIds, ['root']);
+    assert.equal(sessionsDb.getSessionById('grandchild')?.isArchived, 0);
+    sessionsDb.updateSessionIsArchived('root', false);
+
+    sessionsDb.updateSessionIsArchived('child', false);
+    const stale = await fetch(`${endpoint}?includeDescendants=true&expectedScope=${preview.scope}`, { method: 'DELETE' });
+    assert.equal(stale.status, 409);
+    const { error: staleError } = await stale.json() as SessionRemovalErrorResponse;
+    assert.equal(staleError.code, 'SESSION_REMOVAL_SCOPE_CHANGED');
+    assert.equal(sessionsDb.getSessionById('root')?.isArchived, 0);
+    assert.equal(sessionsDb.getSessionById('sibling')?.isArchived, 0);
+
+    const currentResponse = await fetch(`${endpoint}/removal`);
+    assert.equal(currentResponse.status, 200);
+    const { data: current } = await currentResponse.json() as SessionRemovalPreviewResponse;
+    const archive = await fetch(`${endpoint}?includeDescendants=true&expectedScope=${current.scope}`, { method: 'DELETE' });
+    assert.equal(archive.status, 200);
+    const { data: archived } = await archive.json() as SessionRemovalResponse;
+    assert.deepEqual(new Set(archived.sessionIds), new Set(['root', 'child', 'grandchild', 'sibling']));
+    assert.equal(sessionsDb.getSessionById('other')?.isArchived, 0);
+    assert.deepEqual(
+      new Set(sessionsDb.getArchivedSessions().map((session) => session.session_id)),
+      new Set(['root', 'child', 'grandchild', 'sibling']),
+    );
+  });
+});
+
+test('deleting Codex history blocks retained references and permits deleting the confirmed branch', async () => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    const endpoint = `${baseUrl}/api/providers/sessions/root`;
+    await mkdir(workspacePath);
+    const rootFile = path.join(workspacePath, 'root.jsonl');
+    const childFile = path.join(workspacePath, 'child.jsonl');
+    const independentFile = path.join(workspacePath, 'independent.jsonl');
+    const metadata = (payload: unknown) => JSON.stringify({ type: 'session_meta', payload }) + '\n';
+    const rootContents = metadata({ id: 'root' });
+    await writeFile(rootFile, rootContents);
+    await writeFile(childFile, metadata({
+      id: 'child-native',
+      history_base: { thread_id: 'root', end_byte_offset: Buffer.byteLength(rootContents) },
+    }));
+    await writeFile(independentFile, metadata({ id: 'external-native', forked_from_id: 'root' }));
+    sessionsDb.createSession('root', 'codex', workspacePath, 'Root', undefined, undefined, rootFile);
+    sessionsDb.createForkedSession({
+      sessionId: 'child', forkedFromSessionId: 'root', provider: 'codex', projectPath: workspacePath,
+      providerSessionId: 'child-native', jsonlPath: childFile, customName: 'Referenced child', model: null, effort: null,
+    });
+    sessionsDb.createSession('external', 'codex', workspacePath, 'Other session', undefined, undefined, independentFile);
+    sessionsDb.updateSessionIsArchived('child', true);
+
+    const previewResponse = await fetch(`${endpoint}/removal?force=true`);
+    assert.equal(previewResponse.status, 200);
+    const { data: preview } = await previewResponse.json() as SessionRemovalPreviewResponse;
+    assert.equal(preview.sessionCount, 2);
+    assert.equal(preview.archivedDescendantCount, 1);
+    assert.deepEqual(preview.singleBlockers, [{ sessionId: 'child', title: 'Referenced child' }]);
+    assert.deepEqual(preview.branchBlockers, []);
+    const single = await fetch(`${endpoint}?force=true`, { method: 'DELETE' });
+    assert.equal(single.status, 409);
+    const { error: singleError } = await single.json() as SessionRemovalErrorResponse;
+    assert.equal(singleError.code, 'SESSION_HISTORY_IN_USE');
+    assert.equal(await readFile(rootFile, 'utf8'), rootContents);
+
+    // A native reference can exist outside the recorded app tree and can
+    // appear after the preview but before confirmation.
+    await writeFile(independentFile, metadata({
+      id: 'external-native',
+      history_base: { thread_id: 'child-native', end_byte_offset: Buffer.byteLength(await readFile(childFile)) },
+    }));
+    const branchUrl = `${endpoint}?force=true&includeDescendants=true&expectedScope=${preview.scope}`;
+    const blocked = await fetch(branchUrl, { method: 'DELETE' });
+    assert.equal(blocked.status, 409);
+    const { error: blockedError } = await blocked.json() as SessionRemovalErrorResponse;
+    assert.equal(blockedError.code, 'SESSION_HISTORY_IN_USE');
+    assert.ok(sessionsDb.getSessionById('child'));
+    const refreshedResponse = await fetch(`${endpoint}/removal?force=true`);
+    assert.equal(refreshedResponse.status, 200);
+    const { data: refreshed } = await refreshedResponse.json() as SessionRemovalPreviewResponse;
+    assert.deepEqual(refreshed.branchBlockers, [{ sessionId: 'external', title: 'Other session' }]);
+
+    await writeFile(independentFile, metadata({ id: 'external-native', forked_from_id: 'child-native' }));
+    const deleted = await fetch(branchUrl, { method: 'DELETE' });
+    assert.equal(deleted.status, 200);
+    const { data } = await deleted.json() as SessionRemovalResponse;
+    assert.deepEqual(new Set(data.sessionIds), new Set(['root', 'child']));
+    assert.deepEqual(data.activeSessionIds, ['root']);
+    assert.equal(data.deletedFromDisk, true);
+    assert.equal(sessionsDb.getSessionById('root'), null);
+    assert.equal(sessionsDb.getSessionById('child'), null);
+    assert.ok(sessionsDb.getSessionById('external'));
+    await assert.rejects(readFile(rootFile), { code: 'ENOENT' });
+    await assert.rejects(readFile(childFile), { code: 'ENOENT' });
+    assert.ok(await readFile(independentFile));
+  });
+});
+
+test('a branch with an invalid transcript rolls back previously staged files', async () => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    const endpoint = `${baseUrl}/api/providers/sessions/root`;
+    await mkdir(workspacePath);
+    const rootFile = path.join(workspacePath, 'root.jsonl');
+    const badFile = path.join(workspacePath, 'directory.jsonl');
+    await writeFile(rootFile, 'root transcript');
+    await mkdir(badFile);
+    sessionsDb.createSession('root', 'claude', workspacePath, 'Root', undefined, undefined, rootFile);
+    sessionsDb.createForkedSession({
+      sessionId: 'child', forkedFromSessionId: 'root', provider: 'claude', projectPath: workspacePath,
+      providerSessionId: 'child-native', jsonlPath: badFile, customName: 'Child', model: null, effort: null,
+    });
+
+    const previewResponse = await fetch(`${endpoint}/removal?force=true`);
+    assert.equal(previewResponse.status, 200);
+    const { data } = await previewResponse.json() as SessionRemovalPreviewResponse;
+    const response = await fetch(`${endpoint}?force=true&includeDescendants=true&expectedScope=${data.scope}`, { method: 'DELETE' });
+    assert.equal(response.status, 500);
+    assert.equal(await readFile(rootFile, 'utf8'), 'root transcript');
+    assert.ok(sessionsDb.getSessionById('root'));
+    assert.ok(sessionsDb.getSessionById('child'));
   });
 });
