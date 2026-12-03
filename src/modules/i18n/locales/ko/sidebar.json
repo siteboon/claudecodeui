@@ -206,6 +206,8 @@
     "emptyDescription": "활성 목록에서 숨긴 작업 공간과 세션이 여기에 표시됩니다.",
     "title": "보관함",
     "restoreHint": "필요할 때 언제든지 복원할 수 있습니다",
+    "collapseProject": "{{project}} 접기",
+    "expandProject": "{{project}} 펼치기",
     "restoreProject": "작업 공간 복원",
     "restoreAction": "복원",
     "restore": "세션 복원",
