@@ -91,8 +91,9 @@
     }
   },
   "terminalShortcuts": {
-    "uploadImage": "Téléverser une image",
-    "uploadImageFailed": "Échec du téléversement de l’image",
+    "uploadFile": "Téléverser un fichier",
+    "uploadFileFailed": "Échec du téléversement du fichier",
+    "uploadFileNotInserted": "Le fichier a été téléversé mais pas inséré, car la connexion du terminal a changé.",
     "title": "Raccourcis terminal",
     "sectionKeys": "Touches",
     "sectionNavigation": "Navigation",

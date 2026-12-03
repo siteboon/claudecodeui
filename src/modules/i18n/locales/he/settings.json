@@ -108,8 +108,9 @@
     }
   },
   "terminalShortcuts": {
-    "uploadImage": "העלאת תמונה",
-    "uploadImageFailed": "העלאת התמונה נכשלה",
+    "uploadFile": "העלאת קובץ",
+    "uploadFileFailed": "העלאת הקובץ נכשלה",
+    "uploadFileNotInserted": "הקובץ הועלה אך לא הוכנס, כי חיבור המסוף השתנה.",
     "title": "קיצורי טרמינל",
     "sectionKeys": "מקשים",
     "sectionNavigation": "ניווט",

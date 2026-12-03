@@ -2,9 +2,10 @@ import type { MutableRefObject } from 'react';
 import { Palette, RotateCcw, Shield, ShieldOff, X } from 'lucide-react';
 import type { Terminal } from '@xterm/xterm';
 
-import ShellImageUploadButton from '@/modules/shell/ShellImageUploadButton';
+import ShellFileUploadButton from '@/modules/shell/ShellFileUploadButton';
 
 type ShellHeaderProps = {
+  wsRef: MutableRefObject<WebSocket | null>;
   terminalRef: MutableRefObject<Terminal | null>;
   isConnected: boolean;
   isInitialized: boolean;
@@ -32,6 +33,7 @@ type ShellHeaderProps = {
 
 /** Rendered by Shell above the terminal to show connection status, the restart/disconnect actions and the theme restart hint. */
 export default function ShellHeader({
+  wsRef,
   terminalRef,
   isConnected,
   isInitialized,
@@ -75,7 +77,8 @@ export default function ShellHeader({
 
         <div className="flex items-center gap-2">
           {/* Small screens get the same button in the key bar below the terminal. */}
-          <ShellImageUploadButton
+          <ShellFileUploadButton
+            wsRef={wsRef}
             terminalRef={terminalRef}
             isConnected={isConnected}
             className="hidden h-8 items-center rounded-md border border-input bg-background px-2 text-foreground shadow-sm transition-colors hover:border-blue-400/70 hover:bg-blue-600 hover:text-white focus:outline-none focus:ring-2 focus:ring-blue-400/70 disabled:cursor-not-allowed disabled:opacity-60 md:inline-flex"

@@ -108,8 +108,9 @@
     }
   },
   "terminalShortcuts": {
-    "uploadImage": "Unggah gambar",
-    "uploadImageFailed": "Gagal mengunggah gambar",
+    "uploadFile": "Unggah berkas",
+    "uploadFileFailed": "Gagal mengunggah berkas",
+    "uploadFileNotInserted": "Berkas terunggah tetapi tidak disisipkan karena koneksi terminal berubah.",
     "title": "Pintasan Terminal",
     "sectionKeys": "Tombol",
     "sectionNavigation": "Navigasi",

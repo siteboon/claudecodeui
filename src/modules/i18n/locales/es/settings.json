@@ -108,8 +108,9 @@
     }
   },
   "terminalShortcuts": {
-    "uploadImage": "Subir imagen",
-    "uploadImageFailed": "Error al subir la imagen",
+    "uploadFile": "Subir archivo",
+    "uploadFileFailed": "Error al subir el archivo",
+    "uploadFileNotInserted": "El archivo se subió, pero no se insertó porque cambió la conexión del terminal.",
     "title": "Atajos de terminal",
     "sectionKeys": "Teclas",
     "sectionNavigation": "Navegación",

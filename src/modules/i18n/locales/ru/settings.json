@@ -91,8 +91,9 @@
     }
   },
   "terminalShortcuts": {
-    "uploadImage": "Загрузить изображение",
-    "uploadImageFailed": "Не удалось загрузить изображение",
+    "uploadFile": "Загрузить файл",
+    "uploadFileFailed": "Не удалось загрузить файл",
+    "uploadFileNotInserted": "Файл загружен, но не вставлен: подключение терминала изменилось.",
     "title": "Горячие клавиши терминала",
     "sectionKeys": "Клавиши",
     "sectionNavigation": "Навигация",

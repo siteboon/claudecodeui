@@ -91,8 +91,9 @@
     }
   },
   "terminalShortcuts": {
-    "uploadImage": "Bild hochladen",
-    "uploadImageFailed": "Bild-Upload fehlgeschlagen",
+    "uploadFile": "Datei hochladen",
+    "uploadFileFailed": "Datei-Upload fehlgeschlagen",
+    "uploadFileNotInserted": "Die Datei wurde hochgeladen, aber nicht eingefügt, weil sich die Terminal-Verbindung geändert hat.",
     "title": "Terminal-Tastenkürzel",
     "sectionKeys": "Tasten",
     "sectionNavigation": "Navigation",

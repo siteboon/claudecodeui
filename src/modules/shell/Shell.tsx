@@ -298,6 +298,7 @@ export default function Shell({
   return (
     <div className="flex h-full w-full flex-col bg-card">
       <ShellHeader
+        wsRef={wsRef}
         terminalRef={terminalRef}
         isConnected={isConnected}
         isInitialized={isInitialized}

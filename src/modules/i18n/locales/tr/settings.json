@@ -108,8 +108,9 @@
     }
   },
   "terminalShortcuts": {
-    "uploadImage": "Görsel yükle",
-    "uploadImageFailed": "Görsel yüklenemedi",
+    "uploadFile": "Dosya yükle",
+    "uploadFileFailed": "Dosya yüklenemedi",
+    "uploadFileNotInserted": "Dosya yüklendi ancak terminal bağlantısı değiştiği için eklenmedi.",
     "title": "Terminal Kısayolları",
     "sectionKeys": "Tuşlar",
     "sectionNavigation": "Gezinme",

@@ -87,8 +87,9 @@
     }
   },
   "terminalShortcuts": {
-    "uploadImage": "Nahrát obrázek",
-    "uploadImageFailed": "Nahrání obrázku selhalo",
+    "uploadFile": "Nahrát soubor",
+    "uploadFileFailed": "Nahrání souboru selhalo",
+    "uploadFileNotInserted": "Soubor byl nahrán, ale nevložen, protože se změnilo připojení terminálu.",
     "title": "Klávesové zkratky terminálu",
     "sectionKeys": "Klávesy",
     "sectionNavigation": "Navigace",

@@ -1,29 +1,38 @@
 import { type ChangeEvent, type MutableRefObject, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ImagePlus, Loader2 } from 'lucide-react';
+import { Loader2, Paperclip } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Terminal } from '@xterm/xterm';
 
 import { api } from '@/shared/api';
 
-// SVG is left out: the assets route stores it, but the CLIs cannot view it as an image.
-const ACCEPTED_IMAGE_TYPES = 'image/png,image/jpeg,image/gif,image/webp';
 const ERROR_VISIBLE_MS = 6000;
 
-type ShellImageUploadButtonProps = {
+// The path lands on a shell or CLI prompt line, so spaces and metacharacters must stay literal.
+// Stored paths are posix-normalized; a drive letter marks Windows, where backslash is no escape.
+function escapePath(path: string): string {
+  if (/^[A-Za-z]:\//.test(path)) {
+    return /[^\w/.:-]/.test(path) ? `"${path}"` : path;
+  }
+  return path.replace(/[\x20-\x2c\x3b-\x40\x5b-\x5e\x60\x7b-\x7e]/g, '\\$&');
+}
+
+type ShellFileUploadButtonProps = {
+  wsRef: MutableRefObject<WebSocket | null>;
   terminalRef: MutableRefObject<Terminal | null>;
   isConnected: boolean;
   className: string;
   iconClassName: string;
 };
 
-/** Rendered by ShellHeader (desktop) and TerminalShortcutsPanel (mobile) to upload images and put their paths on the CLI's prompt line. */
-export default function ShellImageUploadButton({
+/** Rendered by ShellHeader (desktop) and TerminalShortcutsPanel (mobile) to upload files and put their paths on the CLI's prompt line. */
+export default function ShellFileUploadButton({
+  wsRef,
   terminalRef,
   isConnected,
   className,
   iconClassName,
-}: ShellImageUploadButtonProps) {
+}: ShellFileUploadButtonProps) {
   const { t } = useTranslation('settings');
   const inputRef = useRef<HTMLInputElement>(null);
   // Blocks a second selection while one is in flight and drives the spinner.
@@ -42,41 +51,51 @@ export default function ShellImageUploadButton({
     // Reset so that picking the same file again fires another change event.
     event.target.value = '';
     const terminal = terminalRef.current;
+    // Remembered to tell afterwards whether this is still the same connection.
+    const socket = wsRef.current;
     if (files.length === 0 || !terminal) return;
 
     setIsUploading(true);
     setError(null);
     try {
       const formData = new FormData();
-      for (const file of files) formData.append('images', file);
+      for (const file of files) formData.append('files', file);
 
-      const response = await api.assets.uploadImages(formData);
+      const response = await api.assets.uploadFiles(formData);
       const body = (await response.json().catch(() => null)) as
-        | { images?: { path: string }[]; error?: string }
+        | { attachments?: { path: string }[]; error?: string }
         | null;
-      if (!response.ok || !body?.images) {
+      if (!response.ok || !body?.attachments) {
         throw new Error(body?.error || `HTTP ${response.status}`);
       }
 
-      // The shell may have been replaced while uploading; never type into another session.
-      if (terminalRef.current !== terminal) return;
+      // A disconnect or session switch during the upload swaps or closes the socket while the
+      // terminal can stay: pasting then would lose the path or type it into another session.
+      if (
+        terminalRef.current !== terminal ||
+        wsRef.current !== socket ||
+        socket?.readyState !== WebSocket.OPEN
+      ) {
+        setError(t('terminalShortcuts.uploadFileNotInserted'));
+        return;
+      }
 
-      // One paste per image, so a CLI that recognises pasted image paths sees each on its own.
+      // One paste per file, so a CLI that recognises pasted paths sees each on its own.
       // No Enter: the user adds their text and submits.
-      for (const image of body.images) {
-        terminal.paste(/\s/.test(image.path) ? `"${image.path}"` : image.path);
+      for (const attachment of body.attachments) {
+        terminal.paste(escapePath(attachment.path));
         terminal.paste(' ');
       }
       terminal.focus();
     } catch (uploadError) {
       const reason = uploadError instanceof Error ? uploadError.message : String(uploadError);
-      setError(`${t('terminalShortcuts.uploadImageFailed')}: ${reason}`);
+      setError(`${t('terminalShortcuts.uploadFileFailed')}: ${reason}`);
     } finally {
       setIsUploading(false);
     }
   };
 
-  const label = t('terminalShortcuts.uploadImage');
+  const label = t('terminalShortcuts.uploadFile');
 
   return (
     <>
@@ -93,13 +112,12 @@ export default function ShellImageUploadButton({
         {isUploading ? (
           <Loader2 className={`${iconClassName} animate-spin`} aria-hidden="true" />
         ) : (
-          <ImagePlus className={iconClassName} aria-hidden="true" />
+          <Paperclip className={iconClassName} aria-hidden="true" />
         )}
       </button>
       <input
         ref={inputRef}
         type="file"
-        accept={ACCEPTED_IMAGE_TYPES}
         multiple
         hidden
         onChange={(event) => {

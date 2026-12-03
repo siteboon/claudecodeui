@@ -91,8 +91,9 @@
     }
   },
   "terminalShortcuts": {
-    "uploadImage": "Carica immagine",
-    "uploadImageFailed": "Caricamento immagine non riuscito",
+    "uploadFile": "Carica file",
+    "uploadFileFailed": "Caricamento del file non riuscito",
+    "uploadFileNotInserted": "Il file è stato caricato ma non inserito perché la connessione del terminale è cambiata.",
     "title": "Scorciatoie terminale",
     "sectionKeys": "Tasti",
     "sectionNavigation": "Navigazione",

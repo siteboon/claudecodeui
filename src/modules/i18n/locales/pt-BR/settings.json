@@ -108,8 +108,9 @@
     }
   },
   "terminalShortcuts": {
-    "uploadImage": "Enviar imagem",
-    "uploadImageFailed": "Falha ao enviar imagem",
+    "uploadFile": "Enviar arquivo",
+    "uploadFileFailed": "Falha ao enviar arquivo",
+    "uploadFileNotInserted": "O arquivo foi enviado, mas não inserido, porque a conexão do terminal mudou.",
     "title": "Atalhos do terminal",
     "sectionKeys": "Teclas",
     "sectionNavigation": "Navegação",

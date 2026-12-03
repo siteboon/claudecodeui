@@ -91,8 +91,9 @@
     }
   },
   "terminalShortcuts": {
-    "uploadImage": "画像をアップロード",
-    "uploadImageFailed": "画像のアップロードに失敗しました",
+    "uploadFile": "ファイルをアップロード",
+    "uploadFileFailed": "ファイルのアップロードに失敗しました",
+    "uploadFileNotInserted": "ファイルはアップロードされましたが、ターミナル接続が変わったため挿入されませんでした。",
     "title": "ターミナルショートカット",
     "sectionKeys": "キー",
     "sectionNavigation": "ナビゲーション",
