@@ -158,6 +158,34 @@ test('listProjectFiles applies gitignore alongside hard directory exclusions', a
   assert.equal(readDirectories.includes(nodeModulesDirectory), false);
 });
 
+test('browseWorkspace opens only the browsed directory, never its children', async () => {
+  const workspaceRoot = path.resolve('file-tree-test-home');
+  const readDirectories: string[] = [];
+  const fileSystem = createFakeFileSystem({
+    access: async () => undefined,
+    stat: async () => createStats(true, 0o755),
+    lstat: async (candidatePath) => createStats(candidatePath !== path.join(workspaceRoot, 'notes.txt'), 0o755),
+    openDirectory: createDirectoryReader((directoryPath) => {
+      readDirectories.push(directoryPath);
+      if (directoryPath === workspaceRoot) {
+        return [
+          createDirectoryEntry('Desktop', true),
+          createDirectoryEntry('Projects', true),
+          createDirectoryEntry('.config', true),
+          createDirectoryEntry('notes.txt', false),
+        ];
+      }
+      return [createDirectoryEntry('nested', true)];
+    }),
+  });
+  const service = createFileTreeService(createDependencies(fileSystem, workspaceRoot));
+
+  const browsed = await service.browseWorkspace(workspaceRoot);
+
+  assert.deepEqual(browsed.suggestions.map((entry) => entry.name), ['Desktop', 'Projects', '.config']);
+  assert.deepEqual(readDirectories, [workspaceRoot]);
+});
+
 test('listProjectFiles excludes gitignored entries only when requested', async () => {
   const projectRoot = path.resolve('file-tree-test-project');
   const cacheDirectory = path.join(projectRoot, 'cache');
