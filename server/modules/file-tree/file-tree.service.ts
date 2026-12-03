@@ -569,16 +569,24 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
         return buildFileTree(projectRoot, 10);
       }
 
+      let matcherFailed = false;
+      let tree: FileTreeNode[];
       await gitignoreMatcherSlots.acquire();
       const matcher = createGitignoreMatcher(gitignoreContent, (reason) => {
+        matcherFailed = true;
         dependencies.logger.error(`Cannot apply .gitignore in "${projectRoot}": ${reason}`);
       });
       try {
-        return await buildFileTree(projectRoot, 10, 0, createGitignoreEntryFilter(projectRoot, matcher));
+        tree = await buildFileTree(projectRoot, 10, 0, createGitignoreEntryFilter(projectRoot, matcher));
       } finally {
         matcher.close();
         gitignoreMatcherSlots.release();
       }
+
+      // Directories decided before the failure used the patterns and the rest
+      // the fallback names, which disagree on folders such as `build`. One
+      // listing has to apply one rule, so it is made again without the patterns.
+      return matcherFailed ? buildFileTree(projectRoot, 10) : tree;
     },
 
     async createEntry(input) {
