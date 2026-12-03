@@ -91,6 +91,8 @@
     }
   },
   "terminalShortcuts": {
+    "uploadImage": "Загрузить изображение",
+    "uploadImageFailed": "Не удалось загрузить изображение",
     "title": "Горячие клавиши терминала",
     "sectionKeys": "Клавиши",
     "sectionNavigation": "Навигация",

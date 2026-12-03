@@ -108,6 +108,8 @@
     }
   },
   "terminalShortcuts": {
+    "uploadImage": "העלאת תמונה",
+    "uploadImageFailed": "העלאת התמונה נכשלה",
     "title": "קיצורי טרמינל",
     "sectionKeys": "מקשים",
     "sectionNavigation": "ניווט",

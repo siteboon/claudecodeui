@@ -108,6 +108,8 @@
     }
   },
   "terminalShortcuts": {
+    "uploadImage": "Görsel yükle",
+    "uploadImageFailed": "Görsel yüklenemedi",
     "title": "Terminal Kısayolları",
     "sectionKeys": "Tuşlar",
     "sectionNavigation": "Gezinme",

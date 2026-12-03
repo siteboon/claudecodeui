@@ -108,6 +108,8 @@
     }
   },
   "terminalShortcuts": {
+    "uploadImage": "이미지 업로드",
+    "uploadImageFailed": "이미지 업로드 실패",
     "title": "터미널 단축키",
     "sectionKeys": "키",
     "sectionNavigation": "탐색",

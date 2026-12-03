@@ -108,6 +108,8 @@
     }
   },
   "terminalShortcuts": {
+    "uploadImage": "Subir imagen",
+    "uploadImageFailed": "Error al subir la imagen",
     "title": "Atajos de terminal",
     "sectionKeys": "Teclas",
     "sectionNavigation": "Navegación",

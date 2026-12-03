@@ -91,6 +91,8 @@
     }
   },
   "terminalShortcuts": {
+    "uploadImage": "Téléverser une image",
+    "uploadImageFailed": "Échec du téléversement de l’image",
     "title": "Raccourcis terminal",
     "sectionKeys": "Touches",
     "sectionNavigation": "Navigation",

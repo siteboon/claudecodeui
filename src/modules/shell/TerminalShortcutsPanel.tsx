@@ -10,6 +10,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { Terminal } from '@xterm/xterm';
 
+import ShellImageUploadButton from '@/modules/shell/ShellImageUploadButton';
 import { sendSocketMessage } from '@/modules/shell/utils/socket';
 
 type Shortcut =
@@ -125,6 +126,13 @@ export default function TerminalShortcutsPanel({
         >
           <Clipboard className="h-4 w-4" />
         </button>
+
+        <ShellImageUploadButton
+          terminalRef={terminalRef}
+          isConnected={isConnected}
+          className={ICON_BTN}
+          iconClassName="h-4 w-4"
+        />
 
         {MOBILE_KEYS.map((key) => {
           if (key.type === 'modifier') {

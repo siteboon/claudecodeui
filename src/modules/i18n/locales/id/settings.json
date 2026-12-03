@@ -108,6 +108,8 @@
     }
   },
   "terminalShortcuts": {
+    "uploadImage": "Unggah gambar",
+    "uploadImageFailed": "Gagal mengunggah gambar",
     "title": "Pintasan Terminal",
     "sectionKeys": "Tombol",
     "sectionNavigation": "Navigasi",

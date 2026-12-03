@@ -91,6 +91,8 @@
     }
   },
   "terminalShortcuts": {
+    "uploadImage": "Carica immagine",
+    "uploadImageFailed": "Caricamento immagine non riuscito",
     "title": "Scorciatoie terminale",
     "sectionKeys": "Tasti",
     "sectionNavigation": "Navigazione",

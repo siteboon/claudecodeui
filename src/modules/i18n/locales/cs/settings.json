@@ -87,6 +87,8 @@
     }
   },
   "terminalShortcuts": {
+    "uploadImage": "Nahrát obrázek",
+    "uploadImageFailed": "Nahrání obrázku selhalo",
     "title": "Klávesové zkratky terminálu",
     "sectionKeys": "Klávesy",
     "sectionNavigation": "Navigace",

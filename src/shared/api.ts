@@ -511,6 +511,8 @@ export const api = {
 
   // Chat attachments, stored globally under ~/.cloudcli/assets
   assets: {
+    uploadImages: (formData: FormData) =>
+      authenticatedFetch('/api/assets/images', { method: 'POST', body: formData }),
     uploadFiles: (formData: FormData, requestId?: string) =>
       authenticatedFetch('/api/assets/files', {
         method: 'POST',

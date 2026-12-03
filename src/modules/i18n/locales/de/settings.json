@@ -91,6 +91,8 @@
     }
   },
   "terminalShortcuts": {
+    "uploadImage": "Bild hochladen",
+    "uploadImageFailed": "Bild-Upload fehlgeschlagen",
     "title": "Terminal-Tastenkürzel",
     "sectionKeys": "Tasten",
     "sectionNavigation": "Navigation",

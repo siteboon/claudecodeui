@@ -108,6 +108,8 @@
     }
   },
   "terminalShortcuts": {
+    "uploadImage": "上传图片",
+    "uploadImageFailed": "图片上传失败",
     "title": "终端快捷键",
     "sectionKeys": "按键",
     "sectionNavigation": "导航",

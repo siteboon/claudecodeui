@@ -108,6 +108,8 @@
     }
   },
   "terminalShortcuts": {
+    "uploadImage": "Enviar imagem",
+    "uploadImageFailed": "Falha ao enviar imagem",
     "title": "Atalhos do terminal",
     "sectionKeys": "Teclas",
     "sectionNavigation": "Navegação",

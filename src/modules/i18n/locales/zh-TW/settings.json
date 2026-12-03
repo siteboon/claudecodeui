@@ -91,6 +91,8 @@
     }
   },
   "terminalShortcuts": {
+    "uploadImage": "上傳圖片",
+    "uploadImageFailed": "圖片上傳失敗",
     "title": "終端機快速鍵",
     "sectionKeys": "按鍵",
     "sectionNavigation": "導覽",

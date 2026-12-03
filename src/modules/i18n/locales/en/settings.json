@@ -108,6 +108,8 @@
     }
   },
   "terminalShortcuts": {
+    "uploadImage": "Upload image",
+    "uploadImageFailed": "Image upload failed",
     "title": "Terminal Shortcuts",
     "sectionKeys": "Keys",
     "sectionNavigation": "Navigation",
