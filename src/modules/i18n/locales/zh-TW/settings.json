@@ -91,6 +91,11 @@
     }
   },
   "terminalShortcuts": {
+    "uploadFile": "上傳檔案",
+    "uploadFileFailed": "檔案上傳失敗",
+    "uploadFileCount": "{{total}} 個檔案",
+    "uploadFileDone": "完成",
+    "uploadFileNotInserted": "檔案已上傳，但因終端機連線已變更而未插入。",
     "title": "終端機快速鍵",
     "sectionKeys": "按鍵",
     "sectionNavigation": "導覽",
