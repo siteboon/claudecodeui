@@ -6,7 +6,7 @@ import TOML from '@iarna/toml';
 
 import { resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import type { IProviderAuth } from '@/shared/interfaces.js';
-import type { CliVersionProbe, ProviderAuthStatus } from '@/shared/types.js';
+import type { BedrockTarget, CliVersionProbe, ProviderAuthStatus } from '@/shared/types.js';
 import { readObjectRecord, readOptionalString } from '@/shared/utils.js';
 
 type CodexCredentialsStatus = {
@@ -64,6 +64,30 @@ export class CodexProviderAuth implements IProviderAuth {
   }
 
   /**
+   * Used by the Codex models adapter to list Amazon Bedrock's models: where
+   * the CLI sends its Bedrock requests, or null when config.toml selects
+   * another model provider. `profile` and `region` are the `aws` settings of
+   * the provider in config.toml, which the CLI puts ahead of the environment.
+   */
+  async readBedrockTarget(): Promise<BedrockTarget | null> {
+    const config = await this.loadConfig();
+    const providerId = readOptionalString(config.model_provider);
+    if (!providerId || !CODEX_BEDROCK_PROVIDERS.includes(providerId)) {
+      return null;
+    }
+
+    const provider = readObjectRecord(readObjectRecord(config.model_providers)?.[providerId]);
+    const aws = readObjectRecord(provider?.aws);
+    const profile = readOptionalString(aws?.profile);
+    const region = readOptionalString(aws?.region);
+    return {
+      endpoint: providerId === 'amazon-bedrock' ? 'mantle' : 'runtime',
+      ...(profile ? { profile } : {}),
+      ...(region ? { region } : {}),
+    };
+  }
+
+  /**
    * Returns the status label for an Amazon Bedrock setup, or null when
    * config.toml selects another model provider. On Bedrock the CLI
    * authenticates with AWS, and the label names the credential in the order
@@ -72,16 +96,13 @@ export class CodexProviderAuth implements IProviderAuth {
    * Only the provider is checked here. The AWS credential itself is not resolved.
    */
   private async findBedrockLabel(): Promise<string | null> {
-    const config = await this.loadConfig();
-    const providerId = readOptionalString(config.model_provider);
-    if (!providerId || !CODEX_BEDROCK_PROVIDERS.includes(providerId)) {
+    const target = await this.readBedrockTarget();
+    if (!target) {
       return null;
     }
 
-    const provider = readObjectRecord(readObjectRecord(config.model_providers)?.[providerId]);
-    const configProfile = readOptionalString(readObjectRecord(provider?.aws)?.profile);
-    if (configProfile) {
-      return `Amazon Bedrock, AWS profile ${configProfile}`;
+    if (target.profile) {
+      return `Amazon Bedrock, AWS profile ${target.profile}`;
     }
 
     if (process.env.AWS_BEARER_TOKEN_BEDROCK?.trim()) {

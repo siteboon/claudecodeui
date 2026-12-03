@@ -89,11 +89,82 @@ export type ProviderModelOption = {
 };
 
 /**
+ * Where a provider CLI that runs on Amazon Bedrock sends its requests, as far
+ * as the CLI's own configuration says. A provider's auth adapter reads it, its
+ * models adapter hands it to the Bedrock models service, and the service fills
+ * a missing field the way the AWS SDK does: `AWS_PROFILE`, `AWS_REGION`, then
+ * the Region of the profile.
+ */
+export type BedrockTarget = {
+  /**
+   * `runtime` lists inference profiles, the ids Bedrock Runtime takes. `mantle`
+   * lists the models of the Mantle endpoint, which Codex's `amazon-bedrock`
+   * provider calls.
+   */
+  endpoint: 'runtime' | 'mantle';
+  /** AWS profile the CLI configuration names, when it names one. */
+  profile?: string;
+  /** AWS Region the CLI configuration names, when it names one. */
+  region?: string;
+};
+
+/**
+ * One active inference profile of a Region, as the Bedrock models service
+ * lists it for the Claude and Codex model adapters.
+ */
+export type BedrockInferenceProfile = {
+  /** The id a Bedrock Runtime request names as its model, such as `us.anthropic.claude-fable-5-2`. */
+  id: string;
+  /** AWS's own sentence on the Regions the profile routes to. */
+  description: string;
+  /** The foundation model the profile routes to, such as `anthropic.claude-fable-5-2`. */
+  modelId: string;
+  /** ISO 8601 time AWS created the profile. */
+  createdAt: string;
+};
+
+/**
+ * One foundation model of a vendor in a Region, as the Bedrock models service
+ * lists it for the Claude model adapter.
+ */
+export type BedrockFoundationModel = {
+  id: string;
+  /** AWS's display name, such as `Claude Fable 5.2`. */
+  name: string;
+  /** True once AWS has announced the model's end of life. It still answers until then. */
+  legacy: boolean;
+};
+
+/**
+ * State of a model catalog that an adapter builds from Amazon Bedrock. Present
+ * on a catalog only while the provider's CLI runs on Bedrock. The model library
+ * shows it next to its Refresh button.
+ */
+export type ProviderModelsBedrockSource = {
+  /** AWS Region whose models were listed. */
+  region: string;
+  /** ISO 8601 time of the last listing that succeeded; null before the first. */
+  refreshedAt: string | null;
+  /**
+   * Why Bedrock could not be asked on the last attempt. While it is set,
+   * `OPTIONS` holds the last listing that succeeded, or the adapter's fallback
+   * when there was none.
+   */
+  error?: string;
+};
+
+/**
  * Provider model catalog returned by `GET /api/providers/:provider/models`.
  */
 export type ProviderModelsDefinition = {
   OPTIONS: ProviderModelOption[];
   DEFAULT: string;
+  /**
+   * Set by the Claude and Codex adapters while their CLI runs on Amazon
+   * Bedrock: `OPTIONS` then lists Bedrock's models. The Providers service
+   * passes it through to merged catalogs. Absent everywhere else.
+   */
+  BEDROCK?: ProviderModelsBedrockSource;
   /**
    * Reasoning-effort levels a custom entry of this catalog may declare, weakest
    * first; empty for providers without effort support. The Providers service

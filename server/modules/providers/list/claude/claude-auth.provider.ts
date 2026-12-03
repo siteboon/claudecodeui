@@ -4,7 +4,12 @@ import path from 'node:path';
 
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import type { IProviderAuth } from '@/shared/interfaces.js';
-import type { CliVersionProbe, ProviderAuthStatus, ProviderAuthSubscriptionOverride } from '@/shared/types.js';
+import type {
+  BedrockTarget,
+  CliVersionProbe,
+  ProviderAuthStatus,
+  ProviderAuthSubscriptionOverride,
+} from '@/shared/types.js';
 import { probeCliVersion, readObjectRecord, readOptionalString } from '@/shared/utils.js';
 
 type ClaudeCredentialsStatus = {
@@ -103,6 +108,32 @@ export class ClaudeProviderAuth implements IProviderAuth {
     return readOptionalString(name in settingsEnv ? settingsEnv[name] : process.env[name]);
   }
 
+  /** Whether `CLAUDE_CODE_USE_BEDROCK` switches the CLI to Amazon Bedrock. */
+  private usesBedrock(settingsEnv: Record<string, unknown>): boolean {
+    const flag = this.readCliEnv('CLAUDE_CODE_USE_BEDROCK', settingsEnv);
+    return Boolean(flag && CLI_TRUTHY_VALUES.includes(flag.toLowerCase()));
+  }
+
+  /**
+   * Used by the Claude models adapter to list Amazon Bedrock's models: where
+   * the CLI sends its Bedrock requests, or null when it is not switched to
+   * Bedrock. The CLI calls Bedrock Runtime, which takes inference profile ids.
+   */
+  async readBedrockTarget(): Promise<BedrockTarget | null> {
+    const settingsEnv = await this.loadSettingsEnv();
+    if (!this.usesBedrock(settingsEnv)) {
+      return null;
+    }
+
+    const profile = this.readCliEnv('AWS_PROFILE', settingsEnv);
+    const region = this.readCliEnv('AWS_REGION', settingsEnv) ?? this.readCliEnv('AWS_DEFAULT_REGION', settingsEnv);
+    return {
+      endpoint: 'runtime',
+      ...(profile ? { profile } : {}),
+      ...(region ? { region } : {}),
+    };
+  }
+
   /**
    * Returns the status label for an Amazon Bedrock setup, or null when the CLI
    * is not switched to Bedrock. On Bedrock the CLI authenticates with AWS: a
@@ -110,8 +141,7 @@ export class ClaudeProviderAuth implements IProviderAuth {
    * Only the switch is checked here. The AWS credential itself is not resolved.
    */
   private findBedrockLabel(settingsEnv: Record<string, unknown>): string | null {
-    const flag = this.readCliEnv('CLAUDE_CODE_USE_BEDROCK', settingsEnv);
-    if (!flag || !CLI_TRUTHY_VALUES.includes(flag.toLowerCase())) {
+    if (!this.usesBedrock(settingsEnv)) {
       return null;
     }
 

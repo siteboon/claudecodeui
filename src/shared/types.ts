@@ -29,12 +29,20 @@ export type ProviderModelOption = {
  * library; the server derives it from the provider, not from the options, and it is empty without effort support.
  * `CUSTOM_MODELS_ONLY` is the user's "use only my models" flag: while it is on and a custom model exists, the
  * server lists only custom models and the first is `DEFAULT`. Older servers omit it, which means off.
+ * `BEDROCK` is present while the provider's CLI runs on Amazon Bedrock. The rows that are not custom are then
+ * Bedrock's own models for `region`, listed at `refreshedAt` (null before the first listing), and `error`
+ * says why the last listing failed. The model library shows it next to a Refresh button.
  */
 export type ProviderModelsDefinition = {
   OPTIONS: ProviderModelOption[];
   DEFAULT: string;
   EFFORT_LEVELS?: string[];
   CUSTOM_MODELS_ONLY?: boolean;
+  BEDROCK?: {
+    region: string;
+    refreshedAt: string | null;
+    error?: string;
+  };
 };
 
 /**
@@ -62,6 +70,8 @@ export type ProviderModelActions = {
   remove(provider: LLMProvider, existing: ProviderModelOption): Promise<void>;
   /** Turns the provider's "use only my models" flag on or off. */
   setCustomModelsOnly(provider: LLMProvider, enabled: boolean): Promise<void>;
+  /** Has the server list the provider's models from Amazon Bedrock again. */
+  refresh(provider: LLMProvider): Promise<void>;
 };
 
 // ---------------------------

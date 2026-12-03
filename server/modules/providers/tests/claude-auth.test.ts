@@ -47,6 +47,8 @@ const ENV_KEYS = [
   'ANTHROPIC_AUTH_TOKEN',
   'CLAUDE_CODE_USE_BEDROCK',
   'AWS_PROFILE',
+  'AWS_REGION',
+  'AWS_DEFAULT_REGION',
   'AWS_BEARER_TOKEN_BEDROCK',
 ] as const;
 
@@ -440,6 +442,46 @@ test('getStatus: passes the subscription override through to the wire shape, and
       assert.equal(status.method, 'credentials_file');
       // Omitted, not null: existing JSON consumers see exactly the old payload.
       assert.equal('subscriptionOverride' in status, false);
+    });
+  });
+});
+
+// The models adapter lists Amazon Bedrock's models for the profile and Region
+// the CLI itself uses.
+test('readBedrockTarget: names the profile and Region of the settings.json env block, which outranks the process env', async () => {
+  await withTempHome(async (homeDir) => {
+    await writeSettingsFile(homeDir, {
+      CLAUDE_CODE_USE_BEDROCK: '1',
+      AWS_PROFILE: 'example-profile',
+      AWS_REGION: 'us-east-1',
+    });
+
+    await withEnv({ AWS_PROFILE: 'other-profile', AWS_REGION: 'us-west-2' }, async () => {
+      assert.deepEqual(await new ClaudeProviderAuth().readBedrockTarget(), {
+        endpoint: 'runtime',
+        profile: 'example-profile',
+        region: 'us-east-1',
+      });
+    });
+  });
+});
+
+test('readBedrockTarget: falls back to AWS_DEFAULT_REGION, and leaves out what nothing names', async () => {
+  await withTempHome(async () => {
+    await withEnv({ CLAUDE_CODE_USE_BEDROCK: 'true', AWS_DEFAULT_REGION: 'eu-west-1' }, async () => {
+      assert.deepEqual(await new ClaudeProviderAuth().readBedrockTarget(), { endpoint: 'runtime', region: 'eu-west-1' });
+    });
+
+    await withEnv({ CLAUDE_CODE_USE_BEDROCK: 'true' }, async () => {
+      assert.deepEqual(await new ClaudeProviderAuth().readBedrockTarget(), { endpoint: 'runtime' });
+    });
+  });
+});
+
+test('readBedrockTarget: is null while the CLI is not switched to Bedrock', async () => {
+  await withTempHome(async () => {
+    await withEnv({ AWS_PROFILE: 'example-profile', AWS_REGION: 'us-east-1' }, async () => {
+      assert.equal(await new ClaudeProviderAuth().readBedrockTarget(), null);
     });
   });
 });

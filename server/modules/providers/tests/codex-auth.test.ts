@@ -220,3 +220,40 @@ test('getStatus: a Bedrock setup is served as authenticated with the label as em
     });
   });
 });
+
+// The models adapter lists Amazon Bedrock's models for the endpoint, profile
+// and Region config.toml gives the CLI.
+test('readBedrockTarget: amazon-bedrock is the Mantle endpoint, with the aws settings of its provider table', async () => {
+  await withTempHome(async (homeDir) => {
+    await writeCodexFile(homeDir, 'config.toml', bedrockConfig('amazon-bedrock', 'example-profile'));
+
+    await withEnv({ AWS_PROFILE: 'other-profile' }, async () => {
+      assert.deepEqual(await new CodexProviderAuth().readBedrockTarget(), {
+        endpoint: 'mantle',
+        profile: 'example-profile',
+        region: 'us-east-1',
+      });
+    });
+  });
+});
+
+test('readBedrockTarget: amazon-bedrock-runtime is the Runtime endpoint, and unset aws settings are left out', async () => {
+  await withTempHome(async (homeDir) => {
+    await writeCodexFile(homeDir, 'config.toml', 'model_provider = "amazon-bedrock-runtime"\n');
+
+    await withEnv({}, async () => {
+      assert.deepEqual(await new CodexProviderAuth().readBedrockTarget(), { endpoint: 'runtime' });
+    });
+  });
+});
+
+test('readBedrockTarget: is null for another model provider and with no config.toml', async () => {
+  await withTempHome(async (homeDir) => {
+    await withEnv({}, async () => {
+      assert.equal(await new CodexProviderAuth().readBedrockTarget(), null);
+
+      await writeCodexFile(homeDir, 'config.toml', 'model_provider = "openai"\n');
+      assert.equal(await new CodexProviderAuth().readBedrockTarget(), null);
+    });
+  });
+});
