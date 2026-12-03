@@ -146,6 +146,25 @@ test('a remembered rule covers the same command again and not a compound one', a
   });
 });
 
+test('the exact command approved with "Allow & remember" is not asked again in the run', async () => {
+  await withCanUseTool({}, async ({ decide, allowAndRemember }) => {
+    const approved = await allowAndRemember('Bash', bash('cd app && npm test'), 'Bash(cd:*)');
+    assert.equal(approved.behavior, 'allow');
+    assert.equal(await decide('Bash', bash('cd app && npm test')), 'allow');
+    assert.equal(await decide('Bash', bash('cd app && npm test; sh x')), 'prompt');
+    assert.equal(await decide('Bash', bash('cd app && sh x')), 'prompt');
+  });
+});
+
+test('a long run of inner whitespace is checked in linear time', async () => {
+  const toolsSettings = { allowedTools: ['Bash(git status:*)'], disallowedTools: [] };
+  await withCanUseTool({ toolsSettings }, async ({ decide }) => {
+    const startedAt = performance.now();
+    assert.equal(await decide('Bash', bash(`git status${' '.repeat(200_000)}x`)), 'allow');
+    assert.ok(performance.now() - startedAt < 1_000, 'the check has to stay fast');
+  });
+});
+
 test('blocked entries keep their looser match and win over allow entries', async () => {
   const toolsSettings = { allowedTools: ['Bash', 'Read'], disallowedTools: ['Bash(rm:*)', 'WebFetch'] };
   await withCanUseTool({ toolsSettings }, async ({ decide }) => {

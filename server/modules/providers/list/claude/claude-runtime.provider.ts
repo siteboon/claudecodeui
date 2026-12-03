@@ -332,6 +332,19 @@ function readBashCommand(input: unknown): string {
   return typeof command === 'string' ? command : '';
 }
 
+/**
+ * Removes spaces, tabs and newlines at both ends in one pass each. A regular
+ * expression for the trailing run would rescan a long inner run from every start.
+ */
+function trimShellWhitespace(command: string): string {
+  const isShellWhitespace = (character: string) => character === ' ' || character === '\t' || character === '\n';
+  let start = 0;
+  let end = command.length;
+  while (start < end && isShellWhitespace(command[start])) start += 1;
+  while (end > start && isShellWhitespace(command[end - 1])) end -= 1;
+  return command.slice(start, end);
+}
+
 // Characters that let one command line run something besides the program it
 // starts with, or that change how the shell splits it: separators, pipes,
 // redirections, substitutions, escapes and control characters. Quotes are not
@@ -362,7 +375,7 @@ function isAllowedByEntry(entry: string, toolName: string, input: unknown): bool
   }
 
   const prefix = toolName === 'Bash' ? /^Bash\((.+):\*\)$/.exec(entry)?.[1]?.trimEnd() : undefined;
-  const command = readBashCommand(input).replace(/^[ \t\n]+|[ \t\n]+$/g, '');
+  const command = trimShellWhitespace(readBashCommand(input));
   if (!prefix || !command || COMPOUND_SHELL_SYNTAX.test(command) || LEADING_ASSIGNMENT.test(command)) {
     return false;
   }
@@ -1466,6 +1479,8 @@ async function queryClaudeSDK(
     // auto-approves them and the model acts on a generated answer. Move these
     // tools to a PreToolUse hook (runs before the mode check) if we need them
     // to work in those modes.
+    // Bash command lines approved with "Allow & remember" in this run, matched exactly.
+    const rememberedBashCommands = new Set<string>();
     sdkOptions.canUseTool = async (toolName: string, input: unknown, context?: { signal?: AbortSignal }) => {
       const requiresInteraction = TOOLS_REQUIRING_INTERACTION.has(toolName);
 
@@ -1483,7 +1498,7 @@ async function queryClaudeSDK(
 
         const isAllowed = (sdkOptions.allowedTools || []).some((entry: string) =>
           isAllowedByEntry(entry, toolName, input)
-        );
+        ) || (toolName === 'Bash' && rememberedBashCommands.has(readBashCommand(input)));
         if (isAllowed) {
           return { behavior: 'allow', updatedInput: input };
         }
@@ -1534,6 +1549,11 @@ async function queryClaudeSDK(
 
       if (decision.allow) {
         if (decision.rememberEntry && typeof decision.rememberEntry === 'string') {
+          // The saved entry covers simple commands only, so the exact command the
+          // person approved is remembered too, for the rest of this run.
+          if (toolName === 'Bash' && readBashCommand(input)) {
+            rememberedBashCommands.add(readBashCommand(input));
+          }
           if (!sdkOptions.allowedTools.includes(decision.rememberEntry)) {
             sdkOptions.allowedTools.push(decision.rememberEntry);
           }
