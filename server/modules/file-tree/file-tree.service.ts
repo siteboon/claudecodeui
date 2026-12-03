@@ -570,14 +570,16 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
       }
 
       let matcherFailed = false;
-      let tree: FileTreeNode[];
       await gitignoreMatcherSlots.acquire();
       const matcher = createGitignoreMatcher(gitignoreContent, (reason) => {
         matcherFailed = true;
         dependencies.logger.error(`Cannot apply .gitignore in "${projectRoot}": ${reason}`);
       });
       try {
-        tree = await buildFileTree(projectRoot, 10, 0, createGitignoreEntryFilter(projectRoot, matcher));
+        const tree = await buildFileTree(projectRoot, 10, 0, createGitignoreEntryFilter(projectRoot, matcher));
+        if (!matcherFailed) return tree;
+      } catch (error) {
+        if (!matcherFailed) throw error;
       } finally {
         matcher.close();
         gitignoreMatcherSlots.release();
@@ -586,7 +588,10 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
       // Directories decided before the failure used the patterns and the rest
       // the fallback names, which disagree on folders such as `build`. One
       // listing has to apply one rule, so it is made again without the patterns.
-      return matcherFailed ? buildFileTree(projectRoot, 10) : tree;
+      // That also replaces an error of the partial walk, such as the entry
+      // limit reached inside a folder the fallback names exclude; an error that
+      // still applies is raised again by this walk.
+      return buildFileTree(projectRoot, 10);
     },
 
     async createEntry(input) {

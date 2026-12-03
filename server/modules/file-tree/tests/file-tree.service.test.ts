@@ -295,6 +295,34 @@ test('listProjectFiles applies one rule to the whole listing when the patterns s
   assert.deepEqual(tree[0].children?.map((entry) => entry.name), ['a'.repeat(200)]);
 });
 
+test('listProjectFiles recovers when the partial walk reaches the entry limit after the patterns stop', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const buildDirectory = path.join(projectRoot, 'build');
+  const fileSystem = createFakeFileSystem({
+    access: async () => undefined,
+    readTextFile: async () => `${'*a'.repeat(40)}b\n`,
+    openDirectory: createDirectoryReader((directoryPath) => {
+      if (directoryPath === projectRoot) {
+        return [createDirectoryEntry('build', true), createDirectoryEntry('index.ts', false)];
+      }
+      if (directoryPath === buildDirectory) {
+        // The first name stops the patterns; the rest are more than the limit.
+        return [
+          createDirectoryEntry('a'.repeat(200), false),
+          ...Array.from({ length: 10_001 }, (_, index) => createDirectoryEntry(`chunk-${index}.js`, false)),
+        ];
+      }
+      return [];
+    }),
+    lstat: async (entryPath) => createStats(String(entryPath) === buildDirectory, 0o644),
+  });
+  const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
+
+  const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
+
+  assert.deepEqual(tree.map((entry) => entry.name), ['index.ts']);
+});
+
 test('listProjectFiles falls back to conventional directory names for an oversized gitignore', async () => {
   const projectRoot = path.resolve('file-tree-test-project');
   const fileSystem = createFakeFileSystem({
