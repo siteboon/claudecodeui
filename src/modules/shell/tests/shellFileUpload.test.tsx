@@ -38,7 +38,7 @@ afterEach(() => {
 
 describe('ShellFileUploadButton', () => {
   it('pastes each stored path, escaped and without submitting', async () => {
-    const paths = ['/a/1.png', '/my home/$x/2.pdf', 'C:/Users/J Doe/3.txt', "C:/Users/$O'Brien/4.txt"];
+    const paths = ['/a/1.png', '/my home/$x/2.pdf', 'C:/Users/J Doe/3.txt', "C:/Users/$O'Brien/4.txt", '//server/J Doe/5.txt'];
     const upload = vi
       .spyOn(api.assets, 'uploadFilesWithProgress')
       .mockResolvedValue(json({ attachments: paths.map((path) => ({ path })) }));
@@ -52,6 +52,7 @@ describe('ShellFileUploadButton', () => {
       '/my\\ home/\\$x/2.pdf',
       "'C:/Users/J Doe/3.txt'",
       "'C:/Users/$O''Brien/4.txt'",
+      "'//server/J Doe/5.txt'",
     ]);
     expect((upload.mock.calls[0][0].get('files') as File).name).toBe('notes.pdf');
   });
@@ -68,7 +69,7 @@ describe('ShellFileUploadButton', () => {
     pick();
     act(() => report(40));
 
-    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('40');
+    expect(screen.getByRole('progressbar', { name: 'notes.pdf' }).getAttribute('aria-valuenow')).toBe('40');
     expect(screen.getByRole('status').textContent).toContain('notes.pdf');
     resolve(json({ attachments: [{ path: '/a/1.pdf' }] }));
     await waitFor(() => expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100'));

@@ -15,11 +15,11 @@ type UploadToast =
   | { status: 'error'; message: string };
 
 // The path lands on a shell or CLI prompt line, so spaces and metacharacters must stay literal.
-// Stored paths are posix-normalized; a drive letter marks Windows, where backslash is no escape and
+// Stored paths are posix-normalized; a drive letter or a UNC `//` marks Windows, where backslash is no escape and
 // the shell is PowerShell: only its single-quoted strings leave `$` and backticks alone. A quote
 // inside them is doubled, and PowerShell counts the typographic single quotes as quotes too.
 function escapePath(path: string): string {
-  if (/^[A-Za-z]:\//.test(path)) {
+  if (/^(?:[A-Za-z]:|\/)\//.test(path)) {
     return /[^\w/.:-]/.test(path) ? `'${path.replace(/['\u2018-\u201b]/g, '$&$&')}'` : path;
   }
   return path.replace(/[\x20-\x2c\x3b-\x40\x5b-\x5e\x60\x7b-\x7e]/g, '\\$&');
@@ -151,6 +151,7 @@ export default function ShellFileUploadButton({
               </div>
               <div
                 role="progressbar"
+                aria-label={toast.summary}
                 aria-valuenow={toast.progress}
                 aria-valuemin={0}
                 aria-valuemax={100}
