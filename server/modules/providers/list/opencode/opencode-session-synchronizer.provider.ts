@@ -4,7 +4,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 
 import { sessionsDb } from '@/modules/database/index.js';
-import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
+import type { IProviderSessionSynchronizer } from '@/shared/index.js';
 import {
   getOpenCodeDatabasePath,
   normalizeProviderTimestamp,
@@ -12,7 +12,7 @@ import {
   readJsonRecord,
   readOptionalString,
   unwrapJsonStringLiteral,
-} from '@/shared/utils.js';
+} from '@/shared/index.js';
 
 import { opencodeSideQuestionForks } from './opencode-side-question-forks.js';
 
@@ -45,6 +45,7 @@ type OpenCodeSessionRow = {
   time_created: number | null;
   time_updated: number | null;
   worktree: string | null;
+  fork_session_id: string | null;
 };
 
 type SynchronizeRowsResult = {
@@ -76,7 +77,7 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
    * Handles watcher changes for opencode.db.
    */
   async synchronizeFile(filePath: string): Promise<string | null> {
-    if (path.basename(filePath) !== 'opencode.db') {
+    if (!['opencode.db', 'opencode.db-wal'].includes(path.basename(filePath))) {
       return null;
     }
 
@@ -112,9 +113,13 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
       // registry filters above/below still cover every fork, so this one is
       // an extra layer where the column exists and simply absent where it
       // doesn't, rather than a query that throws and drops every session.
-      const agentFilterClause = this.hasAgentColumn(db)
+      const columns = db.prepare('PRAGMA table_info(session)').all() as { name: string }[];
+      const agentFilterClause = columns.some(({ name }) => name === 'agent')
         ? `AND (s.agent IS NULL OR (s.agent != '${SIDE_QUESTION_AGENT}' AND s.agent NOT GLOB '${SIDE_QUESTION_AGENT_GLOB}'))`
         : '';
+      // OpenCode v2 records the source of a fork separately from subagent parent_id.
+      const forkParentColumn = columns.some(({ name }) => name === 'fork_session_id')
+        ? 's.fork_session_id' : 'NULL';
       const params = [
         sinceMillis,
         sinceMillis,
@@ -129,7 +134,8 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
           s.title AS title,
           s.time_created AS time_created,
           s.time_updated AS time_updated,
-          p.worktree AS worktree
+          p.worktree AS worktree,
+          ${forkParentColumn} AS fork_session_id
         FROM session s
         LEFT JOIN project p ON p.id = s.project_id
         WHERE s.time_archived IS NULL
@@ -164,12 +170,6 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
     } finally {
       db.close();
     }
-  }
-
-  /** Whether this opened `opencode.db` has a `session.agent` column (absent in older opencode). */
-  private hasAgentColumn(db: Database.Database): boolean {
-    const columns = db.prepare('PRAGMA table_info(session)').all() as { name: string }[];
-    return columns.some((column) => column.name === 'agent');
   }
 
   /** `AND s.id NOT IN (...)` for the registry's current ids, or no clause when it is empty. */
@@ -220,9 +220,10 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
     }
 
     const fallbackTitle = 'Untitled OpenCode Session';
+    const nativeForkParentId = readOptionalString(row.fork_session_id);
     const pendingAppSession = sessionsDb.getSessionByProviderSessionId(sessionId)
       ?? sessionsDb.getSessionById(sessionId)
-      ?? sessionsDb.findLatestPendingAppSession(this.provider, projectPath);
+      ?? (nativeForkParentId ? null : sessionsDb.findLatestPendingAppSession(this.provider, projectPath));
     if (pendingAppSession && !pendingAppSession.provider_session_id) {
       // Slow networks can let the sqlite watcher index opencode.db before the
       // runtime reports its provider id back through the websocket mapping.
@@ -256,6 +257,7 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
       normalizeProviderTimestamp(row.time_created),
       normalizeProviderTimestamp(row.time_updated ?? row.time_created),
       null,
+      nativeForkParentId,
     );
   }
 

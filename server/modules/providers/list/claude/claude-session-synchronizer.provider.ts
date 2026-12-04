@@ -9,14 +9,10 @@ import {
   findFilesRecursivelyCreatedAfter,
   normalizeSessionName,
   readFileTimestamps,
-} from '@/shared/utils.js';
-import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
-
-type ParsedSession = {
-  sessionId: string;
-  projectPath: string;
-  sessionName?: string;
-};
+  readObjectRecord,
+  readOptionalString,
+} from '@/shared/index.js';
+import type { IProviderSessionSynchronizer, ProviderTranscriptSession } from '@/shared/index.js';
 
 /**
  * Session indexer for Claude transcript artifacts.
@@ -72,7 +68,8 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
         parsed.sessionName,
         timestamps.createdAt,
         timestamps.updatedAt,
-        filePath
+        filePath,
+        parsed.nativeForkParentId
       );
       processed += 1;
     }
@@ -105,7 +102,8 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       parsed.sessionName,
       timestamps.createdAt,
       timestamps.updatedAt,
-      filePath
+      filePath,
+      parsed.nativeForkParentId
     );
   }
 
@@ -115,7 +113,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
   private async processSessionFile(
     filePath: string,
     nameMap: Map<string, string>
-  ): Promise<ParsedSession | null> {
+  ): Promise<ProviderTranscriptSession | null> {
     const parsed = await extractFirstValidJsonlData(filePath, (rawData) => {
       const data = rawData as Record<string, unknown>;
       const sessionId = typeof data.sessionId === 'string' ? data.sessionId : undefined;
@@ -125,9 +123,14 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
         return null;
       }
 
+      const fork = readObjectRecord(data.forkedFrom);
       return {
         sessionId,
         projectPath,
+        // Claude writes both ids on copied fork messages. parentUuid by
+        // itself links messages within a transcript, including regular chats.
+        nativeForkParentId: readOptionalString(fork?.messageUuid)
+          ? readOptionalString(fork?.sessionId) : undefined,
       };
     });
 
@@ -141,6 +144,9 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     // id is that transcript's id, it would hand the row back to the context
     // the user cleared.
     if (sessionsDb.isProviderSessionSuperseded(parsed.sessionId, this.provider)) {
+      if (parsed.nativeForkParentId) {
+        sessionsDb.recordSupersededNativeForkParent(this.provider, parsed.sessionId, parsed.nativeForkParentId);
+      }
       // Cleared before this file was ever indexed: its path is not on record
       // yet, and the history reader needs it to show that part.
       sessionsDb.recordSupersededTranscriptPath(parsed.sessionId, this.provider, filePath);
