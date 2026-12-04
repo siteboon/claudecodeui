@@ -38,6 +38,8 @@ type ServiceHarness = {
 /**
  * Builds the service over a temp credentials and config file, an in-memory
  * `app_config`, a fixed clock, and a `fetch` that answers from `respond`.
+ * Named profiles go through the AWS SDK's credential chain over those files
+ * unless `resolveProfileCredentials` replaces it.
  */
 const withService = async (
   options: {
@@ -45,6 +47,9 @@ const withService = async (
     config?: string;
     env?: Record<string, string>;
     respond?: (url: URL) => { status?: number; body: unknown };
+    resolveProfileCredentials?: (
+      profile: string,
+    ) => Promise<{ accessKeyId: string; secretAccessKey: string; sessionToken?: string }>;
   },
   run: (harness: ServiceHarness) => Promise<void>,
 ) => {
@@ -65,6 +70,7 @@ const withService = async (
       },
     },
     env: { AWS_SHARED_CREDENTIALS_FILE: credentialsPath, AWS_CONFIG_FILE: configPath, ...options.env },
+    ...(options.resolveProfileCredentials ? { resolveProfileCredentials: options.resolveProfileCredentials } : {}),
     now: () => clock.now,
     fetch: (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
       requests.push({ url: String(input), headers: { ...(init?.headers as Record<string, string>) } });
@@ -321,26 +327,104 @@ test('foundation models carry their legacy flag, and Mantle models the account c
   );
 });
 
-test('a profile with no static keys reports why, and the failure is stored and not retried on the next read', async () => {
-  await withService({ credentials: '[another-profile]\naws_access_key_id = X\n' }, async ({ service, requests }) => {
-    let builds = 0;
-    const build: Parameters<typeof service.loadCatalog>[0]['build'] = async (bedrock) => {
-      builds += 1;
-      await bedrock.listInferenceProfiles();
-      return { options: [OPTION] };
-    };
+test('a profile whose credentials cannot be resolved reports why, and the failure is stored and not retried on the next read', async () => {
+  await withService(
+    {
+      resolveProfileCredentials: async () => {
+        throw new Error('The SSO session associated with this profile has expired.');
+      },
+    },
+    async ({ service, requests }) => {
+      let builds = 0;
+      const build: Parameters<typeof service.loadCatalog>[0]['build'] = async (bedrock) => {
+        builds += 1;
+        await bedrock.listInferenceProfiles();
+        return { options: [OPTION] };
+      };
 
-    const first = await service.loadCatalog({ provider: 'claude', target: RUNTIME_TARGET, build });
-    const second = await service.loadCatalog({ provider: 'claude', target: RUNTIME_TARGET, build });
+      const first = await service.loadCatalog({ provider: 'claude', target: RUNTIME_TARGET, build });
+      const second = await service.loadCatalog({ provider: 'claude', target: RUNTIME_TARGET, build });
 
-    assert.equal(first.options, null);
-    assert.equal(first.source.refreshedAt, null);
-    assert.match(first.source.error ?? '', /AWS profile "example-profile" has no access keys in .*credentials/);
-    assert.match(first.source.error ?? '', /SSO, a role, or credential_process/);
-    assert.deepEqual(second, first);
-    assert.equal(builds, 1);
-    assert.equal(requests.length, 0);
-  });
+      assert.equal(first.options, null);
+      assert.equal(first.source.refreshedAt, null);
+      assert.equal(
+        first.source.error,
+        'AWS credentials for profile "example-profile" could not be resolved: '
+          + 'The SSO session associated with this profile has expired.',
+      );
+      assert.deepEqual(second, first);
+      assert.equal(builds, 1);
+      assert.equal(requests.length, 0);
+    },
+  );
+});
+
+test('a named profile is resolved once per listing, and its session token is signed', async () => {
+  const resolved: string[] = [];
+  await withService(
+    {
+      // An SSO or assumed-role profile resolves to temporary credentials.
+      resolveProfileCredentials: async (profile) => {
+        resolved.push(profile);
+        return { accessKeyId: 'ASIATEMPORARY', secretAccessKey: 'temporary-secret', sessionToken: 'TEMPORARYTOKEN' };
+      },
+      respond: (url) => ({
+        body: url.pathname === '/inference-profiles' ? { inferenceProfileSummaries: [] } : { modelSummaries: [] },
+      }),
+    },
+    async ({ service, requests }) => {
+      await service.loadCatalog({
+        provider: 'claude',
+        target: { endpoint: 'runtime', profile: 'sso-developer', region: 'us-east-1' },
+        build: async (bedrock) => {
+          await bedrock.listInferenceProfiles();
+          await bedrock.listFoundationModels('Anthropic');
+          return { options: [OPTION] };
+        },
+      });
+
+      assert.deepEqual(resolved, ['sso-developer']);
+      assert.equal(requests.length, 2);
+      for (const request of requests) {
+        assert.match(request.headers.authorization, /Credential=ASIATEMPORARY\/20261203\/us-east-1\/bedrock\//);
+        assert.match(request.headers.authorization, /SignedHeaders=host;x-amz-date;x-amz-security-token,/);
+        assert.equal(request.headers['x-amz-security-token'], 'TEMPORARYTOKEN');
+      }
+    },
+  );
+});
+
+test('a credential_process profile is resolved by the AWS SDK credential chain', async () => {
+  const output = Buffer.from(JSON.stringify({
+    Version: 1,
+    AccessKeyId: 'PROCESSKEY',
+    SecretAccessKey: 'process-secret',
+    SessionToken: 'PROCESSTOKEN',
+  })).toString('base64');
+  // Base64 keeps quotes out of the command the shared config file holds.
+  const command = `${process.execPath} -e "process.stdout.write(Buffer.from('${output}', 'base64').toString())"`;
+  await withService(
+    {
+      credentials: '',
+      config: `[profile tooling]\nregion = eu-central-1\ncredential_process = ${command}\n`,
+      respond: () => ({ body: { inferenceProfileSummaries: [] } }),
+    },
+    async ({ service, requests }) => {
+      const result = await service.loadCatalog({
+        provider: 'claude',
+        target: { endpoint: 'runtime', profile: 'tooling' },
+        build: async (bedrock) => {
+          await bedrock.listInferenceProfiles();
+          return { options: [OPTION] };
+        },
+      });
+
+      assert.equal(result.source.error, undefined);
+      assert.equal(result.source.region, 'eu-central-1');
+      assert.match(requests[0].headers.authorization, /Credential=PROCESSKEY\/20261203\/eu-central-1\/bedrock\//);
+      assert.equal(requests[0].headers['x-amz-security-token'], 'PROCESSTOKEN');
+    },
+  );
 });
 
 test('a refresh that Bedrock refuses keeps the last listing and its time, and reports the answer', async () => {

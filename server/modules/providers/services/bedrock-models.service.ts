@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { defaultProvider } from '@aws-sdk/credential-provider-node';
+
 import { appConfigDb } from '@/modules/database/index.js';
 import type {
   BedrockFoundationModel,
@@ -14,7 +16,7 @@ import type {
 } from '@/shared/types.js';
 import { readObjectRecord, readOptionalString } from '@/shared/utils.js';
 
-/** Static AWS keys, the only kind of credential this service signs with. */
+/** The AWS credentials a request is signed with. */
 type AwsCredentials = {
   accessKeyId: string;
   secretAccessKey: string;
@@ -22,8 +24,8 @@ type AwsCredentials = {
 };
 
 /**
- * The Bedrock list calls a catalog build may make. The AWS keys are read on
- * the first call, and a build that makes none needs none.
+ * The Bedrock list calls a catalog build may make. The AWS credentials are
+ * resolved on the first call, and a build that makes none needs none.
  */
 type BedrockListing = {
   /** Active system-defined inference profiles of the Region, every vendor. */
@@ -61,6 +63,11 @@ type BedrockModelsServiceDependencies = {
   fetch?: typeof fetch;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
+  /**
+   * Resolves the credentials of a named AWS profile. The default runs the AWS
+   * SDK's credential chain for the profile over the shared files `env` names.
+   */
+  resolveProfileCredentials?: (profile: string) => Promise<AwsCredentials>;
 };
 
 const BEDROCK_REQUEST_TIMEOUT_MS = 20_000;
@@ -136,16 +143,30 @@ const parseStoredCatalog = (raw: string | null): StoredBedrockCatalog | null => 
  * Every other read answers from the stored copy. The adapters call this on
  * each catalog read, and a read must not wait on AWS.
  *
- * Requests are signed with Signature Version 4 from static keys: the profile's
- * section of the shared credentials file, or the keys in the environment when
- * no profile is named. Profiles that sign in with SSO, a role, or
- * `credential_process` hold no keys there and cannot be listed.
+ * Requests are signed with Signature Version 4. With no profile named, the
+ * keys in the environment sign. A named profile, or `default`, is resolved by
+ * the AWS SDK's credential chain: static keys, SSO, an assumed role,
+ * `credential_process`, a web identity token, or container and instance
+ * metadata.
  */
 export const createBedrockModelsService = (dependencies: BedrockModelsServiceDependencies = {}) => {
   const settings = dependencies.settings ?? appConfigDb;
   const fetchImpl = dependencies.fetch ?? fetch;
   const env = dependencies.env ?? process.env;
   const now = dependencies.now ?? (() => new Date());
+  const resolveProfileCredentials = dependencies.resolveProfileCredentials ?? (async (profile: string) => {
+    const credentialsPath = readOptionalString(env.AWS_SHARED_CREDENTIALS_FILE);
+    const configPath = readOptionalString(env.AWS_CONFIG_FILE);
+    const { accessKeyId, secretAccessKey, sessionToken } = await defaultProvider({
+      profile,
+      ...(credentialsPath ? { filepath: credentialsPath } : {}),
+      ...(configPath ? { configFilepath: configPath } : {}),
+      // The SDK keeps a parsed shared file for the life of the process. A
+      // refresh reads the files again and picks up rotated keys.
+      ignoreCache: true,
+    })();
+    return { accessKeyId, secretAccessKey, ...(sessionToken ? { sessionToken } : {}) };
+  });
 
   /** Catalog builds under way, shared by the reads that arrive while one runs. */
   const buildsInFlight = new Map<string, Promise<{ options: ProviderModelOption[] | null; source: ProviderModelsBedrockSource }>>();
@@ -160,20 +181,11 @@ export const createBedrockModelsService = (dependencies: BedrockModelsServiceDep
       return { accessKeyId: envAccessKeyId, secretAccessKey: envSecretAccessKey, ...(sessionToken ? { sessionToken } : {}) };
     }
 
-    const credentialsPath = readOptionalString(env.AWS_SHARED_CREDENTIALS_FILE)
-      ?? path.join(os.homedir(), '.aws', 'credentials');
-    const section = await readAwsFileSection(credentialsPath, profile);
-    if (!section.aws_access_key_id || !section.aws_secret_access_key) {
-      throw new Error(
-        `AWS profile "${profile}" has no access keys in ${credentialsPath}. `
-        + 'Profiles that sign in with SSO, a role, or credential_process cannot be listed.',
-      );
+    try {
+      return await resolveProfileCredentials(profile);
+    } catch (error) {
+      throw new Error(`AWS credentials for profile "${profile}" could not be resolved: ${readErrorMessage(error)}`);
     }
-    return {
-      accessKeyId: section.aws_access_key_id,
-      secretAccessKey: section.aws_secret_access_key,
-      ...(section.aws_session_token ? { sessionToken: section.aws_session_token } : {}),
-    };
   };
 
   /** The Region of a profile in the shared config file, where a section is `[default]` or `[profile <name>]`. */

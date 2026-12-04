@@ -31,8 +31,8 @@ type BedrockAnswers = {
 
 /**
  * Builds a Bedrock models service over an in-memory `app_config` and a `fetch`
- * that answers from `answers`. `withKeys: false` leaves the profile without
- * static keys, the state of an SSO profile.
+ * that answers from `answers`. `withKeys: false` makes the profile's
+ * credentials fail to resolve, the state of an expired SSO session.
  */
 const withBedrock = async (
   answers: BedrockAnswers,
@@ -43,7 +43,7 @@ const withBedrock = async (
   const credentialsPath = path.join(directory, 'credentials');
   await writeFile(
     credentialsPath,
-    withKeys ? '[example-profile]\naws_access_key_id = AKIDEXAMPLE\naws_secret_access_key = example-secret\n' : '',
+    '[example-profile]\naws_access_key_id = AKIDEXAMPLE\naws_secret_access_key = example-secret\n',
   );
 
   const requests: string[] = [];
@@ -56,6 +56,13 @@ const withBedrock = async (
       },
     },
     env: { AWS_SHARED_CREDENTIALS_FILE: credentialsPath, AWS_CONFIG_FILE: path.join(directory, 'config') },
+    ...(withKeys
+      ? {}
+      : {
+          resolveProfileCredentials: async () => {
+            throw new Error('The SSO session associated with this profile has expired.');
+          },
+        }),
     now: () => NOW,
     fetch: (async (input: Parameters<typeof fetch>[0]) => {
       const url = new URL(String(input));
@@ -354,7 +361,7 @@ test('Codex keeps every model the CLI lists when Bedrock cannot be asked, and ca
         ['openai.gpt-6.2-sol', 'openai.gpt-6-astra', 'openai.gpt-6-luna', 'openai.gpt-5.5'],
       );
       assert.equal(catalog.BEDROCK?.refreshedAt, null);
-      assert.match(catalog.BEDROCK?.error ?? '', /AWS profile "example-profile" has no access keys/);
+      assert.match(catalog.BEDROCK?.error ?? '', /AWS credentials for profile "example-profile" could not be resolved: The SSO session/);
       assert.equal(requests.length, 0);
     },
     { withKeys: false },
