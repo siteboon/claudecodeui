@@ -100,6 +100,44 @@ describe('TerminalShortcutsPanel modifiers', () => {
     expect(xterm).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['a\u{1F600}', 'a', '\x7f'],
+    ['a\u{1F600}\u{1F600}', 'a', '\x7f\x7f'],
+    ['ab cd', 'ab ', '\x7f\x7f'],
+  ])('sends one DEL per deleted code point (%j to %j)', (before, after, expected) => {
+    const { textarea, sent, arm } = setup();
+    textarea.value = before;
+
+    arm('CTRL');
+    fireEvent.keyDown(textarea, { key: 'Unidentified', keyCode: 229 });
+    textarea.value = after;
+    fireEvent.input(textarea, { inputType: 'deleteContentBackward' });
+
+    expect(sent()).toEqual([expected]);
+  });
+
+  it.each([
+    ['CTRL', 'insertLineBreak', '\x18'],
+    ['CTRL', 'insertParagraph', '\x18'],
+    ['ALT', 'insertLineBreak', '\x1bx'],
+  ])('sends a soft-keyboard Enter with %s armed (%s) and stays armed', (modifier, inputType, chord) => {
+    const { textarea, xterm, sent, arm } = setup();
+
+    arm(modifier);
+    fireEvent.keyDown(textarea, { key: 'Unidentified', keyCode: 229 });
+    textarea.value = '\n';
+    fireEvent.input(textarea, { inputType });
+
+    expect(sent()).toEqual(['\r']);
+    expect(textarea.value).toBe('');
+    expect(screen.getByRole('button', { name: modifier }).getAttribute('aria-pressed')).toBe('true');
+    expect(xterm).not.toHaveBeenCalled();
+
+    fireEvent.input(textarea, { data: 'x' });
+
+    expect(sent()).toEqual(['\r', chord]);
+  });
+
   it('leaves other keys alone and stays armed', () => {
     const { textarea, xterm, sent, arm } = setup();
 

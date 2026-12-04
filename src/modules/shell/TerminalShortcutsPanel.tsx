@@ -46,6 +46,9 @@ type TerminalShortcutsPanelProps = {
 
 const preventFocusSteal = (e: React.PointerEvent) => e.preventDefault();
 
+// Characters outside the BMP, such as most emoji, take two UTF-16 units but one DEL.
+const countCodePoints = (text: string) => Array.from(text).length;
+
 // Ends a running composition by moving focus away and back. xterm must not see that: on blur it
 // empties the textarea, losing the composed word, and it reports the focus change to the CLI.
 function endComposition(textarea: HTMLTextAreaElement) {
@@ -109,7 +112,7 @@ export default function TerminalShortcutsPanel({
     const textarea = terminalRef.current?.textarea;
     if ((!ctrlActive && !altActive) || !textarea) return;
     let done = false;
-    let lengthBeforeKey = textarea.value.length;
+    let valueBeforeKey = textarea.value;
 
     const apply = (text: string) => {
       done = true;
@@ -131,7 +134,7 @@ export default function TerminalShortcutsPanel({
         // see the keydown either: it would compare the textarea afterwards and send a DEL for the
         // text cleared below.
         if (keyCode === 229) {
-          lengthBeforeKey = textarea.value.length;
+          valueBeforeKey = textarea.value;
           event.stopPropagation();
           return;
         }
@@ -148,9 +151,17 @@ export default function TerminalShortcutsPanel({
       if (event.type !== 'input' || done) return;
       // Deleting is not a character: pass it on, since xterm missed the keydown, and stay armed.
       if (inputType?.startsWith('delete')) {
-        const removed = Math.max(1, lengthBeforeKey - textarea.value.length);
-        lengthBeforeKey = textarea.value.length;
-        sendInput('\x7f'.repeat(removed));
+        const removed = countCodePoints(valueBeforeKey) - countCodePoints(textarea.value);
+        valueBeforeKey = textarea.value;
+        sendInput('\x7f'.repeat(Math.max(1, removed)));
+        return;
+      }
+      // Neither is Enter from a keyboard that only reports 229: send what the Enter key sends.
+      if (inputType === 'insertLineBreak' || inputType === 'insertParagraph') {
+        // As xterm does on Enter.
+        textarea.value = '';
+        valueBeforeKey = '';
+        sendInput('\r');
         return;
       }
       if (!data) return;
