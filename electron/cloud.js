@@ -35,6 +35,8 @@ export class CloudController {
     this.cloudAccount = null;
     this.cloudEnvironments = [];
     this.authState = 'logged_out';
+    // Counts disconnects, including the one before another account connects.
+    this.accountGeneration = 0;
   }
 
   getAccount() {
@@ -111,7 +113,16 @@ export class CloudController {
     return this.cloudAccount;
   }
 
+  /**
+   * Changes when the account is disconnected or replaced by another one. A
+   * reconnect of the same account keeps it, unlike the account object.
+   */
+  getAccountGeneration() {
+    return this.accountGeneration;
+  }
+
   async clearCloudAccount() {
+    this.accountGeneration += 1;
     this.cloudAccount = {
       deviceId: crypto.randomUUID(),
       email: null,
@@ -226,12 +237,12 @@ export class CloudController {
   }
 
   async startEnvironmentAndWait(environment, timeoutMs) {
-    const account = this.cloudAccount;
+    const generation = this.accountGeneration;
     await this.startEnvironment(environment);
 
     const startedAt = Date.now();
     while (Date.now() - startedAt < timeoutMs) {
-      if (this.cloudAccount !== account) {
+      if (this.accountGeneration !== generation) {
         throw new Error(`The CloudCLI account changed while ${environment.name} was starting.`);
       }
       const environments = await this.refreshCloudEnvironments();

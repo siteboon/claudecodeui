@@ -574,10 +574,12 @@ async function openLocalInDesktop() {
 }
 
 async function openEnvironmentInDesktop(environment) {
-  // An account change during the steps below closes this account's tabs; the
-  // open must not bring one of them back, or call the API for it with the new key.
-  const account = cloud.getAccount();
-  const accountChanged = () => cloud.getAccount() !== account;
+  // Disconnecting, or connecting another account, during the steps below closes
+  // this account's tabs, the placeholder included. The open must then not bring
+  // one back or call the API for it with the new key. A reconnect of the same
+  // account keeps the tabs, and the open goes on.
+  const accountGeneration = cloud.getAccountGeneration();
+  const accountChanged = () => cloud.getAccountGeneration() !== accountGeneration;
   const pendingTarget = getEnvironmentTarget(environment);
   const tabId = tabs.getTabIdForTarget(pendingTarget);
   const hadTab = Boolean(tabs.getTab(tabId));
