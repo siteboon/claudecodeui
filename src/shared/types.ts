@@ -29,9 +29,10 @@ export type ProviderModelOption = {
  * library; the server derives it from the provider, not from the options, and it is empty without effort support.
  * `CUSTOM_MODELS_ONLY` is the user's "use only my models" flag: while it is on and a custom model exists, the
  * server lists only custom models and the first is `DEFAULT`. Older servers omit it, which means off.
- * `BEDROCK` is present while the provider's CLI runs on Amazon Bedrock. The rows that are not custom are then
- * Bedrock's own models for `region`, listed at `refreshedAt` (null before the first listing), and `error`
- * says why the last listing failed. The model library shows it next to a Refresh button.
+ * `BEDROCK` is present while the provider's CLI runs on Amazon Bedrock. It describes the last listing: its
+ * `region`, its time `refreshedAt` (null before the first listing that succeeded), and why it failed in
+ * `error`. It does not say which rows `OPTIONS` holds: a failed listing leaves the built-in fallback there.
+ * The model library shows it next to a Refresh button.
  */
 export type ProviderModelsDefinition = {
   OPTIONS: ProviderModelOption[];

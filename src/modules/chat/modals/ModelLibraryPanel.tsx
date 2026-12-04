@@ -73,8 +73,11 @@ export default function ModelLibraryPanel({
   // model being edited. A failure that lands after a tab switch waits on the
   // tab that issued it.
   const [customModelsOnlyErrors, setCustomModelsOnlyErrors] = useState<Partial<Record<LLMProvider, string>>>({});
-  const [refreshingBedrock, setRefreshingBedrock] = useState(false);
-  const [bedrockRefreshError, setBedrockRefreshError] = useState<string | null>(null);
+  // Bedrock refreshes under way and their last failures, per provider, as for
+  // "use only my models": a refresh that settles after a tab switch belongs to
+  // the tab that issued it.
+  const [bedrockRefreshingProviders, setBedrockRefreshingProviders] = useState<LLMProvider[]>([]);
+  const [bedrockRefreshErrors, setBedrockRefreshErrors] = useState<Partial<Record<LLMProvider, string>>>({});
 
   useEffect(() => {
     setSelectedProvider(initialProvider);
@@ -107,6 +110,8 @@ export default function ModelLibraryPanel({
   // Present while the provider's CLI runs on Amazon Bedrock: the rows below
   // that are not custom are then Bedrock's own models.
   const bedrockSource = providerModelCatalog[selectedProvider]?.BEDROCK;
+  const refreshingBedrock = bedrockRefreshingProviders.includes(selectedProvider);
+  const bedrockRefreshError = bedrockRefreshErrors[selectedProvider];
 
   const resetForm = () => {
     setEditing(null);
@@ -120,21 +125,22 @@ export default function ModelLibraryPanel({
     setSelectedProvider(provider);
     setConfirmDeleteRecordId(null);
     setNotice(null);
-    setBedrockRefreshError(null);
     resetForm();
   };
 
+  /** Refreshes the provider whose tab issued it, and keeps the outcome with that provider. */
   const handleBedrockRefresh = async (provider: LLMProvider) => {
-    setRefreshingBedrock(true);
-    setBedrockRefreshError(null);
+    setBedrockRefreshingProviders((current) => [...current, provider]);
+    setBedrockRefreshErrors((current) => ({ ...current, [provider]: undefined }));
     try {
       await actions.refresh(provider);
     } catch (refreshError) {
-      setBedrockRefreshError(
-        refreshError instanceof Error ? refreshError.message : t('chat:modelLibrary.bedrockRefreshFailed'),
-      );
+      setBedrockRefreshErrors((current) => ({
+        ...current,
+        [provider]: refreshError instanceof Error ? refreshError.message : t('chat:modelLibrary.bedrockRefreshFailed'),
+      }));
     } finally {
-      setRefreshingBedrock(false);
+      setBedrockRefreshingProviders((current) => current.filter((entry) => entry !== provider));
     }
   };
 

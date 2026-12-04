@@ -103,6 +103,38 @@ test('a refresh the server rejects shows the server message', async () => {
   await waitFor(() => assert.equal(screen.getByRole('alert').textContent, 'Database is locked'));
 });
 
+test('a refresh that fails after a switch to another provider keeps its error on the provider that issued it', async () => {
+  let rejectCodex: ((error: Error) => void) | undefined;
+  render(
+    <ModelLibraryPanel
+      initialProvider="codex"
+      providerModelCatalog={{
+        codex: BEDROCK_CATALOG,
+        claude: { ...BEDROCK_CATALOG, BEDROCK: { region: 'us-west-2', refreshedAt: '2026-12-03T00:00:00.000Z' } },
+      }}
+      actions={createActions((provider) => (provider === 'codex'
+        ? new Promise<void>((_resolve, reject) => {
+          rejectCodex = reject;
+        })
+        : Promise.resolve()))}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: /Refresh/ }));
+  await waitFor(() => assert.notEqual(rejectCodex, undefined));
+  fireEvent.click(screen.getByRole('button', { name: /Claude/ }));
+  // Claude's own Refresh stays usable while the Codex one runs.
+  assert.equal(screen.getByRole('button', { name: /Refresh/ }).hasAttribute('disabled'), false);
+
+  rejectCodex?.(new Error('Amazon Bedrock answered 403'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(isShown('Amazon Bedrock, us-west-2'), true);
+  assert.equal(screen.queryByRole('alert'), null);
+
+  fireEvent.click(screen.getByRole('button', { name: /Codex/ }));
+  await waitFor(() => assert.equal(screen.getByRole('alert').textContent, 'Amazon Bedrock answered 403'));
+});
+
 test('a provider off Bedrock has no refresh', () => {
   render(
     <ModelLibraryPanel
