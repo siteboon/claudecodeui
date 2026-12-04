@@ -6,6 +6,7 @@ import { providerCapabilitiesService } from '@/modules/providers/services/provid
 import { providerCliService } from '@/modules/providers/services/provider-cli.service.js';
 import { providerMcpService } from '@/modules/providers/services/mcp.service.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
+import { providerUsageService } from '@/modules/providers/services/provider-usage.service.js';
 import { providerTokenUsageService } from '@/modules/providers/services/provider-token-usage.service.js';
 import { providerSkillsService } from '@/modules/providers/services/skills.service.js';
 import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
@@ -660,6 +661,21 @@ router.get(
   asyncHandler(async (req: Request, res: Response) => {
     const provider = parseProvider(req.params.provider);
     res.json(createApiSuccessResponse(await providerCliService.getCliStatus(provider)));
+  }),
+);
+
+/** Subscription plan, rate-limit windows and local token statistics. `days` (1-31), `tz` (minutes east of UTC), `refresh=1` to bypass the short limits cache. */
+router.get(
+  '/:provider/usage',
+  asyncHandler(async (req: Request, res: Response) => {
+    const provider = parseProvider(req.params.provider);
+    const days = Number(req.query.days);
+    const tzOffsetMinutes = Number(req.query.tz);
+    res.json(createApiSuccessResponse(await providerUsageService.getUsage(provider, {
+      days: Number.isFinite(days) ? days : undefined,
+      tzOffsetMinutes: Number.isFinite(tzOffsetMinutes) ? tzOffsetMinutes : undefined,
+      refresh: req.query.refresh === '1',
+    })));
   }),
 );
 
