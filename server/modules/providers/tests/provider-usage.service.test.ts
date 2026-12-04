@@ -191,6 +191,73 @@ test('windows seen in chat rate_limit_events are laid over the cached Claude lim
   });
 });
 
+test('a window first seen in chat is added to the cached Claude limits in display order', async () => {
+  await withHome(async (home) => {
+    claudeRateLimits.clear();
+    let now = NOW;
+    const service = createProviderUsageService({
+      getHomeDirectory: () => home,
+      now: () => now,
+      getAuthMethod: async () => 'credentials_file',
+      readClaudeUsage: async () => ({
+        subscription_type: 'max',
+        rate_limits_available: true,
+        rate_limits: {
+          five_hour: { utilization: 10, resets_at: '2026-12-03T14:00:00Z' },
+          seven_day: { utilization: 20, resets_at: '2026-12-07T20:00:00Z' },
+          seven_day_opus: null,
+          model_scoped: [{ display_name: 'Fable', utilization: 5 }],
+        },
+      }),
+    });
+    await service.getUsage('claude', { days: 1 });
+
+    claudeRateLimits.recordEvent({ unifiedWindows: { seven_day_opus: { utilization: 0.3, resetsAt: 1796673600 } } }, NOW + 1000);
+    now = NOW + 60_000;
+
+    const usage = await service.getUsage('claude', { days: 1 });
+    assert.deepEqual(usage.limits?.windows.map((window) => [window.id, window.percent, window.windowMinutes]), [
+      ['session', 10, 300],
+      ['weekly', 20, 10_080],
+      ['weekly_opus', 30, 10_080],
+      ['model:Fable', 5, 10_080],
+    ]);
+    claudeRateLimits.clear();
+  });
+});
+
+test('readClaudeUsageViaSdk passes on an OAuth token set only in settings.json', async () => {
+  await withHome(async (home) => {
+    const previous = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    try {
+      await mkdir(path.join(home, '.claude'), { recursive: true });
+      await writeFile(path.join(home, '.claude', 'settings.json'), JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'settings-token' } }));
+      const seen: Array<Record<string, unknown>> = [];
+      class FakeQuery {
+        async getUsage() {
+          return {};
+        }
+      }
+      const createQuery = ({ options }: { options: Record<string, unknown> }) => {
+        seen.push(options);
+        return new FakeQuery() as unknown as Record<string, unknown>;
+      };
+      await readClaudeUsageViaSdk(createQuery, home);
+      assert.equal((seen[0]?.env as NodeJS.ProcessEnv | undefined)?.CLAUDE_CODE_OAUTH_TOKEN, 'settings-token');
+      assert.deepEqual(seen[0]?.settingSources, []);
+
+      // The server's own env still wins, as it does for the CLI.
+      process.env.CLAUDE_CODE_OAUTH_TOKEN = 'process-token';
+      await readClaudeUsageViaSdk(createQuery, home);
+      assert.equal((seen[1]?.env as NodeJS.ProcessEnv | undefined)?.CLAUDE_CODE_OAUTH_TOKEN, 'process-token');
+    } finally {
+      if (previous === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+      else process.env.CLAUDE_CODE_OAUTH_TOKEN = previous;
+    }
+  });
+});
+
 test('readClaudeUsageViaSdk asks the query for usage without sending a prompt and closes it', async () => {
   const seen: Array<Record<string, unknown>> = [];
   let closed = false;
@@ -277,6 +344,48 @@ test('Codex usage counts token_count events once and reports a non-ChatGPT login
       sessions: 1,
     });
     assert.equal(usage.stats?.models[0]?.model, 'gpt-5.6-sol');
+  });
+});
+
+test('Codex usage counts history copied into an old-style fork once, under the fork as owner', async () => {
+  await withHome(async (home) => {
+    const dir = path.join(home, '.codex', 'sessions', '2026', '12', '03');
+    await mkdir(dir, { recursive: true });
+    const line = (timestamp: string, type: string, payload: Record<string, unknown>) => JSON.stringify({ timestamp, type, payload });
+    const tokenCount = (timestamp: string, total: number, input: number, output: number) => line(timestamp, 'event_msg', {
+      type: 'token_count',
+      info: {
+        total_token_usage: { total_tokens: total },
+        last_token_usage: { input_tokens: input, cached_input_tokens: 0, output_tokens: output },
+      },
+    });
+    const parent = path.join(dir, 'rollout-parent.jsonl');
+    await writeFile(parent, [
+      line('2026-12-03T08:00:00Z', 'session_meta', { id: 'thread-a' }),
+      tokenCount('2026-12-03T08:00:01Z', 110, 100, 10),
+    ].join('\n'));
+    // The fork's own session_meta, then the parent's lines copied with new timestamps, then a new request.
+    const fork = path.join(dir, 'rollout-fork.jsonl');
+    await writeFile(fork, [
+      line('2026-12-03T09:00:00Z', 'session_meta', { id: 'thread-b' }),
+      line('2026-12-03T09:00:00Z', 'session_meta', { id: 'thread-a' }),
+      tokenCount('2026-12-03T09:00:00Z', 110, 100, 10),
+      tokenCount('2026-12-03T09:05:00Z', 330, 200, 20),
+    ].join('\n'));
+    for (const file of [parent, fork]) await utimes(file, new Date(NOW), new Date(NOW));
+
+    const service = createProviderUsageService({
+      getHomeDirectory: () => home,
+      now: () => NOW,
+      readCodexRateLimits: async () => ({ account: null, rateLimits: null, rateLimitsError: 'app-server exited' }),
+    });
+    const usage = await service.getUsage('codex', { days: 1 });
+    assert.equal(usage.stats?.totals.requests, 2);
+    assert.equal(usage.stats?.totals.inputTokens, 300);
+    assert.equal(usage.stats?.totals.sessions, 2);
+    // A failed account read is not taken for a missing ChatGPT login.
+    assert.equal(usage.limits?.status, 'error');
+    assert.equal(usage.limits?.message, 'app-server exited');
   });
 });
 
