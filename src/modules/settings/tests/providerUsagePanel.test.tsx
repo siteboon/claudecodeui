@@ -3,8 +3,9 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import '@/modules/i18n';
+import AccountContent from '@/modules/settings/tabs/agents-settings/sections/content/AccountContent';
 import ProviderUsagePanel from '@/modules/settings/tabs/agents-settings/sections/content/ProviderUsagePanel';
-import type { ProviderUsage } from '@/shared/types';
+import type { ProviderAuthStatus, ProviderUsage } from '@/shared/types';
 
 const calls: Array<{ provider: string; days: number; refresh?: boolean }> = [];
 let answer: ProviderUsage;
@@ -16,6 +17,8 @@ vi.mock('@/shared/api', async (importOriginal) => {
     ...actual,
     api: {
       providers: {
+        // The account view's CLI version row is not under test here; its request never answers.
+        cliStatus: () => new Promise<Response>(() => {}),
         usage: async (provider: string, params: { days: number; tz: number; refresh?: boolean }) => {
           calls.push({ provider, days: params.days, refresh: params.refresh });
           if (failWith) {
@@ -127,5 +130,36 @@ describe('ProviderUsagePanel', () => {
     answer = { provider: 'cursor', supported: false, plan: null, limits: null, stats: null };
     const { container } = render(<ProviderUsagePanel agent="cursor" />);
     await waitFor(() => expect(container.innerHTML).toBe(''));
+  });
+});
+
+describe('AccountContent usage panel', () => {
+  const loginStatus = (accountId: string): ProviderAuthStatus => ({
+    authenticated: true,
+    email: 'Authenticated',
+    method: 'credentials_file',
+    accountId,
+    error: null,
+    loading: false,
+  });
+
+  it('reads the usage again when another account signs in behind the same placeholder email', async () => {
+    answer = claudeUsage();
+    const { rerender } = render(<AccountContent agent="claude" authStatus={loginStatus('account-a')} onLogin={() => {}} />);
+    await screen.findByText('Pro');
+    expect(calls).toHaveLength(1);
+
+    // A re-check of the same login keeps the panel and its data.
+    rerender(<AccountContent agent="claude" authStatus={loginStatus('account-a')} onLogin={() => {}} />);
+    expect(calls).toHaveLength(1);
+
+    answer = claudeUsage({ plan: 'Max' });
+    rerender(<AccountContent agent="claude" authStatus={loginStatus('account-b')} onLogin={() => {}} />);
+    expect(await screen.findByText('Max')).toBeTruthy();
+    expect(screen.queryByText('Pro')).toBeNull();
+    expect(calls).toEqual([
+      { provider: 'claude', days: 7, refresh: false },
+      { provider: 'claude', days: 7, refresh: false },
+    ]);
   });
 });

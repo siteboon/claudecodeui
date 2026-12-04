@@ -1434,6 +1434,8 @@ export type ProviderAuthStatus = {
   authenticated: boolean;
   email: string | null;
   method: string | null;
+  /** Non-secret id of the signed-in account when the server knows it (Claude `claude /login`); changes when another account signs in, even where `email` is a placeholder. */
+  accountId?: string;
   error: string | null;
   loading: boolean;
   subscriptionOverride?: ProviderAuthSubscriptionOverride;
