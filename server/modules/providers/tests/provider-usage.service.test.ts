@@ -93,7 +93,7 @@ test('Claude usage reads limits through the SDK and counts each request once acr
     const service = createProviderUsageService({
       getHomeDirectory: () => home,
       now: () => NOW,
-      getAuthStatus: async () => ({ method: 'credentials_file', email: null }),
+      getAuthStatus: async () => ({ method: 'credentials_file', email: 'Authenticated', accountId: 'account-a' }),
       readClaudeUsage: async () => {
         reads += 1;
         return {
@@ -124,16 +124,17 @@ test('Claude usage reads limits through the SDK and counts each request once acr
 
 test('cached limits are read again when another account signs in', async () => {
   await withHome(async (home) => {
-    let email = 'a@example.com';
+    // `claude /login` sessions report the `Authenticated` placeholder as their email; the account id tells them apart.
+    let accountId = 'account-a';
     let reads = 0;
     const service = createProviderUsageService({
       getHomeDirectory: () => home,
       now: () => NOW,
-      getAuthStatus: async () => ({ method: 'credentials_file', email }),
+      getAuthStatus: async () => ({ method: 'credentials_file', email: 'Authenticated', accountId }),
       readClaudeUsage: async () => {
         reads += 1;
         return {
-          subscription_type: email === 'a@example.com' ? 'pro' : 'max',
+          subscription_type: accountId === 'account-a' ? 'pro' : 'max',
           rate_limits_available: true,
           rate_limits: { five_hour: { utilization: reads * 10, resets_at: '2026-12-03T14:00:00Z' } },
         };
@@ -145,11 +146,66 @@ test('cached limits are read again when another account signs in', async () => {
     assert.equal(reads, 1);
 
     // Within the cache window, and even within the forced-refresh guard.
-    email = 'b@example.com';
+    accountId = 'account-b';
     const switched = await service.getUsage('claude', { days: 1 });
     assert.equal(reads, 2);
     assert.equal(switched.plan, 'Max');
     assert.deepEqual(switched.limits?.windows.map((window) => window.percent), [20]);
+  });
+});
+
+test('cached limits are also scoped by email where no account id is reported', async () => {
+  await withHome(async (home) => {
+    let email = 'a@example.com';
+    let reads = 0;
+    const service = createProviderUsageService({
+      getHomeDirectory: () => home,
+      now: () => NOW,
+      getAuthStatus: async () => ({ method: 'chatgpt', email }),
+      readCodexRateLimits: async () => {
+        reads += 1;
+        return { account: null, rateLimits: { primary: { usedPercent: reads * 10, windowDurationMins: 300 } }, rateLimitsError: null };
+      },
+    });
+
+    await service.getUsage('codex', { days: 1 });
+    await service.getUsage('codex', { days: 1 });
+    assert.equal(reads, 1);
+    email = 'b@example.com';
+    await service.getUsage('codex', { days: 1 });
+    assert.equal(reads, 2);
+  });
+});
+
+test('a Claude login without an account id never gets limits read for an earlier request', async () => {
+  await withHome(async (home) => {
+    let reads = 0;
+    let release: () => void = () => {};
+    const service = createProviderUsageService({
+      getHomeDirectory: () => home,
+      now: () => NOW,
+      getAuthStatus: async () => ({ method: 'credentials_file', email: 'Authenticated' }),
+      readClaudeUsage: async () => {
+        reads += 1;
+        const read = reads;
+        if (read === 1) await new Promise<void>((resolve) => { release = resolve; });
+        return {
+          subscription_type: 'pro',
+          rate_limits_available: true,
+          rate_limits: { five_hour: { utilization: read * 10, resets_at: '2026-12-03T14:00:00Z' } },
+        };
+      },
+    });
+
+    // Neither the read in flight nor its result is shared: the second login may be another account.
+    const first = service.getUsage('claude', { days: 1 });
+    await new Promise((resolve) => setImmediate(resolve));
+    const second = await service.getUsage('claude', { days: 1 });
+    assert.deepEqual(second.limits?.windows.map((window) => window.percent), [20]);
+    release();
+    assert.deepEqual((await first).limits?.windows.map((window) => window.percent), [10]);
+    await service.getUsage('claude', { days: 1 });
+    assert.equal(reads, 3);
   });
 });
 
@@ -174,7 +230,7 @@ test('Claude limits are unavailable for an API key or a login without plan limit
     const oldSdk = createProviderUsageService({
       getHomeDirectory: () => home,
       now: () => NOW,
-      getAuthStatus: async () => ({ method: 'credentials_file', email: null }),
+      getAuthStatus: async () => ({ method: 'credentials_file', email: 'Authenticated', accountId: 'account-a' }),
       readClaudeUsage: async () => {
         throw new ClaudeUsageUnsupportedError('no method');
       },
@@ -191,7 +247,7 @@ test('windows seen in chat rate_limit_events are laid over the cached Claude lim
     const service = createProviderUsageService({
       getHomeDirectory: () => home,
       now: () => now,
-      getAuthStatus: async () => ({ method: 'credentials_file', email: null }),
+      getAuthStatus: async () => ({ method: 'credentials_file', email: 'Authenticated', accountId: 'account-a' }),
       readClaudeUsage: async () => {
         reads += 1;
         return {
@@ -222,6 +278,35 @@ test('windows seen in chat rate_limit_events are laid over the cached Claude lim
   });
 });
 
+test('a window seen in chat while the limits are being read is laid over the read', async () => {
+  await withHome(async (home) => {
+    claudeRateLimits.clear();
+    let now = NOW;
+    let release: () => void = () => {};
+    const service = createProviderUsageService({
+      getHomeDirectory: () => home,
+      now: () => now,
+      getAuthStatus: async () => ({ method: 'credentials_file', email: 'Authenticated', accountId: 'account-a' }),
+      readClaudeUsage: async () => {
+        await new Promise<void>((resolve) => { release = resolve; });
+        return { subscription_type: 'pro', rate_limits_available: true, rate_limits: { five_hour: { utilization: 10, resets_at: '2026-12-03T14:00:00Z' } } };
+      },
+    });
+
+    const pending = service.getUsage('claude', { days: 1 });
+    await new Promise((resolve) => setImmediate(resolve));
+    // The SDK answer was taken before this chat turn reported 40%.
+    claudeRateLimits.recordEvent({ rateLimitType: 'five_hour', utilization: 0.4, resetsAt: 1796306400 }, NOW + 1000);
+    now = NOW + 2000;
+    release();
+
+    assert.deepEqual((await pending).limits?.windows.map((window) => window.percent), [40]);
+    now = NOW + 60_000;
+    assert.deepEqual((await service.getUsage('claude', { days: 1 })).limits?.windows.map((window) => window.percent), [40]);
+    claudeRateLimits.clear();
+  });
+});
+
 test('a window first seen in chat is added to the cached Claude limits in display order', async () => {
   await withHome(async (home) => {
     claudeRateLimits.clear();
@@ -229,7 +314,7 @@ test('a window first seen in chat is added to the cached Claude limits in displa
     const service = createProviderUsageService({
       getHomeDirectory: () => home,
       now: () => now,
-      getAuthStatus: async () => ({ method: 'credentials_file', email: null }),
+      getAuthStatus: async () => ({ method: 'credentials_file', email: 'Authenticated', accountId: 'account-a' }),
       readClaudeUsage: async () => ({
         subscription_type: 'max',
         rate_limits_available: true,

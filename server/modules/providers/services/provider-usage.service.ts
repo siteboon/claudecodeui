@@ -61,8 +61,11 @@ type ProviderUsageServiceDependencies = {
   getHomeDirectory: () => string;
   now: () => number;
   readClaudeUsage: () => Promise<unknown>;
-  /** The provider's login, as the auth status reports it. Its method and email also scope the limits cache to one account. */
-  getAuthStatus: (provider: LLMProvider) => Promise<{ method: string | null; email: string | null }>;
+  /**
+   * The provider's login, as the auth status reports it. Its method and
+   * account id (else email) also scope the limits cache to one account.
+   */
+  getAuthStatus: (provider: LLMProvider) => Promise<{ method: string | null; email: string | null; accountId?: string }>;
   readCodexRateLimits: () => Promise<{ account: unknown; rateLimits: unknown; rateLimitsError: string | null }>;
 };
 
@@ -390,9 +393,10 @@ export function createProviderUsageService(overrides: Partial<ProviderUsageServi
 
   type LimitsValue = { plan: string | null; limits: ProviderUsageLimits };
   // One entry per provider, tagged with the account it was read for: after a
-  // login change the entry belongs to someone else and is read again.
+  // login change the entry belongs to someone else and is read again. `at` is
+  // when the read started, so chat windows seen while it ran are laid over it.
   const limitsCache = new Map<LLMProvider, { account: string; at: number; value: LimitsValue }>();
-  const inflightLimits = new Map<LLMProvider, { account: string; promise: Promise<LimitsValue> }>();
+  const inflightLimits = new Map<LLMProvider, { account: string; startedAt: number; promise: Promise<LimitsValue> }>();
   const fileCache = new Map<string, CachedFile>();
 
   const limitsResult = (
@@ -487,26 +491,32 @@ export function createProviderUsageService(overrides: Partial<ProviderUsageServi
 
   const getLimits = async (provider: 'claude' | 'codex', refresh: boolean) => {
     const auth = await deps.getAuthStatus(provider).catch(() => null);
-    const account = `${auth?.method ?? ''}|${auth?.email ?? ''}`;
-    const cached = limitsCache.get(provider);
+    const account = `${auth?.method ?? ''}|${auth?.accountId ?? auth?.email ?? ''}`;
+    // A `claude /login` session is told apart by its account id; its email is
+    // usually the `Authenticated` placeholder. Without the id, two logins look
+    // the same, so nothing read for one is handed to the next request.
+    const identified = !(provider === 'claude' && auth?.method === 'credentials_file' && !auth.accountId);
+    const cached = identified ? limitsCache.get(provider) : undefined;
     const age = cached?.account === account ? deps.now() - cached.at : Infinity;
     if (cached && (age < LIMITS_MIN_REFRESH_MS || (!refresh && age < LIMITS_CACHE_MS[provider]))) {
       return provider === 'claude' ? withObservedWindows(cached) : cached.value;
     }
-    let pending = inflightLimits.get(provider);
+    let pending = identified ? inflightLimits.get(provider) : undefined;
     if (pending?.account !== account) {
       const entry = {
         account,
+        startedAt: deps.now(),
         promise: (provider === 'claude' ? readClaudeLimits(auth?.method ?? null) : readCodexLimits()).finally(() => {
           if (inflightLimits.get(provider) === entry) inflightLimits.delete(provider);
         }),
       };
-      inflightLimits.set(provider, entry);
+      if (identified) inflightLimits.set(provider, entry);
       pending = entry;
     }
-    const value = await pending.promise;
-    limitsCache.set(provider, { account, at: deps.now(), value });
-    return value;
+    const { startedAt } = pending;
+    const completed = { account, at: startedAt, value: await pending.promise };
+    if (identified) limitsCache.set(provider, completed);
+    return provider === 'claude' ? withObservedWindows(completed) : completed.value;
   };
 
   const getStats = async (provider: 'claude' | 'codex', days: number, tzOffsetMinutes: number): Promise<ProviderUsageStats> => {
