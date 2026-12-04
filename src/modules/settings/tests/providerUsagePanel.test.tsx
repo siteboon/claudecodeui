@@ -8,6 +8,7 @@ import type { ProviderUsage } from '@/shared/types';
 
 const calls: Array<{ provider: string; days: number; refresh?: boolean }> = [];
 let answer: ProviderUsage;
+let failWith: string | null = null;
 
 vi.mock('@/shared/api', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -17,6 +18,9 @@ vi.mock('@/shared/api', async (importOriginal) => {
       providers: {
         usage: async (provider: string, params: { days: number; tz: number; refresh?: boolean }) => {
           calls.push({ provider, days: params.days, refresh: params.refresh });
+          if (failWith) {
+            return new Response(JSON.stringify({ success: false, error: { message: failWith } }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+          }
           return new Response(JSON.stringify({ success: true, data: answer }), { headers: { 'Content-Type': 'application/json' } });
         },
       },
@@ -51,6 +55,7 @@ const claudeUsage = (overrides: Partial<ProviderUsage> = {}): ProviderUsage => (
 
 afterEach(() => {
   calls.length = 0;
+  failWith = null;
 });
 
 describe('ProviderUsagePanel', () => {
@@ -78,6 +83,34 @@ describe('ProviderUsagePanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Last 30 days' }));
     await waitFor(() => expect(calls.at(-1)).toEqual({ provider: 'claude', days: 30, refresh: false }));
+  });
+
+  it('shows a failed refresh beside the data it keeps', async () => {
+    answer = claudeUsage();
+    render(<ProviderUsagePanel agent="claude" />);
+    await screen.findByText('Pro');
+
+    failWith = 'usage read failed';
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh usage' }));
+    expect(await screen.findByText(/usage read failed/)).toBeTruthy();
+    expect(screen.getByText('Pro')).toBeTruthy();
+
+    failWith = null;
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh usage' }));
+    await waitFor(() => expect(screen.queryByText(/usage read failed/)).toBeNull());
+  });
+
+  it('does not show the previous range\'s statistics under a newly picked range', async () => {
+    answer = claudeUsage();
+    render(<ProviderUsagePanel agent="claude" />);
+    await screen.findByText('claude-opus-5-5');
+
+    failWith = 'usage read failed';
+    fireEvent.click(screen.getByRole('button', { name: 'Last 30 days' }));
+    expect(await screen.findByText(/usage read failed/)).toBeTruthy();
+    expect(screen.queryByTestId('provider-usage-daily')).toBeNull();
+    // The limits stay on screen.
+    expect(screen.getByText('23% used')).toBeTruthy();
   });
 
   it('explains why limits are missing for a Codex API-key login', async () => {

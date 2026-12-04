@@ -9,7 +9,7 @@ type ProviderUsageResponse = { data: ProviderUsage };
  * Used by ProviderUsagePanel (settings account view) to load one provider's
  * plan, rate-limit windows and local token statistics for the last `days`
  * days. `refresh()` asks the server to read the limits again instead of
- * serving its short cache. Mount once per provider (keyed by agent).
+ * serving its short cache. Mount once per provider and signed-in account.
  */
 export function useProviderUsage(provider: AgentProvider, days: number) {
   const [usage, setUsage] = useState<ProviderUsage | null>(null);
