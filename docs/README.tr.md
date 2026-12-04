@@ -170,6 +170,9 @@ CloudCLI, kendi frontend UI'sı ve isteğe bağlı Node.js arka ucu olan özel s
 | **[Token Cost Calculator](https://github.com/NightmareAway/cloudcli-plugin-token-cost-calculator)** | Model fiyatları ve token kullanımından API maliyetlerini hesaplar; model fiyatı hazır ayarlarını destekler |
 | **[Task Queue](https://github.com/TadMSTR/cloudcli-plugin-task-queue)** | Ajan görevlerini görüntülemek, filtrelemek ve başlatmak için görev kuyruğu paneli |
 | **[GitHub Issues Board](https://github.com/szmidtpiotr/claude-github-issue)** | GitHub Issues için Kanban panosu; çift yönlü TaskMaster senkronizasyonu ve /github-task CLI becerisi otomatik kurulumu içerir |
+| **[ccx](https://github.com/AaronWong1999/cloudcli-plugin-ccx)** | Claude ve Codex kullanımını gösterir ve açık oturumu konuşma geçmişiyle birlikte diğer ajana devreder (macOS, ccx gerekir) |
+| **[CoAgent](https://github.com/hectorqin/cloudcli-plugin-coagent)** | Bir Claude veya Codex oturumunun, her iki sağlayıcıdaki çalışan oturumlarını yönetmesini sağlar (her yazıcı çalışan kendi git worktree'sinde); plan, inceleme ve birleştirme onayları bir zaman çizelgesi sekmesinde yapılır |
+| **[Bedrock Usage](https://github.com/aichholzer/cloudcli-plugin-bedrock-usage)** | Amazon Bedrock üzerindeki Claude Code ve Codex için token kullanımı ve AWS fiyat listesine göre tahmini maliyet; isteğe bağlı olarak Cost Explorer faturasıyla karşılaştırma |
 
 ### Kendi Eklentini Yaz
 
