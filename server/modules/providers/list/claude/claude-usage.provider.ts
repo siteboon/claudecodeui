@@ -1,20 +1,25 @@
+import { readFile } from 'node:fs/promises';
 import os from 'node:os';
+import path from 'node:path';
 
 import { query } from '@anthropic-ai/claude-agent-sdk';
 
 import { buildClaudeSdkEnv } from '@/modules/providers/list/claude/claude-runtime.provider.js';
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
+import { readObjectRecord, readOptionalString } from '@/shared/utils.js';
 
 /**
  * Reads the data behind Claude Code's `/usage` (plan, 5-hour and weekly
  * windows, extra usage) through the Agent SDK, so the CLI itself reads and
  * renews the `claude /login` token and calls Anthropic. This server never
- * touches the credentials.
+ * reads the login's credentials.
  *
  * The session is started with a prompt stream that never yields, so no model
  * request is made; the usage control request is answered by the CLI on its
  * own. Settings and MCP config are ignored so it does not start the user's
- * MCP servers just to answer this.
+ * MCP servers just to answer this. The one setting the login can depend on, a
+ * `CLAUDE_CODE_OAUTH_TOKEN` in the settings.json env block (which the auth
+ * check accepts), is passed on to the CLI as an env var instead.
  *
  * The SDK marks the method experimental and says its name will change when it
  * is stabilized, so it is looked up by name pattern rather than called
@@ -52,7 +57,25 @@ export function findUsageMethod(instance: QueryLike): UsageMethod | null {
   return null;
 }
 
-export async function readClaudeUsageViaSdk(createQuery: CreateQuery = query as unknown as CreateQuery): Promise<unknown> {
+/**
+ * The `CLAUDE_CODE_OAUTH_TOKEN` in `~/.claude/settings.json`'s env block, if
+ * any. The CLI would apply it itself with user settings on; they are off here.
+ */
+async function readSettingsOAuthToken(homeDirectory: string): Promise<string | null> {
+  try {
+    const content = await readFile(path.join(homeDirectory, '.claude', 'settings.json'), 'utf8');
+    const settingsEnv = readObjectRecord(readObjectRecord(JSON.parse(content))?.env);
+    return readOptionalString(settingsEnv?.CLAUDE_CODE_OAUTH_TOKEN)?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Used by the provider usage service to read Claude's `/usage` data. */
+export async function readClaudeUsageViaSdk(
+  createQuery: CreateQuery = query as unknown as CreateQuery,
+  homeDirectory: string = os.homedir(),
+): Promise<unknown> {
   let release!: () => void;
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -64,6 +87,12 @@ export async function readClaudeUsageViaSdk(createQuery: CreateQuery = query as 
     }),
   };
 
+  const env = buildClaudeSdkEnv();
+  if (!env.CLAUDE_CODE_OAUTH_TOKEN?.trim()) {
+    const settingsToken = await readSettingsOAuthToken(homeDirectory);
+    if (settingsToken) env.CLAUDE_CODE_OAUTH_TOKEN = settingsToken;
+  }
+
   const abortController = new AbortController();
   const options: Record<string, unknown> = {
     persistSession: false,
@@ -71,7 +100,7 @@ export async function readClaudeUsageViaSdk(createQuery: CreateQuery = query as 
     strictMcpConfig: true,
     mcpServers: {},
     cwd: os.tmpdir(),
-    env: buildClaudeSdkEnv(),
+    env,
     abortController,
   };
   const executable = resolveClaudeCodeExecutablePath(process.env.CLAUDE_CLI_PATH);
