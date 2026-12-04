@@ -20,6 +20,7 @@ import type {
 import {
   AppError,
   createNormalizedMessage,
+  extractFirstValidJsonlData,
   generateMessageId,
   readObjectRecord,
   sliceTailPage,
@@ -182,6 +183,63 @@ async function findCodexHistorySource(filePath: string, threadId: string): Promi
     directory = path.dirname(directory);
   }
   return null;
+}
+
+/**
+ * Used by session removal to find indexed conversations whose native history
+ * reaches a transcript that would be removed. Follow history_base (including
+ * unindexed intermediates), since the app's fork tree and the native history
+ * chain can differ and older copied forks have no history_base.
+ */
+export async function findCodexHistoryDependents(
+  transcriptPaths: ReadonlySet<string>,
+  excludedSessionIds: ReadonlySet<string>,
+): Promise<Map<string, Set<string>>> {
+  const dependents = new Map<string, Set<string>>();
+  if (transcriptPaths.size === 0) return dependents;
+
+  const sourceByPath = new Map<string, Promise<string | null>>();
+  function readSource(filePath: string): Promise<string | null> {
+    const cached = sourceByPath.get(filePath);
+    if (cached) return cached;
+    const source = extractFirstValidJsonlData(filePath, (raw) => {
+      const row = readObjectRecord(raw);
+      if (row?.type !== 'session_meta') return null;
+      const base = readObjectRecord(readObjectRecord(row.payload)?.history_base);
+      return { threadId: readNonEmptyString(base?.thread_id), offset: base?.end_byte_offset };
+    }).then((meta) => meta?.threadId && /^[a-zA-Z0-9-]+$/.test(meta.threadId) &&
+      typeof meta.offset === 'number' && Number.isSafeInteger(meta.offset) && meta.offset >= 0
+      ? findCodexHistorySource(filePath, meta.threadId)
+      : null);
+    sourceByPath.set(filePath, source);
+    return source;
+  }
+
+  const rows = sessionsDb.getHistoryTranscriptPaths(PROVIDER)
+    .filter((row) => !excludedSessionIds.has(row.session_id));
+  // Bound concurrent file reads without walking the native session directory
+  // for every row. Only reference-backed files need their source resolved.
+  for (let offset = 0; offset < rows.length; offset += 12) {
+    await Promise.all(rows.slice(offset, offset + 12).map(async (row) => {
+      let filePath = path.resolve(row.jsonl_path);
+      const visited = new Set([filePath]);
+      const sources = new Set(transcriptPaths.has(filePath) ? [filePath] : []);
+      while (visited.size < 128) {
+        const source = await readSource(filePath);
+        if (!source) break;
+        filePath = path.resolve(source);
+        if (visited.has(filePath)) break;
+        visited.add(filePath);
+        if (transcriptPaths.has(filePath)) sources.add(filePath);
+      }
+      if (sources.size) {
+        const existing = dependents.get(row.session_id);
+        if (existing) sources.forEach((source) => existing.add(source));
+        else dependents.set(row.session_id, sources);
+      }
+    }));
+  }
+  return dependents;
 }
 
 /**

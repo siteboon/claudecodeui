@@ -1,9 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync, renameSync } from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
 import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
+import { findCodexHistoryDependents } from '@/modules/providers/list/codex/codex-sessions.provider.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
@@ -121,6 +123,106 @@ async function removeFileIfExists(filePath: string): Promise<boolean> {
     }
     throw error;
   }
+}
+
+type RemovalOptions = {
+  force?: boolean;
+  deletedFromDisk?: boolean;
+  includeDescendants?: boolean;
+  expectedScope?: string;
+};
+
+type RemovalSession = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
+type RemovalBlocker = { sessionId: string; title: string };
+type RemovedSessions = { sessionIds: string[]; activeSessionIds: string[]; projectId: string | null };
+
+const sessionsBeingRemoved = new Set<string>();
+const forksInProgress = new Map<string, number>();
+
+function getRemovalSessions(sessionId: string, force: boolean): RemovalSession[] {
+  const root = sessionsDb.getSessionById(sessionId);
+  if (!root) {
+    throw new AppError(`Session "${sessionId}" was not found.`, {
+      code: 'SESSION_NOT_FOUND',
+      statusCode: 404,
+    });
+  }
+  const descendants = sessionsDb.getForkDescendants(sessionId);
+  return [root, ...descendants.filter((session) => force || !session.isArchived)];
+}
+
+function removalScope(sessions: readonly RemovalSession[], force: boolean): string {
+  const ids = sessions.map((session) => session.session_id).sort();
+  return createHash('sha256').update(JSON.stringify([force, ids])).digest('hex');
+}
+
+function getRemovalTranscripts(sessions: readonly RemovalSession[]): Map<string, string[]> {
+  return new Map(sessions.map((session) => [
+    session.session_id,
+    [
+      // A conversation may have left earlier transcripts after edits or clearing context.
+      ...sessionsDb.getSupersededTranscriptPaths(session.session_id),
+      ...(session.jsonl_path ? [session.jsonl_path] : []),
+    ].map((file) => path.resolve(file)),
+  ]));
+}
+
+function getRemovalBlockers(
+  dependents: ReadonlyMap<string, ReadonlySet<string>>,
+  sessionIds: readonly string[],
+  transcripts: ReadonlyMap<string, string[]>,
+): RemovalBlocker[] {
+  const removedIds = new Set(sessionIds);
+  const removedPaths = new Set(sessionIds.flatMap((id) => transcripts.get(id) ?? []));
+  return Array.from(dependents.entries())
+    .filter(([id, sources]) => !removedIds.has(id) && Array.from(sources).some((source) => removedPaths.has(source)))
+    .map(([id]) => ({ sessionId: id, title: sessionsDb.getSessionById(id)?.custom_name?.trim() || id }))
+    .sort((a, b) => a.sessionId.localeCompare(b.sessionId));
+}
+
+async function deleteSessionFiles(removed: RemovedSessions, files: ReadonlySet<string>): Promise<boolean> {
+  const staged: Array<{ original: string; temporary: string }> = [];
+  try {
+    // Keep staging and the SQLite transaction in one turn so the watcher
+    // cannot mistake a staged file for an independently deleted transcript.
+    for (const original of files) {
+      const temporary = `${original}.cloudcli-remove-${randomUUID()}`;
+      try {
+        const info = lstatSync(original);
+        if (!info.isFile() && !info.isSymbolicLink()) {
+          throw new Error('Expected a transcript file.');
+        }
+        renameSync(original, temporary);
+        staged.push({ original, temporary });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+    sessionsDb.deleteSessions(removed.sessionIds);
+  } catch (error) {
+    for (const { original, temporary } of staged.reverse()) {
+      try {
+        renameSync(temporary, original);
+      } catch (restoreError) {
+        console.error('[Sessions] Could not restore staged transcript:', temporary, original, restoreError);
+      }
+    }
+    throw error;
+  }
+
+  const cleanup = await Promise.allSettled(staged.map(({ temporary }) => removeFileIfExists(temporary)));
+  if (cleanup.some((result) => result.status === 'rejected')) {
+    cleanup.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        console.error('[Sessions] Could not erase staged transcript:', staged[index].temporary, result.reason);
+      }
+    });
+    throw new AppError('Sessions were removed, but some transcript files could not be erased.', {
+      code: 'SESSION_REMOVAL_CLEANUP_FAILED',
+      details: removed,
+    });
+  }
+  return staged.length > 0;
 }
 
 /**
@@ -496,67 +598,77 @@ export const sessionsService = {
     sessionId: string,
     options: { upToAnchorId?: string; title?: string } = {},
   ): Promise<CreateAppSessionResult> {
-    const source = sessionsDb.getSessionById(sessionId);
-    if (!source) {
-      throw new AppError(`Session "${sessionId}" was not found.`, {
-        code: 'SESSION_NOT_FOUND',
-        statusCode: 404,
-      });
+    if (sessionsBeingRemoved.has(sessionId)) {
+      throw new AppError('This session is being removed.', { code: 'SESSION_BUSY', statusCode: 409 });
     }
+    forksInProgress.set(sessionId, (forksInProgress.get(sessionId) ?? 0) + 1);
+    try {
+      const source = sessionsDb.getSessionById(sessionId);
+      if (!source) {
+        throw new AppError(`Session "${sessionId}" was not found.`, {
+          code: 'SESSION_NOT_FOUND',
+          statusCode: 404,
+        });
+      }
 
-    const provider = source.provider as LLMProvider;
-    const fork = providerRegistry.resolveProvider(provider).fork;
-    if (!fork) {
-      throw new AppError(`Sessions cannot be forked for provider "${provider}".`, {
-        code: 'FORK_NOT_SUPPORTED',
-        statusCode: 409,
+      const provider = source.provider as LLMProvider;
+      const fork = providerRegistry.resolveProvider(provider).fork;
+      if (!fork) {
+        throw new AppError(`Sessions cannot be forked for provider "${provider}".`, {
+          code: 'FORK_NOT_SUPPORTED',
+          statusCode: 409,
+        });
+      }
+
+      // A session that has never run has no transcript to copy, so there is
+      // nothing a fork of it could resume from.
+      if (!source.provider_session_id || !source.jsonl_path) {
+        throw new AppError('This session has not produced a transcript yet.', {
+          code: 'FORK_SOURCE_NOT_READY',
+          statusCode: 409,
+        });
+      }
+
+      const sessionName = options.title?.trim()
+        || `${source.custom_name?.trim() || 'Session'} (fork)`;
+
+      const forked = await fork.forkSession({
+        providerSessionId: source.provider_session_id,
+        jsonlPath: source.jsonl_path,
+        projectPath: source.project_path ?? '',
+        upToAnchorId: options.upToAnchorId,
+        title: sessionName,
       });
-    }
 
-    // A session that has never run has no transcript to copy, so there is
-    // nothing a fork of it could resume from.
-    if (!source.provider_session_id || !source.jsonl_path) {
-      throw new AppError('This session has not produced a transcript yet.', {
-        code: 'FORK_SOURCE_NOT_READY',
-        statusCode: 409,
+      const forkSessionId = randomUUID();
+      sessionsDb.createForkedSession({
+        sessionId: forkSessionId,
+        provider,
+        projectPath: source.project_path ?? '',
+        customName: sessionName,
+        providerSessionId: forked.providerSessionId,
+        jsonlPath: forked.jsonlPath,
+        forkedFromSessionId: sessionId,
+        // A fork that silently dropped to the catalog default would answer
+        // differently from the conversation it was branched from.
+        model: source.model,
+        effort: source.effort,
+        permissionMode: source.permission_mode,
       });
+
+      await broadcastSessionUpserted(forkSessionId);
+
+      return {
+        sessionId: forkSessionId,
+        provider,
+        projectPath: source.project_path ?? '',
+        sessionName,
+      };
+    } finally {
+      const remaining = (forksInProgress.get(sessionId) ?? 1) - 1;
+      if (remaining) forksInProgress.set(sessionId, remaining);
+      else forksInProgress.delete(sessionId);
     }
-
-    const sessionName = options.title?.trim()
-      || `${source.custom_name?.trim() || 'Session'} (fork)`;
-
-    const forked = await fork.forkSession({
-      providerSessionId: source.provider_session_id,
-      jsonlPath: source.jsonl_path,
-      projectPath: source.project_path ?? '',
-      upToAnchorId: options.upToAnchorId,
-      title: sessionName,
-    });
-
-    const forkSessionId = randomUUID();
-    sessionsDb.createForkedSession({
-      sessionId: forkSessionId,
-      provider,
-      projectPath: source.project_path ?? '',
-      customName: sessionName,
-      providerSessionId: forked.providerSessionId,
-      jsonlPath: forked.jsonlPath,
-      forkedFromSessionId: sessionId,
-      // A fork that silently dropped to the catalog default would answer
-      // differently from the conversation it was branched from.
-      model: source.model,
-      effort: source.effort,
-      permissionMode: source.permission_mode,
-    });
-
-    await broadcastSessionUpserted(forkSessionId);
-
-    return {
-      sessionId: forkSessionId,
-      provider,
-      projectPath: source.project_path ?? '',
-      sessionName,
-    };
   },
 
   /**
@@ -873,67 +985,100 @@ export const sessionsService = {
     });
   },
 
+  /** Supplies the sidebar with the exact branch size and deletion blockers. */
+  async getSessionRemovalPreview(sessionId: string, force: boolean) {
+    const sessions = getRemovalSessions(sessionId, force);
+    const sessionIds = sessions.map((session) => session.session_id);
+    const transcripts = force ? getRemovalTranscripts(sessions) : new Map<string, string[]>();
+    const codexPaths = new Set(sessions.filter((session) => session.provider === 'codex')
+      .flatMap((session) => transcripts.get(session.session_id) ?? []));
+    const dependents = await findCodexHistoryDependents(codexPaths, new Set([sessionId]));
+
+    return {
+      sessionCount: sessions.length,
+      archivedDescendantCount: sessions.slice(1).filter((session) => session.isArchived).length,
+      scope: removalScope(sessions, force),
+      singleBlockers: getRemovalBlockers(dependents, [sessionId], transcripts),
+      branchBlockers: getRemovalBlockers(dependents, sessionIds, transcripts),
+    };
+  },
+
   /**
-   * Archives or permanently deletes one persisted session row by id.
-   *
-   * Soft-delete mirrors the project behavior by toggling `isArchived` so the
-   * row disappears from active lists but remains restorable. Force-delete
-   * optionally removes the transcript file before deleting the database row.
+   * Archives or permanently deletes one session, or the confirmed fork
+   * branch. Existing callers without a scope still act on one session.
    */
   async deleteOrArchiveSessionById(
     sessionId: string,
-    options: {
-      force?: boolean;
-      deletedFromDisk?: boolean;
-    } = {},
-  ): Promise<{ sessionId: string; action: 'archived' | 'deleted'; deletedFromDisk: boolean }> {
-    const session = sessionsDb.getSessionById(sessionId);
-    if (!session) {
-      throw new AppError(`Session "${sessionId}" was not found.`, {
-        code: 'SESSION_NOT_FOUND',
-        statusCode: 404,
+    options: RemovalOptions = {},
+  ): Promise<RemovedSessions & { sessionId: string; action: 'archived' | 'deleted'; deletedFromDisk: boolean }> {
+    const force = Boolean(options.force);
+    const branch = getRemovalSessions(sessionId, force);
+    if (options.includeDescendants && options.expectedScope !== removalScope(branch, force)) {
+      throw new AppError('The fork branch changed. Review the updated sessions before continuing.', {
+        code: 'SESSION_REMOVAL_SCOPE_CHANGED', statusCode: 409,
       });
     }
 
-    if (!options.force) {
-      sessionsDb.updateSessionIsArchived(sessionId, true);
-      return {
-        sessionId,
-        action: 'archived',
-        deletedFromDisk: false,
-      };
-    }
-
-    let removedFromDisk = false;
-    if (options.deletedFromDisk) {
-      // Every file the conversation has lived in, not just the one the row
-      // points at now: editing a message on a provider that rewinds by
-      // branching moves the session onto a copy and leaves the earlier
-      // transcript behind. Deleting only the current one would leave the
-      // replaced turns on disk, and unreachable through the app.
-      const transcripts = [
-        ...(session.jsonl_path ? [session.jsonl_path] : []),
-        ...sessionsDb.getSupersededTranscriptPaths(sessionId),
-      ];
-      for (const transcript of transcripts) {
-        removedFromDisk = (await removeFileIfExists(transcript)) || removedFromDisk;
-      }
-    }
-
-    sessionsDb.clearSupersededProviderSessions(sessionId);
-    const deleted = sessionsDb.deleteSessionById(sessionId);
-    if (!deleted) {
-      throw new AppError(`Session "${sessionId}" was not found.`, {
-        code: 'SESSION_NOT_FOUND',
-        statusCode: 404,
-      });
-    }
-
-    return {
-      sessionId,
-      action: 'deleted',
-      deletedFromDisk: removedFromDisk,
+    const sessions = options.includeDescendants ? branch : branch.slice(0, 1);
+    const sessionIds = sessions.map((session) => session.session_id);
+    const projectPath = sessions[0].project_path;
+    const project = projectPath ? projectsDb.getProjectPath(projectPath) : null;
+    const removed = {
+      sessionIds,
+      projectId: project?.project_id ?? null,
+      activeSessionIds: project?.isArchived ? [] : sessions.filter((session) => !session.isArchived)
+        .map((session) => session.session_id),
     };
+    if (sessionIds.some((id) => sessionsBeingRemoved.has(id) || forksInProgress.has(id)
+      || (options.includeDescendants && chatRunRegistry.isProcessing(id)))) {
+      throw new AppError('Wait for the affected sessions to finish before continuing.', {
+        code: 'SESSION_BUSY', statusCode: 409,
+      });
+    }
+    sessionIds.forEach((id) => sessionsBeingRemoved.add(id));
+    try {
+      if (options.includeDescendants && sessions[0].provider === 'claude') {
+        const nativeIds = new Set(sessions.map((session) => session.provider_session_id));
+        const nativeBusy = await listBusyClaudeCliSessions();
+        if (nativeBusy.some((live) => nativeIds.has(live.providerSessionId))) {
+          throw new AppError('Wait for the affected sessions to finish before continuing.', {
+            code: 'SESSION_BUSY', statusCode: 409,
+          });
+        }
+      }
+
+      const transcripts = force && options.deletedFromDisk ? getRemovalTranscripts(sessions) : new Map<string, string[]>();
+      const codexPaths = new Set(sessions.filter((session) => session.provider === 'codex')
+        .flatMap((session) => transcripts.get(session.session_id) ?? []));
+      const dependents = await findCodexHistoryDependents(codexPaths, new Set(sessionIds));
+      const blockers = getRemovalBlockers(dependents, sessionIds, transcripts);
+      if (blockers.length) {
+        throw new AppError('Other Codex sessions reference transcripts that would be erased.', {
+          code: 'SESSION_HISTORY_IN_USE', statusCode: 409, details: { blockers },
+        });
+      }
+      if (options.includeDescendants) {
+        if (sessionIds.some((id) => chatRunRegistry.isProcessing(id))) {
+          throw new AppError('Wait for the affected sessions to finish before continuing.', {
+            code: 'SESSION_BUSY', statusCode: 409,
+          });
+        }
+        if (options.expectedScope !== removalScope(getRemovalSessions(sessionId, force), force)) {
+          throw new AppError('The fork branch changed. Review the updated sessions before continuing.', {
+            code: 'SESSION_REMOVAL_SCOPE_CHANGED', statusCode: 409,
+          });
+        }
+      }
+
+      if (!force) {
+        sessionsDb.archiveSessions(sessionIds);
+        return { sessionId, ...removed, action: 'archived', deletedFromDisk: false };
+      }
+      const deletedFromDisk = await deleteSessionFiles(removed, new Set(Array.from(transcripts.values()).flat()));
+      return { sessionId, ...removed, action: 'deleted', deletedFromDisk };
+    } finally {
+      sessionIds.forEach((id) => sessionsBeingRemoved.delete(id));
+    }
   },
 
   /**

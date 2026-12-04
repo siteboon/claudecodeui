@@ -78,3 +78,10 @@ test('loading subsequent pages excludes ancestor context from the offset and ded
   assert.equal(result.current.projects[0].sessions?.length, 3);
   assert.equal(result.current.projects[0].sessionMeta?.hasMore, false);
 });
+
+test('removing an active off-page session updates its owning project total', async () => {
+  const result = await start();
+  act(() => result.current.handleSessionDelete('off-page-fork', 'project'));
+  assert.deepEqual(result.current.projects[0].sessions?.map((session) => session.id), ['leaf']);
+  assert.deepEqual(result.current.projects[0].sessionMeta, { total: 2, hasMore: true });
+});
