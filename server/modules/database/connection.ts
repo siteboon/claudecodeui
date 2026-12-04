@@ -87,6 +87,22 @@ function restrictDatabaseFiles(databasePath: string): void {
 /** The name SQLite opens as a private in-memory database instead of a file. */
 const IN_MEMORY_DATABASE = ':memory:';
 
+/**
+ * Copies a database file into one only its owner can read. `copyFileSync` would
+ * give the copy the source's mode, and a legacy file the process cannot
+ * restrict keeps a wide one.
+ */
+function copyDatabaseFile(sourcePath: string, targetPath: string): void {
+  const descriptor = fs.openSync(targetPath, 'w', 0o600);
+  try {
+    // A file that already existed keeps its mode on open.
+    if (process.platform !== 'win32') fs.fchmodSync(descriptor, 0o600);
+    fs.writeFileSync(descriptor, fs.readFileSync(sourcePath));
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
 /** Creates a missing database file owner-only, before SQLite would create it with the umask's mode. */
 function createDatabaseFile(dbPath: string): void {
   if (!fs.existsSync(dbPath)) {
@@ -107,7 +123,7 @@ function migrateLegacyDatabase(targetPath: string): void {
   if (!fs.existsSync(legacyPath)) return;
 
   try {
-    fs.copyFileSync(legacyPath, targetPath);
+    copyDatabaseFile(legacyPath, targetPath);
     console.log('Migrated legacy database', { from: legacyPath, to: targetPath });
 
 
@@ -115,7 +131,7 @@ function migrateLegacyDatabase(targetPath: string): void {
     for (const suffix of ['-wal', '-shm']) {
       const src = legacyPath + suffix;
       if (fs.existsSync(src)) {
-        fs.copyFileSync(src, targetPath + suffix);
+        copyDatabaseFile(src, targetPath + suffix);
       }
     }
   } catch (err: any) {
@@ -150,7 +166,7 @@ export function getConnection(): Database.Database {
   // An in-memory database has no file to migrate into, create or restrict,
   // and opening one leaves the files on disk as they are.
   if (dbPath !== IN_MEMORY_DATABASE) {
-    // Before the migration, whose copy keeps the mode of the file it leaves behind.
+    // The migration leaves the legacy file in place, with the same secrets.
     restrictDatabaseFiles(resolveLegacyDatabasePath());
     migrateLegacyDatabase(dbPath);
     createDatabaseFile(dbPath);
