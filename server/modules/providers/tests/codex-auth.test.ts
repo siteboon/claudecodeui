@@ -299,3 +299,25 @@ test('readBedrockTarget: reads config.toml from CODEX_HOME when it is set, as th
     });
   });
 });
+
+test('checkCredentials: reads auth.json from the same CODEX_HOME as config.toml', async () => {
+  await withTempHome(async (homeDir) => {
+    // ~/.codex holds a ChatGPT login; the CODEX_HOME the CLI runs with has none.
+    await writeCodexFile(homeDir, 'auth.json', chatGptLogin);
+    const codexHome = path.join(homeDir, 'codex-home');
+    await mkdir(codexHome, { recursive: true });
+    await writeFile(path.join(codexHome, 'config.toml'), 'model_provider = "openai"\n');
+
+    await withEnv({}, async () => {
+      assert.equal((await checkCredentials(new CodexProviderAuth())).authenticated, true);
+
+      process.env.CODEX_HOME = codexHome;
+      const unconfigured = await checkCredentials(new CodexProviderAuth());
+      assert.equal(unconfigured.authenticated, false);
+      assert.equal(unconfigured.error, 'Codex not configured');
+
+      await writeFile(path.join(codexHome, 'auth.json'), chatGptLogin);
+      assert.equal((await checkCredentials(new CodexProviderAuth())).authenticated, true);
+    });
+  });
+});

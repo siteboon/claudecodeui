@@ -52,14 +52,18 @@ export class CodexProviderAuth implements IProviderAuth {
   }
 
   /**
-   * Reads the config.toml the CLI reads: `$CODEX_HOME/config.toml` when
-   * `CODEX_HOME` is set, `~/.codex/config.toml` otherwise. The server passes
-   * its environment to the CLI. A missing or unreadable file reads as empty.
+   * The directory the CLI keeps `config.toml` and `auth.json` in: `CODEX_HOME`
+   * when it is set, `~/.codex` otherwise. The server passes its environment
+   * to the CLI.
    */
+  private resolveCodexHome(): string {
+    return readOptionalString(process.env.CODEX_HOME) ?? path.join(os.homedir(), '.codex');
+  }
+
+  /** Reads the CLI's config.toml. A missing or unreadable file reads as empty. */
   private async loadConfig(): Promise<Record<string, unknown>> {
     try {
-      const codexHome = readOptionalString(process.env.CODEX_HOME) ?? path.join(os.homedir(), '.codex');
-      const configPath = path.join(codexHome, 'config.toml');
+      const configPath = path.join(this.resolveCodexHome(), 'config.toml');
       return readObjectRecord(TOML.parse(await readFile(configPath, 'utf8'))) ?? {};
     } catch {
       return {};
@@ -133,7 +137,7 @@ export class CodexProviderAuth implements IProviderAuth {
     }
 
     try {
-      const authPath = path.join(os.homedir(), '.codex', 'auth.json');
+      const authPath = path.join(this.resolveCodexHome(), 'auth.json');
       const content = await readFile(authPath, 'utf8');
       const auth = readObjectRecord(JSON.parse(content)) ?? {};
       const tokens = readObjectRecord(auth.tokens) ?? {};
