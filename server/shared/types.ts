@@ -1120,6 +1120,15 @@ export type ProviderAuthStatus = {
   authenticated: boolean;
   email: string | null;
   method: string | null;
+  /**
+   * Non-secret id of the signed-in account, when the provider records one
+   * (Claude: `oauthAccount.accountUuid` in `~/.claude.json` for a
+   * `claude /login` session). It changes when another account signs in, even
+   * where `email` is only a placeholder such as `Authenticated`, so consumers
+   * that scope data to the login (the usage limits) key on it. Omitted when
+   * unknown.
+   */
+  accountId?: string;
   error?: string;
   /**
    * Present only when `method` is `api_key` and a valid subscription login is
