@@ -66,9 +66,12 @@ export const claudeRateLimits = {
     }
   },
 
-  /** Windows observed after `since` (ms). */
+  /**
+   * Windows observed at or after `since` (ms). Inclusive, so an event recorded
+   * in the same millisecond a read started is not lost behind that read.
+   */
   observedSince(since: number): ObservedClaudeWindow[] {
-    return [...observed.values()].filter((window) => window.observedAt > since);
+    return [...observed.values()].filter((window) => window.observedAt >= since);
   },
 
   /** For tests. */

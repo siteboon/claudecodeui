@@ -209,6 +209,73 @@ test('a Claude login without an account id never gets limits read for an earlier
   });
 });
 
+test('a Claude OAuth token login without an account id is read again on every request', async () => {
+  await withHome(async (home) => {
+    // The token can be swapped for another account's in settings.json; its label stays the same.
+    let reads = 0;
+    const service = createProviderUsageService({
+      getHomeDirectory: () => home,
+      now: () => NOW,
+      getAuthStatus: async () => ({ method: 'environment', email: 'OAuth Token (long-lived)' }),
+      readClaudeUsage: async () => {
+        reads += 1;
+        return { subscription_type: 'pro', rate_limits_available: true, rate_limits: { five_hour: { utilization: reads * 10, resets_at: '2026-12-03T14:00:00Z' } } };
+      },
+    });
+
+    await service.getUsage('claude', { days: 1 });
+    const second = await service.getUsage('claude', { days: 1 });
+    assert.equal(reads, 2);
+    assert.deepEqual(second.limits?.windows.map((window) => window.percent), [20]);
+  });
+});
+
+test('a failed limits read is not cached', async () => {
+  await withHome(async (home) => {
+    let reads = 0;
+    const service = createProviderUsageService({
+      getHomeDirectory: () => home,
+      now: () => NOW,
+      getAuthStatus: async () => ({ method: 'credentials_file', email: 'Authenticated', accountId: 'account-a' }),
+      readClaudeUsage: async () => {
+        reads += 1;
+        if (reads === 1) throw new Error('spawn failed');
+        return { subscription_type: 'pro', rate_limits_available: true, rate_limits: { five_hour: { utilization: 10, resets_at: '2026-12-03T14:00:00Z' } } };
+      },
+    });
+
+    assert.equal((await service.getUsage('claude', { days: 1 })).limits?.status, 'error');
+    // Not a forced refresh, and still inside the refresh guard.
+    assert.equal((await service.getUsage('claude', { days: 1 })).limits?.status, 'ok');
+    await service.getUsage('claude', { days: 1 });
+    assert.equal(reads, 2);
+  });
+});
+
+test('switching to a shorter range keeps the parsed files a longer range still needs', async () => {
+  await withHome(async (home) => {
+    const dir = path.join(home, '.claude', 'projects', 'p1');
+    await mkdir(dir, { recursive: true });
+    const file = path.join(dir, 's1.jsonl');
+    const fiveDaysAgo = new Date(NOW - 5 * 86_400_000);
+    await writeFile(file, claudeLine({ id: 'm1', timestamp: fiveDaysAgo.toISOString(), output: 100 }));
+    await utimes(file, fiveDaysAgo, fiveDaysAgo);
+
+    const service = createProviderUsageService({
+      getHomeDirectory: () => home,
+      now: () => NOW,
+      getAuthStatus: async () => ({ method: 'api_key', email: null }),
+    });
+    assert.equal((await service.getUsage('claude', { days: 7 })).stats?.totals.outputTokens, 100);
+    assert.equal((await service.getUsage('claude', { days: 1 })).stats?.totals.outputTokens, 0);
+
+    // Same size and mtime: a kept entry is reused rather than parsed again.
+    await writeFile(file, claudeLine({ id: 'm1', timestamp: fiveDaysAgo.toISOString(), output: 200 }));
+    await utimes(file, fiveDaysAgo, fiveDaysAgo);
+    assert.equal((await service.getUsage('claude', { days: 7 })).stats?.totals.outputTokens, 100);
+  });
+});
+
 test('Claude limits are unavailable for an API key or a login without plan limits, and missing SDK support is reported', async () => {
   await withHome(async (home) => {
     const neverRead = async () => {
@@ -298,6 +365,33 @@ test('a window seen in chat while the limits are being read is laid over the rea
     // The SDK answer was taken before this chat turn reported 40%.
     claudeRateLimits.recordEvent({ rateLimitType: 'five_hour', utilization: 0.4, resetsAt: 1796306400 }, NOW + 1000);
     now = NOW + 2000;
+    release();
+
+    assert.deepEqual((await pending).limits?.windows.map((window) => window.percent), [40]);
+    now = NOW + 60_000;
+    assert.deepEqual((await service.getUsage('claude', { days: 1 })).limits?.windows.map((window) => window.percent), [40]);
+    claudeRateLimits.clear();
+  });
+});
+
+test('a window seen in chat in the same millisecond a read starts is laid over the read', async () => {
+  await withHome(async (home) => {
+    claudeRateLimits.clear();
+    let now = NOW;
+    let release: () => void = () => {};
+    const service = createProviderUsageService({
+      getHomeDirectory: () => home,
+      now: () => now,
+      getAuthStatus: async () => ({ method: 'credentials_file', email: 'Authenticated', accountId: 'account-a' }),
+      readClaudeUsage: async () => {
+        await new Promise<void>((resolve) => { release = resolve; });
+        return { subscription_type: 'pro', rate_limits_available: true, rate_limits: { five_hour: { utilization: 10, resets_at: '2026-12-03T14:00:00Z' } } };
+      },
+    });
+
+    const pending = service.getUsage('claude', { days: 1 });
+    await new Promise((resolve) => setImmediate(resolve));
+    claudeRateLimits.recordEvent({ rateLimitType: 'five_hour', utilization: 0.4, resetsAt: 1796306400 }, NOW);
     release();
 
     assert.deepEqual((await pending).limits?.windows.map((window) => window.percent), [40]);
