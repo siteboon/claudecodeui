@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { mock } from 'node:test';
 
-import { closeConnection, copyDatabaseFiles, getConnection } from '@/modules/database/connection.js';
+import { closeConnection, copyDatabaseFiles, getConnection, migrateLegacyDatabase } from '@/modules/database/connection.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
 
 const isWindows = process.platform === 'win32';
@@ -174,5 +174,46 @@ test('a rename that fails removes the copies already in place and the temporary 
 
     assert.equal(renames, 2);
     assert.deepEqual(fs.readdirSync(directory).sort(), ['legacy.db', 'legacy.db-wal']);
+  });
+});
+
+test('a log left beside the target by a killed start is not kept with a database that has none', async () => {
+  await withUmask((directory) => {
+    const source = path.join(directory, 'legacy.db');
+    const target = path.join(directory, 'auth.db');
+    fs.writeFileSync(source, randomBytes(4096));
+    // Renamed into place before the start was killed; the legacy log has since been checkpointed away.
+    fs.writeFileSync(`${target}-wal`, randomBytes(4096));
+    fs.writeFileSync(`${target}-shm`, randomBytes(4096));
+
+    copyDatabaseFiles(source, target);
+
+    assert.deepEqual(fs.readdirSync(directory).sort(), ['auth.db', 'legacy.db']);
+  });
+});
+
+test('a migration that fails stops the start, so the next one migrates', async () => {
+  await withUmask((directory) => {
+    const legacy = path.join(directory, 'legacy.db');
+    const target = path.join(directory, 'data', 'auth.db');
+    fs.mkdirSync(path.dirname(target));
+    fs.writeFileSync(legacy, randomBytes(4096));
+
+    failingCall('writeSync', 1, () => {
+      assert.throws(() => migrateLegacyDatabase(target, legacy), (error: Error) => {
+        assert.match(error.message, /Could not migrate the legacy database .*no space left on device/);
+        assert.equal((error.cause as NodeJS.ErrnoException).code, 'ENOSPC');
+        return true;
+      });
+    });
+    assert.deepEqual(fs.readdirSync(path.dirname(target)), []);
+
+    const log = mock.method(console, 'log', () => {});
+    try {
+      migrateLegacyDatabase(target, legacy);
+    } finally {
+      log.mock.restore();
+    }
+    assert.ok(fs.readFileSync(target).equals(fs.readFileSync(legacy)));
   });
 });

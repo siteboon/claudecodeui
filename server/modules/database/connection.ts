@@ -139,6 +139,11 @@ export function copyDatabaseFiles(sourcePath: string, targetPath: string): void 
   const suffixes = ['', '-wal', '-shm'].filter((suffix) => suffix === '' || fs.existsSync(sourcePath + suffix));
   const writtenPaths: string[] = [];
   try {
+    // The database is not there yet, so a log beside it is left from a start
+    // killed part-way, and may not match the database copied now.
+    for (const suffix of ['-wal', '-shm']) {
+      if (!suffixes.includes(suffix)) fs.rmSync(targetPath + suffix, { force: true });
+    }
     const renames = suffixes.map((suffix) => {
       const temporaryPath = copyToTemporaryFile(sourcePath + suffix, targetPath + suffix);
       writtenPaths.push(temporaryPath);
@@ -170,21 +175,28 @@ function createDatabaseFile(dbPath: string): void {
 /**
  * If the database was moved to an external location (e.g. ~/.cloudcli/)
  * but the user still has a legacy auth.db inside the install directory,
- * copy it to the new location as a one-time migration.
+ * copy it to the new location as a one-time migration. A failed copy stops
+ * the start: carrying on would create an empty database at the new location,
+ * and its existence would stop every later start from migrating. Called by
+ * `getConnection`, and exported, with the legacy path, for the connection tests.
  */
-function migrateLegacyDatabase(targetPath: string): void {
-  const legacyPath = resolveLegacyDatabasePath();
-
+export function migrateLegacyDatabase(targetPath: string, legacyPath = resolveLegacyDatabasePath()): void {
   if (targetPath === legacyPath) return;
   if (fs.existsSync(targetPath)) return;
   if (!fs.existsSync(legacyPath)) return;
 
   try {
     copyDatabaseFiles(legacyPath, targetPath);
-    console.log('Migrated legacy database', { from: legacyPath, to: targetPath });
-  } catch (err: any) {
-    console.error('Could not migrate legacy database', { error: err.message });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Could not migrate the legacy database ${legacyPath} to ${targetPath}: ${reason}. `
+        + 'Nothing was written there. Fix the cause and start again, '
+        + 'or move the legacy database away to start with a new one.',
+      { cause: error },
+    );
   }
+  console.log('Migrated legacy database', { from: legacyPath, to: targetPath });
 }
 
 
