@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { Archive, Check, Edit2, GitBranch, MoreHorizontal, Trash2, X } from 'lucide-react';
+import { AlarmClock, Archive, Check, Edit2, GitBranch, MoreHorizontal, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
+import { api } from '@/shared/api';
 import { ActionMenu } from '@/shared/ui';
 import { cn } from '@/shared/utils';
 import type { LLMProvider } from '@/shared/types';
@@ -33,6 +34,8 @@ type SessionOptionsProps = {
   onFork?: () => void;
   /** Withheld where the row has nowhere to send an archive or delete. */
   canDelete?: boolean;
+  /** Periodic progress check-ins; undefined where the row does not know, which hides the item. */
+  checkIn?: boolean;
   className?: string;
   t: TFunction;
 };
@@ -63,6 +66,7 @@ export default function SessionOptions({
   onDeleteSession,
   onFork,
   canDelete = true,
+  checkIn,
   className,
   t,
 }: SessionOptionsProps) {
@@ -190,6 +194,18 @@ export default function SessionOptions({
               description: 'Continue from a copy, leaving this one untouched.',
               icon: GitBranch,
               onSelect: onFork,
+            }] : []),
+            ...(checkIn !== undefined ? [{
+              key: 'check-in',
+              label: checkIn ? 'Stop progress check-ins' : 'Check in on progress',
+              description: checkIn ? undefined : 'Wake this session on a timer and ask for a progress report.',
+              icon: AlarmClock,
+              // The row changes through the server's session update; only a failure is handled here.
+              onSelect: () => {
+                api.scheduledMessages.setCheckIn(sessionId, !checkIn)
+                  .then((response) => { if (!response.ok) throw new Error(`HTTP ${response.status}`); })
+                  .catch(() => alert('Failed to change progress check-ins. Please try again.'));
+              },
             }] : []),
             ...(canDelete && !isProcessing ? [{
               key: 'archive',

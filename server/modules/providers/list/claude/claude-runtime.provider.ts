@@ -1210,6 +1210,11 @@ async function queryClaudeSDK(
   // True while the process is being held open for background work, so a later
   // `result` can be recognised as that work reporting back.
   let heldForBackgroundWork = false;
+  // Set when a message is steered into a process held with no tracked task
+  // outstanding, so the hold rests on untracked work (a Monitor emits no task
+  // events). Nothing reports when that work ends, so from then on no `result`
+  // or stopped task releases the process; the idle ceiling or a new turn does.
+  let steeredIntoUntrackedHold = false;
   // Set once a turn publishes a budget read from an assistant message, so the
   // turn-ending `result` is only mined for usage when nothing better arrived.
   let assistantBudgetSent = false;
@@ -1297,13 +1302,17 @@ async function queryClaudeSDK(
   // turn; a turn that ends before one runs it as a follow-up turn instead.
   // Refused once the turn has been reported complete: the client then sends
   // it as an ordinary new turn.
+  // After the turn is reported complete, only a process held open for
+  // background work can still take a message: the CLI reads it in a
+  // follow-up turn, the way it relays a finished task.
+  const steerClosed = () => turnCompleteSent && !heldForBackgroundWork;
   const steerIntoTurn: SteerInput = async ({ command: steerCommand, images, files, messageId }) => {
-    if (turnCompleteSent) {
+    if (steerClosed()) {
       return false;
     }
     const [steerMessage] = await buildPromptMessages(steerCommand, images, files, options.cwd);
     // Reading attachments takes a moment; the turn may have ended meanwhile.
-    if (turnCompleteSent || !steerMessage) {
+    if (steerClosed() || !steerMessage) {
       return false;
     }
     pendingSteerIds.add(messageId);
@@ -1312,6 +1321,8 @@ async function queryClaudeSDK(
     if (!pushed) {
       pendingSteerIds.delete(messageId);
       steeredMessageIds.delete(messageId);
+    } else if (turnCompleteSent && !backgroundWork.hasOutstanding(sessionKey()!)) {
+      steeredIntoUntrackedHold = true;
     }
     return pushed;
   };
@@ -1563,10 +1574,11 @@ async function queryClaudeSDK(
           sessionName: sessionSummary,
           stopReason: 'completed'
         });
-      } else if (heldForBackgroundWork && !abortPending && !stillOutstanding) {
+      } else if (heldForBackgroundWork && !abortPending && !stillOutstanding && !steeredIntoUntrackedHold) {
         // A result after the turn already reported complete means the work we
         // held the process open for has finished and pushed a follow-up turn
-        // — the last of it, when nothing else is still running.
+        // — the last of it, when nothing else is still running. A turn for a
+        // message steered into the hold is not that work reporting back.
         notifyBackgroundWorkCompleted({
           userId: ws?.userId || null,
           provider: 'claude',
@@ -1590,7 +1602,8 @@ async function queryClaudeSDK(
       // `startsBackgroundWork`, but the CLI runs it in the foreground and
       // it has settled before this `result` — holding for it kept a process
       // alive for the full ceiling with nothing outstanding.
-      const holdForTurn = sawTaskEventThisTurn ? stillOutstanding : backgroundWorkPending || stillOutstanding;
+      const holdForTurn = steeredIntoUntrackedHold
+        || (sawTaskEventThisTurn ? stillOutstanding : backgroundWorkPending || stillOutstanding);
       backgroundWorkPending = false;
       sawTaskEventThisTurn = false;
       if (holdForTurn) {
@@ -1755,6 +1768,7 @@ async function queryClaudeSDK(
         && message.subtype === 'task_notification'
         && message.status === 'stopped'
         && !backgroundWork.hasOutstanding(sessionKey()!)
+        && !steeredIntoUntrackedHold
       ) {
         heldForBackgroundWork = false;
         maybeReleasePromptStream();
@@ -1924,9 +1938,10 @@ async function abortClaudeSDKSession(sessionId: string) {
  * follow-up turn on the same process, and the run is not reported complete
  * until it has.
  *
- * Resolves false when the session has no live run or its turn has already been
- * reported complete — the message could only start a new turn then, which is
- * the caller's to send.
+ * Resolves false when the session has no live run, or its turn has already been
+ * reported complete and nothing holds its process open — the message could
+ * only start a new turn then, which is the caller's to send. A process held for
+ * background work reads it in a follow-up turn.
  * @param {string} sessionId - App session identifier
  * @param {string} command - The message text
  * @param {Object} options - `images`, `files` (verified descriptors) and `messageId`
