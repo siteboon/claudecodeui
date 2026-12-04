@@ -492,10 +492,12 @@ export function createProviderUsageService(overrides: Partial<ProviderUsageServi
   const getLimits = async (provider: 'claude' | 'codex', refresh: boolean) => {
     const auth = await deps.getAuthStatus(provider).catch(() => null);
     const account = `${auth?.method ?? ''}|${auth?.accountId ?? auth?.email ?? ''}`;
-    // A `claude /login` session is told apart by its account id; its email is
-    // usually the `Authenticated` placeholder. Without the id, two logins look
-    // the same, so nothing read for one is handed to the next request.
-    const identified = !(provider === 'claude' && auth?.method === 'credentials_file' && !auth.accountId);
+    // A Claude subscription login is told apart by its account id: a `claude
+    // /login` email is usually the `Authenticated` placeholder, and an OAuth
+    // token reports a fixed label. Without the id, two logins look the same, so
+    // nothing read for one is handed to the next request. An API key has no
+    // limits to read.
+    const identified = !(provider === 'claude' && auth?.method !== 'api_key' && !auth?.accountId);
     const cached = identified ? limitsCache.get(provider) : undefined;
     const age = cached?.account === account ? deps.now() - cached.at : Infinity;
     if (cached && (age < LIMITS_MIN_REFRESH_MS || (!refresh && age < LIMITS_CACHE_MS[provider]))) {
@@ -515,7 +517,9 @@ export function createProviderUsageService(overrides: Partial<ProviderUsageServi
     }
     const { startedAt } = pending;
     const completed = { account, at: startedAt, value: await pending.promise };
-    if (identified) limitsCache.set(provider, completed);
+    // A failed read is not kept, so the next load tries again instead of
+    // showing the same error until the cache runs out.
+    if (identified && completed.value.limits.status !== 'error') limitsCache.set(provider, completed);
     return provider === 'claude' ? withObservedWindows(completed) : completed.value;
   };
 
@@ -542,10 +546,13 @@ export function createProviderUsageService(overrides: Partial<ProviderUsageServi
       }
       records.push(...cached.records);
     }
-    // Files that fell out of the window are dropped so the cache does not grow forever.
-    const live = new Set(files.map((file) => file.path));
-    for (const key of fileCache.keys()) {
-      if (!live.has(key) && key.startsWith(provider === 'claude' ? path.join(home, '.claude') : path.join(home, '.codex'))) {
+    // Files older than the longest range are dropped so the cache does not grow
+    // forever. Files outside only this range stay, so switching back to a
+    // longer range does not parse them again.
+    const retainSince = now - (USAGE_STATS_MAX_DAYS + 1) * 86_400_000;
+    const prefix = provider === 'claude' ? path.join(home, '.claude') : path.join(home, '.codex');
+    for (const [key, entry] of fileCache) {
+      if (entry.mtimeMs < retainSince && key.startsWith(prefix)) {
         fileCache.delete(key);
       }
     }
