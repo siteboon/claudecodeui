@@ -21,6 +21,7 @@ type ProviderAuthStatusPayload = {
   authenticated?: boolean;
   email?: string | null;
   method?: string | null;
+  accountId?: string | null;
   error?: string | null;
   subscriptionOverride?: ProviderAuthSubscriptionOverride | null;
   installedVersion?: string | null;
@@ -45,6 +46,7 @@ const toProviderAuthStatus = (
   authenticated: Boolean(payload.authenticated),
   email: payload.email ?? null,
   method: payload.method ?? null,
+  ...(payload.accountId ? { accountId: payload.accountId } : {}),
   error: payload.error ?? fallbackError,
   loading: false,
   // Only the Claude provider ever sends this, and only while a key is bypassing
