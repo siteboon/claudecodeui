@@ -1,4 +1,5 @@
 import { api } from '@/shared/api';
+import type { PluginProviderUsageResult } from '@/modules/plugins/pluginProviderUsage';
 
 /** What a plugin module exports to render chat rows for the tools its manifest lists in `toolRenderers`. */
 export type PluginToolRendererModule = {
@@ -33,6 +34,11 @@ export type PluginToolHostApi = {
   archiveSession(sessionId: string): Promise<{ ok: true } | { ok: false; error: string }>;
   /** Deletes one session and its transcript, as the sidebar's session delete does. */
   deleteSession(sessionId: string): Promise<{ ok: true } | { ok: false; error: string }>;
+  /**
+   * The settings usage panel's reading for `provider` ('claude', 'codex'): plan, rate-limit windows and local token
+   * statistics for the last `days` days (default 7). Shares the server's limits cache; it cannot force a fresh read.
+   */
+  getProviderUsage(provider: string, options?: { days?: number }): Promise<PluginProviderUsageResult>;
 };
 
 export type PluginToolHandle = {
