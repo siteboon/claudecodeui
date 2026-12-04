@@ -103,6 +103,8 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
   // On Amazon Bedrock the CLI authenticates with AWS. The server's label names
   // the provider and its credential source. A CLI login changes nothing there.
   const usesBedrock = authStatus.method === 'bedrock';
+  // A Claude subscription login with no account id cannot be told apart from the next one.
+  const loginUnidentified = agent === 'claude' && authStatus.method !== 'api_key' && !usesBedrock && !authStatus.accountId;
 
   return (
     <div className="space-y-6">
@@ -202,9 +204,10 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
         </div>
       </div>
 
-      {authStatus.authenticated && (agent === 'claude' || agent === 'codex') && (
+      {authStatus.authenticated && (agent === 'claude' || agent === 'codex') && !(loginUnidentified && authStatus.loading) && (
         // Keyed by the signed-in account too: limits belong to the login, so another login starts a fresh read.
         // A `claude /login` email is often only the `Authenticated` placeholder; its account id tells logins apart.
+        // Without an id, each status check (such as the one after a re-login) closes the panel, so it reads again.
         <ProviderUsagePanel key={`${agent}:${authStatus.method ?? ''}:${authStatus.accountId ?? authStatus.email ?? ''}`} agent={agent} />
       )}
     </div>
