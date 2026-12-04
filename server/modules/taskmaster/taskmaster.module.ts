@@ -40,6 +40,8 @@ export const taskmasterRoutes = createTaskmasterRouter({
   spawnProcess: spawn,
   taskmasterCli,
   resolveProjectPathById: (projectId) => projectsDb.getProjectPathById(projectId),
-  listProjectPaths: () => projectsDb.getProjectPaths().map((project) => project.project_path),
+  // Archived projects stay on disk, and their programs on PATH.
+  listProjectPaths: () => [...projectsDb.getProjectPaths(), ...projectsDb.getArchivedProjectPaths()]
+    .map((project) => project.project_path),
   taskmasterService,
 });

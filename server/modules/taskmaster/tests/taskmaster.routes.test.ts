@@ -18,7 +18,7 @@ import { createTaskmasterRouter } from '../taskmaster.routes.js';
 /** A CLI lookup that always finds an installed program; the spawn stub decides the rest. */
 const installedCli: Parameters<typeof createTaskmasterRouter>[0]['taskmasterCli'] = {
   resolve: () => ({ executable: '/usr/local/bin/task-master', environment: { PATH: '/usr/local/bin' } }),
-  buildInitCommand: (executable) => `'${executable}' init`,
+  buildInitCommand: (cli) => `'${cli.executable}' init`,
 };
 
 test('tasks route resolves project ids through the injected project adapter', async () => {
@@ -273,7 +273,7 @@ test('changing a task runs the installed CLI, never a program the repository shi
       spawnProcess: spawn,
       taskmasterCli,
       listProjectPaths: () => [],
-    resolveProjectPathById: () => projectPath,
+      resolveProjectPathById: () => projectPath,
       taskmasterService: noMcpServer,
     });
 
@@ -290,6 +290,34 @@ test('changing a task runs the installed CLI, never a program the repository shi
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('a task run keeps every registered project out of the lookup, as the installation check does', async () => {
+  const lookups: string[][] = [];
+  const router = createTaskmasterRouter({
+    fileSystem: fs,
+    fileSystemPromises: fs.promises,
+    spawnProcess: (() => { throw new Error('spawn should not run'); }) as unknown as
+      Parameters<typeof createTaskmasterRouter>[0]['spawnProcess'],
+    taskmasterCli: {
+      resolve: (projectPaths) => { lookups.push(projectPaths); return null; },
+      buildInitCommand: () => '',
+    },
+    listProjectPaths: () => ['/work/a', '/work/b'],
+    resolveProjectPathById: () => '/work/a',
+    taskmasterService: noMcpServer,
+  });
+
+  await withRouter(router, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/update-task/project-1/1`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ status: 'done' }),
+    });
+    assert.equal(response.status, 500);
+  });
+  // A PATH entry inside /work/b would otherwise run in /work/a.
+  assert.deepEqual(lookups, [['/work/a', '/work/a', '/work/b']]);
 });
 
 test('without an installed CLI a task change fails and nothing is started', async () => {

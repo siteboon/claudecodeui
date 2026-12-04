@@ -38,6 +38,18 @@ export function createTaskmasterCliService(dependencies: TaskmasterCliDependenci
     );
   }
 
+  function findPathKey(environment: NodeJS.ProcessEnv): string {
+    return Object.keys(environment).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
+  }
+
+  /** Quotes one word for the plain shell: PowerShell on Windows, bash elsewhere. */
+  function quoteForShell(value: string): string {
+    // PowerShell also closes a single-quoted string on the curly single quotes.
+    return isWindows
+      ? `'${value.replace(/['\u2018\u2019\u201A\u201B]/g, '$&$&')}'`
+      : `'${value.replace(/'/g, `'\\''`)}'`;
+  }
+
   function getProgramNames(): string[] {
     if (!isWindows) return [CLI_COMMAND];
     // npm installs a .cmd shim, and also .ps1 and extensionless ones that
@@ -57,7 +69,7 @@ export function createTaskmasterCliService(dependencies: TaskmasterCliDependenci
      */
     resolve(projectPaths: string[]): TaskmasterCli | null {
       const environment = { ...dependencies.environment };
-      const pathKey = Object.keys(environment).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
+      const pathKey = findPathKey(environment);
       const homeDirectory = dependencies.getHomeDirectory();
       const excludedPaths = projectPaths.filter((projectPath) => !isInside(projectPath, homeDirectory));
       const directories = (environment[pathKey] ?? '')
@@ -84,14 +96,27 @@ export function createTaskmasterCliService(dependencies: TaskmasterCliDependenci
     },
 
     /**
-     * The terminal command that initializes a project with the CLI at this path,
-     * quoted for the plain shell: PowerShell on Windows, bash elsewhere. The
-     * terminal runs in the project, so the CLI is not looked up by name there.
+     * The terminal command that initializes a project with this CLI, for the
+     * plain shell: PowerShell on Windows, bash elsewhere. The terminal runs in
+     * the project with the server's environment and ends with the command, so
+     * the command carries the search-path protection of `resolve` itself: the
+     * CLI by its path, the PATH without the entries `resolve` dropped, and on
+     * Windows no search of the project directory when the shim starts `node`.
      */
-    buildInitCommand(executable: string): string {
-      return isWindows
-        ? `& '${executable.replace(/'/g, "''")}' init`
-        : `'${executable.replace(/'/g, `'\\''`)}' init`;
+    buildInitCommand(cli: TaskmasterCli): string {
+      const searchPath = cli.environment[findPathKey(cli.environment)] ?? '';
+      const serverSearchPath = dependencies.environment[findPathKey(dependencies.environment)] ?? '';
+      // An unchanged PATH is left out, so the usual command stays short.
+      const setsSearchPath = searchPath !== serverSearchPath;
+      if (isWindows) {
+        return [
+          ...(setsSearchPath ? [`$env:Path = ${quoteForShell(searchPath)}`] : []),
+          "$env:NoDefaultCurrentDirectoryInExePath = '1'",
+          `& ${quoteForShell(cli.executable)} init`,
+        ].join('; ');
+      }
+      const pathAssignment = setsSearchPath ? `PATH=${quoteForShell(searchPath)} ` : '';
+      return `${pathAssignment}${quoteForShell(cli.executable)} init`;
     },
   };
 }

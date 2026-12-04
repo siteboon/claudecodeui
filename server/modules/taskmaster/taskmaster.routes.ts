@@ -26,7 +26,7 @@ type TaskmasterRouterDependencies = {
     spawnProcess: typeof import('cross-spawn').default;
     taskmasterCli: ReturnType<typeof createTaskmasterCliService>;
     resolveProjectPathById(projectId: string): string | null;
-    /** Every registered project, which the installation check keeps out of PATH. */
+    /** Every registered project, archived ones too; no CLI lookup may take a program from one. */
     listProjectPaths(): string[];
     taskmasterService: ReturnType<typeof createTaskmasterService>;
 };
@@ -93,7 +93,9 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
      * project itself, and sends `input` to it. Calls `onComplete` once.
      */
     function runTaskmasterProcess(projectPath, args, onComplete, input = '') {
-        const cli = taskmasterCli.resolve([projectPath]);
+        // Another project's program would run here as well, and the setup
+        // terminal's command is resolved with the same list.
+        const cli = taskmasterCli.resolve([projectPath, ...listProjectPaths()]);
         if (!cli) {
             process.nextTick(() => onComplete({
                 code: null,
@@ -166,7 +168,7 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
                 isInstalled: true,
                 installPath: cli.executable,
                 version,
-                initCommand: taskmasterCli.buildInitCommand(cli.executable),
+                initCommand: taskmasterCli.buildInitCommand(cli),
                 reason: null
             });
             versionChild.once('close', (versionCode) => settle(versionCode === 0 ? versionOutput.trim() : 'unknown'));
