@@ -1852,3 +1852,65 @@ export type CliApplication = {
 export type SandboxCommandService = {
   execute(argumentsList: string[]): Promise<number>;
 };
+
+//----------------- PROVIDER SUBSCRIPTION USAGE ------------
+
+/** One rate-limit window of a subscription (Claude's 5-hour session or weekly cap, Codex's primary/secondary window), as a percentage used. `id` is stable per provider so the UI can label it; `windowMinutes` lets it label windows it does not know. */
+export type ProviderUsageWindow = {
+  id: string;
+  /** Provider-supplied name for windows the UI has no label for (Claude's per-model weekly buckets). */
+  label?: string | null;
+  percent: number;
+  /** ISO time the window resets; null when the provider did not say. */
+  resetsAt: string | null;
+  windowMinutes: number | null;
+};
+
+/** Pay-as-you-go credits a subscription can fall back on once its windows are used up. Amounts are in major currency units. */
+export type ProviderUsageExtra = {
+  enabled: boolean;
+  used: number | null;
+  limit: number | null;
+  currency: string | null;
+  percent: number | null;
+};
+
+/** The provider's own report of how much of the subscription is used. `unavailable` means this login has no subscription limits to read (an API key, a non-ChatGPT Codex login); `error` means reading them failed. */
+export type ProviderUsageLimits = {
+  status: 'ok' | 'unavailable' | 'error';
+  windows: ProviderUsageWindow[];
+  extra: ProviderUsageExtra | null;
+  /** Short reason for `unavailable` / `error`. */
+  message: string | null;
+  /** When the limits were read from the provider (they are cached briefly). */
+  fetchedAt: string | null;
+};
+
+/** Token counts summed over model requests. `inputTokens` excludes cached input. */
+export type ProviderUsageTokens = {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  requests: number;
+};
+
+/** Token use counted from this host's local transcripts over the last `days` days, per local day and per model. */
+export type ProviderUsageStats = {
+  days: number;
+  totals: ProviderUsageTokens & { sessions: number };
+  /** One entry per day, oldest first, including days with no use. `date` is YYYY-MM-DD in the requested time zone. */
+  daily: Array<ProviderUsageTokens & { date: string }>;
+  /** Most-used first. */
+  models: Array<ProviderUsageTokens & { model: string }>;
+};
+
+/** Subscription plan, rate-limit windows and local token statistics of one provider, shown in the settings account view. */
+export type ProviderUsage = {
+  provider: LLMProvider;
+  /** False for providers whose usage this server cannot read; nothing else is filled in then. */
+  supported: boolean;
+  plan: string | null;
+  limits: ProviderUsageLimits | null;
+  stats: ProviderUsageStats | null;
+};
