@@ -11,6 +11,7 @@ type ClaudeCredentialsStatus = {
   authenticated: boolean;
   email: string | null;
   method: string | null;
+  accountId?: string;
   error?: string;
   subscriptionOverride?: ProviderAuthSubscriptionOverride;
 };
@@ -70,6 +71,7 @@ export class ClaudeProviderAuth implements IProviderAuth {
       authenticated: credentials.authenticated,
       email: credentials.authenticated ? credentials.email || 'Authenticated' : credentials.email,
       method: credentials.method,
+      ...(credentials.authenticated && credentials.accountId ? { accountId: credentials.accountId } : {}),
       error: credentials.authenticated ? undefined : credentials.error || 'Not authenticated',
       ...(credentials.subscriptionOverride ? { subscriptionOverride: credentials.subscriptionOverride } : {}),
     };
@@ -148,7 +150,28 @@ export class ClaudeProviderAuth implements IProviderAuth {
       return { authenticated: true, email: 'OAuth Token (long-lived)', method: 'environment' };
     }
 
-    return this.readCredentialsFile();
+    const login = await this.readCredentialsFile();
+    if (!login.authenticated) {
+      return login;
+    }
+    const accountId = await this.readLoginAccountId();
+    return accountId ? { ...login, accountId } : login;
+  }
+
+  /**
+   * Reads the id of the account `claude /login` signed in from
+   * `~/.claude.json` (`oauthAccount.accountUuid`). `.credentials.json` holds
+   * only tokens, so this is what tells two logins apart. Null when the file or
+   * the field is missing.
+   */
+  private async readLoginAccountId(): Promise<string | null> {
+    try {
+      const content = await readFile(path.join(os.homedir(), '.claude.json'), 'utf8');
+      const config = readObjectRecord(JSON.parse(content));
+      return readOptionalString(readObjectRecord(config?.oauthAccount)?.accountUuid) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /**
