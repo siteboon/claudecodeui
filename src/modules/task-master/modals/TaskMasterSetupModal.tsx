@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/shared/utils';
 import { Shell } from '@/modules/shell';
+import { useTasksSettings } from '@/modules/task-master/context/TasksSettingsContext';
 import type { TaskMasterProject } from '@/shared/types';
 
 type TaskMasterSetupModalProps = {
@@ -15,8 +16,16 @@ type TaskMasterSetupModalProps = {
 
 /** Rendered by TaskBoard and NextTaskBanner to run TaskMaster initialisation for a project in an embedded shell. */
 export default function TaskMasterSetupModal({ isOpen, project, onClose, onAfterClose = null }: TaskMasterSetupModalProps) {
-  const { t } = useTranslation('tasks');
+  const { t } = useTranslation(['tasks', 'settings', 'common']);
+  const { installationStatus, isCheckingInstallation } = useTasksSettings();
   const [isTaskMasterComplete, setIsTaskMasterComplete] = useState(false);
+
+  // The shell runs in the project, where npx prefers a task-master program the
+  // repository ships. Only the CLI the server found is started, by its path.
+  const initCommand = installationStatus?.installation?.initCommand ?? null;
+  // The install instructions need a status that says so; a pending or failed
+  // check says nothing about the CLI.
+  const isReportedMissing = installationStatus?.installation?.isInstalled === false;
 
   if (!isOpen || !project) {
     return null;
@@ -56,20 +65,33 @@ export default function TaskMasterSetupModal({ isOpen, project, onClose, onAfter
         </div>
 
         <div className="flex-1 p-4">
-          <div className="h-full overflow-hidden rounded-lg bg-black">
-            <Shell
-              selectedProject={project}
-              selectedSession={null}
-              initialCommand="npx task-master init"
-              isPlainShell
-              isActive
-              onProcessComplete={(exitCode) => {
-                if (exitCode === 0) {
-                  setIsTaskMasterComplete(true);
-                }
-              }}
-            />
-          </div>
+          {initCommand ? (
+            <div className="h-full overflow-hidden rounded-lg bg-black">
+              <Shell
+                selectedProject={project}
+                selectedSession={null}
+                initialCommand={initCommand}
+                isPlainShell
+                isActive
+                onProcessComplete={(exitCode) => {
+                  if (exitCode === 0) {
+                    setIsTaskMasterComplete(true);
+                  }
+                }}
+              />
+            </div>
+          ) : isCheckingInstallation ? (
+            <div role="status" className="text-sm text-gray-500 dark:text-gray-400">{t('common:status.loading')}</div>
+          ) : isReportedMissing ? (
+            <div role="alert" className="space-y-3 text-sm text-gray-900 dark:text-white">
+              <p className="font-medium">{t('settings:tasks.notInstalled.title')}</p>
+              <p className="text-gray-500 dark:text-gray-400">{t('settings:tasks.notInstalled.description')}</p>
+              <code className="block rounded-lg bg-gray-100 p-3 font-mono dark:bg-gray-800">{t('settings:tasks.notInstalled.installCommand')}</code>
+              <p className="text-gray-500 dark:text-gray-400">{t('settings:tasks.notInstalled.steps.restart')}</p>
+            </div>
+          ) : (
+            <div role="alert" className="text-sm text-gray-900 dark:text-white">{t('setupModal.statusUnavailable')}</div>
+          )}
         </div>
 
         <div className="border-t border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800/50">
@@ -81,7 +103,7 @@ export default function TaskMasterSetupModal({ isOpen, project, onClose, onAfter
                   {t('setupModal.completed')}
                 </span>
               ) : (
-                t('setupModal.willStart')
+                initCommand && t('setupModal.willStart')
               )}
             </div>
 
