@@ -265,8 +265,9 @@ export default function ProviderUsagePanel({ agent }: ProviderUsagePanelProps) {
         </div>
       </div>
 
-      {error && !usage && (
-        <p className="text-sm text-red-600 dark:text-red-400">{t('agents.usage.loadFailed', { error })}</p>
+      {/* A failed refresh keeps the last data on screen, so the error is shown beside it. */}
+      {error && (
+        <p className="mb-3 text-sm text-red-600 dark:text-red-400">{t('agents.usage.loadFailed', { error })}</p>
       )}
       {!usage && !error && (
         <p className="text-sm text-muted-foreground">{t('agents.usage.loading')}</p>
@@ -297,9 +298,14 @@ export default function ProviderUsagePanel({ agent }: ProviderUsagePanelProps) {
               ))}
             </div>
           </div>
-          {usage.stats
+          {/* Statistics of another range (the new one is still loading or failed) are not shown under this one. */}
+          {usage.stats && usage.stats.days === days
             ? <StatsSection stats={usage.stats} />
-            : <p className="text-sm text-muted-foreground">{t('agents.usage.statsUnavailable')}</p>}
+            : (
+              <p className="text-sm text-muted-foreground">
+                {usage.stats && loading ? t('agents.usage.loading') : t('agents.usage.statsUnavailable')}
+              </p>
+            )}
         </section>
       )}
     </div>
