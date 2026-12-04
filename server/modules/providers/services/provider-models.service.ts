@@ -15,9 +15,20 @@ import { AppError } from '@/shared/utils.js';
 
 /** Session-row access the service needs, narrowed so tests can stub it. */
 type ProviderModelsSessionStore = {
-  getSessionById(sessionId: string): { model: string | null; effort: string | null } | null;
+  getSessionById(sessionId: string): {
+    model: string | null;
+    effort: string | null;
+    permission_mode?: string | null;
+    provider?: string | null;
+  } | null;
   setSessionModel(sessionId: string, model: string): void;
   setSessionEffort(sessionId: string, effort: string): void;
+  setSessionPermissionMode(sessionId: string, permissionMode: string): void;
+  getLatestProjectSelection(projectPath: string, provider: string): {
+    model: string | null;
+    effort: string | null;
+    permission_mode: string | null;
+  } | null;
 };
 
 /** SQLite catalog operations used by the Providers service and its unit fakes. */
@@ -97,6 +108,11 @@ const readCustomModelEffortLevels = (provider: LLMProvider): string[] => (
  * provider pointed at a gateway lists only what that gateway serves. The flag
  * only applies while at least one custom model exists: an empty catalog would
  * leave the composer and the runtimes with no model at all.
+ *
+ * A custom row whose id later became a built-in (a user added a new model by
+ * hand, then an update shipped it) is left out while the built-ins are listed:
+ * ids must stay unique in a picker, and lookups already found the built-in
+ * first. The row is kept, so it returns if the built-in is ever removed.
  */
 const mergeProviderModels = (
   provider: LLMProvider,
@@ -106,12 +122,13 @@ const mergeProviderModels = (
 ): ProviderModelsDefinition => {
   const customOptions = custom.map(toCustomProviderModelOption);
   const listOnlyCustomModels = customModelsOnly && customOptions.length > 0;
+  const builtInIds = new Set(predefined.OPTIONS.map((option) => option.value));
   return {
     OPTIONS: listOnlyCustomModels
       ? customOptions
       : [
         ...predefined.OPTIONS.map((option) => ({ ...option, isCustom: false })),
-        ...customOptions,
+        ...customOptions.filter((option) => !builtInIds.has(option.value)),
       ],
     DEFAULT: listOnlyCustomModels ? customOptions[0].value : predefined.DEFAULT,
     // Copied so no caller can mutate the shared capability matrix.
@@ -238,15 +255,15 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     modelId: string,
     currentRecordId?: number,
   ): void => {
-    if (predefined.OPTIONS.some((option) => option.value === modelId)) {
-      throw new AppError(`A ${provider} model with this ID already exists.`, {
-        code: 'MODEL_ID_ALREADY_EXISTS',
-        statusCode: 409,
-      });
+    const customOwner = catalog.findCustomProviderModelByModelId(provider, modelId);
+    // A row keeping its own id stays editable even after a built-in took that
+    // id: with custom-models-only on it is still listed, and renaming it must
+    // not be refused because of an update the user had no part in.
+    if (customOwner && customOwner.recordId === currentRecordId) {
+      return;
     }
 
-    const duplicate = catalog.findCustomProviderModelByModelId(provider, modelId);
-    if (duplicate && duplicate.recordId !== currentRecordId) {
+    if (customOwner || predefined.OPTIONS.some((option) => option.value === modelId)) {
       throw new AppError(`A ${provider} model with this ID already exists.`, {
         code: 'MODEL_ID_ALREADY_EXISTS',
         statusCode: 409,
@@ -425,6 +442,77 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
   };
 
   /**
+   * Records the permission mode one session runs with.
+   *
+   * Like `setSessionEffort`, this ignores an id without a session row. A mode
+   * the provider does not offer is ignored too, so the row only ever holds a
+   * mode the composer can show again.
+   */
+  const setSessionPermissionMode = (
+    provider: LLMProvider,
+    sessionId: string,
+    permissionMode: string,
+  ): { provider: LLMProvider; sessionId: string; permissionMode: string; source: 'session' } | null => {
+    const normalizedSessionId = sessionId.trim();
+    const row = normalizedSessionId ? sessions.getSessionById(normalizedSessionId) : null;
+    // Checked against the session's own provider: the URL's can name another one.
+    const rowProvider = (row?.provider || provider) as LLMProvider;
+    if (!row || !providerCapabilitiesService.getProviderCapabilities(rowProvider).permissionModes.includes(permissionMode)) {
+      return null;
+    }
+
+    sessions.setSessionPermissionMode(normalizedSessionId, permissionMode);
+    return { provider: rowProvider, sessionId: normalizedSessionId, permissionMode, source: 'session' };
+  };
+
+  /**
+   * Records the model, effort and permission mode a session runs with, from an
+   * untrusted payload. Blank or missing values are skipped, so a partial
+   * payload never clears what the row already holds.
+   */
+  const recordSessionSelection = (
+    provider: LLMProvider,
+    sessionId: string,
+    selection: { model?: unknown; effort?: unknown; permissionMode?: unknown },
+  ): void => {
+    if (typeof selection.model === 'string' && selection.model.trim()) {
+      setSessionModel(provider, sessionId, selection.model);
+    }
+    if (typeof selection.effort === 'string' && selection.effort.trim()) {
+      setSessionEffort(provider, sessionId, selection.effort);
+    }
+    if (typeof selection.permissionMode === 'string') {
+      setSessionPermissionMode(provider, sessionId, selection.permissionMode);
+    }
+  };
+
+  /** Whether the session has a row the selection setters can write to. */
+  const hasSession = (sessionId: string): boolean => Boolean(sessions.getSessionById(sessionId.trim()));
+
+  /** The permission mode recorded on one session row, or null when none was. */
+  const readSessionPermissionMode = (sessionId: string): string | null => (
+    sessions.getSessionById(sessionId.trim())?.permission_mode?.trim() || null
+  );
+
+  /**
+   * What a new chat in a project starts with: the selection of the provider's
+   * most recently active session there. Nulls mean the project has no answer
+   * and the composer keeps its per-provider default.
+   */
+  const resolveProjectSelection = (
+    provider: LLMProvider,
+    projectPath: string,
+  ): { provider: LLMProvider; model: string | null; effort: string | null; permissionMode: string | null } => {
+    const row = sessions.getLatestProjectSelection(projectPath, provider);
+    return {
+      provider,
+      model: row?.model?.trim() || null,
+      effort: row?.effort?.trim() || null,
+      permissionMode: row?.permission_mode?.trim() || null,
+    };
+  };
+
+  /**
    * Answers "which model is this session using?" for every display surface.
    *
    * Precedence, highest first:
@@ -458,10 +546,10 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
       const providerCatalog = readMergedCatalog(provider, predefined);
       const providerModel = await getCurrentActiveModel(provider, normalizedSessionId);
       const resolvedProviderModel = providerModel.model?.trim();
-      // Adapters answer with their own built-in default when they know nothing
-      // about the session. That value, not the merged default (a custom model
-      // while only custom models are listed), is what means "no answer".
-      if (resolvedProviderModel && resolvedProviderModel !== predefined.DEFAULT) {
+      // Adapters flag the built-in default they answer with when they know
+      // nothing about the session; a session that really runs on that model
+      // (e.g. Cursor's `auto`) is still a provider answer.
+      if (resolvedProviderModel && !providerModel.isFallback) {
         return {
           provider,
           sessionId: normalizedSessionId,
@@ -530,6 +618,11 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     deleteCustomModel,
     setSessionModel,
     setSessionEffort,
+    setSessionPermissionMode,
+    recordSessionSelection,
+    readSessionPermissionMode,
+    hasSession,
+    resolveProjectSelection,
     resolveSessionModel,
     resolveResumeModel,
   };
