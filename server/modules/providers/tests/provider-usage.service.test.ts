@@ -252,6 +252,31 @@ test('a failed limits read is not cached', async () => {
   });
 });
 
+test('a failed forced refresh drops the cached limits it was meant to replace', async () => {
+  await withHome(async (home) => {
+    let now = NOW;
+    let reads = 0;
+    const service = createProviderUsageService({
+      getHomeDirectory: () => home,
+      now: () => now,
+      getAuthStatus: async () => ({ method: 'credentials_file', email: 'Authenticated', accountId: 'account-a' }),
+      readClaudeUsage: async () => {
+        reads += 1;
+        if (reads === 2) throw new Error('spawn failed');
+        return { subscription_type: 'pro', rate_limits_available: true, rate_limits: { five_hour: { utilization: 10, resets_at: '2026-12-03T14:00:00Z' } } };
+      },
+    });
+
+    assert.equal((await service.getUsage('claude', { days: 1 })).limits?.status, 'ok');
+    now = NOW + 11_000;
+    assert.equal((await service.getUsage('claude', { days: 1, refresh: true })).limits?.status, 'error');
+    now = NOW + 12_000;
+    // An ordinary load reads again instead of returning the result from before the failure.
+    assert.equal((await service.getUsage('claude', { days: 1 })).limits?.status, 'ok');
+    assert.equal(reads, 3);
+  });
+});
+
 test('switching to a shorter range keeps the parsed files a longer range still needs', async () => {
   await withHome(async (home) => {
     const dir = path.join(home, '.claude', 'projects', 'p1');
