@@ -177,14 +177,15 @@ test('a rename that fails removes the copies already in place and the temporary 
   });
 });
 
-test('a log left beside the target by a killed start is not kept with a database that has none', async () => {
+test('a log left beside the target by a killed start, placed or temporary, is not kept with a database that has none', async () => {
   await withUmask((directory) => {
     const source = path.join(directory, 'legacy.db');
     const target = path.join(directory, 'auth.db');
     fs.writeFileSync(source, randomBytes(4096));
     // Renamed into place before the start was killed; the legacy log has since been checkpointed away.
     fs.writeFileSync(`${target}-wal`, randomBytes(4096));
-    fs.writeFileSync(`${target}-shm`, randomBytes(4096));
+    fs.writeFileSync(`${target}-shm.migrating`, randomBytes(4096));
+    fs.writeFileSync(`${target}-wal.migrating`, randomBytes(4096));
 
     copyDatabaseFiles(source, target);
 

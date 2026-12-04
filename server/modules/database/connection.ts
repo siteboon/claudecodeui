@@ -139,10 +139,13 @@ export function copyDatabaseFiles(sourcePath: string, targetPath: string): void 
   const suffixes = ['', '-wal', '-shm'].filter((suffix) => suffix === '' || fs.existsSync(sourcePath + suffix));
   const writtenPaths: string[] = [];
   try {
-    // The database is not there yet, so a log beside it is left from a start
-    // killed part-way, and may not match the database copied now.
+    // The database is not there yet, so a log beside it, placed or still
+    // temporary, is left from a start killed part-way, and may not match the
+    // database copied now. A log that is copied replaces its own.
     for (const suffix of ['-wal', '-shm']) {
-      if (!suffixes.includes(suffix)) fs.rmSync(targetPath + suffix, { force: true });
+      if (suffixes.includes(suffix)) continue;
+      fs.rmSync(targetPath + suffix, { force: true });
+      fs.rmSync(`${targetPath}${suffix}.migrating`, { force: true });
     }
     const renames = suffixes.map((suffix) => {
       const temporaryPath = copyToTemporaryFile(sourcePath + suffix, targetPath + suffix);
