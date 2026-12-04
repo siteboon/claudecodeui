@@ -222,10 +222,18 @@ export async function readClaudeTranscriptUsage(filePath: string): Promise<Usage
  * its `last_token_usage`. Codex repeats an event without a new request in
  * between (same running total); those repeats are skipped. Its input count
  * includes cached input, which is split out here.
+ *
+ * The first `session_meta` names the session the file belongs to. Current
+ * Codex writes a fork as that line plus `forked_from_id`, but older rollouts
+ * copied the parent's lines (its `session_meta` included) into the fork with
+ * new timestamps. So a request is keyed by the session whose `session_meta`
+ * it follows and its running total, not by timestamp: a copied line then
+ * matches the parent's original and is counted once.
  */
 export async function readCodexTranscriptUsage(filePath: string): Promise<UsageRecord[]> {
   const records: UsageRecord[] = [];
-  let sessionId = filePath;
+  let ownerSessionId: string | null = null;
+  let historySessionId = filePath;
   let model = 'unknown';
   let previousTotal: number | null = null;
   await forEachLine(filePath, (line) => {
@@ -240,7 +248,11 @@ export async function readCodexTranscriptUsage(filePath: string): Promise<UsageR
     const payload = readObjectRecord(entry?.payload);
     if (!entry || !payload) return;
     if (entry.type === 'session_meta') {
-      sessionId = readOptionalString(payload.id) ?? sessionId;
+      const id = readOptionalString(payload.id);
+      if (id) {
+        ownerSessionId ??= id;
+        historySessionId = id;
+      }
       return;
     }
     if (entry.type === 'turn_context') {
@@ -256,13 +268,15 @@ export async function readCodexTranscriptUsage(filePath: string): Promise<UsageR
     previousTotal = total;
     const input = readNumber(last.input_tokens) ?? 0;
     const cached = readNumber(last.cached_input_tokens) ?? 0;
+    const output = readNumber(last.output_tokens) ?? 0;
+    const sessionId = ownerSessionId ?? filePath;
     records.push({
-      key: `${sessionId}|${total ?? timestamp}|${timestamp}`,
+      key: total === null ? `${sessionId}|${timestamp}` : `${historySessionId}|${total}|${input}|${output}`,
       timestamp,
       model,
       sessionId,
       inputTokens: Math.max(0, input - cached),
-      outputTokens: readNumber(last.output_tokens) ?? 0,
+      outputTokens: output,
       cacheReadTokens: cached,
       cacheCreationTokens: readNumber(last.cache_write_input_tokens) ?? 0,
       requests: 1,
@@ -285,13 +299,18 @@ export function summarizeUsageRecords(
   const models = new Map<string, ProviderUsageTokens & { model: string }>();
   const totals = emptyTokens();
   const sessions = new Set<string>();
-  const seen = new Set<string>();
 
+  // A request copied into another transcript (resume, old-style fork) keeps its
+  // key but gets a later timestamp, so the earliest one is the original.
+  const originals = new Map<string, UsageRecord>();
   for (const record of records) {
-    if (seen.has(record.key)) continue;
+    const kept = originals.get(record.key);
+    if (!kept || record.timestamp < kept.timestamp) originals.set(record.key, record);
+  }
+
+  for (const record of originals.values()) {
     const bucket = daily.get(dayKey(record.timestamp, tzOffsetMinutes));
     if (!bucket || record.timestamp > now + 60_000) continue;
-    seen.add(record.key);
     addTokens(bucket, record);
     addTokens(totals, record);
     sessions.add(record.sessionId);
@@ -405,15 +424,31 @@ export function createProviderUsageService(overrides: Partial<ProviderUsageServi
     }
   };
 
-  /** Lays windows seen in chat since the cached read over it, so it stays current without another read. */
+  /**
+   * Lays windows seen in chat since the cached read over it, so it stays
+   * current without another read. A window the read did not have (e.g. a
+   * per-model weekly window that was null then) is added in display order.
+   */
   const withObservedWindows = (cached: { at: number; value: { plan: string | null; limits: ProviderUsageLimits } }) => {
     const { limits } = cached.value;
     const observed = limits.status === 'ok' ? claudeRateLimits.observedSince(cached.at) : [];
     if (observed.length === 0) return cached.value;
-    const windows = limits.windows.map((window) => {
+    const updated = limits.windows.map((window) => {
       const seen = observed.find((entry) => entry.id === window.id);
       return seen ? { ...window, percent: seen.percent, resetsAt: seen.resetsAt ?? window.resetsAt } : window;
     });
+    const added = CLAUDE_WINDOWS.flatMap(({ id, windowMinutes }) => {
+      const seen = observed.find((entry) => entry.id === id);
+      return seen && !limits.windows.some((window) => window.id === id)
+        ? [{ id, percent: seen.percent, resetsAt: seen.resetsAt, windowMinutes }]
+        : [];
+    });
+    // Plan windows in CLAUDE_WINDOWS order; model-scoped ones (not listed there) stay last, in their order.
+    const displayOrder = (id: string) => {
+      const index = CLAUDE_WINDOWS.findIndex((window) => window.id === id);
+      return index === -1 ? CLAUDE_WINDOWS.length : index;
+    };
+    const windows = [...updated, ...added].sort((a, b) => displayOrder(a.id) - displayOrder(b.id));
     const latest = Math.max(...observed.map((entry) => entry.observedAt));
     return { ...cached.value, limits: { ...limits, windows, fetchedAt: new Date(latest).toISOString() } };
   };
@@ -421,14 +456,19 @@ export function createProviderUsageService(overrides: Partial<ProviderUsageServi
   const readCodexLimits = async (): Promise<{ plan: string | null; limits: ProviderUsageLimits }> => {
     try {
       const { account, rateLimits, rateLimitsError } = await deps.readCodexRateLimits();
-      const accountRecord = readObjectRecord(readObjectRecord(account)?.account);
+      const accountResponse = readObjectRecord(account);
+      const accountRecord = readObjectRecord(accountResponse?.account);
       const accountPlan = readOptionalString(accountRecord?.planType) ?? null;
       if (rateLimitsError || !rateLimits) {
-        const isApiKey = !accountRecord || accountRecord.type === 'apiKey'
+        // `account/read` answers `account: null` when nothing is signed in. A
+        // failed read gives no response at all and says nothing about the
+        // login, so the rate-limit error is reported as it is.
+        const noChatgptLogin = (accountResponse !== null && accountResponse.account == null)
+          || accountRecord?.type === 'apiKey'
           || /chatgpt authentication required/i.test(rateLimitsError ?? '');
         return {
           plan: humanizePlan(accountPlan),
-          limits: isApiKey
+          limits: noChatgptLogin
             ? limitsResult('unavailable', 'no_chatgpt')
             : limitsResult('error', rateLimitsError ?? 'No rate limits reported'),
         };
