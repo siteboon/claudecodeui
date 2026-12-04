@@ -43,7 +43,7 @@ const COMMON_WORKSPACE_DIRECTORY_NAMES = [
 const MAXIMUM_FILE_TREE_ENTRIES = 10_000;
 
 // Real ignore files are a few KiB; a larger one is not worth evaluating.
-const MAXIMUM_GITIGNORE_LENGTH = 512 * 1024;
+const MAXIMUM_GITIGNORE_BYTES = 512 * 1024;
 
 // Each listing that applies a .gitignore runs its own matcher thread.
 const MAXIMUM_CONCURRENT_GITIGNORE_MATCHERS = 4;
@@ -561,7 +561,8 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
           }
         }
       }
-      if (gitignoreContent !== null && gitignoreContent.length > MAXIMUM_GITIGNORE_LENGTH) {
+      // In bytes: `length` counts UTF-16 units, about a third of the bytes of CJK text.
+      if (gitignoreContent !== null && Buffer.byteLength(gitignoreContent, 'utf8') > MAXIMUM_GITIGNORE_BYTES) {
         dependencies.logger.error(`Ignoring oversized .gitignore in "${projectRoot}"`);
         gitignoreContent = null;
       }

@@ -323,22 +323,29 @@ test('listProjectFiles recovers when the partial walk reaches the entry limit af
   assert.deepEqual(tree.map((entry) => entry.name), ['index.ts']);
 });
 
-test('listProjectFiles falls back to conventional directory names for an oversized gitignore', async () => {
-  const projectRoot = path.resolve('file-tree-test-project');
-  const fileSystem = createFakeFileSystem({
-    access: async () => undefined,
-    readTextFile: async () => 'kept.txt\n'.repeat(100_000),
-    openDirectory: createDirectoryReader(() => [
-      createDirectoryEntry('dist', true),
-      createDirectoryEntry('kept.txt', false),
-    ]),
-    lstat: async () => createStats(false, 0o644),
-  });
-  const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
+for (const [label, gitignore] of [
+  ['many ASCII lines', 'kept.txt\n'.repeat(100_000)],
+  // 330,009 UTF-16 units but 550,009 bytes: over the limit only when counted in bytes.
+  ['multibyte text under the limit in UTF-16 units', `kept.txt\n${'#界\n'.repeat(110_000)}`],
+] as const) {
+  test(`listProjectFiles falls back to conventional directory names for an oversized gitignore: ${label}`, async () => {
+    const projectRoot = path.resolve('file-tree-test-project');
+    const fileSystem = createFakeFileSystem({
+      access: async () => undefined,
+      readTextFile: async () => gitignore,
+      openDirectory: createDirectoryReader(() => [
+        createDirectoryEntry('dist', true),
+        createDirectoryEntry('kept.txt', false),
+      ]),
+      lstat: async () => createStats(false, 0o644),
+    });
+    const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
 
-  const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
-  assert.deepEqual(tree.map((entry) => entry.name), ['kept.txt']);
-});
+    // Applied, the patterns would hide `kept.txt` and show `dist`.
+    const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
+    assert.deepEqual(tree.map((entry) => entry.name), ['kept.txt']);
+  });
+}
 
 test('listProjectFiles falls back to conventional directory names when no gitignore exists', async () => {
   const projectRoot = path.resolve('file-tree-test-project');
