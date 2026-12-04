@@ -10,7 +10,7 @@ import type {
   ProviderAuthStatus,
   ProviderAuthSubscriptionOverride,
 } from '@/shared/types.js';
-import { probeCliVersion, readObjectRecord, readOptionalString } from '@/shared/utils.js';
+import { probeCliVersion, readObjectRecord, readOptionalString, resolveClaudeUserSettingsPath } from '@/shared/utils.js';
 
 type ClaudeCredentialsStatus = {
   authenticated: boolean;
@@ -88,11 +88,11 @@ export class ClaudeProviderAuth implements IProviderAuth {
 
   /**
    * Reads Claude settings env values that the CLI can use even when the server process env is empty.
+   * The file is the one the CLI reads, under `CLAUDE_CONFIG_DIR` when that is set.
    */
   private async loadSettingsEnv(): Promise<Record<string, unknown>> {
     try {
-      const settingsPath = path.join(os.homedir(), '.claude', 'settings.json');
-      const content = await readFile(settingsPath, 'utf8');
+      const content = await readFile(resolveClaudeUserSettingsPath(), 'utf8');
       const settings = readObjectRecord(JSON.parse(content));
       return readObjectRecord(settings?.env) ?? {};
     } catch {
@@ -118,6 +118,12 @@ export class ClaudeProviderAuth implements IProviderAuth {
    * Used by the Claude models adapter to list Amazon Bedrock's models: where
    * the CLI sends its Bedrock requests, or null when it is not switched to
    * Bedrock. The CLI calls Bedrock Runtime, which takes inference profile ids.
+   *
+   * The AWS variables of the settings env block go along as `environment`:
+   * the setup wizard can save an access key or a Bedrock API key there, and
+   * the CLI sees them over the server's own environment. With
+   * `AWS_BEARER_TOKEN_BEDROCK` set the CLI authenticates with that key ahead
+   * of every other credential.
    */
   async readBedrockTarget(): Promise<BedrockTarget | null> {
     const settingsEnv = await this.loadSettingsEnv();
@@ -127,10 +133,19 @@ export class ClaudeProviderAuth implements IProviderAuth {
 
     const profile = this.readCliEnv('AWS_PROFILE', settingsEnv);
     const region = this.readCliEnv('AWS_REGION', settingsEnv) ?? this.readCliEnv('AWS_DEFAULT_REGION', settingsEnv);
+    const environment: Record<string, string> = {};
+    for (const [name, value] of Object.entries(settingsEnv)) {
+      const text = readOptionalString(value);
+      if (name.startsWith('AWS_') && text) {
+        environment[name] = text;
+      }
+    }
     return {
       endpoint: 'runtime',
       ...(profile ? { profile } : {}),
       ...(region ? { region } : {}),
+      ...(Object.keys(environment).length > 0 ? { environment } : {}),
+      ...(this.readCliEnv('AWS_BEARER_TOKEN_BEDROCK', settingsEnv) ? { authentication: 'bearer' as const } : {}),
     };
   }
 

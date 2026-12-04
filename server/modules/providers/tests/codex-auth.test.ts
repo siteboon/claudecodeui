@@ -59,17 +59,27 @@ const withEnv = async (
   }
 };
 
+/**
+ * Points the home directory at a temp directory: `HOME` on POSIX and
+ * `USERPROFILE` on Windows, which `os.homedir()` reads. `CODEX_HOME` is
+ * cleared, and a test that needs it sets it.
+ */
 const withTempHome = async (fn: (homeDir: string) => Promise<void>) => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'codex-auth-test-'));
-  const originalHome = process.env.HOME;
+  const homeKeys = ['HOME', 'USERPROFILE', 'CODEX_HOME'] as const;
+  const original = Object.fromEntries(homeKeys.map((key) => [key, process.env[key]]));
   process.env.HOME = homeDir;
+  process.env.USERPROFILE = homeDir;
+  delete process.env.CODEX_HOME;
   try {
     await fn(homeDir);
   } finally {
-    if (originalHome === undefined) {
-      delete process.env.HOME;
-    } else {
-      process.env.HOME = originalHome;
+    for (const key of homeKeys) {
+      if (original[key] === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = original[key];
+      }
     }
     await rm(homeDir, { recursive: true, force: true });
   }
@@ -253,6 +263,38 @@ test('readBedrockTarget: is null for another model provider and with no config.t
       assert.equal(await new CodexProviderAuth().readBedrockTarget(), null);
 
       await writeCodexFile(homeDir, 'config.toml', 'model_provider = "openai"\n');
+      assert.equal(await new CodexProviderAuth().readBedrockTarget(), null);
+    });
+  });
+});
+
+test('readBedrockTarget: a Bedrock API key selects bearer authentication only while config.toml names no aws.profile', async () => {
+  await withTempHome(async (homeDir) => {
+    await withEnv({ AWS_BEARER_TOKEN_BEDROCK: 'example-api-key' }, async () => {
+      await writeCodexFile(homeDir, 'config.toml', bedrockConfig('amazon-bedrock'));
+      assert.deepEqual(await new CodexProviderAuth().readBedrockTarget(), {
+        endpoint: 'mantle',
+        region: 'us-east-1',
+        authentication: 'bearer',
+      });
+
+      await writeCodexFile(homeDir, 'config.toml', bedrockConfig('amazon-bedrock', 'example-profile'));
+      assert.equal((await new CodexProviderAuth().readBedrockTarget())?.authentication, undefined);
+    });
+  });
+});
+
+test('readBedrockTarget: reads config.toml from CODEX_HOME when it is set, as the CLI does', async () => {
+  await withTempHome(async (homeDir) => {
+    // ~/.codex selects Bedrock, the CODEX_HOME the CLI runs with selects OpenAI.
+    await writeCodexFile(homeDir, 'config.toml', bedrockConfig('amazon-bedrock', 'example-profile'));
+    const codexHome = path.join(homeDir, 'codex-home');
+    await mkdir(codexHome, { recursive: true });
+    await writeFile(path.join(codexHome, 'config.toml'), 'model_provider = "openai"\n');
+
+    await withEnv({}, async () => {
+      assert.equal((await new CodexProviderAuth().readBedrockTarget())?.endpoint, 'mantle');
+      process.env.CODEX_HOME = codexHome;
       assert.equal(await new CodexProviderAuth().readBedrockTarget(), null);
     });
   });

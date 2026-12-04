@@ -33,7 +33,12 @@ type ServiceHarness = {
   requests: RecordedRequest[];
   /** Mutable: a test changes it to move the clock. */
   clock: { now: Date };
+  /** The in-memory `app_config`. */
+  values: Map<string, string>;
 };
+
+/** One canned answer. `raw` sends a body that is not JSON. */
+type CannedAnswer = { status?: number; body?: unknown; raw?: string };
 
 /**
  * Builds the service over a temp credentials and config file, an in-memory
@@ -46,10 +51,13 @@ const withService = async (
     credentials?: string;
     config?: string;
     env?: Record<string, string>;
-    respond?: (url: URL) => { status?: number; body: unknown };
+    respond?: (url: URL) => CannedAnswer | Promise<CannedAnswer>;
     resolveProfileCredentials?: (
       profile: string,
     ) => Promise<{ accessKeyId: string; secretAccessKey: string; sessionToken?: string }>;
+    credentialsTimeoutMs?: number;
+    /** Makes every `app_config` write throw, as on a read-only database. */
+    failWrites?: boolean;
   },
   run: (harness: ServiceHarness) => Promise<void>,
 ) => {
@@ -66,21 +74,25 @@ const withService = async (
     settings: {
       get: (key) => values.get(key) ?? null,
       set: (key, value) => {
+        if (options.failWrites) {
+          throw new Error('attempt to write a readonly database');
+        }
         values.set(key, value);
       },
     },
     env: { AWS_SHARED_CREDENTIALS_FILE: credentialsPath, AWS_CONFIG_FILE: configPath, ...options.env },
     ...(options.resolveProfileCredentials ? { resolveProfileCredentials: options.resolveProfileCredentials } : {}),
+    ...(options.credentialsTimeoutMs ? { credentialsTimeoutMs: options.credentialsTimeoutMs } : {}),
     now: () => clock.now,
     fetch: (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
       requests.push({ url: String(input), headers: { ...(init?.headers as Record<string, string>) } });
-      const answer: { status?: number; body: unknown } = options.respond?.(new URL(String(input))) ?? { body: {} };
-      return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200 });
+      const answer: CannedAnswer = (await options.respond?.(new URL(String(input)))) ?? { body: {} };
+      return new Response(answer.raw ?? JSON.stringify(answer.body), { status: answer.status ?? 200 });
     }) as typeof fetch,
   });
 
   try {
-    await run({ service, requests, clock });
+    await run({ service, requests, clock, values });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -402,7 +414,7 @@ test('a credential_process profile is resolved by the AWS SDK credential chain',
     SessionToken: 'PROCESSTOKEN',
   })).toString('base64');
   // Base64 keeps quotes out of the command the shared config file holds.
-  const command = `${process.execPath} -e "process.stdout.write(Buffer.from('${output}', 'base64').toString())"`;
+  const command = `"${process.execPath}" -e "process.stdout.write(Buffer.from('${output}', 'base64').toString())"`;
   await withService(
     {
       credentials: '',
@@ -491,6 +503,217 @@ test('options a build could not confirm with Bedrock are stored with the reason 
       source: { region: 'us-east-1', refreshedAt: null, error: 'Bedrock could not be asked.' },
     });
   });
+});
+
+test('options a refresh could not confirm do not replace a confirmed listing, which keeps its time', async () => {
+  await withService({}, async ({ service, clock }) => {
+    const confirmedOption: ProviderModelOption = { value: 'openai.example-a', label: 'A' };
+    const first = await service.loadCatalog({
+      provider: 'codex',
+      target: MANTLE_TARGET,
+      build: async () => ({ options: [confirmedOption] }),
+    });
+
+    clock.now = new Date('2026-12-03T01:00:00.000Z');
+    const refreshed = await service.loadCatalog({
+      provider: 'codex',
+      target: MANTLE_TARGET,
+      refresh: true,
+      // The Codex adapter answers with the CLI's whole list when Bedrock refuses.
+      build: async () => ({ options: [confirmedOption, OPTION], error: 'Amazon Bedrock answered 403.' }),
+    });
+
+    assert.deepEqual(refreshed, {
+      options: [confirmedOption],
+      source: { region: 'us-east-1', refreshedAt: first.source.refreshedAt, error: 'Amazon Bedrock answered 403.' },
+    });
+  });
+});
+
+test('a catalog that cannot be stored is still served, with the reason', async () => {
+  await withService({ failWrites: true }, async ({ service }) => {
+    const result = await service.loadCatalog({
+      provider: 'claude',
+      target: RUNTIME_TARGET,
+      build: async () => ({ options: [OPTION] }),
+    });
+
+    assert.deepEqual(result.options, [OPTION]);
+    assert.equal(result.source.refreshedAt, NOW.toISOString());
+    assert.equal(
+      result.source.error,
+      'The Bedrock catalog could not be stored: attempt to write a readonly database',
+    );
+  });
+});
+
+test('a build for a target the user has left does not replace the current target\'s catalog', async () => {
+  await withService({}, async ({ service, values }) => {
+    let finishEast: (() => void) | undefined;
+    const east = service.loadCatalog({
+      provider: 'claude',
+      target: { endpoint: 'runtime', profile: 'example-profile', region: 'us-east-1' },
+      build: async () => {
+        await new Promise<void>((resolve) => {
+          finishEast = resolve;
+        });
+        return { options: [{ value: 'us.example.east', label: 'East' }] };
+      },
+    });
+    const west = await service.loadCatalog({
+      provider: 'claude',
+      target: { endpoint: 'runtime', profile: 'example-profile', region: 'us-west-2' },
+      build: async () => ({ options: [{ value: 'us.example.west', label: 'West' }] }),
+    });
+    finishEast?.();
+    const eastResult = await east;
+
+    // The stale build still answers its own reader.
+    assert.equal(eastResult.options?.[0].value, 'us.example.east');
+    assert.equal(west.options?.[0].value, 'us.example.west');
+    const stored = JSON.parse(values.get('provider_models_bedrock:claude') ?? '{}');
+    assert.equal(stored.key, 'runtime|us-west-2|example-profile');
+  });
+});
+
+test('a success whose body is not a JSON object, or lacks its list, is a failure that keeps the last listing', async () => {
+  let answer: CannedAnswer = { body: { inferenceProfileSummaries: [] } };
+  await withService({ respond: () => answer }, async ({ service }) => {
+    const build: Parameters<typeof service.loadCatalog>[0]['build'] = async (bedrock) => {
+      await bedrock.listInferenceProfiles();
+      return { options: [OPTION] };
+    };
+    const first = await service.loadCatalog({ provider: 'claude', target: RUNTIME_TARGET, build });
+
+    answer = { raw: '<html>gateway error</html>' };
+    const unreadable = await service.loadCatalog({ provider: 'claude', target: RUNTIME_TARGET, refresh: true, build });
+    assert.deepEqual(unreadable.options, [OPTION]);
+    assert.equal(unreadable.source.refreshedAt, first.source.refreshedAt);
+    assert.equal(
+      unreadable.source.error,
+      'Amazon Bedrock answered bedrock.us-east-1.amazonaws.com/inference-profiles with a body that is not a JSON object',
+    );
+
+    answer = { body: { nextToken: 'page-2' } };
+    const malformed = await service.loadCatalog({ provider: 'claude', target: RUNTIME_TARGET, refresh: true, build });
+    assert.equal(malformed.source.error, 'Amazon Bedrock answered ListInferenceProfiles without a `inferenceProfileSummaries` list');
+  });
+});
+
+test('a target that authenticates with a Bedrock API key sends it as a bearer token and resolves no AWS credentials', async () => {
+  let resolved = 0;
+  await withService(
+    {
+      env: { AWS_BEARER_TOKEN_BEDROCK: 'example-api-key' },
+      resolveProfileCredentials: async () => {
+        resolved += 1;
+        throw new Error('not expected');
+      },
+      respond: () => ({ body: { data: [{ id: 'openai.example-a', status: 'available' }] } }),
+    },
+    async ({ service, requests, values }) => {
+      const result = await service.loadCatalog({
+        provider: 'codex',
+        target: { endpoint: 'mantle', region: 'us-east-1', authentication: 'bearer' },
+        build: async (bedrock) => ({ options: (await bedrock.listMantleModelIds()).map((id) => ({ value: id, label: id })) }),
+      });
+
+      assert.equal(result.source.error, undefined);
+      assert.deepEqual(requests[0].headers, { authorization: 'Bearer example-api-key' });
+      assert.equal(resolved, 0);
+      // The stored key names the credential source, never the key itself.
+      const stored = values.get('provider_models_bedrock:codex') ?? '';
+      assert.equal(JSON.parse(stored).key, 'mantle|us-east-1|api-key');
+      assert.doesNotMatch(stored, /example-api-key/);
+    },
+  );
+});
+
+test('the AWS variables of a target apply over the service environment, for keys and Region alike', async () => {
+  await withService(
+    {
+      env: { AWS_REGION: 'us-west-2' },
+      respond: () => ({ body: { inferenceProfileSummaries: [] } }),
+    },
+    async ({ service, requests }) => {
+      const result = await service.loadCatalog({
+        provider: 'claude',
+        // The access key Claude's setup wizard saved in the settings.json env block.
+        target: {
+          endpoint: 'runtime',
+          environment: { AWS_ACCESS_KEY_ID: 'SETTINGSKEY', AWS_SECRET_ACCESS_KEY: 'settings-secret', AWS_REGION: 'eu-west-1' },
+        },
+        build: async (bedrock) => {
+          await bedrock.listInferenceProfiles();
+          return { options: [OPTION] };
+        },
+      });
+
+      assert.equal(result.source.region, 'eu-west-1');
+      assert.match(requests[0].headers.authorization, /Credential=SETTINGSKEY\/20261203\/eu-west-1\/bedrock\//);
+    },
+  );
+});
+
+test('the Region of a profile comes from the credentials file before the config file, and a malformed value counts as unset', async () => {
+  const build = async () => ({ options: [OPTION] });
+  await withService(
+    {
+      credentials: `${EXAMPLE_CREDENTIALS}region = eu-west-1\n`,
+      config: '[profile example-profile]\nregion = us-east-1\n',
+    },
+    async ({ service }) => {
+      const result = await service.loadCatalog({ provider: 'claude', target: { endpoint: 'runtime', profile: 'example-profile' }, build });
+      assert.equal(result.source.region, 'eu-west-1');
+    },
+  );
+
+  await withService(
+    {
+      credentials: `${EXAMPLE_CREDENTIALS}region = eu west 1\n`,
+      config: '[profile example-profile]\nregion = ap-southeast-2\n',
+      env: { AWS_REGION: 'not a region', AWS_DEFAULT_REGION: 'example.com/' },
+    },
+    async ({ service }) => {
+      const result = await service.loadCatalog({ provider: 'claude', target: { endpoint: 'runtime', profile: 'example-profile' }, build });
+      assert.equal(result.source.region, 'ap-southeast-2');
+    },
+  );
+
+  await withService({ env: { AWS_REGION: 'bad.region', AWS_DEFAULT_REGION: 'eu-central-1' } }, async ({ service }) => {
+    const result = await service.loadCatalog({ provider: 'claude', target: { endpoint: 'runtime', profile: 'example-profile' }, build });
+    assert.equal(result.source.region, 'eu-central-1');
+  });
+});
+
+test('credential resolution that does not settle in time fails the listing, and a refresh can start again', async () => {
+  let attempts = 0;
+  await withService(
+    {
+      credentialsTimeoutMs: 20,
+      // A `credential_process` helper that never exits.
+      resolveProfileCredentials: () => {
+        attempts += 1;
+        return new Promise(() => {});
+      },
+    },
+    async ({ service }) => {
+      const build: Parameters<typeof service.loadCatalog>[0]['build'] = async (bedrock) => {
+        await bedrock.listInferenceProfiles();
+        return { options: [OPTION] };
+      };
+
+      const first = await service.loadCatalog({ provider: 'claude', target: RUNTIME_TARGET, build });
+      assert.equal(
+        first.source.error,
+        'AWS credentials for profile "example-profile" could not be resolved: '
+          + 'the AWS credential chain did not answer within 0.02 seconds',
+      );
+
+      await service.loadCatalog({ provider: 'claude', target: RUNTIME_TARGET, refresh: true, build });
+      assert.equal(attempts, 2);
+    },
+  );
 });
 
 test('a listing with no model is a failure', async () => {

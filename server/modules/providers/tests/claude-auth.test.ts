@@ -79,17 +79,27 @@ const withEnv = async (
   }
 };
 
+/**
+ * Points the home directory at a temp directory: `HOME` on POSIX and
+ * `USERPROFILE` on Windows, which `os.homedir()` reads. `CLAUDE_CONFIG_DIR`
+ * is cleared, and a test that needs it sets it.
+ */
 const withTempHome = async (fn: (homeDir: string) => Promise<void>) => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'claude-auth-test-'));
-  const originalHome = process.env.HOME;
+  const homeKeys = ['HOME', 'USERPROFILE', 'CLAUDE_CONFIG_DIR'] as const;
+  const original = Object.fromEntries(homeKeys.map((key) => [key, process.env[key]]));
   process.env.HOME = homeDir;
+  process.env.USERPROFILE = homeDir;
+  delete process.env.CLAUDE_CONFIG_DIR;
   try {
     await fn(homeDir);
   } finally {
-    if (originalHome === undefined) {
-      delete process.env.HOME;
-    } else {
-      process.env.HOME = originalHome;
+    for (const key of homeKeys) {
+      if (original[key] === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = original[key];
+      }
     }
     await rm(homeDir, { recursive: true, force: true });
   }
@@ -461,7 +471,63 @@ test('readBedrockTarget: names the profile and Region of the settings.json env b
         endpoint: 'runtime',
         profile: 'example-profile',
         region: 'us-east-1',
+        environment: { AWS_PROFILE: 'example-profile', AWS_REGION: 'us-east-1' },
       });
+    });
+  });
+});
+
+test('readBedrockTarget: hands on the AWS keys of the settings.json env block, which the setup wizard can save there', async () => {
+  await withTempHome(async (homeDir) => {
+    await writeSettingsFile(homeDir, {
+      CLAUDE_CODE_USE_BEDROCK: '1',
+      AWS_ACCESS_KEY_ID: 'AKIDEXAMPLE',
+      AWS_SECRET_ACCESS_KEY: 'example-secret',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'us.anthropic.claude-opus-5-5',
+    });
+
+    await withEnv({}, async () => {
+      assert.deepEqual(await new ClaudeProviderAuth().readBedrockTarget(), {
+        endpoint: 'runtime',
+        environment: { AWS_ACCESS_KEY_ID: 'AKIDEXAMPLE', AWS_SECRET_ACCESS_KEY: 'example-secret' },
+      });
+    });
+  });
+});
+
+test('readBedrockTarget: a Bedrock API key in the settings.json env block or the process env selects bearer authentication', async () => {
+  await withTempHome(async (homeDir) => {
+    await writeSettingsFile(homeDir, { CLAUDE_CODE_USE_BEDROCK: '1', AWS_BEARER_TOKEN_BEDROCK: 'example-api-key' });
+    await withEnv({}, async () => {
+      assert.deepEqual(await new ClaudeProviderAuth().readBedrockTarget(), {
+        endpoint: 'runtime',
+        environment: { AWS_BEARER_TOKEN_BEDROCK: 'example-api-key' },
+        authentication: 'bearer',
+      });
+    });
+
+    await writeSettingsFile(homeDir, { CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'example-profile' });
+    await withEnv({ AWS_BEARER_TOKEN_BEDROCK: 'example-api-key' }, async () => {
+      const target = await new ClaudeProviderAuth().readBedrockTarget();
+      assert.equal(target?.authentication, 'bearer');
+      assert.equal(target?.profile, 'example-profile');
+    });
+  });
+});
+
+test('readBedrockTarget: reads settings.json from CLAUDE_CONFIG_DIR when it is set, as the CLI does', async () => {
+  await withTempHome(async (homeDir) => {
+    const configDir = path.join(homeDir, 'claude-config');
+    await mkdir(configDir, { recursive: true });
+    await writeFile(
+      path.join(configDir, 'settings.json'),
+      JSON.stringify({ env: { CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'config-dir-profile' } }),
+    );
+
+    await withEnv({}, async () => {
+      assert.equal(await new ClaudeProviderAuth().readBedrockTarget(), null);
+      process.env.CLAUDE_CONFIG_DIR = configDir;
+      assert.equal((await new ClaudeProviderAuth().readBedrockTarget())?.profile, 'config-dir-profile');
     });
   });
 });

@@ -23,6 +23,9 @@ type AwsCredentials = {
   sessionToken?: string;
 };
 
+/** How a list call authenticates: Signature Version 4, or a Bedrock API key as a bearer token. */
+type BedrockAuth = { kind: 'sigv4'; credentials: AwsCredentials } | { kind: 'bearer'; token: string };
+
 /**
  * The Bedrock list calls a catalog build may make. The AWS credentials are
  * resolved on the first call, and a build that makes none needs none.
@@ -65,12 +68,40 @@ type BedrockModelsServiceDependencies = {
   now?: () => Date;
   /**
    * Resolves the credentials of a named AWS profile. The default runs the AWS
-   * SDK's credential chain for the profile over the shared files `env` names.
+   * SDK's credential chain for the profile over the shared files that `env`,
+   * the target's environment applied over the service's, names.
    */
-  resolveProfileCredentials?: (profile: string) => Promise<AwsCredentials>;
+  resolveProfileCredentials?: (profile: string, env: NodeJS.ProcessEnv) => Promise<AwsCredentials>;
+  /** How long credential resolution may take before the listing fails. */
+  credentialsTimeoutMs?: number;
 };
 
 const BEDROCK_REQUEST_TIMEOUT_MS = 20_000;
+
+// Claude Code gives up on the AWS credential chain after the same 60 seconds.
+// A `credential_process` helper the SDK runs has no timeout of its own.
+const BEDROCK_CREDENTIALS_TIMEOUT_MS = 60_000;
+
+/**
+ * The shape of an AWS Region name. Claude Code treats a value of another
+ * shape as unset and moves on to the next source, and so does this service.
+ * The Region also becomes part of each request's host name.
+ */
+const REGION_NAME_PATTERN = /^[a-z]{2}(-[a-z]+)+-\d+$/;
+
+const readRegion = (value: unknown): string | undefined => {
+  const region = readOptionalString(value);
+  return region && REGION_NAME_PATTERN.test(region) ? region : undefined;
+};
+
+/** Rejects with `message` when `promise` has not settled within `ms`. */
+const withDeadline = <T>(promise: Promise<T>, ms: number, message: string): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+};
 
 const bedrockCatalogConfigKey = (provider: LLMProvider): string => `provider_models_bedrock:${provider}`;
 
@@ -143,20 +174,26 @@ const parseStoredCatalog = (raw: string | null): StoredBedrockCatalog | null => 
  * Every other read answers from the stored copy. The adapters call this on
  * each catalog read, and a read must not wait on AWS.
  *
- * Requests are signed with Signature Version 4. With no profile named, the
- * keys in the environment sign. A named profile, or `default`, is resolved by
- * the AWS SDK's credential chain: static keys, SSO, an assumed role,
- * `credential_process`, a web identity token, or container and instance
- * metadata.
+ * A target that authenticates with a Bedrock API key sends it as a bearer
+ * token. Every other request is signed with Signature Version 4. With no
+ * profile named, the keys in the environment sign. A named profile, or
+ * `default`, is resolved by the AWS SDK's credential chain: static keys, SSO,
+ * an assumed role, `credential_process`, a web identity token, or container
+ * and instance metadata. The environment is the service's, with the target's
+ * own AWS variables applied over it.
  */
 export const createBedrockModelsService = (dependencies: BedrockModelsServiceDependencies = {}) => {
   const settings = dependencies.settings ?? appConfigDb;
   const fetchImpl = dependencies.fetch ?? fetch;
   const env = dependencies.env ?? process.env;
   const now = dependencies.now ?? (() => new Date());
-  const resolveProfileCredentials = dependencies.resolveProfileCredentials ?? (async (profile: string) => {
-    const credentialsPath = readOptionalString(env.AWS_SHARED_CREDENTIALS_FILE);
-    const configPath = readOptionalString(env.AWS_CONFIG_FILE);
+  const credentialsTimeoutMs = dependencies.credentialsTimeoutMs ?? BEDROCK_CREDENTIALS_TIMEOUT_MS;
+  const resolveProfileCredentials = dependencies.resolveProfileCredentials ?? (async (
+    profile: string,
+    awsEnv: NodeJS.ProcessEnv,
+  ) => {
+    const credentialsPath = readOptionalString(awsEnv.AWS_SHARED_CREDENTIALS_FILE);
+    const configPath = readOptionalString(awsEnv.AWS_CONFIG_FILE);
     const { accessKeyId, secretAccessKey, sessionToken } = await defaultProvider({
       profile,
       ...(credentialsPath ? { filepath: credentialsPath } : {}),
@@ -171,39 +208,66 @@ export const createBedrockModelsService = (dependencies: BedrockModelsServiceDep
   /** Catalog builds under way, shared by the reads that arrive while one runs. */
   const buildsInFlight = new Map<string, Promise<{ options: ProviderModelOption[] | null; source: ProviderModelsBedrockSource }>>();
 
-  const readCredentials = async (target: BedrockTarget, profile: string): Promise<AwsCredentials> => {
+  /**
+   * The catalog key each provider was last read for. A build stores its result
+   * only while its key is still the latest, and a build for a target the user
+   * has since left cannot replace the current target's catalog.
+   */
+  const latestKeys = new Map<LLMProvider, string>();
+
+  const readCredentials = async (
+    target: BedrockTarget,
+    awsEnv: NodeJS.ProcessEnv,
+    profile: string,
+  ): Promise<AwsCredentials> => {
     // Keys in the environment are used only when nothing names a profile.
-    const namesProfile = Boolean(target.profile || readOptionalString(env.AWS_PROFILE));
-    const envAccessKeyId = readOptionalString(env.AWS_ACCESS_KEY_ID);
-    const envSecretAccessKey = readOptionalString(env.AWS_SECRET_ACCESS_KEY);
+    const namesProfile = Boolean(target.profile || readOptionalString(awsEnv.AWS_PROFILE));
+    const envAccessKeyId = readOptionalString(awsEnv.AWS_ACCESS_KEY_ID);
+    const envSecretAccessKey = readOptionalString(awsEnv.AWS_SECRET_ACCESS_KEY);
     if (!namesProfile && envAccessKeyId && envSecretAccessKey) {
-      const sessionToken = readOptionalString(env.AWS_SESSION_TOKEN);
+      const sessionToken = readOptionalString(awsEnv.AWS_SESSION_TOKEN);
       return { accessKeyId: envAccessKeyId, secretAccessKey: envSecretAccessKey, ...(sessionToken ? { sessionToken } : {}) };
     }
 
     try {
-      return await resolveProfileCredentials(profile);
+      return await withDeadline(
+        resolveProfileCredentials(profile, awsEnv),
+        credentialsTimeoutMs,
+        `the AWS credential chain did not answer within ${credentialsTimeoutMs / 1000} seconds`,
+      );
     } catch (error) {
       throw new Error(`AWS credentials for profile "${profile}" could not be resolved: ${readErrorMessage(error)}`);
     }
   };
 
-  /** The Region of a profile in the shared config file, where a section is `[default]` or `[profile <name>]`. */
-  const readProfileRegion = async (profile: string): Promise<string | undefined> => {
-    const configPath = readOptionalString(env.AWS_CONFIG_FILE) ?? path.join(os.homedir(), '.aws', 'config');
-    const section = await readAwsFileSection(configPath, profile === 'default' ? 'default' : `profile ${profile}`);
-    return readOptionalString(section.region);
+  /**
+   * The Region of a profile as the AWS SDK reads it: the shared credentials
+   * file first (`[<name>]`), then the shared config file (`[default]` or
+   * `[profile <name>]`). A value that is not a Region name counts as unset.
+   */
+  const readProfileRegion = async (awsEnv: NodeJS.ProcessEnv, profile: string): Promise<string | undefined> => {
+    const credentialsPath = readOptionalString(awsEnv.AWS_SHARED_CREDENTIALS_FILE)
+      ?? path.join(os.homedir(), '.aws', 'credentials');
+    const configPath = readOptionalString(awsEnv.AWS_CONFIG_FILE) ?? path.join(os.homedir(), '.aws', 'config');
+    const fromCredentials = readRegion((await readAwsFileSection(credentialsPath, profile)).region);
+    if (fromCredentials) {
+      return fromCredentials;
+    }
+    const configSection = await readAwsFileSection(configPath, profile === 'default' ? 'default' : `profile ${profile}`);
+    return readRegion(configSection.region);
   };
 
-  /**
-   * Sends one Signature Version 4 `GET` and returns the JSON body. `path` and
-   * `query` hold plain ASCII in every call below, and the path needs no encoding.
-   */
-  const signedGetJson = async (
-    request: { host: string; path: string; query?: Record<string, string>; service: string },
+  /** The headers that authenticate one `GET`, by Signature Version 4 or by bearer token. */
+  const authenticate = (
+    request: { host: string; path: string; canonicalQuery: string; service: string },
     region: string,
-    credentials: AwsCredentials,
-  ): Promise<Record<string, unknown>> => {
+    auth: BedrockAuth,
+  ): Record<string, string> => {
+    if (auth.kind === 'bearer') {
+      return { authorization: `Bearer ${auth.token}` };
+    }
+
+    const { credentials } = auth;
     const amzDate = now().toISOString().replace(/[:-]|\.\d{3}/g, '');
     const signedHeaders: Record<string, string> = {
       host: request.host,
@@ -211,14 +275,10 @@ export const createBedrockModelsService = (dependencies: BedrockModelsServiceDep
       ...(credentials.sessionToken ? { 'x-amz-security-token': credentials.sessionToken } : {}),
     };
     const headerNames = Object.keys(signedHeaders).sort();
-    const canonicalQuery = Object.entries(request.query ?? {})
-      .map(([name, value]) => `${encodeRfc3986(name)}=${encodeRfc3986(value)}`)
-      .sort()
-      .join('&');
     const canonicalRequest = [
       'GET',
       request.path,
-      canonicalQuery,
+      request.canonicalQuery,
       headerNames.map((name) => `${name}:${signedHeaders[name]}\n`).join(''),
       headerNames.join(';'),
       sha256Hex(''),
@@ -234,35 +294,73 @@ export const createBedrockModelsService = (dependencies: BedrockModelsServiceDep
 
     // `fetch` sets Host itself. It is signed and left out of the headers sent.
     const { host: _host, ...sentHeaders } = signedHeaders;
+    return {
+      ...sentHeaders,
+      authorization: `AWS4-HMAC-SHA256 Credential=${credentials.accessKeyId}/${scope}, `
+        + `SignedHeaders=${headerNames.join(';')}, Signature=${signature}`,
+    };
+  };
+
+  /**
+   * Sends one authenticated `GET` and returns the JSON body. `path` and `query`
+   * hold plain ASCII in every call below, and the path needs no encoding. A
+   * success whose body is not a JSON object is a failure: a listing missing a
+   * page must not be stored as complete.
+   */
+  const getBedrockJson = async (
+    request: { host: string; path: string; query?: Record<string, string>; service: string },
+    region: string,
+    auth: BedrockAuth,
+  ): Promise<Record<string, unknown>> => {
+    const canonicalQuery = Object.entries(request.query ?? {})
+      .map(([name, value]) => `${encodeRfc3986(name)}=${encodeRfc3986(value)}`)
+      .sort()
+      .join('&');
     const response = await fetchImpl(
       `https://${request.host}${request.path}${canonicalQuery ? `?${canonicalQuery}` : ''}`,
       {
-        headers: {
-          ...sentHeaders,
-          authorization: `AWS4-HMAC-SHA256 Credential=${credentials.accessKeyId}/${scope}, `
-            + `SignedHeaders=${headerNames.join(';')}, Signature=${signature}`,
-        },
+        headers: authenticate({ ...request, canonicalQuery }, region, auth),
         signal: AbortSignal.timeout(BEDROCK_REQUEST_TIMEOUT_MS),
       },
     );
-    const body = readObjectRecord(await response.json().catch(() => null)) ?? {};
+    const body = readObjectRecord(await response.json().catch(() => null));
     if (!response.ok) {
       // The control plane answers `{ message }`, Mantle answers `{ error: { message } }`.
-      const detail = readOptionalString(body.message)
-        ?? readOptionalString(body.Message)
-        ?? readOptionalString(readObjectRecord(body.error)?.message);
+      const detail = readOptionalString(body?.message)
+        ?? readOptionalString(body?.Message)
+        ?? readOptionalString(readObjectRecord(body?.error)?.message);
       throw new Error(
         `Amazon Bedrock answered ${response.status} for ${request.host}${request.path}${detail ? `: ${detail}` : ''}`,
       );
     }
+    if (!body) {
+      throw new Error(`Amazon Bedrock answered ${request.host}${request.path} with a body that is not a JSON object`);
+    }
     return body;
   };
 
-  const createListing = (target: BedrockTarget, profile: string, region: string): BedrockListing => {
-    let credentials: Promise<AwsCredentials> | null = null;
-    const get = async (request: Parameters<typeof signedGetJson>[0]) => {
-      credentials ??= readCredentials(target, profile);
-      return signedGetJson(request, region, await credentials);
+  /** One list field of a Bedrock answer. A missing or malformed field is a failure. */
+  const readListField = (body: Record<string, unknown>, field: string, source: string): unknown[] => {
+    const value = body[field];
+    if (!Array.isArray(value)) {
+      throw new Error(`Amazon Bedrock answered ${source} without a \`${field}\` list`);
+    }
+    return value;
+  };
+
+  const createListing = (
+    target: BedrockTarget,
+    awsEnv: NodeJS.ProcessEnv,
+    profile: string,
+    region: string,
+    bearerToken: string | undefined,
+  ): BedrockListing => {
+    let auth: Promise<BedrockAuth> | null = null;
+    const get = async (request: Parameters<typeof getBedrockJson>[0]) => {
+      auth ??= bearerToken
+        ? Promise.resolve({ kind: 'bearer', token: bearerToken })
+        : readCredentials(target, awsEnv, profile).then((credentials) => ({ kind: 'sigv4', credentials }));
+      return getBedrockJson(request, region, await auth);
     };
 
     return {
@@ -276,7 +374,7 @@ export const createBedrockModelsService = (dependencies: BedrockModelsServiceDep
             query: { maxResults: '1000', ...(nextToken ? { nextToken } : {}) },
             service: 'bedrock',
           });
-          for (const entry of readArray(page.inferenceProfileSummaries)) {
+          for (const entry of readListField(page, 'inferenceProfileSummaries', 'ListInferenceProfiles')) {
             const summary = readObjectRecord(entry);
             const id = readOptionalString(summary?.inferenceProfileId);
             // Every model of a profile is the same foundation model in another Region.
@@ -304,7 +402,7 @@ export const createBedrockModelsService = (dependencies: BedrockModelsServiceDep
           service: 'bedrock',
         });
         const models: BedrockFoundationModel[] = [];
-        for (const entry of readArray(page.modelSummaries)) {
+        for (const entry of readListField(page, 'modelSummaries', 'ListFoundationModels')) {
           const summary = readObjectRecord(entry);
           const id = readOptionalString(summary?.modelId);
           if (!id) {
@@ -326,7 +424,7 @@ export const createBedrockModelsService = (dependencies: BedrockModelsServiceDep
           service: 'bedrock-mantle',
         });
         const ids: string[] = [];
-        for (const entry of readArray(page.data)) {
+        for (const entry of readListField(page, 'data', 'GET /v1/models')) {
           const model = readObjectRecord(entry);
           const id = readOptionalString(model?.id);
           // Mantle marks a model the account cannot call, for instance under
@@ -362,13 +460,19 @@ export const createBedrockModelsService = (dependencies: BedrockModelsServiceDep
     request: BedrockCatalogRequest,
   ): Promise<{ options: ProviderModelOption[] | null; source: ProviderModelsBedrockSource }> => {
     const { provider, target } = request;
-    const profile = target.profile ?? readOptionalString(env.AWS_PROFILE) ?? 'default';
-    const region = target.region
-      ?? readOptionalString(env.AWS_REGION)
-      ?? readOptionalString(env.AWS_DEFAULT_REGION)
-      ?? await readProfileRegion(profile)
+    const awsEnv: NodeJS.ProcessEnv = { ...env, ...target.environment };
+    const bearerToken = target.authentication === 'bearer'
+      ? readOptionalString(awsEnv.AWS_BEARER_TOKEN_BEDROCK)
+      : undefined;
+    const profile = target.profile ?? readOptionalString(awsEnv.AWS_PROFILE) ?? 'default';
+    const region = readRegion(target.region)
+      ?? readRegion(awsEnv.AWS_REGION)
+      ?? readRegion(awsEnv.AWS_DEFAULT_REGION)
+      ?? await readProfileRegion(awsEnv, profile)
       ?? 'us-east-1';
-    const key = `${target.endpoint}|${region}|${profile}`;
+    // The key names the credential source, never the credential itself.
+    const key = `${target.endpoint}|${region}|${bearerToken ? 'api-key' : profile}`;
+    latestKeys.set(provider, key);
 
     const stored = parseStoredCatalog(settings.get(bedrockCatalogConfigKey(provider)));
     const current = stored?.key === key ? stored : null;
@@ -382,15 +486,17 @@ export const createBedrockModelsService = (dependencies: BedrockModelsServiceDep
       build = (async () => {
         let next: StoredBedrockCatalog;
         try {
-          const built = await request.build(createListing(target, profile, region));
+          const built = await request.build(createListing(target, awsEnv, profile, region, bearerToken));
           if (built.options.length === 0) {
             throw new Error(`Amazon Bedrock lists no ${provider} model in ${region}.`);
           }
+          // Options Bedrock could not confirm replace only options it never
+          // confirmed. A confirmed listing stays, with its time.
+          const confirmed = built.error && current?.refreshedAt && current.options ? current.options : null;
           next = {
             key,
-            // A listing Bedrock could not confirm keeps the time of the last one it did.
             refreshedAt: built.error ? current?.refreshedAt ?? null : now().toISOString(),
-            options: built.options,
+            options: confirmed ?? built.options,
             ...(built.error ? { error: built.error } : {}),
           };
         } catch (error) {
@@ -401,7 +507,15 @@ export const createBedrockModelsService = (dependencies: BedrockModelsServiceDep
             error: readErrorMessage(error),
           };
         }
-        settings.set(bedrockCatalogConfigKey(provider), JSON.stringify(next));
+        if (latestKeys.get(provider) === key) {
+          try {
+            settings.set(bedrockCatalogConfigKey(provider), JSON.stringify(next));
+          } catch (error) {
+            // The listing is still served. Only the next read has to list again.
+            const storeError = `The Bedrock catalog could not be stored: ${readErrorMessage(error)}`;
+            next = { ...next, error: next.error ? `${next.error} ${storeError}` : storeError };
+          }
+        }
         return toResult(next, region);
       })().finally(() => {
         buildsInFlight.delete(buildKey);

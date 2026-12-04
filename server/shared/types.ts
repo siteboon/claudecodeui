@@ -106,6 +106,20 @@ export type BedrockTarget = {
   profile?: string;
   /** AWS Region the CLI configuration names, when it names one. */
   region?: string;
+  /**
+   * AWS variables the CLI takes from its own configuration over the server
+   * environment, such as the `env` block of Claude's `settings.json`: access
+   * keys, `AWS_PROFILE`, `AWS_REGION`, or `AWS_BEARER_TOKEN_BEDROCK`. The
+   * Bedrock models service applies them over its environment for one listing.
+   * They may hold secrets: nothing stores them, and no API response carries them.
+   */
+  environment?: Record<string, string>;
+  /**
+   * `bearer` when the CLI authenticates with the Bedrock API key in
+   * `AWS_BEARER_TOKEN_BEDROCK`, by its own precedence over the AWS profile.
+   * The list calls then send the key as a bearer token.
+   */
+  authentication?: 'bearer';
 };
 
 /**
@@ -146,9 +160,10 @@ export type ProviderModelsBedrockSource = {
   /** ISO 8601 time of the last listing that succeeded; null before the first. */
   refreshedAt: string | null;
   /**
-   * Why Bedrock could not be asked on the last attempt. While it is set,
-   * `OPTIONS` holds the last listing that succeeded, or the adapter's fallback
-   * when there was none.
+   * Why the last attempt failed: Bedrock could not be asked, or the catalog
+   * could not be stored. It describes the listing attempt alone. Which options
+   * a merged catalog shows depends on the adapter's fallback and on "use only
+   * my models" as well.
    */
   error?: string;
 };
@@ -161,8 +176,11 @@ export type ProviderModelsDefinition = {
   DEFAULT: string;
   /**
    * Set by the Claude and Codex adapters while their CLI runs on Amazon
-   * Bedrock: `OPTIONS` then lists Bedrock's models. The Providers service
-   * passes it through to merged catalogs. Absent everywhere else.
+   * Bedrock. It describes the last Bedrock listing: its Region, its time, and
+   * why it failed. It says nothing about which options `OPTIONS` holds: a
+   * failed listing leaves the adapter's fallback there, and "use only my
+   * models" leaves the custom rows alone. The Providers service passes it
+   * through to merged catalogs. Absent everywhere else.
    */
   BEDROCK?: ProviderModelsBedrockSource;
   /**

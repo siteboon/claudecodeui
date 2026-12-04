@@ -52,11 +52,14 @@ export class CodexProviderAuth implements IProviderAuth {
   }
 
   /**
-   * Reads ~/.codex/config.toml. A missing or unreadable file reads as empty.
+   * Reads the config.toml the CLI reads: `$CODEX_HOME/config.toml` when
+   * `CODEX_HOME` is set, `~/.codex/config.toml` otherwise. The server passes
+   * its environment to the CLI. A missing or unreadable file reads as empty.
    */
   private async loadConfig(): Promise<Record<string, unknown>> {
     try {
-      const configPath = path.join(os.homedir(), '.codex', 'config.toml');
+      const codexHome = readOptionalString(process.env.CODEX_HOME) ?? path.join(os.homedir(), '.codex');
+      const configPath = path.join(codexHome, 'config.toml');
       return readObjectRecord(TOML.parse(await readFile(configPath, 'utf8'))) ?? {};
     } catch {
       return {};
@@ -68,6 +71,8 @@ export class CodexProviderAuth implements IProviderAuth {
    * the CLI sends its Bedrock requests, or null when config.toml selects
    * another model provider. `profile` and `region` are the `aws` settings of
    * the provider in config.toml, which the CLI puts ahead of the environment.
+   * With no `aws.profile`, a Bedrock API key in `AWS_BEARER_TOKEN_BEDROCK`
+   * comes next, the order `findBedrockLabel` describes.
    */
   async readBedrockTarget(): Promise<BedrockTarget | null> {
     const config = await this.loadConfig();
@@ -80,10 +85,12 @@ export class CodexProviderAuth implements IProviderAuth {
     const aws = readObjectRecord(provider?.aws);
     const profile = readOptionalString(aws?.profile);
     const region = readOptionalString(aws?.region);
+    const usesApiKey = !profile && Boolean(readOptionalString(process.env.AWS_BEARER_TOKEN_BEDROCK));
     return {
       endpoint: providerId === 'amazon-bedrock' ? 'mantle' : 'runtime',
       ...(profile ? { profile } : {}),
       ...(region ? { region } : {}),
+      ...(usesApiKey ? { authentication: 'bearer' as const } : {}),
     };
   }
 
