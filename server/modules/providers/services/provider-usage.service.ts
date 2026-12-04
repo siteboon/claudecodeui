@@ -61,7 +61,8 @@ type ProviderUsageServiceDependencies = {
   getHomeDirectory: () => string;
   now: () => number;
   readClaudeUsage: () => Promise<unknown>;
-  getAuthMethod: (provider: LLMProvider) => Promise<string | null>;
+  /** The provider's login, as the auth status reports it. Its method and email also scope the limits cache to one account. */
+  getAuthStatus: (provider: LLMProvider) => Promise<{ method: string | null; email: string | null }>;
   readCodexRateLimits: () => Promise<{ account: unknown; rateLimits: unknown; rateLimitsError: string | null }>;
 };
 
@@ -228,7 +229,9 @@ export async function readClaudeTranscriptUsage(filePath: string): Promise<Usage
  * copied the parent's lines (its `session_meta` included) into the fork with
  * new timestamps. So a request is keyed by the session whose `session_meta`
  * it follows and its running total, not by timestamp: a copied line then
- * matches the parent's original and is counted once.
+ * matches the parent's original and is counted once. That needs the parent's
+ * file to be read too; an old-style fork of a parent last written before the
+ * statistics window counts the copied lines on the fork's day.
  */
 export async function readCodexTranscriptUsage(filePath: string): Promise<UsageRecord[]> {
   const records: UsageRecord[] = [];
@@ -380,13 +383,16 @@ export function createProviderUsageService(overrides: Partial<ProviderUsageServi
     getHomeDirectory: () => os.homedir(),
     now: () => Date.now(),
     readClaudeUsage: () => readClaudeUsageViaSdk(),
-    getAuthMethod: async (provider) => (await providerAuthService.getProviderAuthStatus(provider)).method,
+    getAuthStatus: (provider) => providerAuthService.getProviderAuthStatus(provider),
     readCodexRateLimits: () => codexAppServer.readRateLimits(),
     ...overrides,
   };
 
-  const limitsCache = new Map<LLMProvider, { at: number; value: { plan: string | null; limits: ProviderUsageLimits } }>();
-  const inflightLimits = new Map<LLMProvider, Promise<{ plan: string | null; limits: ProviderUsageLimits }>>();
+  type LimitsValue = { plan: string | null; limits: ProviderUsageLimits };
+  // One entry per provider, tagged with the account it was read for: after a
+  // login change the entry belongs to someone else and is read again.
+  const limitsCache = new Map<LLMProvider, { account: string; at: number; value: LimitsValue }>();
+  const inflightLimits = new Map<LLMProvider, { account: string; promise: Promise<LimitsValue> }>();
   const fileCache = new Map<string, CachedFile>();
 
   const limitsResult = (
@@ -402,8 +408,7 @@ export function createProviderUsageService(overrides: Partial<ProviderUsageServi
     fetchedAt: status === 'ok' ? new Date(deps.now()).toISOString() : null,
   });
 
-  const readClaudeLimits = async (): Promise<{ plan: string | null; limits: ProviderUsageLimits }> => {
-    const method = await deps.getAuthMethod('claude').catch(() => null);
+  const readClaudeLimits = async (method: string | null): Promise<LimitsValue> => {
     // An API key always wins over a login in Claude Code; no need to start it to learn that.
     if (method === 'api_key') {
       return { plan: null, limits: limitsResult('unavailable', 'api_key') };
@@ -429,7 +434,7 @@ export function createProviderUsageService(overrides: Partial<ProviderUsageServi
    * current without another read. A window the read did not have (e.g. a
    * per-model weekly window that was null then) is added in display order.
    */
-  const withObservedWindows = (cached: { at: number; value: { plan: string | null; limits: ProviderUsageLimits } }) => {
+  const withObservedWindows = (cached: { at: number; value: LimitsValue }) => {
     const { limits } = cached.value;
     const observed = limits.status === 'ok' ? claudeRateLimits.observedSince(cached.at) : [];
     if (observed.length === 0) return cached.value;
@@ -453,7 +458,7 @@ export function createProviderUsageService(overrides: Partial<ProviderUsageServi
     return { ...cached.value, limits: { ...limits, windows, fetchedAt: new Date(latest).toISOString() } };
   };
 
-  const readCodexLimits = async (): Promise<{ plan: string | null; limits: ProviderUsageLimits }> => {
+  const readCodexLimits = async (): Promise<LimitsValue> => {
     try {
       const { account, rateLimits, rateLimitsError } = await deps.readCodexRateLimits();
       const accountResponse = readObjectRecord(account);
@@ -481,20 +486,26 @@ export function createProviderUsageService(overrides: Partial<ProviderUsageServi
   };
 
   const getLimits = async (provider: 'claude' | 'codex', refresh: boolean) => {
+    const auth = await deps.getAuthStatus(provider).catch(() => null);
+    const account = `${auth?.method ?? ''}|${auth?.email ?? ''}`;
     const cached = limitsCache.get(provider);
-    const age = cached ? deps.now() - cached.at : Infinity;
+    const age = cached?.account === account ? deps.now() - cached.at : Infinity;
     if (cached && (age < LIMITS_MIN_REFRESH_MS || (!refresh && age < LIMITS_CACHE_MS[provider]))) {
       return provider === 'claude' ? withObservedWindows(cached) : cached.value;
     }
     let pending = inflightLimits.get(provider);
-    if (!pending) {
-      pending = (provider === 'claude' ? readClaudeLimits() : readCodexLimits()).finally(() => {
-        inflightLimits.delete(provider);
-      });
-      inflightLimits.set(provider, pending);
+    if (pending?.account !== account) {
+      const entry = {
+        account,
+        promise: (provider === 'claude' ? readClaudeLimits(auth?.method ?? null) : readCodexLimits()).finally(() => {
+          if (inflightLimits.get(provider) === entry) inflightLimits.delete(provider);
+        }),
+      };
+      inflightLimits.set(provider, entry);
+      pending = entry;
     }
-    const value = await pending;
-    limitsCache.set(provider, { at: deps.now(), value });
+    const value = await pending.promise;
+    limitsCache.set(provider, { account, at: deps.now(), value });
     return value;
   };
 
