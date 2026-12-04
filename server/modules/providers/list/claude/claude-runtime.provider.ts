@@ -1550,9 +1550,11 @@ async function queryClaudeSDK(
       if (decision.allow) {
         if (decision.rememberEntry && typeof decision.rememberEntry === 'string') {
           // The saved entry covers simple commands only, so the exact command the
-          // person approved is remembered too, for the rest of this run.
-          if (toolName === 'Bash' && readBashCommand(input)) {
-            rememberedBashCommands.add(readBashCommand(input));
+          // person approved is remembered too, for the rest of this run. That is
+          // the command that runs: a client may answer with an edited one.
+          const approvedCommand = readBashCommand(decision.updatedInput ?? input);
+          if (toolName === 'Bash' && approvedCommand) {
+            rememberedBashCommands.add(approvedCommand);
           }
           if (!sdkOptions.allowedTools.includes(decision.rememberEntry)) {
             sdkOptions.allowedTools.push(decision.rememberEntry);
