@@ -198,7 +198,8 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
       </div>
 
       {authStatus.authenticated && (agent === 'claude' || agent === 'codex') && (
-        <ProviderUsagePanel key={agent} agent={agent} />
+        // Keyed by the signed-in account too: limits belong to the login, so another login starts a fresh read.
+        <ProviderUsagePanel key={`${agent}:${authStatus.method ?? ''}:${authStatus.email ?? ''}`} agent={agent} />
       )}
     </div>
   );
