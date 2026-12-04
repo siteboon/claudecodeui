@@ -91,14 +91,12 @@ const IN_MEMORY_DATABASE = ':memory:';
 const COPY_CHUNK_BYTES = 1024 * 1024;
 
 /**
- * Copies a database file into one only its owner can read. `copyFileSync` would
- * give the copy the source's mode, and a legacy file the process cannot
- * restrict keeps a wide one. The copy streams through a fixed buffer, so a file
- * of any size fits, into a temporary file that is renamed into place: SQLite
- * never opens a partial copy. Used by the legacy migration below, and exported
- * for the connection tests.
+ * Copies one file into a new temporary file next to `targetPath` that only its
+ * owner can read, and returns its path. `copyFileSync` would give the copy the
+ * source's mode, and a legacy file the process cannot restrict keeps a wide
+ * one. The copy streams through a fixed buffer, so a file of any size fits.
  */
-export function copyDatabaseFile(sourcePath: string, targetPath: string): void {
+function copyToTemporaryFile(sourcePath: string, targetPath: string): string {
   const temporaryPath = `${targetPath}.migrating`;
   // A start that was killed mid-copy left its temporary file, with the same
   // secrets; the migration runs once, at startup, before anything else opens it.
@@ -125,7 +123,41 @@ export function copyDatabaseFile(sourcePath: string, targetPath: string): void {
     fs.closeSync(target);
     if (!copied) fs.rmSync(temporaryPath, { force: true });
   }
-  fs.renameSync(temporaryPath, targetPath);
+  return temporaryPath;
+}
+
+/**
+ * Copies a database with its write-ahead log and shared memory files
+ * (`-wal`, `-shm`), which can hold committed transactions, all or nothing.
+ * Every file is copied to a temporary one first, then renamed into place with
+ * the database itself last: until it exists, a later start migrates again. On
+ * any failure, every file this call wrote is removed, so SQLite never opens a
+ * partial copy or a database without its log. Used by the legacy migration
+ * below, and exported for the connection tests.
+ */
+export function copyDatabaseFiles(sourcePath: string, targetPath: string): void {
+  const suffixes = ['', '-wal', '-shm'].filter((suffix) => suffix === '' || fs.existsSync(sourcePath + suffix));
+  const writtenPaths: string[] = [];
+  try {
+    const renames = suffixes.map((suffix) => {
+      const temporaryPath = copyToTemporaryFile(sourcePath + suffix, targetPath + suffix);
+      writtenPaths.push(temporaryPath);
+      return { from: temporaryPath, to: targetPath + suffix };
+    });
+    for (const { from, to } of [...renames.slice(1), renames[0]]) {
+      fs.renameSync(from, to);
+      writtenPaths.push(to);
+    }
+  } catch (error) {
+    for (const writtenPath of writtenPaths) {
+      try {
+        fs.rmSync(writtenPath, { force: true });
+      } catch {
+        // The copy's own error is the one to report.
+      }
+    }
+    throw error;
+  }
 }
 
 /** Creates a missing database file owner-only, before SQLite would create it with the umask's mode. */
@@ -148,17 +180,8 @@ function migrateLegacyDatabase(targetPath: string): void {
   if (!fs.existsSync(legacyPath)) return;
 
   try {
-    copyDatabaseFile(legacyPath, targetPath);
+    copyDatabaseFiles(legacyPath, targetPath);
     console.log('Migrated legacy database', { from: legacyPath, to: targetPath });
-
-
-    // copy the write-ahead log and shared memory files (auth.db-wal, auth.db-shm) if they exist, to preserve any uncommitted transactions
-    for (const suffix of ['-wal', '-shm']) {
-      const src = legacyPath + suffix;
-      if (fs.existsSync(src)) {
-        copyDatabaseFile(src, targetPath + suffix);
-      }
-    }
   } catch (err: any) {
     console.error('Could not migrate legacy database', { error: err.message });
   }

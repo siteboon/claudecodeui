@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { mock } from 'node:test';
 
-import { closeConnection, copyDatabaseFile, getConnection } from '@/modules/database/connection.js';
+import { closeConnection, copyDatabaseFiles, getConnection } from '@/modules/database/connection.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
 
 const isWindows = process.platform === 'win32';
@@ -74,6 +74,23 @@ test('an in-memory database leaves no file behind', async () => {
   });
 });
 
+/** Replaces `fs[name]` while `run` runs; the `failOn`-th call throws ENOSPC, the others go through. */
+function failingCall<Name extends 'writeSync' | 'renameSync'>(name: Name, failOn: number, run: () => void): number {
+  const real = fs[name] as (...args: unknown[]) => unknown;
+  let calls = 0;
+  const replaced = mock.method(fs, name, ((...args: unknown[]) => {
+    calls += 1;
+    if (calls === failOn) throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+    return Reflect.apply(real, fs, args);
+  }) as never);
+  try {
+    run();
+  } finally {
+    replaced.mock.restore();
+  }
+  return calls;
+}
+
 test('a migrated copy is owner-only, whole, and leaves no temporary file', { skip: isWindows }, async () => {
   await withUmask((directory) => {
     const source = path.join(directory, 'legacy.db');
@@ -84,11 +101,28 @@ test('a migrated copy is owner-only, whole, and leaves no temporary file', { ski
     // Left by an earlier start that was killed mid-copy.
     fs.writeFileSync(`${target}.migrating`, 'stale', { mode: 0o600 });
 
-    copyDatabaseFile(source, target);
+    copyDatabaseFiles(source, target);
 
     assert.equal(modeOf(target), 0o600);
     assert.ok(fs.readFileSync(target).equals(contents));
     assert.deepEqual(fs.readdirSync(directory).sort(), ['auth.db', 'legacy.db']);
+  });
+});
+
+test('the write-ahead log and shared memory files are copied with the database', { skip: isWindows }, async () => {
+  await withUmask((directory) => {
+    const source = path.join(directory, 'legacy.db');
+    const target = path.join(directory, 'auth.db');
+    const contents = new Map(['', '-wal', '-shm'].map((suffix) => [suffix, randomBytes(4096)]));
+    for (const [suffix, bytes] of contents) fs.writeFileSync(source + suffix, bytes, { mode: 0o644 });
+
+    copyDatabaseFiles(source, target);
+
+    for (const [suffix, bytes] of contents) {
+      assert.equal(modeOf(target + suffix), 0o600, `auth.db${suffix}`);
+      assert.ok(fs.readFileSync(target + suffix).equals(bytes), `auth.db${suffix}`);
+    }
+    assert.equal(fs.readdirSync(directory).length, 6);
   });
 });
 
@@ -97,20 +131,48 @@ test('a copy that fails part-way leaves neither a target nor a temporary file', 
     const source = path.join(directory, 'legacy.db');
     const target = path.join(directory, 'auth.db');
     fs.writeFileSync(source, randomBytes(2 * 1024 * 1024 + 1));
-    const realWriteSync = fs.writeSync;
-    let writes = 0;
-    const writeSync = mock.method(fs, 'writeSync', (...args: Parameters<typeof fs.writeSync>) => {
-      writes += 1;
-      if (writes === 2) throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
-      return Reflect.apply(realWriteSync, fs, args);
+
+    const writes = failingCall('writeSync', 2, () => {
+      assert.throws(() => copyDatabaseFiles(source, target), /no space left/);
     });
-    try {
-      assert.throws(() => copyDatabaseFile(source, target), /no space left/);
-    } finally {
-      writeSync.mock.restore();
-    }
 
     assert.equal(writes, 2);
     assert.deepEqual(fs.readdirSync(directory), ['legacy.db']);
+  });
+});
+
+test('a database whose log cannot be copied is not migrated without it', async () => {
+  await withUmask((directory) => {
+    const source = path.join(directory, 'legacy.db');
+    const target = path.join(directory, 'auth.db');
+    fs.writeFileSync(source, randomBytes(4096));
+    fs.writeFileSync(`${source}-wal`, randomBytes(4096));
+
+    // The database's one write goes through; the log's fails.
+    failingCall('writeSync', 2, () => {
+      assert.throws(() => copyDatabaseFiles(source, target), /no space left/);
+    });
+    assert.deepEqual(fs.readdirSync(directory).sort(), ['legacy.db', 'legacy.db-wal']);
+
+    // Nothing of the failed attempt is in the way of another.
+    copyDatabaseFiles(source, target);
+    assert.ok(fs.readFileSync(`${target}-wal`).equals(fs.readFileSync(`${source}-wal`)));
+  });
+});
+
+test('a rename that fails removes the copies already in place and the temporary files', async () => {
+  await withUmask((directory) => {
+    const source = path.join(directory, 'legacy.db');
+    const target = path.join(directory, 'auth.db');
+    fs.writeFileSync(source, randomBytes(4096));
+    fs.writeFileSync(`${source}-wal`, randomBytes(4096));
+
+    // The log is renamed first; the database, last, fails.
+    const renames = failingCall('renameSync', 2, () => {
+      assert.throws(() => copyDatabaseFiles(source, target), /no space left/);
+    });
+
+    assert.equal(renames, 2);
+    assert.deepEqual(fs.readdirSync(directory).sort(), ['legacy.db', 'legacy.db-wal']);
   });
 });
