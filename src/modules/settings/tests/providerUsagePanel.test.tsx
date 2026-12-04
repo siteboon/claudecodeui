@@ -134,13 +134,13 @@ describe('ProviderUsagePanel', () => {
 });
 
 describe('AccountContent usage panel', () => {
-  const loginStatus = (accountId: string): ProviderAuthStatus => ({
+  const loginStatus = (accountId?: string, loading = false): ProviderAuthStatus => ({
     authenticated: true,
     email: 'Authenticated',
     method: 'credentials_file',
-    accountId,
+    ...(accountId ? { accountId } : {}),
     error: null,
-    loading: false,
+    loading,
   });
 
   it('reads the usage again when another account signs in behind the same placeholder email', async () => {
@@ -161,5 +161,20 @@ describe('AccountContent usage panel', () => {
       { provider: 'claude', days: 7, refresh: false },
       { provider: 'claude', days: 7, refresh: false },
     ]);
+  });
+
+  it('reads the usage again after a status check when the login reports no account id', async () => {
+    answer = claudeUsage();
+    const { rerender } = render(<AccountContent agent="claude" authStatus={loginStatus()} onLogin={() => {}} />);
+    await screen.findByText('Pro');
+    expect(calls).toHaveLength(1);
+
+    // A re-login re-checks the status; with no account id the result may be another account.
+    answer = claudeUsage({ plan: 'Max' });
+    rerender(<AccountContent agent="claude" authStatus={loginStatus(undefined, true)} onLogin={() => {}} />);
+    expect(screen.queryByText('Pro')).toBeNull();
+    rerender(<AccountContent agent="claude" authStatus={loginStatus()} onLogin={() => {}} />);
+    expect(await screen.findByText('Max')).toBeTruthy();
+    expect(calls).toHaveLength(2);
   });
 });
