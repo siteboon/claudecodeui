@@ -518,8 +518,16 @@ export function createProviderUsageService(overrides: Partial<ProviderUsageServi
     const { startedAt } = pending;
     const completed = { account, at: startedAt, value: await pending.promise };
     // A failed read is not kept, so the next load tries again instead of
-    // showing the same error until the cache runs out.
-    if (identified && completed.value.limits.status !== 'error') limitsCache.set(provider, completed);
+    // showing the same error until the cache runs out. It also drops the result
+    // it was meant to replace, but not one from a read that started later.
+    if (identified) {
+      if (completed.value.limits.status !== 'error') {
+        limitsCache.set(provider, completed);
+      } else {
+        const previous = limitsCache.get(provider);
+        if (previous && previous.at <= startedAt) limitsCache.delete(provider);
+      }
+    }
     return provider === 'claude' ? withObservedWindows(completed) : completed.value;
   };
 
