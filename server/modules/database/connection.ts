@@ -87,20 +87,45 @@ function restrictDatabaseFiles(databasePath: string): void {
 /** The name SQLite opens as a private in-memory database instead of a file. */
 const IN_MEMORY_DATABASE = ':memory:';
 
+// Large enough to copy quickly, small enough that a database of any size fits.
+const COPY_CHUNK_BYTES = 1024 * 1024;
+
 /**
  * Copies a database file into one only its owner can read. `copyFileSync` would
  * give the copy the source's mode, and a legacy file the process cannot
- * restrict keeps a wide one.
+ * restrict keeps a wide one. The copy streams through a fixed buffer, so a file
+ * of any size fits, into a temporary file that is renamed into place: SQLite
+ * never opens a partial copy. Used by the legacy migration below, and exported
+ * for the connection tests.
  */
-function copyDatabaseFile(sourcePath: string, targetPath: string): void {
-  const descriptor = fs.openSync(targetPath, 'w', 0o600);
+export function copyDatabaseFile(sourcePath: string, targetPath: string): void {
+  const temporaryPath = `${targetPath}.migrating`;
+  // A start that was killed mid-copy left its temporary file, with the same
+  // secrets; the migration runs once, at startup, before anything else opens it.
+  fs.rmSync(temporaryPath, { force: true });
+  const target = fs.openSync(temporaryPath, 'wx', 0o600);
+  let copied = false;
   try {
-    // A file that already existed keeps its mode on open.
-    if (process.platform !== 'win32') fs.fchmodSync(descriptor, 0o600);
-    fs.writeFileSync(descriptor, fs.readFileSync(sourcePath));
+    const source = fs.openSync(sourcePath, 'r');
+    try {
+      const buffer = Buffer.allocUnsafe(COPY_CHUNK_BYTES);
+      let bytesRead: number;
+      while ((bytesRead = fs.readSync(source, buffer, 0, buffer.length, null)) > 0) {
+        let bytesWritten = 0;
+        while (bytesWritten < bytesRead) {
+          bytesWritten += fs.writeSync(target, buffer, bytesWritten, bytesRead - bytesWritten);
+        }
+      }
+    } finally {
+      fs.closeSync(source);
+    }
+    fs.fsyncSync(target);
+    copied = true;
   } finally {
-    fs.closeSync(descriptor);
+    fs.closeSync(target);
+    if (!copied) fs.rmSync(temporaryPath, { force: true });
   }
+  fs.renameSync(temporaryPath, targetPath);
 }
 
 /** Creates a missing database file owner-only, before SQLite would create it with the umask's mode. */

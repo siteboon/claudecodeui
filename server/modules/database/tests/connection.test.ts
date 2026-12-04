@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 
-import { closeConnection, getConnection } from '@/modules/database/connection.js';
+import { closeConnection, copyDatabaseFile, getConnection } from '@/modules/database/connection.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
 
 const isWindows = process.platform === 'win32';
@@ -70,5 +71,46 @@ test('an in-memory database leaves no file behind', async () => {
     } finally {
       process.chdir(previousDirectory);
     }
+  });
+});
+
+test('a migrated copy is owner-only, whole, and leaves no temporary file', { skip: isWindows }, async () => {
+  await withUmask((directory) => {
+    const source = path.join(directory, 'legacy.db');
+    const target = path.join(directory, 'auth.db');
+    // Over two copy buffers, ending part-way through the third.
+    const contents = randomBytes(2 * 1024 * 1024 + 12345);
+    fs.writeFileSync(source, contents, { mode: 0o644 });
+    // Left by an earlier start that was killed mid-copy.
+    fs.writeFileSync(`${target}.migrating`, 'stale', { mode: 0o600 });
+
+    copyDatabaseFile(source, target);
+
+    assert.equal(modeOf(target), 0o600);
+    assert.ok(fs.readFileSync(target).equals(contents));
+    assert.deepEqual(fs.readdirSync(directory).sort(), ['auth.db', 'legacy.db']);
+  });
+});
+
+test('a copy that fails part-way leaves neither a target nor a temporary file', async () => {
+  await withUmask((directory) => {
+    const source = path.join(directory, 'legacy.db');
+    const target = path.join(directory, 'auth.db');
+    fs.writeFileSync(source, randomBytes(2 * 1024 * 1024 + 1));
+    const realWriteSync = fs.writeSync;
+    let writes = 0;
+    const writeSync = mock.method(fs, 'writeSync', (...args: Parameters<typeof fs.writeSync>) => {
+      writes += 1;
+      if (writes === 2) throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+      return Reflect.apply(realWriteSync, fs, args);
+    });
+    try {
+      assert.throws(() => copyDatabaseFile(source, target), /no space left/);
+    } finally {
+      writeSync.mock.restore();
+    }
+
+    assert.equal(writes, 2);
+    assert.deepEqual(fs.readdirSync(directory), ['legacy.db']);
   });
 });
