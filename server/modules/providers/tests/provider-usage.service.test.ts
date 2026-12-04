@@ -93,7 +93,7 @@ test('Claude usage reads limits through the SDK and counts each request once acr
     const service = createProviderUsageService({
       getHomeDirectory: () => home,
       now: () => NOW,
-      getAuthMethod: async () => 'credentials_file',
+      getAuthStatus: async () => ({ method: 'credentials_file', email: null }),
       readClaudeUsage: async () => {
         reads += 1;
         return {
@@ -122,18 +122,49 @@ test('Claude usage reads limits through the SDK and counts each request once acr
   });
 });
 
+test('cached limits are read again when another account signs in', async () => {
+  await withHome(async (home) => {
+    let email = 'a@example.com';
+    let reads = 0;
+    const service = createProviderUsageService({
+      getHomeDirectory: () => home,
+      now: () => NOW,
+      getAuthStatus: async () => ({ method: 'credentials_file', email }),
+      readClaudeUsage: async () => {
+        reads += 1;
+        return {
+          subscription_type: email === 'a@example.com' ? 'pro' : 'max',
+          rate_limits_available: true,
+          rate_limits: { five_hour: { utilization: reads * 10, resets_at: '2026-12-03T14:00:00Z' } },
+        };
+      },
+    });
+
+    assert.equal((await service.getUsage('claude', { days: 1 })).plan, 'Pro');
+    await service.getUsage('claude', { days: 1 });
+    assert.equal(reads, 1);
+
+    // Within the cache window, and even within the forced-refresh guard.
+    email = 'b@example.com';
+    const switched = await service.getUsage('claude', { days: 1 });
+    assert.equal(reads, 2);
+    assert.equal(switched.plan, 'Max');
+    assert.deepEqual(switched.limits?.windows.map((window) => window.percent), [20]);
+  });
+});
+
 test('Claude limits are unavailable for an API key or a login without plan limits, and missing SDK support is reported', async () => {
   await withHome(async (home) => {
     const neverRead = async () => {
       throw new Error('should not start Claude');
     };
-    const apiKey = createProviderUsageService({ getHomeDirectory: () => home, now: () => NOW, getAuthMethod: async () => 'api_key', readClaudeUsage: neverRead });
+    const apiKey = createProviderUsageService({ getHomeDirectory: () => home, now: () => NOW, getAuthStatus: async () => ({ method: 'api_key', email: null }), readClaudeUsage: neverRead });
     assert.deepEqual([(await apiKey.getUsage('claude')).limits?.status, (await apiKey.getUsage('claude')).limits?.message], ['unavailable', 'api_key']);
 
     const noPlan = createProviderUsageService({
       getHomeDirectory: () => home,
       now: () => NOW,
-      getAuthMethod: async () => 'environment',
+      getAuthStatus: async () => ({ method: 'environment', email: null }),
       readClaudeUsage: async () => ({ subscription_type: null, rate_limits_available: false, rate_limits: null }),
     });
     const noPlanUsage = await noPlan.getUsage('claude');
@@ -143,7 +174,7 @@ test('Claude limits are unavailable for an API key or a login without plan limit
     const oldSdk = createProviderUsageService({
       getHomeDirectory: () => home,
       now: () => NOW,
-      getAuthMethod: async () => 'credentials_file',
+      getAuthStatus: async () => ({ method: 'credentials_file', email: null }),
       readClaudeUsage: async () => {
         throw new ClaudeUsageUnsupportedError('no method');
       },
@@ -160,7 +191,7 @@ test('windows seen in chat rate_limit_events are laid over the cached Claude lim
     const service = createProviderUsageService({
       getHomeDirectory: () => home,
       now: () => now,
-      getAuthMethod: async () => 'credentials_file',
+      getAuthStatus: async () => ({ method: 'credentials_file', email: null }),
       readClaudeUsage: async () => {
         reads += 1;
         return {
@@ -198,7 +229,7 @@ test('a window first seen in chat is added to the cached Claude limits in displa
     const service = createProviderUsageService({
       getHomeDirectory: () => home,
       now: () => now,
-      getAuthMethod: async () => 'credentials_file',
+      getAuthStatus: async () => ({ method: 'credentials_file', email: null }),
       readClaudeUsage: async () => ({
         subscription_type: 'max',
         rate_limits_available: true,
