@@ -43,6 +43,23 @@ import type {
  */
 export const IS_PLATFORM = process.env.VITE_IS_PLATFORM === 'true';
 
+/**
+ * Reads the `env` block of `~/.claude/settings.json`. Claude Code applies these
+ * variables to every session, so a login set there (API key, auth token,
+ * gateway URL) works even when the server process env is empty. The Claude
+ * auth provider reads it to report that login, and the Claude side-question
+ * fork, which loads no settings files, passes it on so it can log in.
+ * Returns `{}` when the file is missing, invalid, or has no `env` object.
+ */
+export async function readClaudeSettingsEnv(): Promise<Record<string, unknown>> {
+  try {
+    const content = await readFile(path.join(os.homedir(), '.claude', 'settings.json'), 'utf8');
+    return readObjectRecord(readObjectRecord(JSON.parse(content))?.env) ?? {};
+  } catch {
+    return {};
+  }
+}
+
 // ---------------------------
 //----------------- SECRET COMPARISON UTILITIES ------------
 /**

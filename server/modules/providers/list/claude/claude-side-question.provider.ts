@@ -1,7 +1,7 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
 
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
-import { errorMessage, SIDE_QUESTION_ANSWER_SEPARATOR } from '@/shared/utils.js';
+import { errorMessage, readClaudeSettingsEnv, SIDE_QUESTION_ANSWER_SEPARATOR } from '@/shared/utils.js';
 import type {
   AnyRecord,
   BackgroundTaskSummary,
@@ -64,6 +64,7 @@ type ForkExtraOptions = {
   resume?: string;
   forkSession?: true;
   model?: string;
+  env?: Record<string, unknown>;
 };
 
 /**
@@ -222,5 +223,8 @@ export async function askClaudeSideQuestion(
     // Keeps the fork on the session's prompt cache; left unset lets the SDK
     // pick its own default instead of sending another provider's model id.
     model: request.model || undefined,
+    // `settingSources: []` also drops the settings `env` block, where a login
+    // can live; pass it on the way the CLI applies it, over the process env.
+    env: { ...process.env, ...await readClaudeSettingsEnv() },
   }, createQueryFn);
 }
