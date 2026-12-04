@@ -1,0 +1,98 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+import '@/modules/i18n';
+import ProviderUsagePanel from '@/modules/settings/tabs/agents-settings/sections/content/ProviderUsagePanel';
+import type { ProviderUsage } from '@/shared/types';
+
+const calls: Array<{ provider: string; days: number; refresh?: boolean }> = [];
+let answer: ProviderUsage;
+
+vi.mock('@/shared/api', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    api: {
+      providers: {
+        usage: async (provider: string, params: { days: number; tz: number; refresh?: boolean }) => {
+          calls.push({ provider, days: params.days, refresh: params.refresh });
+          return new Response(JSON.stringify({ success: true, data: answer }), { headers: { 'Content-Type': 'application/json' } });
+        },
+      },
+    },
+  };
+});
+
+const tokens = { inputTokens: 10, outputTokens: 2000, cacheReadTokens: 5000, cacheCreationTokens: 100, requests: 4 };
+
+const claudeUsage = (overrides: Partial<ProviderUsage> = {}): ProviderUsage => ({
+  provider: 'claude',
+  supported: true,
+  plan: 'Pro',
+  limits: {
+    status: 'ok',
+    windows: [
+      { id: 'session', percent: 23, resetsAt: new Date(Date.now() + 2 * 3_600_000).toISOString(), windowMinutes: 300 },
+      { id: 'weekly', percent: 91, resetsAt: null, windowMinutes: 10_080 },
+    ],
+    extra: null,
+    message: null,
+    fetchedAt: new Date().toISOString(),
+  },
+  stats: {
+    days: 7,
+    totals: { ...tokens, sessions: 2 },
+    daily: Array.from({ length: 7 }, (_, index) => ({ date: `2026-12-0${index + 1}`, ...(index === 6 ? tokens : { ...tokens, requests: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 }) })),
+    models: [{ model: 'claude-opus-5-5', ...tokens }],
+  },
+  ...overrides,
+});
+
+afterEach(() => {
+  calls.length = 0;
+});
+
+describe('ProviderUsagePanel', () => {
+  it('shows the plan, each limit window and the local statistics', async () => {
+    answer = claudeUsage();
+    render(<ProviderUsagePanel agent="claude" />);
+
+    expect(await screen.findByText('Pro')).toBeTruthy();
+    expect(screen.getByText('Current session (5 hours)')).toBeTruthy();
+    expect(screen.getByText('23% used')).toBeTruthy();
+    expect(screen.getByText('Weekly (all models)')).toBeTruthy();
+    expect(screen.getAllByRole('progressbar').map((bar) => bar.getAttribute('aria-valuenow'))).toEqual(['23', '91']);
+    expect(screen.getByText('claude-opus-5-5')).toBeTruthy();
+    expect(screen.getByTestId('provider-usage-daily').children).toHaveLength(7);
+    expect(calls).toEqual([{ provider: 'claude', days: 7, refresh: false }]);
+  });
+
+  it('asks for a fresh read on refresh and for 30 days when that range is picked', async () => {
+    answer = claudeUsage();
+    render(<ProviderUsagePanel agent="claude" />);
+    await screen.findByText('Pro');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh usage' }));
+    await waitFor(() => expect(calls.at(-1)).toEqual({ provider: 'claude', days: 7, refresh: true }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Last 30 days' }));
+    await waitFor(() => expect(calls.at(-1)).toEqual({ provider: 'claude', days: 30, refresh: false }));
+  });
+
+  it('explains why limits are missing for a Codex API-key login', async () => {
+    answer = claudeUsage({
+      provider: 'codex',
+      plan: null,
+      limits: { status: 'unavailable', windows: [], extra: null, message: 'no_chatgpt', fetchedAt: null },
+    });
+    render(<ProviderUsagePanel agent="codex" />);
+    expect(await screen.findByText('Plan limits are only available when Codex is signed in with ChatGPT.')).toBeTruthy();
+  });
+
+  it('renders nothing for a provider without a usage source', async () => {
+    answer = { provider: 'cursor', supported: false, plan: null, limits: null, stats: null };
+    const { container } = render(<ProviderUsagePanel agent="cursor" />);
+    await waitFor(() => expect(container.innerHTML).toBe(''));
+  });
+});

@@ -428,6 +428,8 @@ export const api = {
       get(`/api/providers/${encodeURIComponent(provider)}/auth/status`),
     cliStatus: (provider: string) =>
       get(`/api/providers/${encodeURIComponent(provider)}/cli`),
+    usage: (provider: string, params: { days: number; tz: number; refresh?: boolean }) =>
+      get(`/api/providers/${encodeURIComponent(provider)}/usage?days=${params.days}&tz=${params.tz}${params.refresh ? '&refresh=1' : ''}`),
     updateCli: (provider: string) =>
       post(`/api/providers/${encodeURIComponent(provider)}/cli/update`),
     claudeSettingsPermissions: () => get('/api/providers/claude/settings-permissions'),

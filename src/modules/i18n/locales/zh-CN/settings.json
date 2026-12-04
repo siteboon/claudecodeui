@@ -512,7 +512,59 @@
       "button": "登录",
       "reLoginButton": "重新登录"
     },
-    "error": "错误：{{error}}"
+    "error": "错误：{{error}}",
+    "usage": {
+      "title": "订阅用量",
+      "loading": "正在加载用量…",
+      "loadFailed": "无法加载用量：{{error}}",
+      "refresh": "刷新用量",
+      "updatedAt": "更新于 {{time}}",
+      "limitsTitle": "套餐额度",
+      "statsTitle": "本机使用统计",
+      "range": "时间范围",
+      "lastDays_one": "近 {{count}} 天",
+      "lastDays_other": "近 {{count}} 天",
+      "percentUsed": "已用 {{percent}}%",
+      "resets": "{{when}}重置",
+      "extra": "额外用量",
+      "noLimits": "服务商未报告此账户的用量额度。",
+      "limitsError": "无法读取套餐额度：{{error}}",
+      "limitsUnavailable": {
+        "api_key": "当前使用 API Key 登录，按 token 计费，没有套餐额度。",
+        "no_subscription": "仅在使用订阅登录（claude /login）时可查看套餐额度。",
+        "no_chatgpt": "仅在 Codex 使用 ChatGPT 账户登录时可查看套餐额度。",
+        "sdk_unsupported": "当前 Claude Agent SDK 版本无法读取套餐额度。"
+      },
+      "window": {
+        "session": "当前会话（5 小时）",
+        "weekly": "每周（所有模型）",
+        "weekly_opus": "每周（Opus）",
+        "weekly_sonnet": "每周（Sonnet）",
+        "days_one": "{{count}} 天窗口",
+        "days_other": "{{count}} 天窗口",
+        "hours_one": "{{count}} 小时窗口",
+        "hours_other": "{{count}} 小时窗口",
+        "model": "每周（{{name}}）"
+      },
+      "stat": {
+        "requests": "请求数",
+        "sessions": "会话数",
+        "output": "输出 tokens",
+        "total": "总 tokens"
+      },
+      "tokens": {
+        "input": "输入",
+        "output": "输出",
+        "cacheRead": "缓存读取",
+        "cacheCreation": "缓存写入"
+      },
+      "dailyTokens": "每日 tokens",
+      "model": "模型",
+      "noActivity_one": "近 {{count}} 天没有使用记录。",
+      "noActivity_other": "近 {{count}} 天没有使用记录。",
+      "statsUnavailable": "无法读取本机会话记录。",
+      "statsNote": "根据本服务器上的会话记录统计，包括不是从 CloudCLI 启动的会话。"
+    }
   },
   "permissions": {
     "title": "权限设置",
