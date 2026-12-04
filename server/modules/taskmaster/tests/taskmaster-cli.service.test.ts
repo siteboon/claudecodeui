@@ -33,7 +33,7 @@ test('the CLI is found outside the project, and the project is left out of PATH'
     executables: ['/work/repo/node_modules/.bin/task-master', 'node_modules/.bin/task-master', '/usr/local/bin/task-master'],
   });
 
-  const resolved = cli.resolve('/work/repo');
+  const resolved = cli.resolve(['/work/repo']);
 
   assert.equal(resolved?.executable, '/usr/local/bin/task-master');
   assert.equal(resolved?.environment.PATH, '/usr/local/bin:/usr/bin');
@@ -46,9 +46,28 @@ test('a project with only its own CLI has none', () => {
     executables: ['/work/repo/node_modules/.bin/task-master'],
   });
 
-  assert.equal(cli.resolve('/work/repo'), null);
-  // Without a project, as for the installation check, only relative entries go.
-  assert.equal(cli.resolve()?.executable, '/work/repo/node_modules/.bin/task-master');
+  assert.equal(cli.resolve(['/work/repo']), null);
+  // Only the projects given are left out.
+  assert.equal(cli.resolve(['/work/other'])?.executable, '/work/repo/node_modules/.bin/task-master');
+});
+
+test('every project given is left out, as for the installation check', () => {
+  const cli = createCli({
+    pathValue: '/work/a/node_modules/.bin:/work/b/tools:/usr/local/bin',
+    executables: ['/work/a/node_modules/.bin/task-master', '/work/b/tools/task-master', '/usr/local/bin/task-master'],
+  });
+
+  assert.equal(cli.resolve(['/work/a', '/work/b'])?.executable, '/usr/local/bin/task-master');
+  assert.equal(cli.resolve(['/work/a', '/work/b'])?.environment.PATH, '/usr/local/bin');
+});
+
+test('a folder whose name starts with two dots is still inside the project', () => {
+  const cli = createCli({
+    pathValue: '/work/repo/..cache/bin:/usr/local/bin',
+    executables: ['/work/repo/..cache/bin/task-master', '/usr/local/bin/task-master'],
+  });
+
+  assert.equal(cli.resolve(['/work/repo'])?.executable, '/usr/local/bin/task-master');
 });
 
 test('the task-master-ai program, the MCP server, is not taken for the CLI', () => {
@@ -57,7 +76,7 @@ test('the task-master-ai program, the MCP server, is not taken for the CLI', () 
     executables: ['/usr/local/bin/task-master-ai'],
   });
 
-  assert.equal(cli.resolve('/work/repo'), null);
+  assert.equal(cli.resolve(['/work/repo']), null);
 });
 
 test('a project that contains the home directory keeps the CLI installed in it', () => {
@@ -67,8 +86,8 @@ test('a project that contains the home directory keeps the CLI installed in it',
     executables: ['/home/user/.npm-global/bin/task-master'],
   });
 
-  assert.equal(cli.resolve('/home/user')?.executable, '/home/user/.npm-global/bin/task-master');
-  assert.equal(cli.resolve('/home')?.executable, '/home/user/.npm-global/bin/task-master');
+  assert.equal(cli.resolve(['/home/user'])?.executable, '/home/user/.npm-global/bin/task-master');
+  assert.equal(cli.resolve(['/home'])?.executable, '/home/user/.npm-global/bin/task-master');
 });
 
 test('on Windows the .cmd shim is found and cmd.exe does not search the project', () => {
@@ -84,7 +103,7 @@ test('on Windows the .cmd shim is found and cmd.exe does not search the project'
     ],
   });
 
-  const resolved = cli.resolve('C:\\work\\repo');
+  const resolved = cli.resolve(['C:\\work\\repo']);
 
   assert.equal(resolved?.executable, 'C:\\Users\\user\\AppData\\Roaming\\npm\\task-master.cmd');
   assert.equal(resolved?.environment.PATH, 'C:\\Users\\user\\AppData\\Roaming\\npm');

@@ -29,6 +29,7 @@ test('tasks route resolves project ids through the injected project adapter', as
     spawnProcess: (() => { throw new Error('spawn should not run'); }) as unknown as
       Parameters<typeof createTaskmasterRouter>[0]['spawnProcess'],
     taskmasterCli: installedCli,
+    listProjectPaths: () => [],
     resolveProjectPathById: (projectId) => { resolvedIds.push(projectId); return null; },
     taskmasterService: {
       detectMcpServer: async () => ({
@@ -59,6 +60,7 @@ test('MCP status route delegates detection to the injected TaskMaster service', 
     spawnProcess: (() => { throw new Error('spawn should not run'); }) as unknown as
       Parameters<typeof createTaskmasterRouter>[0]['spawnProcess'],
     taskmasterCli: installedCli,
+    listProjectPaths: () => [],
     resolveProjectPathById: () => null,
     taskmasterService: {
       detectMcpServer: async () => {
@@ -130,6 +132,7 @@ test('TaskMaster process errors use the endpoint failure response and settle onc
       return child;
     }) as unknown as Parameters<typeof createTaskmasterRouter>[0]['spawnProcess'],
     taskmasterCli: installedCli,
+    listProjectPaths: () => [],
     resolveProjectPathById: () => '/workspace/project',
     taskmasterService: {
       detectMcpServer: async () => ({
@@ -182,6 +185,7 @@ test('TaskMaster broadcasts reach only the tracked chat clients', async () => {
       return child;
     }) as unknown as Parameters<typeof createTaskmasterRouter>[0]['spawnProcess'],
     taskmasterCli: installedCli,
+    listProjectPaths: () => [],
     resolveProjectPathById: () => '/workspace/project',
     taskmasterService: {
       detectMcpServer: async () => ({
@@ -268,7 +272,8 @@ test('changing a task runs the installed CLI, never a program the repository shi
       fileSystemPromises: fs.promises,
       spawnProcess: spawn,
       taskmasterCli,
-      resolveProjectPathById: () => projectPath,
+      listProjectPaths: () => [],
+    resolveProjectPathById: () => projectPath,
       taskmasterService: noMcpServer,
     });
 
@@ -294,6 +299,7 @@ test('without an installed CLI a task change fails and nothing is started', asyn
     spawnProcess: (() => { throw new Error('spawn should not run'); }) as unknown as
       Parameters<typeof createTaskmasterRouter>[0]['spawnProcess'],
     taskmasterCli: { resolve: () => null, buildInitCommand: () => '' },
+    listProjectPaths: () => [],
     resolveProjectPathById: () => '/workspace/project',
     taskmasterService: noMcpServer,
   });
@@ -326,6 +332,7 @@ test('the installation status names the CLI it found and the command that initia
       return child;
     }) as unknown as Parameters<typeof createTaskmasterRouter>[0]['spawnProcess'],
     taskmasterCli: installedCli,
+    listProjectPaths: () => [],
     resolveProjectPathById: () => null,
     taskmasterService: noMcpServer,
   });
@@ -347,4 +354,30 @@ test('the installation status names the CLI it found and the command that initia
     args: ['--version'],
     env: { PATH: '/usr/local/bin' },
   }]);
+});
+
+test('the installation check keeps every registered project out of the lookup', async () => {
+  const lookups: string[][] = [];
+  const router = createTaskmasterRouter({
+    fileSystem: fs,
+    fileSystemPromises: fs.promises,
+    spawnProcess: (() => { throw new Error('spawn should not run'); }) as unknown as
+      Parameters<typeof createTaskmasterRouter>[0]['spawnProcess'],
+    taskmasterCli: {
+      resolve: (projectPaths) => { lookups.push(projectPaths); return null; },
+      buildInitCommand: () => '',
+    },
+    listProjectPaths: () => ['/work/a', '/work/b'],
+    resolveProjectPathById: () => null,
+    taskmasterService: noMcpServer,
+  });
+
+  await withRouter(router, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/installation-status`);
+    const body = await response.json() as { installation: Record<string, unknown> };
+    assert.equal(body.installation.isInstalled, false);
+    assert.equal(body.installation.initCommand, null);
+  });
+  // The setup terminal may run the reported command in any of them.
+  assert.deepEqual(lookups, [['/work/a', '/work/b']]);
 });

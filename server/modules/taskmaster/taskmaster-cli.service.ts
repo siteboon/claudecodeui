@@ -30,7 +30,12 @@ export function createTaskmasterCliService(dependencies: TaskmasterCliDependenci
 
   function isInside(parentPath: string, childPath: string): boolean {
     const relativePath = pathApi.relative(parentPath, childPath);
-    return relativePath === '' || (!relativePath.startsWith('..') && !pathApi.isAbsolute(relativePath));
+    // Only a `..` segment leaves the parent; `..cache` is a folder inside it.
+    return relativePath === '' || (
+      relativePath !== '..'
+      && !relativePath.startsWith(`..${pathApi.sep}`)
+      && !pathApi.isAbsolute(relativePath)
+    );
   }
 
   function getProgramNames(): string[] {
@@ -45,21 +50,20 @@ export function createTaskmasterCliService(dependencies: TaskmasterCliDependenci
 
   return {
     /**
-     * Finds the installed CLI, or null. With a project, PATH entries inside it
+     * Finds the installed CLI, or null. PATH entries inside the given projects
      * are skipped, and so are relative ones, which resolve against the working
-     * directory: the project. A project that contains the home directory is the
+     * directory: a project. A project that contains the home directory is the
      * user's own tree rather than a checkout, and their CLI is usually in it.
      */
-    resolve(projectPath?: string): TaskmasterCli | null {
+    resolve(projectPaths: string[]): TaskmasterCli | null {
       const environment = { ...dependencies.environment };
       const pathKey = Object.keys(environment).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
-      const excludedPath = projectPath && !isInside(projectPath, dependencies.getHomeDirectory())
-        ? projectPath
-        : null;
+      const homeDirectory = dependencies.getHomeDirectory();
+      const excludedPaths = projectPaths.filter((projectPath) => !isInside(projectPath, homeDirectory));
       const directories = (environment[pathKey] ?? '')
         .split(pathApi.delimiter)
         .filter((directory) => pathApi.isAbsolute(directory)
-          && !(excludedPath && isInside(excludedPath, directory)));
+          && !excludedPaths.some((excludedPath) => isInside(excludedPath, directory)));
 
       // The CLI starts `node` through PATH: from its script line on Unix, from
       // its shim on Windows, where cmd.exe would try the project directory first.

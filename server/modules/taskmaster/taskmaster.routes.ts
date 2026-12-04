@@ -26,6 +26,8 @@ type TaskmasterRouterDependencies = {
     spawnProcess: typeof import('cross-spawn').default;
     taskmasterCli: ReturnType<typeof createTaskmasterCliService>;
     resolveProjectPathById(projectId: string): string | null;
+    /** Every registered project, which the installation check keeps out of PATH. */
+    listProjectPaths(): string[];
     taskmasterService: ReturnType<typeof createTaskmasterService>;
 };
 
@@ -79,6 +81,7 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
     const spawn = dependencies.spawnProcess;
     // Read once: the add-task handler has a request field named `dependencies`.
     const taskmasterCli = dependencies.taskmasterCli;
+    const listProjectPaths = dependencies.listProjectPaths;
     const taskmasterService = dependencies.taskmasterService;
     const resolveProjectPathFromId = async (projectId) => projectId
         ? dependencies.resolveProjectPathById(projectId)
@@ -90,7 +93,7 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
      * project itself, and sends `input` to it. Calls `onComplete` once.
      */
     function runTaskmasterProcess(projectPath, args, onComplete, input = '') {
-        const cli = taskmasterCli.resolve(projectPath);
+        const cli = taskmasterCli.resolve([projectPath]);
         if (!cli) {
             process.nextTick(() => onComplete({
                 code: null,
@@ -135,8 +138,9 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
      * @returns {Promise<Object>} Installation status result
      */
     async function checkTaskMasterInstallation() {
-        // The same lookup the routes run the CLI with, so the status matches.
-        const cli = taskmasterCli.resolve();
+        // The setup terminal runs the command reported here in any project, so
+        // no project may supply it.
+        const cli = taskmasterCli.resolve(listProjectPaths());
         if (!cli) {
             return {
                 isInstalled: false,

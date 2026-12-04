@@ -40,5 +40,6 @@ export const taskmasterRoutes = createTaskmasterRouter({
   spawnProcess: spawn,
   taskmasterCli,
   resolveProjectPathById: (projectId) => projectsDb.getProjectPathById(projectId),
+  listProjectPaths: () => projectsDb.getProjectPaths().map((project) => project.project_path),
   taskmasterService,
 });
