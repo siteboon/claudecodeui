@@ -715,3 +715,49 @@ test('resolveResumeModel never consults provider-global state', async () => {
   assert.equal(model, 'gpt-5.5');
   assert.equal(providerLookups, 0);
 });
+
+test('preserves saved custom model settings when a discovered settings entry has the same ID', async () => {
+  const discoveredCatalog: ProviderModelsDefinition = {
+    OPTIONS: [
+      { value: 'gateway/primary', label: 'Discovered Primary', isDiscovered: true },
+      { value: 'gateway/secondary', label: 'Discovered Secondary', isDiscovered: true },
+      { value: 'sonnet', label: 'Sonnet' },
+    ],
+    DEFAULT: 'gateway/primary',
+  };
+  const service = createProviderModelsService({
+    catalog: createCatalogStore(),
+    sessions: createSessionStore(),
+    settings: createSettingsStore(),
+    resolveProvider: () => ({
+      models: {
+        getSupportedModels: async () => discoveredCatalog,
+        getCurrentActiveModel: async () => buildDefaultProviderCurrentActiveModel(discoveredCatalog),
+      },
+    }),
+  });
+
+  // Users can create a custom override for a discovered model ID to configure effort levels.
+  const created = await service.createCustomModel('claude', {
+    id: 'gateway/primary',
+    model: 'Saved Primary',
+    effort: { default: 'high', values: ['low', 'high'] },
+  });
+
+  const primary = created.models.OPTIONS.find((option) => option.value === 'gateway/primary');
+  assert.ok(primary);
+  assert.equal(primary.isCustom, true);
+  assert.equal(primary.label, 'Saved Primary');
+  assert.deepEqual(primary.effort, {
+    default: 'high',
+    values: [{ value: 'low' }, { value: 'high' }],
+  });
+
+  // Unmatched discovered models remain available alongside curated built-ins.
+  assert.equal(
+    created.models.OPTIONS.filter((option) => option.value === 'gateway/primary').length,
+    1,
+  );
+  assert.ok(created.models.OPTIONS.some((option) => option.value === 'gateway/secondary' && option.isCustom === false));
+  assert.ok(created.models.OPTIONS.some((option) => option.value === 'sonnet' && option.isCustom === false));
+});
