@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import { askClaudeSideQuestion } from '@/modules/providers/list/claude/claude-side-question.provider.js';
@@ -230,6 +233,87 @@ test('the fork resumes the session read-only with every measured option', { time
   script.emit(assistantText('In src/router.ts.'));
   script.emit(result('success', 'In src/router.ts.'));
   await outcome;
+});
+
+/**
+ * Runs `runTest` with HOME (and USERPROFILE, which os.homedir() reads on
+ * Windows) pointing at a temp folder holding `files` as JSON, and with
+ * CLAUDE_CONFIG_DIR unset unless `configDir` names a folder inside it.
+ */
+async function withTempHome(
+  files: Record<string, unknown>,
+  runTest: (homeDir: string) => Promise<void>,
+  configDir?: string,
+): Promise<void> {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), 'claude-side-question-home-'));
+  const names = ['HOME', 'USERPROFILE', 'CLAUDE_CONFIG_DIR'] as const;
+  const originalValues = names.map((name) => process.env[name]);
+  process.env.HOME = homeDir;
+  process.env.USERPROFILE = homeDir;
+  delete process.env.CLAUDE_CONFIG_DIR;
+  if (configDir) process.env.CLAUDE_CONFIG_DIR = path.join(homeDir, configDir);
+  try {
+    for (const [relativePath, content] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(homeDir, relativePath)), { recursive: true });
+      await writeFile(path.join(homeDir, relativePath), JSON.stringify(content));
+    }
+    await runTest(homeDir);
+  } finally {
+    names.forEach((name, index) => {
+      if (originalValues[index] === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = originalValues[index];
+      }
+    });
+    await rm(homeDir, { recursive: true, force: true });
+  }
+}
+
+/** Starts a fork, lets it answer, and returns the options it was started with. */
+async function forkEnv(request: Partial<SideQuestionRequest> = {}): Promise<AnyRecord> {
+  const { script, outcome } = startFork({ request });
+  await waitFor(() => script.calls.length === 1);
+  const { options } = script.calls[0]!;
+  assert.deepEqual(options.settingSources, [], 'settings files stay off');
+  script.emit(assistantText('ok'));
+  script.emit(result('success', 'ok'));
+  await outcome;
+  return options.env ?? {};
+}
+
+test('the fork gets the string values of the user settings env, so a login set there still works', { timeout: 5000 }, async () => {
+  await withTempHome({
+    '.claude/settings.json': { env: { ANTHROPIC_BASE_URL: 'http://gateway.test', ANTHROPIC_AUTH_TOKEN: 'settings-token', MAX_RETRIES: 5 } },
+  }, async () => {
+    const env = await forkEnv();
+    assert.equal(env.ANTHROPIC_BASE_URL, 'http://gateway.test');
+    assert.equal(env.ANTHROPIC_AUTH_TOKEN, 'settings-token');
+    assert.equal(env.MAX_RETRIES, undefined, 'only string values are passed on');
+    assert.equal(env.PATH, process.env.PATH, 'the server env is kept');
+  });
+});
+
+test('the user settings come from CLAUDE_CONFIG_DIR when it is set, as the CLI reads them', { timeout: 5000 }, async () => {
+  await withTempHome({
+    '.claude/settings.json': { env: { ANTHROPIC_AUTH_TOKEN: 'stale-token' } },
+    'config/settings.json': { env: { ANTHROPIC_AUTH_TOKEN: 'config-dir-token' } },
+  }, async () => {
+    assert.equal((await forkEnv()).ANTHROPIC_AUTH_TOKEN, 'config-dir-token');
+  }, 'config');
+});
+
+test('the project settings and settings.local.json apply over the user settings, local last', { timeout: 5000 }, async () => {
+  await withTempHome({
+    '.claude/settings.json': { env: { ANTHROPIC_BASE_URL: 'http://user.test', ANTHROPIC_AUTH_TOKEN: 'user-token' } },
+    'project/.claude/settings.json': { env: { ANTHROPIC_AUTH_TOKEN: 'project-token', PROJECT_ONLY: 'yes' } },
+    'project/.claude/settings.local.json': { env: { ANTHROPIC_AUTH_TOKEN: 'local-token' } },
+  }, async (homeDir) => {
+    const env = await forkEnv({ projectPath: path.join(homeDir, 'project') });
+    assert.equal(env.ANTHROPIC_AUTH_TOKEN, 'local-token');
+    assert.equal(env.ANTHROPIC_BASE_URL, 'http://user.test');
+    assert.equal(env.PROJECT_ONLY, 'yes');
+  });
 });
 
 test('the fork leaves the model to the SDK when the request names none', { timeout: 5000 }, async () => {
