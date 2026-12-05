@@ -12,7 +12,7 @@ import {
   readObjectRecord,
   readOptionalString,
 } from '@/shared/index.js';
-import type { IProviderSessionSynchronizer, ProviderTranscriptSession } from '@/shared/index.js';
+import type { IProviderSessionSynchronizer, ProviderFileSynchronizationResult, ProviderTranscriptSession } from '@/shared/index.js';
 
 /**
  * Session indexer for Claude transcript artifacts.
@@ -81,21 +81,27 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
    * Parses and upserts one Claude session JSONL file.
    */
   async synchronizeFile(filePath: string): Promise<string | null> {
+    return (await this.synchronizeFileWithRecovery(filePath)).sessionId;
+  }
+
+  /** Orchestration publishes recovered metadata while retired transcripts remain excluded. */
+  async synchronizeFileWithRecovery(filePath: string): Promise<ProviderFileSynchronizationResult> {
+    const recoveredSessionIds: string[] = [];
     if (!filePath.endsWith('.jsonl')) {
-      return null;
+      return { sessionId: null, recoveredSessionIds };
     }
     if (this.isSubagentTranscript(filePath)) {
-      return null;
+      return { sessionId: null, recoveredSessionIds };
     }
 
     const nameMap = await buildLookupMap(path.join(this.claudeHome, 'history.jsonl'), 'sessionId', 'display');
-    const parsed = await this.processSessionFile(filePath, nameMap);
+    const parsed = await this.processSessionFile(filePath, nameMap, recoveredSessionIds);
     if (!parsed) {
-      return null;
+      return { sessionId: null, recoveredSessionIds };
     }
 
     const timestamps = await readFileTimestamps(filePath);
-    return sessionsDb.createSession(
+    const sessionId = sessionsDb.createSession(
       parsed.sessionId,
       this.provider,
       parsed.projectPath,
@@ -105,6 +111,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       filePath,
       parsed.nativeForkParentId
     );
+    return { sessionId, recoveredSessionIds };
   }
 
   /**
@@ -112,7 +119,8 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
    */
   private async processSessionFile(
     filePath: string,
-    nameMap: Map<string, string>
+    nameMap: Map<string, string>,
+    recoveredSessionIds?: string[],
   ): Promise<ProviderTranscriptSession | null> {
     const parsed = await extractFirstValidJsonlData(filePath, (rawData) => {
       const data = rawData as Record<string, unknown>;
@@ -145,7 +153,8 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     // the user cleared.
     if (sessionsDb.isProviderSessionSuperseded(parsed.sessionId, this.provider)) {
       if (parsed.nativeForkParentId) {
-        sessionsDb.recordSupersededNativeForkParent(this.provider, parsed.sessionId, parsed.nativeForkParentId);
+        const recoveredId = sessionsDb.recordSupersededNativeForkParent(this.provider, parsed.sessionId, parsed.nativeForkParentId);
+        if (recoveredId) recoveredSessionIds?.push(recoveredId);
       }
       // Cleared before this file was ever indexed: its path is not on record
       // yet, and the history reader needs it to show that part.

@@ -196,13 +196,37 @@ export const sessionsDb = {
   },
 
   /** Providers recover the original parent of a native session after an in-app edit or clear. */
-  recordSupersededNativeForkParent(provider: string, nativeId: string, parentNativeId: string): void {
-    if (nativeId === parentNativeId) return;
-    getConnection().prepare(`
-      UPDATE sessions SET native_fork_parent_id = ?
-      WHERE provider = ? AND session_id = ? AND native_fork_parent_id IS NULL
+  recordSupersededNativeForkParent(provider: string, nativeId: string, parentNativeId: string): string | null {
+    if (nativeId === parentNativeId) return null;
+    const row = getConnection().prepare(`
+      UPDATE sessions AS child SET native_fork_parent_id = ?
+      WHERE provider = ? AND session_id = (
+        SELECT session_id FROM superseded_provider_sessions WHERE provider = ? AND provider_session_id = ?
+      ) AND native_fork_parent_id IS NULL
         AND forked_from_session_id IS NULL
-    `).run(parentNativeId, provider, nativeId);
+        AND NOT EXISTS (
+          SELECT 1 FROM sessions AS parent
+          WHERE parent.provider = child.provider AND parent.session_id = child.session_id
+            AND (parent.provider_session_id = ? OR parent.session_id = (
+              SELECT session_id FROM superseded_provider_sessions
+              WHERE provider = child.provider AND provider_session_id = ?
+            ))
+        )
+      RETURNING session_id
+    `).get(parentNativeId, provider, provider, nativeId, parentNativeId, parentNativeId) as { session_id: string } | undefined;
+    return row?.session_id ?? null;
+  },
+
+  /** Providers pages unresolved native parents during bounded shared-store WAL imports. */
+  getPendingNativeForkParentIds(provider: string, afterId: string, limit: number): string[] {
+    const rows = getConnection().prepare(`
+      SELECT DISTINCT native_fork_parent_id AS id FROM sessions
+      WHERE provider = ? AND forked_from_session_id IS NULL
+        AND native_fork_parent_id > ?
+        AND (provider_session_id IS NULL OR native_fork_parent_id <> provider_session_id)
+      ORDER BY native_fork_parent_id LIMIT ?
+    `).all(provider, afterId, limit) as Array<{ id: string }>;
+    return rows.map(({ id }) => id);
   },
 
   /**
@@ -506,6 +530,16 @@ export const sessionsDb = {
       `UPDATE superseded_provider_sessions SET jsonl_path = ?
        WHERE provider_session_id = ? AND provider = ? AND jsonl_path IS NULL`
     ).run(jsonlPath, providerSessionId, provider);
+  },
+
+  /** OpenCode resolves retired native ancestors without reimporting or repointing their app row. */
+  getSupersededSessionId(providerSessionId: string, provider: string): string | null {
+    const row = getConnection().prepare(`
+      SELECT s.session_id FROM superseded_provider_sessions AS retired
+      JOIN sessions AS s ON s.session_id = retired.session_id AND s.provider = retired.provider
+      WHERE retired.provider_session_id = ? AND retired.provider = ?
+    `).get(providerSessionId, provider) as { session_id: string } | undefined;
+    return row?.session_id ?? null;
   },
 
   isProviderSessionSuperseded(providerSessionId: string, provider: string): boolean {

@@ -3,7 +3,8 @@ import { access } from 'node:fs/promises';
 
 import { scanStateDb, sessionsDb } from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
-import type { LLMProvider } from '@/shared/types.js';
+import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
+import type { LLMProvider } from '@/shared/index.js';
 
 type SessionSynchronizeResult = {
   processedByProvider: Record<LLMProvider, number>;
@@ -104,11 +105,15 @@ async function runSessionSynchronization(): Promise<SessionSynchronizeResult> {
     failures.push(reason);
   }
 
-  sessionsDb.reconcileNativeForks();
+  const linkedForkIds = sessionsDb.reconcileNativeForks();
 
   // Pruning is skipped after a partial sync: a provider that just failed may
   // not have re-indexed transcripts it would otherwise have re-created.
   const prunedOrphans = failures.length === 0 ? await pruneOrphanedSessions() : 0;
+
+  // Publish inside the coalesced scan, once, including to clients that did not
+  // request Projects. A later reconciliation cannot rediscover these links.
+  await broadcastSessionUpsertedBatch(linkedForkIds);
 
   if (failures.length === 0) {
     scanStateDb.updateLastScannedAt(scanBoundary);
@@ -151,14 +156,26 @@ export const sessionSynchronizerService = {
   async synchronizeProviderFile(
     provider: LLMProvider,
     filePath: string
-  ): Promise<{ provider: LLMProvider; indexed: boolean; sessionId: string | null; linkedForkIds: string[] }> {
+  ): Promise<{ provider: LLMProvider; indexed: boolean; sessionId: string | null; updatedSessionIds: string[]; recoveredSessionIds: string[]; linkedForkIds: string[] }> {
     const resolvedProvider = providerRegistry.resolveProvider(provider);
-    const sessionId = await resolvedProvider.sessionSynchronizer.synchronizeFile(filePath);
+    const synchronizer = resolvedProvider.sessionSynchronizer;
+    const recovery = synchronizer.synchronizeFileWithRecovery
+      ? await synchronizer.synchronizeFileWithRecovery(filePath) : null;
+    const recoveredSessionIds = recovery?.recoveredSessionIds ?? [];
+    const updatedSessionIds = recovery
+      ? [recovery.sessionId].filter((id): id is string => id !== null)
+      : synchronizer.synchronizeFileBatch
+      ? await synchronizer.synchronizeFileBatch(filePath)
+      : [await synchronizer.synchronizeFile(filePath)].filter((id): id is string => id !== null);
+    const sessionId = updatedSessionIds[0] ?? null;
+    const linkedForkIds = [...new Set([...updatedSessionIds, ...recoveredSessionIds].flatMap((id) => sessionsDb.reconcileNativeForks(id)))];
     return {
       provider,
       indexed: Boolean(sessionId),
       sessionId,
-      linkedForkIds: sessionId ? sessionsDb.reconcileNativeForks(sessionId) : [],
+      updatedSessionIds,
+      recoveredSessionIds,
+      linkedForkIds,
     };
   },
 };

@@ -18,7 +18,7 @@ export type { SessionForkAncestor } from './types.js';
 
 // Providers uses these contracts and helpers to index transcript and SQLite sessions.
 export type { IProviderSessionSynchronizer } from './interfaces.js';
-export type { ProviderTranscriptSession } from './types.js';
+export type { ProviderFileSynchronizationResult, ProviderTranscriptSession, RealtimeClientConnection } from './types.js';
 export {
   buildLookupMap,
   extractFirstValidJsonlData,

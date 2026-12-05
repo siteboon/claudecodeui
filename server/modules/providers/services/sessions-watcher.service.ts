@@ -6,7 +6,7 @@ import chokidar, { type FSWatcher } from 'chokidar';
 
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
 import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
-import type { LLMProvider } from '@/shared/types.js';
+import type { LLMProvider } from '@/shared/index.js';
 
 type WatcherEventType = 'add' | 'change';
 
@@ -211,7 +211,7 @@ async function onUpdate(
 
   try {
     const result = await sessionSynchronizerService.synchronizeProviderFile(provider, filePath);
-    if (!result.indexed) {
+    if (!result.indexed && result.recoveredSessionIds.length === 0) {
       return;
     }
 
@@ -219,9 +219,8 @@ async function onUpdate(
       filePath,
       sessionId: result.sessionId,
     });
-    queuePendingWatcherUpdate(eventType, provider, result.sessionId);
-    for (const forkId of result.linkedForkIds) {
-      queuePendingWatcherUpdate(eventType, provider, forkId);
+    for (const sessionId of [...result.updatedSessionIds, ...result.recoveredSessionIds, ...result.linkedForkIds]) {
+      queuePendingWatcherUpdate(eventType, provider, sessionId);
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
