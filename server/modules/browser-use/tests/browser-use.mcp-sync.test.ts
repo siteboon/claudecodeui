@@ -39,6 +39,9 @@ async function withIsolatedHome(runTest: (homeDir: string) => Promise<void>): Pr
 
   closeConnection();
   process.env.DATABASE_PATH = path.join(tempRoot, 'auth.db');
+  // An existing file stops initialization from copying a legacy server/database/auth.db,
+  // whose Browser setting would otherwise leak into the test.
+  await fs.writeFile(process.env.DATABASE_PATH, '');
   await initializeDatabase();
 
   try {
