@@ -436,6 +436,25 @@ export type SessionForkAncestor = {
   forkedFromSessionId: string | null;
 };
 
+/**
+ * Incremental transcript result consumed by provider orchestration. Normal upserts
+ * return sessionId; metadata recovered from retired transcripts returns canonical
+ * IDs separately, without reattaching or re-indexing the retired provider session.
+ */
+export type ProviderFileSynchronizationResult = {
+  sessionId: string | null;
+  recoveredSessionIds: string[];
+};
+
+/** Metadata read from a provider transcript before indexing it as a CloudCLI session. */
+export type ProviderTranscriptSession = {
+  sessionId: string;
+  projectPath: string;
+  sessionName?: string;
+  /** Source session in the provider's own id space, when the transcript records a fork. */
+  nativeForkParentId?: string;
+};
+
 //----------------- SESSION PINS ------------
 
 /**

@@ -75,7 +75,7 @@ export async function broadcastSessionUpserted(sessionIdOrProviderSessionId: str
 
 /**
  * Announces a batch of sessions. Used by the providers module's sessions
- * watcher, whose debounced flush can carry dozens of ids at once — the client
+ * watcher and full synchronization, which can carry many ids at once — the client
  * set is walked once for the whole batch rather than once per session.
  */
 export async function broadcastSessionUpsertedBatch(

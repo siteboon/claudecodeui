@@ -28,9 +28,9 @@ type RecentSessionsPage = {
   total: number;
 };
 
-// The caller's transaction replaces a duplicate row; preserve pin ordering and
-// collapse per-user duplicates after the canonical target exists.
-function preservePinsOnReplacement(sourceId: string, targetId: string, replace: () => void): void {
+// The caller's transaction replaces a duplicate row. Keep its pins and native
+// children attached to the canonical app session when its id changes.
+function replaceSessionPreservingReferences(sourceId: string, targetId: string, replace: () => void): void {
   const db = getConnection();
   const pins = sourceId === targetId ? [] : db.prepare(
     'SELECT pin_id, user_id FROM session_pins WHERE session_id = ?'
@@ -38,6 +38,11 @@ function preservePinsOnReplacement(sourceId: string, targetId: string, replace: 
   replace();
   const restore = db.prepare('INSERT OR IGNORE INTO session_pins (pin_id, user_id, session_id) VALUES (?, ?, ?)');
   for (const pin of pins) restore.run(pin.pin_id, pin.user_id, targetId);
+  if (sourceId !== targetId) {
+    db.prepare(`UPDATE sessions SET forked_from_session_id = ?
+      WHERE forked_from_session_id = ? AND native_fork_parent_id IS NOT NULL AND session_id <> ?`
+    ).run(targetId, sourceId, targetId);
+  }
 }
 
 const SESSION_ROW_COLUMNS =
@@ -84,6 +89,7 @@ function normalizeProjectPathForProvider(provider: string, projectPath: string):
   return normalizeProjectPath(projectPath);
 }
 
+/** Providers, Projects and WebSocket use this repository to persist and read app sessions. */
 export const sessionsDb = {
   /**
    * Upserts one session row discovered on disk by a provider synchronizer.
@@ -102,12 +108,15 @@ export const sessionsDb = {
     customName?: string,
     createdAt?: string,
     updatedAt?: string,
-    jsonlPath?: string | null
+    jsonlPath?: string | null,
+    nativeForkParentId?: string,
   ): string {
     const db = getConnection();
     const createdAtValue = normalizeTimestamp(createdAt);
     const updatedAtValue = normalizeTimestamp(updatedAt);
     const normalizedProjectPath = normalizeProjectPathForProvider(provider, projectPath);
+    const nativeParent = nativeForkParentId && nativeForkParentId !== providerSessionId
+      ? nativeForkParentId : null;
 
     // First, ensure the project path is recorded in the projects table,
     // since it's a foreign key in the sessions table.
@@ -128,6 +137,8 @@ export const sessionsDb = {
            updated_at = COALESCE(?, CURRENT_TIMESTAMP),
            project_path = ?,
            jsonl_path = ?,
+           native_fork_parent_id = CASE WHEN session_id = provider_session_id
+             THEN COALESCE(native_fork_parent_id, ?) ELSE native_fork_parent_id END,
            isArchived = CASE WHEN ? IS NULL OR julianday(?) > julianday(updated_at) THEN 0 ELSE isArchived END,
            custom_name = CASE
              WHEN session_id <> provider_session_id AND custom_name IS NOT NULL THEN custom_name
@@ -139,6 +150,7 @@ export const sessionsDb = {
         updatedAtValue,
         normalizedProjectPath,
         jsonlPath ?? null,
+        nativeParent,
         updatedAtValue,
         updatedAtValue,
         customName ?? null,
@@ -152,14 +164,15 @@ export const sessionsDb = {
     // keyed by the provider-native id for both columns. The ON CONFLICT path
     // covers legacy rows that predate the provider_session_id mapping.
     db.prepare(
-      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, isArchived, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 0, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))
+      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, native_fork_parent_id, isArchived, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))
        ON CONFLICT(session_id) DO UPDATE SET
          provider = excluded.provider,
          provider_session_id = excluded.provider_session_id,
          updated_at = excluded.updated_at,
          project_path = excluded.project_path,
          jsonl_path = excluded.jsonl_path,
+         native_fork_parent_id = COALESCE(sessions.native_fork_parent_id, excluded.native_fork_parent_id),
          isArchived = CASE WHEN ? IS NULL OR julianday(excluded.updated_at) > julianday(sessions.updated_at) THEN 0 ELSE sessions.isArchived END,
          custom_name = CASE
            WHEN sessions.session_id <> sessions.provider_session_id AND sessions.custom_name IS NOT NULL
@@ -173,12 +186,73 @@ export const sessionsDb = {
       customName ?? null,
       normalizedProjectPath,
       jsonlPath ?? null,
+      nativeParent,
       createdAtValue,
       updatedAtValue,
       updatedAtValue
     );
 
     return providerSessionId;
+  },
+
+  /** Providers recover the original parent of a native session after an in-app edit or clear. */
+  recordSupersededNativeForkParent(provider: string, nativeId: string, parentNativeId: string): string | null {
+    if (nativeId === parentNativeId) return null;
+    const row = getConnection().prepare(`
+      UPDATE sessions AS child SET native_fork_parent_id = ?
+      WHERE provider = ? AND session_id = (
+        SELECT session_id FROM superseded_provider_sessions WHERE provider = ? AND provider_session_id = ?
+      ) AND native_fork_parent_id IS NULL
+        AND forked_from_session_id IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM sessions AS parent
+          WHERE parent.provider = child.provider AND parent.session_id = child.session_id
+            AND (parent.provider_session_id = ? OR parent.session_id = (
+              SELECT session_id FROM superseded_provider_sessions
+              WHERE provider = child.provider AND provider_session_id = ?
+            ))
+        )
+      RETURNING session_id
+    `).get(parentNativeId, provider, provider, nativeId, parentNativeId, parentNativeId) as { session_id: string } | undefined;
+    return row?.session_id ?? null;
+  },
+
+  /** Providers pages unresolved native parents during bounded shared-store WAL imports. */
+  getPendingNativeForkParentIds(provider: string, afterId: string, limit: number): string[] {
+    const rows = getConnection().prepare(`
+      SELECT DISTINCT native_fork_parent_id AS id FROM sessions
+      WHERE provider = ? AND forked_from_session_id IS NULL
+        AND native_fork_parent_id > ?
+        AND (provider_session_id IS NULL OR native_fork_parent_id <> provider_session_id)
+      ORDER BY native_fork_parent_id LIMIT ?
+    `).all(provider, afterId, limit) as Array<{ id: string }>;
+    return rows.map(({ id }) => id);
+  },
+
+  /**
+   * Providers calls this after importing files. Keep the native id until the
+   * parent is indexed, then store its stable app id. Links already set by the
+   * app or by a previous import survive transcript rewrites and re-indexing.
+   * The watcher passes one touched row and receives only newly linked child ids.
+   */
+  reconcileNativeForks(sessionId?: string): string[] {
+    const rows = getConnection().prepare(`
+      UPDATE sessions AS child
+      SET forked_from_session_id = parent.session_id
+      FROM sessions AS parent
+      WHERE child.forked_from_session_id IS NULL
+        AND child.native_fork_parent_id IS NOT NULL
+        AND child.provider = parent.provider
+        AND child.project_path = parent.project_path
+        AND child.session_id <> parent.session_id
+        AND (parent.provider_session_id = child.native_fork_parent_id OR parent.session_id = (
+          SELECT session_id FROM superseded_provider_sessions
+          WHERE provider = child.provider AND provider_session_id = child.native_fork_parent_id
+        ))
+        ${sessionId === undefined ? '' : 'AND (child.session_id = ? OR parent.session_id = ?)'}
+      RETURNING session_id
+    `).all(...(sessionId === undefined ? [] : [sessionId, sessionId])) as Array<{ session_id: string }>;
+    return rows.map((row) => row.session_id);
   },
 
   /**
@@ -237,7 +311,7 @@ export const sessionsDb = {
     // The watcher may already have created a row for the new transcript. Its
     // id is the provider-native one, which is what this row claims, so replace
     // it rather than leaving two sidebar entries for one conversation.
-    db.transaction(() => preservePinsOnReplacement(input.providerSessionId, input.sessionId, () => {
+    db.transaction(() => replaceSessionPreservingReferences(input.providerSessionId, input.sessionId, () => {
       db.prepare('DELETE FROM sessions WHERE session_id = ? AND session_id <> ?')
         .run(input.providerSessionId, input.sessionId);
       db.prepare(
@@ -283,7 +357,7 @@ export const sessionsDb = {
         .get(providerSessionId, providerSessionId, sessionId) as SessionRow | undefined;
 
       if (duplicate) {
-        preservePinsOnReplacement(duplicate.session_id, sessionId, () => {
+        replaceSessionPreservingReferences(duplicate.session_id, sessionId, () => {
           db.prepare('DELETE FROM sessions WHERE session_id = ?').run(duplicate.session_id);
           db.prepare(
             `UPDATE sessions SET
@@ -327,7 +401,7 @@ export const sessionsDb = {
   ): void {
     const db = getConnection();
 
-    db.transaction(() => preservePinsOnReplacement(input.providerSessionId, sessionId, () => {
+    db.transaction(() => replaceSessionPreservingReferences(input.providerSessionId, sessionId, () => {
       db.prepare('DELETE FROM sessions WHERE session_id = ? AND session_id <> ?')
         .run(input.providerSessionId, sessionId);
       db.prepare(
@@ -456,6 +530,16 @@ export const sessionsDb = {
       `UPDATE superseded_provider_sessions SET jsonl_path = ?
        WHERE provider_session_id = ? AND provider = ? AND jsonl_path IS NULL`
     ).run(jsonlPath, providerSessionId, provider);
+  },
+
+  /** OpenCode resolves retired native ancestors without reimporting or repointing their app row. */
+  getSupersededSessionId(providerSessionId: string, provider: string): string | null {
+    const row = getConnection().prepare(`
+      SELECT s.session_id FROM superseded_provider_sessions AS retired
+      JOIN sessions AS s ON s.session_id = retired.session_id AND s.provider = retired.provider
+      WHERE retired.provider_session_id = ? AND retired.provider = ?
+    `).get(providerSessionId, provider) as { session_id: string } | undefined;
+    return row?.session_id ?? null;
   },
 
   isProviderSessionSuperseded(providerSessionId: string, provider: string): boolean {

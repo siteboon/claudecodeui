@@ -442,6 +442,17 @@ const addForkedFromSessionIdColumn = (db: Database): void => {
   addColumnToTableIfNotExists(db, 'sessions', columnNames, 'forked_from_session_id', 'TEXT');
 };
 
+/** Re-scan existing provider records once to recover their native fork metadata. */
+const addNativeForkParentIdColumn = (db: Database): void => {
+  const columns = getTableInfo(db, 'sessions').map((column) => column.name);
+  if (columns.includes('native_fork_parent_id')) return;
+
+  db.transaction(() => {
+    addColumnToTableIfNotExists(db, 'sessions', columns, 'native_fork_parent_id', 'TEXT');
+    db.exec('DELETE FROM scan_state WHERE id = 1');
+  })();
+};
+
 /**
  * Adds the `model` column that records which model each session runs with.
  *
@@ -560,6 +571,8 @@ export const runMigrations = (db: Database) => {
     addSessionEffortColumn(db);
     addSessionPermissionModeColumn(db);
     addForkedFromSessionIdColumn(db);
+    db.exec(LAST_SCANNED_AT_SQL);
+    addNativeForkParentIdColumn(db);
     // Create after legacy session-table repairs so the foreign key names the canonical app id.
     db.exec(SESSION_PINS_TABLE_SCHEMA_SQL);
     ensureProjectsForSessionPaths(db);
@@ -569,6 +582,9 @@ export const runMigrations = (db: Database) => {
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_provider_session_id ON sessions(provider_session_id)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_project_path ON sessions(project_path)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_forked_from ON sessions(forked_from_session_id)');
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_sessions_pending_native_fork
+      ON sessions(provider, native_fork_parent_id)
+      WHERE forked_from_session_id IS NULL AND native_fork_parent_id IS NOT NULL`);
     // The due-message poll runs on a timer; without this it table-scans.
     db.exec('CREATE INDEX IF NOT EXISTS idx_scheduled_messages_due ON scheduled_messages(status, scheduled_for)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_scheduled_messages_session ON scheduled_messages(session_id)');
@@ -586,7 +602,6 @@ export const runMigrations = (db: Database) => {
       db.exec('DROP TABLE workspace_original_paths');
     }
 
-    db.exec(LAST_SCANNED_AT_SQL);
     console.log('Database migrations completed successfully');
   } catch (error: any) {
     console.error('Error running migrations:', error.message);
