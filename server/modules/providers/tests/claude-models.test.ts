@@ -288,3 +288,30 @@ test('prepends modelPicker options before built-ins when replaceBuiltInOptions i
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test('normalizes [1m] suffix and case when looking up CLAUDE_CODE_MODEL_CAPABILITIES while keeping original model ID', async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'omnicli-claude-models-'));
+  const settingsPath = path.join(tempDir, 'settings.json');
+  try {
+    await fs.writeFile(settingsPath, JSON.stringify({
+      env: {
+        CLAUDE_CODE_MODEL_CAPABILITIES: 'gateway/reasoner=effort,xhigh_effort',
+      },
+      modelPicker: {
+        replaceBuiltInOptions: true,
+        options: [
+          { model: 'Gateway/Reasoner[1m]', label: 'Reasoner (1M)' },
+        ],
+      },
+    }), 'utf8');
+
+    const result = await loadClaudeModelsFromSettings(settingsPath);
+    assert.equal(result.OPTIONS[0].value, 'Gateway/Reasoner[1m]');
+    assert.deepEqual(
+      result.OPTIONS[0].effort?.values.map((v) => v.value),
+      ['low', 'medium', 'high', 'xhigh'],
+    );
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});
