@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import {
@@ -6,9 +9,79 @@ import {
   CLAUDE_ULTRACODE_EFFORT,
   extractClaudeEventModel,
   findClaudeModelOption,
+  loadClaudeModelsFromSettings,
 } from '@/modules/providers/list/claude/claude-models.provider.js';
 
 const SESSION_ID = 'session-1';
+
+async function loadSettingsFixture(settings: object) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'omnicli-gateway-models-'));
+  try {
+    const settingsPath = path.join(dir, 'settings.json');
+    await fs.writeFile(settingsPath, JSON.stringify(settings), 'utf8');
+    return await loadClaudeModelsFromSettings(settingsPath);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+test('discovers only model IDs from a CC-Switch environment and preserves the official catalog', async () => {
+  const secrets = {
+    ANTHROPIC_API_KEY: 'test-api-key',
+    ANTHROPIC_AUTH_TOKEN: 'test-auth-token',
+    ANTHROPIC_BASE_URL: 'https://private-gateway.invalid',
+  };
+  const models = await loadSettingsFixture({
+    env: {
+      ...secrets,
+      ANTHROPIC_MODEL: ' gateway/primary ',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'gateway/primary',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'gateway/secondary',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'haiku',
+      ANTHROPIC_SMALL_FAST_MODEL: 'gateway/small',
+      CLAUDE_CODE_MODEL_CAPABILITIES: 'gateway/primary=effort,xhigh_effort',
+    },
+    modelSettings: { 'gateway/primary': { effortLevel: 'medium' } },
+  });
+
+  assert.equal(models.DEFAULT, 'gateway/primary');
+  assert.deepEqual(models.OPTIONS.slice(0, 3).map(({ value }) => value), [
+    'gateway/primary', 'gateway/secondary', 'gateway/small',
+  ]);
+  assert.deepEqual(models.OPTIONS.slice(3), CLAUDE_PREDEFINED_MODELS.OPTIONS);
+  assert.equal(models.OPTIONS[0].label, 'gateway/primary');
+  assert.equal(models.OPTIONS[0].effort?.default, 'medium');
+  assert.deepEqual(models.OPTIONS[0].effort?.values.map(({ value }) => value), ['low', 'medium', 'high', 'xhigh']);
+  assert.equal(models.OPTIONS[1].effort, undefined);
+  for (const value of [...Object.keys(secrets), ...Object.values(secrets)]) {
+    assert.ok(!JSON.stringify(models).includes(value));
+  }
+});
+
+test('uses the root model first and ignores an empty picker replacement flag', async () => {
+  const models = await loadSettingsFixture({
+    model: ' custom/root ',
+    env: { ANTHROPIC_MODEL: 'custom/env' },
+    modelPicker: { options: [], replaceBuiltInOptions: true },
+  });
+  assert.equal(models.DEFAULT, 'custom/root');
+  assert.deepEqual(models.OPTIONS.slice(0, 2).map(({ value }) => value), ['custom/root', 'custom/env']);
+  assert.deepEqual(models.OPTIONS.slice(2), CLAUDE_PREDEFINED_MODELS.OPTIONS);
+
+  const familyOnly = await loadSettingsFixture({ env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: 'custom/fast' } });
+  assert.equal(familyOnly.DEFAULT, 'custom/fast');
+  const builtInDefault = await loadSettingsFixture({ model: 'opus', env: { ANTHROPIC_MODEL: 'custom/env' } });
+  assert.equal(builtInDefault.DEFAULT, 'opus');
+  assert.deepEqual(builtInDefault.OPTIONS.slice(1), CLAUDE_PREDEFINED_MODELS.OPTIONS);
+});
+
+test('returns the unmodified built-in catalog without custom model settings', async () => {
+  for (const settings of [{}, { theme: 'dark' }, { model: 'sonnet' }, {
+    model: ' ', env: { ANTHROPIC_MODEL: false, ANTHROPIC_DEFAULT_SONNET_MODEL: 'sonnet', ANTHROPIC_API_KEY: 'test-key' },
+  }]) {
+    assert.equal(await loadSettingsFixture(settings), CLAUDE_PREDEFINED_MODELS);
+  }
+});
 
 // Pinned versions as Claude Code's own model picker declares them: id, effort default,
 // whether xhigh is offered. `null` marks a model with no effort control.
@@ -152,4 +225,66 @@ test('falls back to the message model when every content hit is a placeholder', 
     ),
     'claude-sonnet-5',
   );
+});
+
+test('loads modelPicker options and effort capabilities from Claude settings.json when replaceBuiltInOptions is true', async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'omnicli-claude-models-'));
+  const settingsPath = path.join(tempDir, 'settings.json');
+  try {
+    await fs.writeFile(settingsPath, JSON.stringify({
+      model: 'auto/gpt-6.2-astra',
+      env: {
+        CLAUDE_CODE_MODEL_CAPABILITIES: 'auto/gpt-6.2-astra=effort,xhigh_effort,max_effort;auto/fast-model=effort',
+      },
+      modelPicker: {
+        replaceBuiltInOptions: true,
+        options: [
+          { model: 'auto/gpt-6.2-astra', label: 'GPT-6.2 Astra · routing', description: 'via magpie' },
+          { model: 'auto/fast-model', label: 'Fast Model', description: 'via magpie' },
+          { model: 'opus', label: 'Opus Alias', description: 'via magpie' },
+        ],
+      },
+    }), 'utf8');
+
+    const result = await loadClaudeModelsFromSettings(settingsPath);
+    assert.equal(result.DEFAULT, 'auto/gpt-6.2-astra');
+    assert.deepEqual(result.OPTIONS.map((o) => o.value), ['auto/gpt-6.2-astra', 'auto/fast-model', 'opus']);
+    assert.equal(result.OPTIONS[0].label, 'GPT-6.2 Astra · routing');
+    assert.deepEqual(
+      result.OPTIONS[0].effort?.values.map((v) => v.value),
+      ['low', 'medium', 'high', 'xhigh', 'max'],
+    );
+    assert.deepEqual(
+      result.OPTIONS[1].effort?.values.map((v) => v.value),
+      ['low', 'medium', 'high'],
+    );
+    assert.ok(result.OPTIONS[2].effort?.values.some((v) => v.value === 'xhigh'));
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('prepends modelPicker options before built-ins when replaceBuiltInOptions is false and falls back on missing file', async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'omnicli-claude-models-'));
+  const settingsPath = path.join(tempDir, 'settings.json');
+  try {
+    const missing = await loadClaudeModelsFromSettings(path.join(tempDir, 'missing.json'));
+    assert.deepEqual(missing, CLAUDE_PREDEFINED_MODELS);
+
+    await fs.writeFile(settingsPath, JSON.stringify({
+      modelPicker: {
+        replaceBuiltInOptions: false,
+        options: [
+          { model: 'custom/my-model', label: 'My Gateway Model' },
+        ],
+      },
+    }), 'utf8');
+
+    const merged = await loadClaudeModelsFromSettings(settingsPath);
+    assert.equal(merged.OPTIONS[0].value, 'custom/my-model');
+    assert.equal(merged.DEFAULT, 'custom/my-model');
+    assert.ok(merged.OPTIONS.some((o) => o.value === 'sonnet'));
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
 });

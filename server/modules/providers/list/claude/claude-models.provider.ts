@@ -1,3 +1,5 @@
+import os from 'node:os';
+import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
@@ -400,20 +402,187 @@ const readClaudeSessionModelFromJsonl = async (
   return null;
 };
 
-export class ClaudeProviderModels implements IProviderModels {
-  async getSupportedModels(): Promise<ProviderModelsDefinition> {
-    // claude creates a new jsonl file as a separate session for this request.
-    // As a result, it lists the workspace where this is invoked when it shouldn't.
-    //
-    // Disabled for now:
-    // const queryInstance = query({
-    //   prompt: 'Get supported models',
-    //   options: buildClaudeQueryOptions(),
-    // });
-    // const supportedModels = await queryInstance.supportedModels();
-    // queryInstance.close();
-    // return buildClaudeModelsDefinition(supportedModels);
+type ClaudeModelPickerEntry = {
+  model?: unknown;
+  label?: unknown;
+  description?: unknown;
+};
+
+type ClaudeUserSettings = {
+  model?: unknown;
+  env?: Record<string, unknown>;
+  modelPicker?: {
+    options?: unknown;
+    replaceBuiltInOptions?: unknown;
+  };
+  modelSettings?: Record<string, { effortLevel?: unknown }>;
+};
+
+const parseModelCapabilitiesMap = (raw: unknown): Map<string, Set<string>> => {
+  const map = new Map<string, Set<string>>();
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return map;
+  }
+
+  for (const entry of raw.split(';')) {
+    const trimmed = entry.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx <= 0) {
+      continue;
+    }
+    const modelId = trimmed.slice(0, eqIdx).trim();
+    const caps = trimmed
+      .slice(eqIdx + 1)
+      .split(',')
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean);
+    if (modelId && caps.length > 0) {
+      map.set(modelId, new Set(caps));
+    }
+  }
+
+  return map;
+};
+
+const buildEffortFromCapabilities = (
+  modelId: string,
+  capabilities: Set<string> | undefined,
+  configuredEffortLevel: unknown,
+): ProviderModelOption['effort'] | undefined => {
+  if (!capabilities || !capabilities.has('effort')) {
+    return findClaudeModelOption(modelId)?.effort;
+  }
+
+  const levels = ['low', 'medium', 'high'];
+  if (capabilities.has('xhigh_effort')) {
+    levels.push('xhigh');
+  }
+  if (capabilities.has('max_effort')) {
+    levels.push('max');
+  }
+
+  const preferredDefault = typeof configuredEffortLevel === 'string' && levels.includes(configuredEffortLevel.trim())
+    ? configuredEffortLevel.trim()
+    : 'high';
+
+  return {
+    default: preferredDefault,
+    values: levels.map((value) => ({ value })),
+  };
+};
+
+const resolveDefaultClaudeSettingsPath = (): string => {
+  const configDir = process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(os.homedir(), '.claude');
+  return path.join(configDir, 'settings.json');
+};
+
+const readModelId = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
+
+const getGatewayModelEntries = ({ model, env }: ClaudeUserSettings): ClaudeModelPickerEntry[] => {
+  // Gateways also store credentials and endpoints in env. Only inspect known model keys.
+  return [model, env?.ANTHROPIC_MODEL, env?.ANTHROPIC_DEFAULT_OPUS_MODEL,
+    env?.ANTHROPIC_DEFAULT_SONNET_MODEL, env?.ANTHROPIC_DEFAULT_HAIKU_MODEL, env?.ANTHROPIC_SMALL_FAST_MODEL]
+    .map(readModelId)
+    .filter((id) => id && !findClaudeModelOption(id))
+    .map((id) => ({ model: id, description: 'from ~/.claude/settings.json' }));
+};
+
+/**
+ * Used by ClaudeProviderModels to load explicit picker options, or discover model IDs
+ * from gateway settings. Official configurations without custom IDs keep the built-in catalog.
+ */
+export const loadClaudeModelsFromSettings = async (
+  settingsPath: string = resolveDefaultClaudeSettingsPath(),
+): Promise<ProviderModelsDefinition> => {
+  try {
+    const raw = await readFile(settingsPath, 'utf8');
+    const parsed = JSON.parse(raw) as ClaudeUserSettings;
+    const pickerEntries = Array.isArray(parsed?.modelPicker?.options)
+      ? (parsed.modelPicker.options as ClaudeModelPickerEntry[])
+      : [];
+    const hasPicker = pickerEntries.length > 0;
+    const rawOptions = hasPicker ? pickerEntries : getGatewayModelEntries(parsed);
+
+    if (rawOptions.length === 0) {
+      return CLAUDE_PREDEFINED_MODELS;
+    }
+
+    const capabilitiesMap = parseModelCapabilitiesMap(parsed?.env?.CLAUDE_CODE_MODEL_CAPABILITIES);
+    const modelSettings = parsed?.modelSettings && typeof parsed.modelSettings === 'object'
+      ? parsed.modelSettings
+      : {};
+
+    const seen = new Set<string>();
+    const pickerOptions: ProviderModelOption[] = [];
+
+    for (const entry of rawOptions) {
+      if (!entry || typeof entry !== 'object') {
+        continue;
+      }
+      const modelId = readModelId(entry.model);
+      if (!modelId || seen.has(modelId)) {
+        continue;
+      }
+      seen.add(modelId);
+
+      const label = typeof entry.label === 'string' && entry.label.trim()
+        ? entry.label.trim()
+        : modelId;
+      const description = typeof entry.description === 'string' && entry.description.trim()
+        ? entry.description.trim()
+        : undefined;
+      const effort = buildEffortFromCapabilities(
+        modelId,
+        capabilitiesMap.get(modelId),
+        modelSettings[modelId]?.effortLevel,
+      );
+
+      pickerOptions.push({
+        value: modelId,
+        label,
+        ...(description ? { description } : {}),
+        ...(effort ? { effort } : {}),
+      });
+    }
+
+    if (pickerOptions.length === 0) {
+      return CLAUDE_PREDEFINED_MODELS;
+    }
+
+    const replaceBuiltIn = hasPicker && parsed?.modelPicker?.replaceBuiltInOptions === true;
+    const options = replaceBuiltIn
+      ? pickerOptions
+      : [
+        ...pickerOptions,
+        ...CLAUDE_PREDEFINED_MODELS.OPTIONS.filter((option) => !seen.has(option.value)),
+      ];
+
+    const configuredModel = readModelId(parsed.model) || (!hasPicker ? readModelId(parsed.env?.ANTHROPIC_MODEL) : '');
+    const defaultModel = configuredModel && options.some((option) => option.value === configuredModel)
+      ? configuredModel
+      : options[0].value;
+
+    return {
+      OPTIONS: options,
+      DEFAULT: defaultModel,
+    };
+  } catch {
     return CLAUDE_PREDEFINED_MODELS;
+  }
+};
+
+export class ClaudeProviderModels implements IProviderModels {
+  private readonly settingsPath?: string;
+
+  constructor(settingsPath?: string) {
+    this.settingsPath = settingsPath;
+  }
+
+  async getSupportedModels(): Promise<ProviderModelsDefinition> {
+    return loadClaudeModelsFromSettings(this.settingsPath);
   }
 
   async getCurrentActiveModel(sessionId?: string): Promise<ProviderCurrentActiveModel> {
