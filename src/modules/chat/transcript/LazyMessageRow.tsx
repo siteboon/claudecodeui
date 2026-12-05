@@ -156,13 +156,7 @@ export default function LazyMessageRow({
     // A 0x0 box means the row is not rendered at all (hidden tab); nothing to restore.
     if (!(elementRect.width > 0 || elementRect.height > 0)) return;
     const heightDelta = elementRect.height - base.height;
-    // Only a row reaching above the viewport's visible top displaces content
-    // the user is looking at; growth below is naturally revealed by scrolling.
-    // Eligibility uses the position captured at band entry: the swap and the
-    // layout clamp it triggers can move a row that was above the top below it
-    // (a shrink near the bottom pulls the offset up under the row), and that
-    // row still needs its correction.
-    if (heightDelta === 0 || !(base.rowTop < containerRect.top)) return;
+    if (heightDelta === 0) return;
     const maxOffset = Math.max(container.scrollHeight - container.clientHeight, 0);
     // Layout clamps the offset into the changed scroll range when the change
     // pulled the maximum under a parked offset (a shrinking row at or near the
@@ -173,32 +167,41 @@ export default function LazyMessageRow({
     // remainder — while applying the delta to the live offset would correct
     // the bottom edge twice.
     const clampedByLayout = base.top > maxOffset && container.scrollTop === maxOffset;
+    // Momentum scrolling moves the viewport between the band-entry capture and
+    // this commit (React can run the observer's update in a later task).
+    // Measure the drift against the offset the ledger last wrote (the shared
+    // base for the commit's first correcting row) — later rows then carry
+    // their drift into the accumulated displacement instead of recomputing
+    // against the shared base and dropping it, or re-reading an earlier row's
+    // write and doubling it.
+    const ledger = correctionLedgers.get(container);
+    const referenceOffset = clampedByLayout
+      ? null
+      : (ledger?.lastWritten ?? ledger?.baseTop ?? base.top);
+    const drift = referenceOffset === null ? 0 : container.scrollTop - referenceOffset;
+    // Only a row reaching above the viewport's visible top displaces content
+    // the user is looking at; growth of a row the user has already scrolled
+    // into view renders in place, and growth fully below the top is naturally
+    // revealed by scrolling. Eligibility uses the captured screen position
+    // adjusted for the drift — the swap and a layout clamp it triggers can
+    // move a row that was above the top below it, and a clamped row still
+    // needs its correction, so clamp movement is excluded from the adjustment.
+    if (!(base.rowTop - drift < containerRect.top)) return;
     // Contribute to the commit's combined displacement instead of writing an
     // absolute offset from this row's own capture: rows mounting in one commit
     // would otherwise each write from the same captured offset and the last
     // write would erase the earlier corrections.
-    let ledger = correctionLedgers.get(container);
-    if (!ledger) {
-      ledger = { baseTop: null, totalDelta: 0, lastWritten: null };
-      correctionLedgers.set(container, ledger);
-    }
-    if (ledger.baseTop === null) ledger.baseTop = base.top;
-    // Momentum scrolling moves the viewport between the band-entry capture and
-    // this commit (React can run the observer's update in a later task).
-    // Measure the drift against the offset the ledger last wrote and carry it
-    // into the accumulated displacement: the commit keeps the movement once,
-    // instead of later rows recomputing against the shared base and dropping
-    // it — or re-reading it from an earlier row's write and doubling it.
-    const referenceOffset = clampedByLayout ? null : (ledger.lastWritten ?? ledger.baseTop);
-    const drift = referenceOffset === null ? 0 : container.scrollTop - referenceOffset;
-    ledger.totalDelta += drift + heightDelta;
-    const target = Math.min(Math.max(ledger.baseTop + ledger.totalDelta, 0), maxOffset);
-    ledger.lastWritten = target;
+    const activeLedger = ledger ?? { baseTop: null, totalDelta: 0, lastWritten: null };
+    if (!ledger) correctionLedgers.set(container, activeLedger);
+    if (activeLedger.baseTop === null) activeLedger.baseTop = base.top;
+    activeLedger.totalDelta += drift + heightDelta;
+    const target = Math.min(Math.max(activeLedger.baseTop + activeLedger.totalDelta, 0), maxOffset);
+    activeLedger.lastWritten = target;
     container.scrollTop = target;
     queueMicrotask(() => {
-      ledger.baseTop = null;
-      ledger.totalDelta = 0;
-      ledger.lastWritten = null;
+      activeLedger.baseTop = null;
+      activeLedger.totalDelta = 0;
+      activeLedger.lastWritten = null;
     });
   }, [isMounted, scrollContainerRef]);
 

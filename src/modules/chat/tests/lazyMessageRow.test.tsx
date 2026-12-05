@@ -557,4 +557,46 @@ describe('LazyMessageRow scroll restoration', () => {
     expect(queryByTestId('row-content')).not.toBeNull();
     expect(scrollTop).toBe(2250);
   });
+
+  it('skips a row the user has already scrolled into view', () => {
+    vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
+    vi.stubGlobal('CSS', { supports: () => false });
+
+    const { container: root, queryByTestId } = render(<Harness initiallyNearViewport={false} />);
+    const observer = StubIntersectionObserver.instances[0];
+    const wrapper = observer.observed[0] as HTMLElement;
+    const scroller = root.firstElementChild as HTMLElement;
+    scroller.getBoundingClientRect = () => ({ top: 0, bottom: 600, height: 600 }) as DOMRect;
+    const maxOffset = () => 2400 + 400 + 500 - 600;
+    Object.defineProperty(scroller, 'scrollHeight', { get: () => 2400 + 400 + 500, configurable: true });
+    Object.defineProperty(scroller, 'clientHeight', { get: () => 600, configurable: true });
+    // The row sits at document offset 440: -20px on screen at the captured
+    // scrollTop 460, +40px once momentum has moved the viewport to 400. The
+    // second read of the offset is the commit reading the moved viewport.
+    let liveScroll = 460;
+    let reads = 0;
+    let writtenOffset = 0;
+    Object.defineProperty(scroller, 'scrollTop', {
+      get: () => {
+        reads += 1;
+        if (reads === 2) liveScroll = 400;
+        return liveScroll;
+      },
+      set: (value: number) => { liveScroll = value; writtenOffset = value; },
+      configurable: true,
+    });
+    wrapper.getBoundingClientRect = () => {
+      const height = wrapper.style.height === '' ? 400 : 100;
+      const top = 440 - liveScroll;
+      return { width: 800, height, top, bottom: top + height } as DOMRect;
+    };
+
+    fireIntersection(observer, wrapper, true);
+
+    // The row rendered in view (+40px): its growth is visible content, not an
+    // above-the-top displacement, so no correction runs and the viewport
+    // keeps the 400 the user scrolled to.
+    expect(queryByTestId('row-content')).not.toBeNull();
+    expect(writtenOffset).toBe(0);
+  });
 });
