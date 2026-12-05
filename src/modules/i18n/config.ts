@@ -52,6 +52,7 @@ import koChat from '@/modules/i18n/locales/ko/chat.json';
 import koCodeEditor from '@/modules/i18n/locales/ko/codeEditor.json';
 // oxlint-disable-next-line importx/order
 import koTasks from '@/modules/i18n/locales/ko/tasks.json';
+import koGit from '@/modules/i18n/locales/ko/git.json';
 
 import zhCommon from '@/modules/i18n/locales/zh-CN/common.json';
 import zhSettings from '@/modules/i18n/locales/zh-CN/settings.json';
@@ -225,6 +226,7 @@ git: enGit,
         chat: koChat,
         codeEditor: koCodeEditor,
         tasks: koTasks,
+        git: koGit,
       },
       'zh-CN': {
         common: zhCommon,

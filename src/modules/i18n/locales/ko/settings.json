@@ -120,7 +120,8 @@
     "handle": {
       "closePanel": "단축키 패널 닫기",
       "openPanel": "단축키 패널 열기"
-    }
+    },
+    "paste": "붙여넣기"
   },
   "mainTabs": {
     "label": "설정",
@@ -156,9 +157,12 @@
     },
     "sound": {
       "title": "소리",
-      "description": "채팅 실행이 완료되면 짧은 알림음을 재생합니다.",
+      "description": "채팅 실행이 끝나거나 도구 사용 승인이 필요할 때 짧은 알림음을 재생합니다.",
       "enabled": "사용",
-      "test": "소리 테스트"
+      "test": "소리 테스트",
+      "speech": "프로젝트와 세션 이름 읽기",
+      "speechHint": "알림음이 울린 뒤 브라우저가 프로젝트와 세션 이름을 읽어 줍니다. 여러 세션이 실행 중일 때 어느 세션에서 알림이 왔는지 알 수 있습니다.",
+      "speechSample": "내 프로젝트, 로그인 오류 수정"
     },
     "events": {
       "title": "이벤트 유형",
@@ -252,7 +256,7 @@
       },
       "showMinimap": {
         "label": "미니맵 표시",
-        "description": "Diff 보기에서 쉬운 탐색을 위한 미니맵 표시"
+        "description": "변경 사항을 쉽게 탐색할 수 있도록 미니맵을 표시합니다."
       },
       "lineNumbers": {
         "label": "줄 번호 표시",
@@ -262,6 +266,11 @@
         "label": "글꼴 크기",
         "description": "에디터 글꼴 크기 (픽셀)"
       }
+    },
+    "keepProjectsExpanded": {
+      "section": "사이드바",
+      "label": "프로젝트 펼침 상태 유지",
+      "description": "여러 프로젝트를 동시에 펼쳐 둘 수 있으며, 새로고침해도 펼침 상태가 유지됩니다."
     }
   },
   "mcpForm": {
@@ -311,7 +320,24 @@
       "saving": "저장 중...",
       "addServer": "서버 추가",
       "updateServer": "서버 업데이트"
-    }
+    },
+    "scopes": {
+      "userGlobal": "사용자(전역)",
+      "userAllProviders": "사용자(모든 제공자)",
+      "local": "Claude 로컬",
+      "project": "프로젝트",
+      "projectAllProviders": "프로젝트(모든 제공자)",
+      "userGlobalDesc": "이 기기의 모든 프로젝트에서 사용할 수 있습니다.",
+      "userAllProvidersDesc": "각 제공자의 사용자 설정에 저장되며 이 기기의 모든 프로젝트에서 사용할 수 있습니다.",
+      "localDesc": "선택한 프로젝트에 대한 Claude 사용자 설정에 저장됩니다.",
+      "projectDesc": "선택한 프로젝트의 작업 공간에 저장됩니다.",
+      "projectAllProvidersDesc": "선택한 프로젝트의 작업 공간에 모든 제공자용 설정을 저장합니다."
+    },
+    "unsupportedTransport": "모든 제공자에 공통 MCP 서버를 추가할 때는 stdio와 http만 지원합니다. {{transport}}는 지원되지 않습니다.",
+    "addToProvider": "{{provider}}에 {{action}}",
+    "workingDirectory": "작업 디렉터리",
+    "envVarNames": "환경 변수 이름",
+    "bearerTokenEnvVar": "Bearer 토큰 환경 변수"
   },
   "saveStatus": {
     "success": "설정이 저장되었습니다!",
@@ -367,16 +393,16 @@
     },
     "github": {
       "title": "GitHub 토큰",
-      "description": "외부 API를 통해 비공개 저장소를 clone하기 위한 GitHub Personal Access Token을 추가합니다.",
-      "descriptionAlt": "비공개 저장소를 clone하기 위한 GitHub Personal Access Token을 추가합니다. 저장하지 않고 API 요청에 직접 토큰을 전달할 수도 있습니다.",
+      "description": "외부 API를 통해 비공개 저장소를 복제할 수 있도록 GitHub 개인 액세스 토큰을 추가하세요.",
+      "descriptionAlt": "비공개 저장소를 복제할 수 있도록 GitHub 개인 액세스 토큰을 추가하세요. 토큰을 저장하지 않고 API 요청에 직접 전달할 수도 있습니다.",
       "addButton": "토큰 추가",
       "form": {
         "namePlaceholder": "토큰 이름 (예: Personal Repos)",
-        "tokenPlaceholder": "GitHub Personal Access Token (ghp_...)",
+        "tokenPlaceholder": "GitHub 개인 액세스 토큰(ghp_…)",
         "descriptionPlaceholder": "설명 (선택사항)",
         "addButton": "토큰 추가",
         "cancelButton": "취소",
-        "howToCreate": "GitHub Personal Access Token 생성 방법 →"
+        "howToCreate": "GitHub 개인 액세스 토큰 만드는 방법 →"
       },
       "empty": "추가된 GitHub 토큰이 없습니다.",
       "added": "추가일:",
@@ -476,7 +502,19 @@
       "button": "로그인",
       "reLoginButton": "재로그인"
     },
-    "error": "오류: {{error}}"
+    "error": "오류: {{error}}",
+    "subscriptionOverride": {
+      "title": "구독 로그인이 적용되지 않고 있습니다",
+      "description": "{{source}}에 {{variable}}이 설정되어 있어 Claude Code의 모든 요청이 해당 API 키로 종량제 과금됩니다.",
+      "descriptionWithEmail": "{{source}}에 {{variable}}이 설정되어 있어 Claude Code의 모든 요청이 구독 계정({{email}}) 대신 해당 API 키로 종량제 과금됩니다.",
+      "source": {
+        "process_env": "서버 환경"
+      },
+      "fix": {
+        "process_env": "구독을 사용하려면 서버 시작 환경(.env, 셸 프로필, 서비스 유닛)에서 {{variable}}을 해제하고 서버를 다시 시작하세요.",
+        "settings_file": "구독을 사용하려면 ~/.claude/settings.json의 \"env\" 블록에서 {{variable}}을 삭제하세요."
+      }
+    }
   },
   "permissions": {
     "title": "권한 설정",
@@ -518,15 +556,15 @@
       "projectNote": "프로젝트의 .claude/settings.json 및 .claude/settings.local.json도 해당 프로젝트의 채팅에 적용됩니다. 단, 폴더를 신뢰하기 전까지 Claude CLI는 .claude/settings.json의 허용 규칙을 무시합니다. 해당 폴더에서 Claude Code를 대화형으로 한 번 실행하고 신뢰 대화상자를 수락하세요."
     },
     "allowedCommands": {
-      "title": "허용된 Shell 명령어",
-      "description": "권한 확인 없이 자동으로 허용되는 Shell 명령어",
+      "title": "허용된 셸 명령",
+      "description": "권한 확인 없이 자동으로 허용하는 셸 명령",
       "placeholder": "예: \"Shell(ls)\" 또는 \"Shell(git status)\"",
       "quickAdd": "자주 쓰는 명령어 빠른 추가:",
       "empty": "설정된 허용 명령어 없음"
     },
     "blockedCommands": {
-      "title": "차단된 Shell 명령어",
-      "description": "자동으로 차단되는 Shell 명령어",
+      "title": "차단된 셸 명령",
+      "description": "자동으로 차단하는 셸 명령",
       "placeholder": "예: \"Shell(rm -rf)\" 또는 \"Shell(sudo)\"",
       "empty": "설정된 차단 명령어 없음"
     },
@@ -538,7 +576,7 @@
       "bashRm": "- 모든 rm 명령어 차단 (위험)"
     },
     "shellExamples": {
-      "title": "Shell 명령어 예시:",
+      "title": "셸 명령 예시",
       "ls": "- ls 명령어 허용",
       "gitStatus": "- git status 허용",
       "npmInstall": "- npm install 허용",
@@ -650,7 +688,7 @@
     "terminalPlugin": {
       "name": "터미널",
       "badge": "공식",
-      "description": "인터페이스 내에서 전체 셸 접근 권한을 가진 통합 터미널입니다.",
+      "description": "CloudCLI에서 셸을 사용할 수 있는 통합 웹 터미널입니다.",
       "install": "설치"
     },
     "scheduledPromptPlugin": {
@@ -694,6 +732,216 @@
     "disable": "비활성화",
     "installAriaLabel": "플러그인 git 저장소 URL",
     "tab": "탭",
-    "runningStatus": "실행 중"
+    "runningStatus": "실행 중",
+    "claudeUsagePlugin": {
+      "name": "Claude 사용량",
+      "badge": "비공식",
+      "description": "Claude Code 요금제의 한도를 실시간으로 확인하고 최근 30일의 토큰 사용량과 비용을 살펴보세요.",
+      "install": "설치"
+    },
+    "codexUsagePlugin": {
+      "name": "Codex 사용량",
+      "badge": "비공식",
+      "description": "Codex 요금제의 한도와 초기화 시각을 실시간으로 확인하고 최근 30일의 계정 토큰 사용량을 살펴보세요.",
+      "install": "설치"
+    },
+    "glmUsagePlugin": {
+      "name": "GLM 사용량",
+      "badge": "비공식",
+      "description": "GLM/Zhipu 코딩 요금제의 한도를 실시간으로 확인하고 최근 30일의 토큰 사용량을 살펴보세요.",
+      "install": "설치"
+    },
+    "agentMonitorPlugin": {
+      "name": "에이전트 모니터",
+      "badge": "비공식",
+      "description": "채팅이 끝난 뒤에도 실행 중인 하위 에이전트와 셸을 확인하고 중지할 수 있습니다.",
+      "install": "설치"
+    }
+  },
+  "skillsPage": {
+    "description": "로컬 파일, 스킬 폴더, 프로젝트별 위치에 있는 {{provider}} 스킬을 관리합니다.",
+    "searchPlaceholder": "스킬 검색…",
+    "searchAriaLabel": "스킬 검색",
+    "clearSearch": "스킬 검색 지우기",
+    "addSkill": "스킬 추가",
+    "refresh": "새로고침",
+    "scanningProjectSkills": "프로젝트 스킬 검색 중…",
+    "addDialogTitle": "{{provider}} 스킬 추가",
+    "addDialogDescription": "SKILL.md 파일 또는 스킬 폴더 전체를 업로드하세요.",
+    "closeDialog": "스킬 추가 창 닫기",
+    "savedSuccessfully": "스킬을 저장했습니다.",
+    "footerHint": "폴더는 이름을 그대로 사용합니다. 파일만 올리면 SKILL.md의 name 값을 사용합니다.",
+    "installWithCount_one": "스킬 {{count}}개 설치",
+    "installWithCount_other": "스킬 {{count}}개 설치",
+    "installPlain": "스킬 설치",
+    "loading": "{{provider}} 스킬 불러오는 중…",
+    "emptyTitle": "아직 찾은 스킬이 없습니다",
+    "emptyDescription": "위에서 전역 스킬을 추가하거나 작업 공간에 프로젝트 전용 스킬을 만드세요.",
+    "noMatchTitle": "검색 조건에 맞는 스킬이 없습니다",
+    "noMatchDescription": "검색어, 이름, 범위, 프로젝트 또는 소스 경로를 바꿔 보세요.",
+    "count_one": "스킬 {{count}}개",
+    "count_other": "스킬 {{count}}개",
+    "noDescription": "스킬 메타데이터에 설명이 없습니다.",
+    "pluginBadge": "플러그인 · {{name}}",
+    "projectBadge": "프로젝트 · {{name}}",
+    "source": "소스",
+    "upload": {
+      "dropTitle": "스킬 폴더나 SKILL.md를 여기에 놓으세요",
+      "dropHint": "폴더에는 스크립트, 참고 자료, 에셋을 포함할 수 있습니다.",
+      "chooseFiles": "파일 선택",
+      "chooseFolder": "폴더 선택",
+      "readyToInstall": "설치 준비 완료",
+      "filesCount_one": "파일 {{count}}개",
+      "filesCount_other": "파일 {{count}}개",
+      "markdownFile": "Markdown 파일",
+      "removeFile": "{{name}} 제거",
+      "hideInstallLocation": "설치 위치 숨기기",
+      "whereToInstall": "어디에 설치되나요?"
+    },
+    "errors": {
+      "tooManyFiles": "스킬 폴더에는 파일을 최대 {{max}}개까지 넣을 수 있습니다.",
+      "tooLarge": "선택한 스킬 폴더의 전체 크기는 30MB 미만이어야 합니다.",
+      "noSkillMd": "선택한 폴더에 SKILL.md 파일이 없습니다.",
+      "couldNotReadSkillMd": "{{folder}}에서 SKILL.md를 읽지 못했습니다.",
+      "readFailed": "스킬 폴더를 읽지 못했습니다.",
+      "dropMarkdown": "Markdown 파일을 하나 이상 놓거나 SKILL.md가 들어 있는 폴더를 놓으세요.",
+      "addFirst": "Markdown 파일을 하나 이상 먼저 추가하세요.",
+      "importFailed": "스킬을 가져오지 못했습니다."
+    },
+    "scopes": {
+      "user": "사용자",
+      "plugin": "플러그인",
+      "repo": "저장소",
+      "project": "프로젝트",
+      "admin": "관리자",
+      "system": "시스템"
+    }
+  },
+  "browserUse": {
+    "title": "브라우저",
+    "subtitle": "AI 에이전트가 연 브라우저 세션을 확인합니다.",
+    "openSettings": "브라우저 설정 열기",
+    "refreshSessions": "세션 새로고침",
+    "runtimeDisabled": "비활성화됨",
+    "runtimeReady": "준비됨",
+    "runtimeInstalling": "설치 중",
+    "runtimeSetupRequired": "설정 필요",
+    "loadFailed": "브라우저를 불러오지 못했습니다.",
+    "actionFailed": "브라우저 작업에 실패했습니다.",
+    "inputPlaceholder": "텍스트를 입력하고 Enter 키를 눌러 페이지로 보내세요",
+    "inputSend": "보내기",
+    "inputHint": "스크린샷을 클릭하면 페이지의 같은 위치가 클릭됩니다. 키보드로 조작하려면 스크린샷에 포커스를 맞추고 방향키로 이동한 뒤 Enter 또는 Space 키를 누르세요. Shift를 함께 누르면 더 멀리 이동합니다.",
+    "surfaceAriaLabel": "브라우저 스크린샷. 방향키로 포인터를 이동하고 Enter 또는 Space 키로 클릭하세요.",
+    "requestFailed": "요청에 실패했습니다(HTTP {{status}}).",
+    "never": "기록 없음",
+    "unknown": "알 수 없음",
+    "justNow": "방금",
+    "secondsAgo": "{{n}}초 전",
+    "minutesAgo": "{{n}}분 전",
+    "hoursAgo": "{{n}}시간 전",
+    "daysAgo": "{{n}}일 전",
+    "noPageLoaded": "열린 페이지 없음",
+    "waitingAction": "대기 중",
+    "emptyTitleEnabled": "아직 브라우저 세션이 없습니다",
+    "emptyTitleDisabled": "브라우저가 비활성화되어 있습니다",
+    "emptyDescEnabled": "AI 작업에서 브라우저를 사용하면 여기에 세션이 표시됩니다.",
+    "emptyDescDisabled": "에이전트가 열 수 있고 사용자가 확인할 수 있는 브라우저 세션을 만들려면 설정에서 브라우저를 켜세요.",
+    "runtimeSetupTitle": "런타임 설정 필요",
+    "installing": "설치 중…",
+    "installRuntime": "런타임 설치",
+    "promptLabel": "프롬프트",
+    "prompt1": "브라우저에서 결제 과정을 확인하고 화면이 제대로 동작하지 않는 경우를 알려 주세요.",
+    "prompt2": "브라우저에서 <url>을 열고 페이지를 조작한 뒤 단계별로 무엇이 바뀌었는지 요약해 주세요.",
+    "screenshotAlt": "브라우저 세션 스크린샷",
+    "waitingScreenshot": "스크린샷 대기 중",
+    "waitingScreenshotHint": "에이전트의 다음 브라우저 화면이 여기에 표시됩니다.",
+    "activeCount": "활성 {{n}}개",
+    "totalCount": "총 {{n}}개",
+    "updated": "업데이트 · {{time}}",
+    "statusEmpty": "비어 있음",
+    "fullScreen": "전체 화면",
+    "stopSession": "세션 중지",
+    "deleteSession": "세션 삭제",
+    "sessions": "세션",
+    "noSessions": "에이전트 브라우저 세션이 없습니다.",
+    "selected": "선택됨",
+    "statusLabel": "상태",
+    "none": "없음",
+    "lastAction": "마지막 작업",
+    "profileLabel": "프로필",
+    "temporaryProfile": "임시",
+    "stop": "중지",
+    "delete": "삭제",
+    "sessionFallback": "브라우저 세션",
+    "close": "닫기",
+    "statusReadySession": "준비됨",
+    "statusStoppedSession": "중지됨",
+    "statusUnavailableSession": "사용할 수 없음",
+    "installFailed": "브라우저 런타임을 설치하지 못했습니다."
+  },
+  "browserUseSettings": {
+    "sectionTitle": "브라우저",
+    "sectionDescription": "에이전트가 안전 장치가 적용된 Playwright 브라우저 세션을 만들 수 있게 합니다. 세션은 브라우저 탭에서 확인할 수 있습니다.",
+    "enableLabel": "브라우저 사용",
+    "enableDescription": "지원되는 에이전트에 브라우저를 등록합니다. 에이전트가 만든 세션을 사용자가 보고, 중지하고, 삭제할 수 있습니다.",
+    "enableAriaLabel": "브라우저 사용",
+    "statusPrefix": "상태",
+    "checking": "확인 중…",
+    "installed": "설치됨",
+    "missing": "미설치",
+    "ready": "준비됨",
+    "setupRequired": "설정 필요",
+    "disabled": "비활성화됨",
+    "runtimeRequiredTitle": "브라우저 런타임 필요",
+    "runtimeRequiredFallback": "에이전트가 브라우저 세션을 만들려면 브라우저 런타임을 먼저 설치하세요.",
+    "installing": "설치 중…",
+    "installRuntime": "런타임 설치",
+    "loadSettingsFailed": "브라우저 설정을 불러오지 못했습니다.",
+    "loadStatusFailed": "브라우저 상태를 불러오지 못했습니다.",
+    "saveFailed": "브라우저 설정을 저장하지 못했습니다.",
+    "installFailed": "브라우저 런타임을 설치하지 못했습니다."
+  },
+  "mcpServersAdd": {
+    "menuLabel": "MCP 서버 추가",
+    "globalButtonLabel": "공통 MCP 서버 추가",
+    "providerButtonLabel": "{{provider}} MCP 서버 추가",
+    "globalAddDescription": "공통 MCP 서버를 추가하면 같은 stdio 또는 HTTP 서버가 Claude, Cursor, Codex, OpenCode에 등록됩니다.",
+    "providerAddDescription": "{{button}}은 {{provider}}에만 적용됩니다.",
+    "globalModalDescription": "이 MCP 서버를 Claude, Cursor, Codex, OpenCode에 추가합니다. 같은 설정을 모든 제공자에서 사용하므로 전송 방식은 stdio와 HTTP만 지원합니다.",
+    "refreshingScopes": "프로젝트 범위 새로고침 중…",
+    "loadingServers": "MCP 서버 불러오는 중…",
+    "configCwd": "작업 디렉터리",
+    "configEnvVars": "환경 변수"
+  },
+  "mcpTeamCard": {
+    "title": "팀 MCP 설정",
+    "description": "팀 전체에서 MCP 서버 설정을 공유하고 자동으로 동기화합니다.",
+    "proLink": "CloudCLI Pro에서 이용 가능"
+  },
+  "mcpServersAddErrors": {
+    "loadFailedProvider": "{{provider}} MCP 서버를 불러오지 못했습니다.",
+    "deleteFailed": "MCP 서버를 삭제하지 못했습니다.",
+    "saveFailed": "MCP 서버를 저장하지 못했습니다.",
+    "saveGlobalFailed": "모든 제공자에 MCP 서버를 저장하지 못했습니다.",
+    "selectProjectRequired": "프로젝트 범위 MCP 서버를 추가하려면 프로젝트를 선택하세요.",
+    "globalScopeUnsupported": "모든 제공자에 공통 MCP 서버를 추가할 때는 사용자 또는 프로젝트 범위만 지원합니다.",
+    "globalAddFailed": "모든 제공자에 MCP 서버를 추가하지 못했습니다. {{details}}",
+    "deleteConfirm": "이 MCP 서버를 삭제하시겠습니까?",
+    "unknownError": "알 수 없는 오류"
+  },
+  "about": {
+    "tagline": "오픈 소스 AI 코딩 어시스턴트 인터페이스",
+    "starOnGitHub": "GitHub에서 스타 누르기",
+    "docs": "문서",
+    "hostedTitle": "CloudCLI Hosted 써 보기",
+    "hostedDescription": "팀 협업, MCP 설정 공유, 환경 간 설정 동기화, 관리형 인프라를 이용하세요.",
+    "learnMore": "자세히 보기",
+    "proFeaturesTitle": "CloudCLI Pro 기능",
+    "syncSettingsTitle": "설정 동기화",
+    "syncSettingsDescription": "모든 환경에서 사용자 설정, MCP 설정, 테마를 동기화합니다.",
+    "teamManagementTitle": "팀 관리",
+    "teamManagementDescription": "여러 사용자, 역할별 접근 권한, 팀 프로젝트 공유를 지원합니다.",
+    "licensed": "AGPL-3.0 라이선스 적용",
+    "proCta": "CloudCLI Pro에서 이용 가능"
   }
 }
