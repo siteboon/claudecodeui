@@ -212,5 +212,9 @@
     "restoreAction": "복원",
     "restore": "세션 복원",
     "deletePermanently": "영구 삭제"
+  },
+  "projectGroup": {
+    "locations_other": "경로 {{count}}개",
+    "sessions_other": "세션 {{count}}개"
   }
 }
