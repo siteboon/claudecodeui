@@ -461,8 +461,9 @@ const buildEffortFromCapabilities = (
   capabilities: Set<string> | undefined,
   configuredEffortLevel: unknown,
 ): ProviderModelOption['effort'] | undefined => {
+  const builtInEffort = findClaudeModelOption(modelId)?.effort;
   if (!capabilities || !capabilities.has('effort')) {
-    return findClaudeModelOption(modelId)?.effort;
+    return builtInEffort;
   }
 
   const levels = ['low', 'medium', 'high'];
@@ -473,13 +474,21 @@ const buildEffortFromCapabilities = (
     levels.push('max');
   }
 
-  const preferredDefault = typeof configuredEffortLevel === 'string' && levels.includes(configuredEffortLevel.trim())
+  const builtInHasUltracode = builtInEffort?.values.some((v) => v.value === CLAUDE_ULTRACODE_EFFORT) ?? false;
+  const includeUltracode = builtInHasUltracode && levels.includes('xhigh');
+  const values = [
+    ...levels.map((value) => ({ value })),
+    ...(includeUltracode ? [ULTRACODE_EFFORT_OPTION] : []),
+  ];
+  const validValues = new Set(values.map((v) => v.value));
+
+  const preferredDefault = typeof configuredEffortLevel === 'string' && validValues.has(configuredEffortLevel.trim())
     ? configuredEffortLevel.trim()
     : 'high';
 
   return {
     default: preferredDefault,
-    values: levels.map((value) => ({ value })),
+    values,
   };
 };
 

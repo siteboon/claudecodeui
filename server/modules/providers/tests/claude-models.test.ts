@@ -295,12 +295,13 @@ test('normalizes [1m] suffix and case when looking up CLAUDE_CODE_MODEL_CAPABILI
   try {
     await fs.writeFile(settingsPath, JSON.stringify({
       env: {
-        CLAUDE_CODE_MODEL_CAPABILITIES: 'gateway/reasoner=effort,xhigh_effort',
+        CLAUDE_CODE_MODEL_CAPABILITIES: 'gateway/reasoner=effort,xhigh_effort;sonnet=effort,xhigh_effort,max_effort',
       },
       modelPicker: {
         replaceBuiltInOptions: true,
         options: [
           { model: 'Gateway/Reasoner[1m]', label: 'Reasoner (1M)' },
+          { model: 'sonnet[1m]', label: 'Sonnet (1M)' },
         ],
       },
     }), 'utf8');
@@ -310,6 +311,11 @@ test('normalizes [1m] suffix and case when looking up CLAUDE_CODE_MODEL_CAPABILI
     assert.deepEqual(
       result.OPTIONS[0].effort?.values.map((v) => v.value),
       ['low', 'medium', 'high', 'xhigh'],
+    );
+    assert.equal(result.OPTIONS[1].value, 'sonnet[1m]');
+    assert.deepEqual(
+      result.OPTIONS[1].effort?.values.map((v) => v.value),
+      ['low', 'medium', 'high', 'xhigh', 'max', CLAUDE_ULTRACODE_EFFORT],
     );
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true });
