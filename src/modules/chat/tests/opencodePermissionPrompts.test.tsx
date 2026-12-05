@@ -177,3 +177,22 @@ test('a Claude question keeps Skip and its answers keyed by question text', () =
   });
   assert.equal(decisions[1].decision.allow, true);
 });
+
+test('an Antigravity ACP permission offers one-time decisions without saving a Claude rule', () => {
+  const { getByText, queryByText, decisions, grants } = renderBanner([{
+    requestId: 'antigravity-once',
+    toolName: 'Bash',
+    input: { command: 'printf hello' },
+    context: { onceOnly: true },
+  }], 'Antigravity');
+
+  assert.equal(queryByText(/Allow rule/) === null, true);
+  assert.equal(queryByText('Allow & remember') === null, true);
+  assert.equal(queryByText('Always allow') === null, true);
+  fireEvent.click(getByText('Allow once'));
+  fireEvent.click(getByText('Deny'));
+  assert.deepEqual(decisions.map(({ ids, decision }) => [ids, decision.allow]), [
+    ['antigravity-once', true], ['antigravity-once', false],
+  ]);
+  assert.deepEqual(grants, []);
+});

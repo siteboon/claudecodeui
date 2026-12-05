@@ -51,6 +51,7 @@ function createDependencies(
     queryCursor: unexpectedProviderCall as AgentDependencies['queryCursor'],
     queryCodex: unexpectedProviderCall as AgentDependencies['queryCodex'],
     queryOpenCode: unexpectedProviderCall as AgentDependencies['queryOpenCode'],
+    queryAntigravity: unexpectedProviderCall as AgentDependencies['queryAntigravity'],
     GithubClient: class {} as unknown as AgentDependencies['GithubClient'],
     ...overrides,
   };
@@ -505,6 +506,7 @@ test('Agent capabilities list the permission modes per provider behind the same 
   await withAgentServer(createDependencies(), async (baseUrl) => {
     const body = await (await fetch(`${baseUrl}/api/agent/capabilities`)).json() as { permissionModes: Record<string, string[]> };
     assert.deepEqual(body.permissionModes.cursor, ['bypassPermissions']);
+    assert.deepEqual(body.permissionModes.antigravity, ['bypassPermissions']);
     assert.deepEqual(body.permissionModes.codex, ['bypassPermissions', 'acceptEdits']);
     assert.ok(body.permissionModes.claude.includes('acceptEdits'));
   });
@@ -544,4 +546,27 @@ test('Agent route enforces an explicitly requested Claude mode and leaves the im
   const implicit = await startClaudeRunWith({});
   assert.equal(implicit.permissionMode, 'bypassPermissions');
   assert.equal(implicit.enforcePermissionMode, false);
+});
+
+
+test('Agent route admits Antigravity with the supported headless permission mode', async () => {
+  const modes: (string | undefined)[] = [];
+  const dependencies = createDependencies({
+    fileSystem: { access: async () => undefined } as unknown as AgentDependencies['fileSystem'],
+    models: { getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'agy-model' }) } as unknown as AgentDependencies['models'],
+    queryAntigravity: (async (_prompt: string, options: { permissionMode?: string }) => {
+      modes.push(options.permissionMode);
+    }) as unknown as AgentDependencies['queryAntigravity'],
+  });
+  await withAgentServer(dependencies, async (baseUrl) => {
+    const post = (permissionMode?: string) => fetch(`${baseUrl}/api/agent`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ provider: 'antigravity', projectPath: '/home/test/project', message: 'Run', stream: false, permissionMode }),
+    });
+    assert.equal((await post()).status, 200);
+    assert.equal((await post('bypassPermissions')).status, 200);
+    assert.equal((await post('default')).status, 400);
+    assert.equal((await post('plan')).status, 400);
+  });
+  assert.deepEqual(modes, ['bypassPermissions', 'bypassPermissions']);
 });

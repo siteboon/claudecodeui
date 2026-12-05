@@ -44,8 +44,8 @@ type ProviderCapabilities = {
   supportsSessionForking: boolean;
   /**
    * Whether the provider can answer a question on the side without touching
-   * the session's main turn. False only for Cursor, which has no headless
-   * way to do that.
+   * the session's main turn. False for runtimes without the side-question
+   * contract, such as Cursor.
    */
   supportsSideQuestions: boolean;
   /**
@@ -67,7 +67,8 @@ type ProviderCapabilities = {
  * The capability matrix mirrors what each runtime actually implements today:
  * - permission modes match the option sets accepted by each CLI/SDK.
  * - the Claude and OpenCode SDK integrations surface interactive permission
- *   requests (and the agent's questions); Cursor and Codex run without them.
+ *   requests and agent questions. Antigravity supports per-action approval
+ *   in chat Default mode with an ACP-capable CLI.
  * - Cursor has no token usage endpoint support (its store.db has no usage rows).
  */
 const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
@@ -150,6 +151,25 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     effortLevels: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'thinking'],
     supportsMessageEditing: false,
     supportsSessionForking: false,
+    supportsSideQuestions: true,
+    supportsSteering: false,
+    supportsContextClearing: false,
+  },
+  antigravity: {
+    provider: 'antigravity',
+    permissionModes: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
+    defaultPermissionMode: 'default',
+    // Like Cursor's text transport, validated assets are passed as references
+    // for native file/image tools, rather than unsupported stream-json blocks.
+    supportsImages: true,
+    supportsFiles: true,
+    supportsAbort: true,
+    supportsPermissionRequests: true,
+    supportsTokenUsage: true,
+    supportsEffort: true,
+    effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+    supportsMessageEditing: true,
+    supportsSessionForking: true,
     supportsSideQuestions: true,
     supportsSteering: false,
     supportsContextClearing: false,
