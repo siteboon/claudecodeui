@@ -43,6 +43,30 @@ describe('MCP tool output', () => {
     expect(output.textContent).not.toContain('structured_content');
   });
 
+  it.each([
+    {
+      description: 'an unsafe integer ID',
+      text: '{"id":9007199254740993}',
+      structuredContent: { id: 9007199254740992 },
+    },
+    {
+      description: 'a rounded decimal',
+      text: '{"value":0.100000000000000001}',
+      structuredContent: { value: 0.1 },
+    },
+    {
+      description: 'a decimal that rounds to a safe integer',
+      text: '{"value":1.0000000000000001}',
+      structuredContent: { value: 1 },
+    },
+  ])('keeps the full output for $description', ({ text, structuredContent }) => {
+    const content = JSON.stringify({
+      content: [{ type: 'text', text }],
+      structured_content: structuredContent,
+    });
+    expect(openToolOutput(content).textContent).toContain(content);
+  });
+
   it('keeps the full output when a wrapper contains a non-text block', () => {
     const content = JSON.stringify({
       content: [{ type: 'text', text: 'Public documentation' }, { type: 'resource_link', uri: 'https://nodejs.org/' }],

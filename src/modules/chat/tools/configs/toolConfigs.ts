@@ -80,6 +80,13 @@ function sortJsonKeys(_key: string, value: unknown): unknown {
   return Object.fromEntries(Object.keys(record).sort().map((key) => [key, record[key]]));
 }
 
+function containsJsonNumber(value: unknown): boolean {
+  if (typeof value === 'number') {
+    return true;
+  }
+  return value !== null && typeof value === 'object' && Object.values(value).some(containsJsonNumber);
+}
+
 // The Codex SDK wraps text blocks in an object. Keep the raw output whenever
 // unwrapping would hide non-text blocks, annotations, or separate structured data.
 function readWrappedMcpText(value: unknown): string | undefined {
@@ -98,7 +105,12 @@ function readWrappedMcpText(value: unknown): string | undefined {
   const text = content.map((block) => block.text).join('\n');
   if (structured_content != null) {
     try {
-      if (JSON.stringify(JSON.parse(text), sortJsonKeys) !== JSON.stringify(structured_content, sortJsonKeys)) {
+      const parsedText: unknown = JSON.parse(text);
+      // JSON.parse can round distinct integers and decimals to the same Number.
+      if (containsJsonNumber(parsedText) || containsJsonNumber(structured_content)) {
+        return undefined;
+      }
+      if (JSON.stringify(parsedText, sortJsonKeys) !== JSON.stringify(structured_content, sortJsonKeys)) {
         return undefined;
       }
     } catch {
