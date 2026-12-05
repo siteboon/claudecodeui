@@ -43,21 +43,76 @@ import type {
  */
 export const IS_PLATFORM = process.env.VITE_IS_PLATFORM === 'true';
 
+// ---------------------------
+//----------------- CLAUDE SETTINGS FILE UTILITIES ------------
 /**
- * Reads the `env` block of `~/.claude/settings.json`. Claude Code applies these
- * variables to every session, so a login set there (API key, auth token,
- * gateway URL) works even when the server process env is empty. The Claude
- * auth provider reads it to report that login, and the Claude side-question
- * fork, which loads no settings files, passes it on so it can log in.
- * Returns `{}` when the file is missing, invalid, or has no `env` object.
+ * The largest settings file the Claude CLI loads (2 MiB); a bigger one holds
+ * nothing it would apply. Used by `readRegularConfigFile` and by the WebSocket
+ * module's shell service.
  */
-export async function readClaudeSettingsEnv(): Promise<Record<string, unknown>> {
+export const MAX_CLAUDE_SETTINGS_FILE_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Reads a config file only when it is a regular, non-empty file of sane size,
+ * else returns null. The project can be a cloned repository whose
+ * `.claude/settings.local.json` is a symlink to a FIFO or to a device such as
+ * /dev/zero: reading one would stall the server's event loop or exhaust its
+ * memory. `statSync` follows the symlink without opening the target. Empty
+ * files are skipped too: they hold nothing, and kernel pseudo-files (procfs,
+ * tracefs) report a size of 0 even when a read would block. Used by the
+ * WebSocket module's shell service and by `readClaudeSettingsEnv`.
+ */
+export function readRegularConfigFile(filePath: string, maxBytes = MAX_CLAUDE_SETTINGS_FILE_BYTES): string | null {
   try {
-    const content = await readFile(path.join(os.homedir(), '.claude', 'settings.json'), 'utf8');
-    return readObjectRecord(readObjectRecord(JSON.parse(content))?.env) ?? {};
+    const stats = fs.statSync(filePath);
+    if (!stats.isFile() || stats.size === 0 || stats.size > maxBytes) {
+      return null;
+    }
+    return fs.readFileSync(filePath, 'utf8');
   } catch {
-    return {};
+    return null;
   }
+}
+
+/**
+ * The user's own Claude settings file. The CLI reads it from
+ * `CLAUDE_CONFIG_DIR` when that is set, and the server forwards its whole env
+ * to every CLI it spawns, so the same override has to apply here. Used by the
+ * Providers module's settings-permissions service and by `readClaudeSettingsEnv`.
+ */
+export const claudeUserSettingsPath = (): string => {
+  const configDirectory = process.env.CLAUDE_CONFIG_DIR?.trim();
+  const baseDirectory = configDirectory && path.isAbsolute(configDirectory)
+    ? configDirectory
+    : path.join(os.homedir(), '.claude');
+  return path.join(baseDirectory, 'settings.json');
+};
+
+/**
+ * The `env` blocks of the settings files the Claude CLI applies, merged in its
+ * order: the user's settings, then the project's `.claude/settings.json`, then
+ * its `.claude/settings.local.json`, a later file winning. Only string values
+ * are kept. A login set there (API key, auth token, gateway URL) works even
+ * when the server process env is empty. The Claude auth provider reads the
+ * user's block (no project) to report that login, and the Claude side-question
+ * fork, which loads no settings files, passes the merged block on to log in.
+ */
+export function readClaudeSettingsEnv(projectPath?: string | null): Record<string, string> {
+  const settingsFiles = [claudeUserSettingsPath()];
+  if (projectPath) {
+    settingsFiles.push(
+      path.join(projectPath, '.claude', 'settings.json'),
+      path.join(projectPath, '.claude', 'settings.local.json'),
+    );
+  }
+  return Object.assign({}, ...settingsFiles.map((filePath) => {
+    const text = readRegularConfigFile(filePath);
+    try {
+      return readStringRecord(readObjectRecord(text ? JSON.parse(text) : null)?.env) ?? {};
+    } catch {
+      return {};
+    }
+  }));
 }
 
 // ---------------------------

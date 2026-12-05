@@ -223,8 +223,8 @@ export async function askClaudeSideQuestion(
     // Keeps the fork on the session's prompt cache; left unset lets the SDK
     // pick its own default instead of sending another provider's model id.
     model: request.model || undefined,
-    // `settingSources: []` also drops the settings `env` block, where a login
-    // can live; pass it on the way the CLI applies it, over the process env.
-    env: { ...process.env, ...await readClaudeSettingsEnv() },
+    // `settingSources: []` also drops the settings `env` blocks, where a login
+    // can live; pass them on the way the CLI applies them, over the process env.
+    env: { ...process.env, ...readClaudeSettingsEnv(request.projectPath) },
   }, createQueryFn);
 }

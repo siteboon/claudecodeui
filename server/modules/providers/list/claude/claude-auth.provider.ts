@@ -103,7 +103,7 @@ export class ClaudeProviderAuth implements IProviderAuth {
    * Checks Claude credentials in the same priority order used by Claude Code.
    */
   private async checkCredentials(): Promise<ClaudeCredentialsStatus> {
-    const settingsEnv = await readClaudeSettingsEnv();
+    const settingsEnv = readClaudeSettingsEnv();
 
     const apiKey = this.findApiKeyCredential(settingsEnv);
     if (apiKey) {

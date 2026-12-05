@@ -6,7 +6,12 @@ import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
 import { resolveCodexCommandLine } from '@/modules/providers/index.js';
-import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
+import {
+  MAX_CLAUDE_SETTINGS_FILE_BYTES,
+  parseIncomingJsonObject,
+  readRegularConfigFile,
+  stripAnsiSequences,
+} from '@/shared/utils.js';
 
 type ShellIncomingMessage = {
   type?: string;
@@ -304,33 +309,10 @@ const LIGHT_CLAUDE_THEME_BY_DARK_THEME = new Map([
   ['dark-ansi', 'light-ansi'],
 ]);
 
-// The CLI refuses settings files over 2 MiB, so a bigger one holds no theme it
-// would use. The legacy global config (`~/.claude.json`) is not a settings file
-// and can grow to several MB; its cap is only there so a huge file is never
-// pulled into the server's memory.
-const MAX_CLAUDE_SETTINGS_FILE_BYTES = 2 * 1024 * 1024;
+// The legacy global config (`~/.claude.json`) is not a settings file and can
+// grow to several MB; its cap is only there so a huge file is never pulled
+// into the server's memory. Settings files use MAX_CLAUDE_SETTINGS_FILE_BYTES.
 const MAX_CLAUDE_GLOBAL_CONFIG_FILE_BYTES = 64 * 1024 * 1024;
-
-/**
- * Reads a config file only when it is a regular, non-empty file of sane size,
- * else returns null. The project can be a cloned repository whose
- * `.claude/settings.local.json` is a symlink to a FIFO or to a device such as
- * /dev/zero: reading one would stall the server's event loop or exhaust its
- * memory. `statSync` follows the symlink without opening the target. Empty
- * files are skipped too: they hold no theme, and kernel pseudo-files (procfs,
- * tracefs) report a size of 0 even when a read would block.
- */
-function readRegularConfigFile(filePath: string, maxBytes = MAX_CLAUDE_SETTINGS_FILE_BYTES): string | null {
-  try {
-    const stats = fs.statSync(filePath);
-    if (!stats.isFile() || stats.size === 0 || stats.size > maxBytes) {
-      return null;
-    }
-    return fs.readFileSync(filePath, 'utf8');
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Reads the `theme` key of one Claude config file. A missing, unreadable,
