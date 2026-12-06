@@ -2,7 +2,6 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { fileURLToPath } from 'url';
 
 import { spawn } from 'cross-spawn';
 
@@ -12,59 +11,6 @@ import {
 
 const PLUGINS_DIR = path.join(os.homedir(), '.claude-code-ui', 'plugins');
 const PLUGINS_CONFIG_PATH = path.join(os.homedir(), '.claude-code-ui', 'plugins.json');
-const BUNDLED_SEEDED_PATH = path.join(os.homedir(), '.claude-code-ui', '.bundled-plugins-seeded.json');
-
-function resolveBundledPluginsDir() {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.resolve(here, '../../../plugins'),
-    path.resolve(here, '../../../../plugins'),
-  ];
-  return candidates.find((dir) => fs.existsSync(dir)) ?? null;
-}
-
-function seedBundledPlugins() {
-  const bundledDir = resolveBundledPluginsDir();
-  if (!bundledDir) return;
-
-  let seeded = {};
-  try {
-    if (fs.existsSync(BUNDLED_SEEDED_PATH)) {
-      seeded = JSON.parse(fs.readFileSync(BUNDLED_SEEDED_PATH, 'utf-8'));
-    }
-  } catch {
-    seeded = {};
-  }
-
-  let entries;
-  try {
-    entries = fs.readdirSync(bundledDir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-
-  let changed = false;
-  for (const entry of entries) {
-    if (!entry.isDirectory() || seeded[entry.name]) continue;
-    const srcDir = path.join(bundledDir, entry.name);
-    if (!fs.existsSync(path.join(srcDir, 'manifest.json'))) continue;
-
-    const destDir = path.join(PLUGINS_DIR, entry.name);
-    if (!fs.existsSync(destDir)) {
-      fs.cpSync(srcDir, destDir, { recursive: true });
-    }
-    seeded[entry.name] = true;
-    changed = true;
-  }
-
-  if (changed) {
-    const parentDir = path.dirname(BUNDLED_SEEDED_PATH);
-    if (!fs.existsSync(parentDir)) {
-      fs.mkdirSync(parentDir, { recursive: true, mode: 0o700 });
-    }
-    fs.writeFileSync(BUNDLED_SEEDED_PATH, JSON.stringify(seeded, null, 2), { mode: 0o600 });
-  }
-}
 
 const REQUIRED_MANIFEST_FIELDS = ['name', 'displayName', 'entry'];
 
@@ -213,7 +159,6 @@ function runBuildIfNeeded(dir, packageJsonPath, onSuccess, onError) {
 
 export function scanPlugins() {
   const pluginsDir = getPluginsDir();
-  seedBundledPlugins();
   const config = getPluginsConfig();
   const plugins = [];
 
