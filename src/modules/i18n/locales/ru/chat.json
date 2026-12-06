@@ -187,6 +187,7 @@
       "sessionMessages": "Загрузка сообщений сеанса..."
     },
     "messages": {
+      "newMessages": "Новые сообщения",
       "showingOf": "Показано {{shown}} из {{total}} сообщений",
       "scrollToLoad": "Прокрутите вверх для загрузки еще",
       "showingLast": "Показаны последние {{count}} сообщений (всего {{total}})",

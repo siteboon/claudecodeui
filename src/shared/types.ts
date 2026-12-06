@@ -296,6 +296,9 @@ export type QueueItemStatus = 'completed' | 'in_progress' | 'pending';
 /** Permission preset a provider runs a turn under ('default', 'acceptEdits', 'auto', 'bypassPermissions' or 'plan'), chosen in the composer and sent with each message; the backend capability matrix decides which values a given provider accepts. */
 export type PermissionMode = 'default' | 'acceptEdits' | 'auto' | 'bypassPermissions' | 'plan';
 
+/** A transcript row the reader can resume at: the assistant's answer or a request for user input. */
+export type ResponseKind = 'answer' | 'question';
+
 /** A non-image file attached to a chat message, described by its path in the server-managed attachment store plus display metadata so it can be listed and downloaded. */
 export type ChatAttachment = {
   /** Absolute path inside the server-managed chat attachment store. */
@@ -362,8 +365,23 @@ export type SubagentInfo = {
   activityCount?: number;
 };
 
+/** Browser-local progress through one session. A response identity disambiguates tied timestamps and reconnects live rows to stored history. */
+export type SessionReadPosition = {
+  throughTime: number;
+  /** Latest acknowledged timestamp across live/history clock differences; guards against stale partial pages. */
+  highWaterTime?: number;
+  responseId?: string;
+  fingerprint?: string;
+  turnFingerprint?: string;
+  tie?: number;
+};
+
 /** One rendered entry in a chat transcript — user turn, assistant turn, tool call and result, local command output, or subagent container — and the shape the chat message list and message components consume. */
 export type ChatMessage = {
+  /** Present only on a response the reader can resume at, after provider and turn classification. */
+  responseKind?: ResponseKind;
+  /** Stable provider row identifier, when supplied; generated client or history IDs are excluded. */
+  responseId?: string;
   type: string;
   content?: string;
   displayText?: string;
@@ -549,6 +567,10 @@ export type SideQuestionEvent = {
 
 /** A provider-agnostic transcript event as normalized by the backend adapters, with all kind-specific fields kept flat; it is the shape the session store holds and that chat converts into ChatMessage for rendering, so treat it as the wire contract rather than a view model. */
 export type NormalizedMessage = {
+  /** Provider-supplied prose phase; unlabelled text needs a completed turn to distinguish a reply from narration. */
+  responsePhase?: 'commentary' | 'final_answer';
+  /** Identity of an assistant response that survives rebuilding the transcript; omitted for synthetic row IDs. */
+  responseId?: string;
   id: string;
   /**
    * The provider's own id for the transcript row behind this message, when the

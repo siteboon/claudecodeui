@@ -215,6 +215,7 @@
       "sessionMessages": "Memuat pesan sesi..."
     },
     "messages": {
+      "newMessages": "Pesan baru",
       "showingOf": "Menampilkan {{shown}} dari {{total}} pesan",
       "scrollToLoad": "Gulir ke atas untuk memuat lainnya",
       "showingLast": "Menampilkan {{count}} pesan terakhir (total {{total}})",

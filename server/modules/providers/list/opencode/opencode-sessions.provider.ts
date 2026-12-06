@@ -681,6 +681,7 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
           kind: 'text',
           role: 'assistant',
           content,
+          responseId: partMessageId && partId ? baseId : undefined,
         })];
       }
 
@@ -937,6 +938,10 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
           kind: 'text',
           role: messageRole === 'user' ? 'user' : 'assistant',
           content: shownText.content,
+          responseId: messageRole === 'assistant' ? baseId : undefined,
+          responsePhase: messageRole === 'assistant'
+            ? messageInfo?.finish === 'stop' ? 'final_answer' : messageInfo?.finish === 'tool-calls' ? 'commentary' : undefined
+            : undefined,
           images: shownText.images,
           files: shownText.files,
         }));

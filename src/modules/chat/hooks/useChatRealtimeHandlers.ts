@@ -166,7 +166,9 @@ export function useChatRealtimeHandlers({
 
           const isViewedSession = sid === activeViewSessionId;
           if (isViewedSession && Array.isArray(msg.pendingPermissions)) {
-            const nextPendingPermissionRequests = msg.pendingPermissions as PendingPermissionRequest[];
+            const nextPendingPermissionRequests = (msg.pendingPermissions as PendingPermissionRequest[]).map((request) => ({
+              ...request, sessionId: sid, receivedAt: request.receivedAt ?? new Date(),
+            }));
             const hadActionablePermissionRequests = hasActionablePermissionRequests(pendingPermissionRequestsRef.current);
             const hasPendingActionablePermissionRequests = hasActionablePermissionRequests(nextPendingPermissionRequests);
 
@@ -400,7 +402,7 @@ export function useChatRealtimeHandlers({
                 input: msg.input,
                 context: msg.context,
                 sessionId: sid || null,
-                receivedAt: new Date(),
+                receivedAt: typeof msg.timestamp === 'string' ? new Date(msg.timestamp) : new Date(),
               }];
 
               pendingPermissionRequestsRef.current = nextPendingPermissionRequests;

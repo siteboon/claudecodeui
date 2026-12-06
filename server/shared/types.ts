@@ -499,6 +499,10 @@ export type CompactionInfo = {
 };
 
 export type NormalizedMessage = {
+  /** Provider-supplied prose phase; unlabelled text needs a completed turn to distinguish a reply from narration. */
+  responsePhase?: 'commentary' | 'final_answer';
+  /** Identity of an assistant response that survives rebuilding the transcript; omitted for synthetic row IDs. */
+  responseId?: string;
   id: string;
   /**
    * The provider's own identifier for the transcript row this message came

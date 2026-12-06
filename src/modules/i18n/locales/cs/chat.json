@@ -241,6 +241,7 @@
       "sessionMessages": "Načítání zpráv relace..."
     },
     "messages": {
+      "newMessages": "Nové zprávy",
       "showingOf": "Zobrazené zprávy: {{shown}} z {{total}}",
       "scrollToLoad": "Posunutím nahoru načtete další",
       "showingLast_one": "Zobrazena poslední {{count}} zpráva (celkem {{total}})",

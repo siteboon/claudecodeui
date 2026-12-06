@@ -1621,6 +1621,13 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       // no footer to show it in, and a locally-fabricated row (`<synthetic>`,
       // e.g. the usage-limit notice) gets no label rather than a guessed one.
       const answeredByModel = readAssistantModel(raw.message.model);
+      const reason = raw.message.stop_reason;
+      const synthetic = raw.isApiErrorMessage || raw.message.model === '<synthetic>';
+      const invokesTool = Array.isArray(raw.message.content)
+        && raw.message.content.some((part: AnyRecord) => part.type === 'tool_use');
+      const responsePhase = synthetic || invokesTool || reason === 'tool_use'
+        ? 'commentary'
+        : reason === 'end_turn' || reason === 'stop_sequence' ? 'final_answer' : undefined;
 
       if (Array.isArray(raw.message.content)) {
         let partIndex = 0;
@@ -1635,6 +1642,8 @@ export class ClaudeSessionsProvider implements IProviderSessions {
               role: 'assistant',
               content: part.text,
               model: answeredByModel,
+              responseId: raw.uuid ? `${baseId}_${partIndex}` : undefined,
+              responsePhase,
             }));
           } else if (part.type === 'tool_use') {
             messages.push(createNormalizedMessage({
@@ -1669,6 +1678,8 @@ export class ClaudeSessionsProvider implements IProviderSessions {
           role: 'assistant',
           content: raw.message.content,
           model: answeredByModel,
+          responseId: raw.uuid ? baseId : undefined,
+          responsePhase,
         }));
       }
       return messages;

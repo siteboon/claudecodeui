@@ -182,6 +182,7 @@
       "sessionMessages": "Sitzungsnachrichten werden geladen..."
     },
     "messages": {
+      "newMessages": "Neue Nachrichten",
       "showingOf": "{{shown}} von {{total}} Nachrichten werden angezeigt",
       "scrollToLoad": "Nach oben scrollen, um mehr zu laden",
       "showingLast": "Letzte {{count}} Nachrichten werden angezeigt ({{total}} gesamt)",

@@ -57,6 +57,7 @@ type ChatMessagesPaneProps = {
   sessionMessagesCount: number;
   visibleMessageCount: number;
   visibleMessages: ChatMessage[];
+  unreadIndex?: number;
   loadEarlierMessages: () => void;
   revealMessage: (message: ChatMessage) => void;
   /** The session's running background tasks from the activity map, for the strip to list ones whose rows are not loaded. */
@@ -126,6 +127,7 @@ function ChatMessagesPane({
   sessionMessagesCount,
   visibleMessageCount,
   visibleMessages,
+  unreadIndex = -1,
   loadEarlierMessages,
   revealMessage,
   backgroundTasks,
@@ -153,6 +155,14 @@ function ChatMessagesPane({
     [visibleMessages, showThinking],
   );
 
+  const responseIndices = useMemo(() => {
+    const indices = new Map<ChatMessage, number>();
+    const offset = chatMessages.length - visibleMessages.length;
+    visibleMessages.forEach((message, index) => {
+      if (message.responseKind) indices.set(message, offset + index);
+    });
+    return indices;
+  }, [chatMessages.length, visibleMessages]);
   // Stable, deterministic keys for the messages rendered this pass.
   //
   // A server refresh can replace source records with equivalent new objects, so
@@ -339,6 +349,9 @@ function ChatMessagesPane({
                   key={getMessageKey(item)}
                   lazyRows={lazyRows}
                   timestamp={item.timestamp}
+                  responseIndex={responseIndices.get(item)}
+                  dividerLabel={unreadIndex >= 0 && responseIndices.get(item) === unreadIndex
+                    ? t('session.messages.newMessages') : undefined}
                   initiallyNearViewport={initiallyNearViewport}
                   // A side question's answer is the bottom half of the aside
                   // its question row starts, so the list's gap goes.

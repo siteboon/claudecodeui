@@ -1276,6 +1276,11 @@ const CODEX_COLLABORATION_CONTROL_TOOLS = new Set([
   'wait_agent',
 ]);
 
+/** Older Codex SDKs and transcripts omit the phase. Let the turn boundary decide in that case. */
+function readResponsePhase(value: unknown): NormalizedMessage['responsePhase'] {
+  return value === 'commentary' || value === 'final_answer' ? value : undefined;
+}
+
 // ─── Transcript reader ──────────────────────────────────────────────────────
 
 /**
@@ -1516,6 +1521,8 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
         type: 'assistant',
         timestamp,
         message: { role: 'assistant', content: textContent },
+        uuid: readNonEmptyString(payload.id),
+        responsePhase: payload.phase,
         memoryCitations: cited.memoryCitations,
       });
       continue;
@@ -2114,6 +2121,8 @@ export class CodexSessionsProvider implements IProviderSessions {
         kind: 'text',
         role: 'assistant',
         content,
+        responseId: readNonEmptyString(raw.uuid),
+        responsePhase: readResponsePhase(raw.responsePhase),
         memoryCitations: raw.memoryCitations,
       })];
     }
@@ -2159,7 +2168,7 @@ export class CodexSessionsProvider implements IProviderSessions {
       return [];
     }
 
-    if (raw.message?.role) {
+    if (raw.type !== 'item' && raw.message?.role) {
       return this.normalizeHistoryEntry(raw, sessionId);
     }
 
@@ -2199,6 +2208,8 @@ export class CodexSessionsProvider implements IProviderSessions {
             kind: 'text',
             role: 'assistant',
             content: text,
+            responseId: readNonEmptyString(raw.itemId),
+            responsePhase: readResponsePhase(raw.responsePhase),
             memoryCitations: cited.memoryCitations,
           })];
         }

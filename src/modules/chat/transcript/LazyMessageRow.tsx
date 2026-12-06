@@ -36,6 +36,8 @@ type LazyMessageRowProps = {
   initiallyNearViewport: boolean;
   /** Extra classes on the row's own box, which is what the list spaces. */
   className?: string;
+  responseIndex?: number;
+  dividerLabel?: string;
   children: ReactNode;
 };
 
@@ -44,6 +46,8 @@ export default function LazyMessageRow({
   timestamp,
   initiallyNearViewport,
   className,
+  responseIndex,
+  dividerLabel,
   children,
 }: LazyMessageRowProps) {
   const [isNearViewport, setIsNearViewport] = useState(initiallyNearViewport);
@@ -81,10 +85,22 @@ export default function LazyMessageRow({
     <div
       ref={elementRef}
       data-message-timestamp={timestamp || undefined}
+      data-response-index={responseIndex}
       className={className}
       style={isMounted ? undefined : { height: measuredHeight ?? ESTIMATED_ROW_HEIGHT_PX }}
     >
-      {isMounted ? children : null}
+      {dividerLabel && (
+        <div role="separator" aria-label={dividerLabel} data-unread-divider
+          className="mb-3 flex items-center gap-3 text-xs font-medium text-amber-800 dark:text-amber-300">
+          <span aria-hidden="true" className="h-px flex-1 bg-current opacity-50" />
+          {dividerLabel}
+          <span aria-hidden="true" className="h-px flex-1 bg-current opacity-50" />
+        </div>
+      )}
+      {isMounted && children}
+      {isMounted && responseIndex !== undefined && (
+        <span aria-hidden="true" data-response-end={responseIndex} className="block h-px" />
+      )}
     </div>
   );
 }
