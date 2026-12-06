@@ -7,6 +7,7 @@ import { cn } from '@/shared/utils';
 import type { LLMProvider, Project, ProjectSession, SessionWithProvider, SidebarSessionSelection } from '@/shared/types';
 import SidebarSessionItem from '@/modules/sidebar/SidebarSessionItem';
 import { useCompactSidebar } from '@/modules/sidebar/hooks/useCompactSidebar';
+import { useSessionPins } from '@/modules/sidebar/hooks/useSessionPins';
 import { buildProjectSessionTree } from '@/modules/sidebar/utils/projectSessionTree';
 
 const FORK_INDENT_PX = 12;
@@ -15,6 +16,7 @@ const MAX_FORK_INDENT_DEPTH = 4;
 type SidebarProjectSessionsProps = {
   project: Project;
   isExpanded: boolean;
+  includeOffPagePins?: boolean;
   sessions: SessionWithProvider[];
   selectedSession: ProjectSession | null;
   initialSessionsLoaded: boolean;
@@ -69,6 +71,7 @@ function SessionListSkeleton() {
 export default function SidebarProjectSessions({
   project,
   isExpanded,
+  includeOffPagePins = true,
   sessions,
   selectedSession,
   initialSessionsLoaded,
@@ -99,7 +102,22 @@ export default function SidebarProjectSessions({
   t,
 }: SidebarProjectSessionsProps) {
   const isCompact = useCompactSidebar();
-  const treeRows = useMemo(() => buildProjectSessionTree(sessions, project.projectId), [sessions, project.projectId]);
+  const pins = useSessionPins();
+  const treeRows = useMemo(() => {
+    const projectPins = pins?.sessions.filter((pin) => pin.projectId === project.projectId) ?? [];
+    const loadedIds = new Set(sessions.map((session) => session.id));
+    const ancestors = new Map(sessions.flatMap((session) => session.forkAncestors ?? []).map((ancestor) => [ancestor.id, ancestor]));
+    // Include pins beyond the loaded page without changing page offsets or
+    // replacing loaded rows' fork metadata with the smaller pin summaries.
+    const offPagePins: SessionWithProvider[] = projectPins.filter((pin) => includeOffPagePins && !loadedIds.has(pin.sessionId)).map((pin) => ({
+      forkedFromSessionId: pin.forkedFromSessionId,
+      forkAncestors: pin.forkAncestors,
+      ...ancestors.get(pin.sessionId),
+      id: pin.sessionId, summary: pin.sessionTitle, __provider: pin.provider,
+      __projectId: project.projectId, lastActivity: pin.lastActivity ?? undefined,
+    }));
+    return buildProjectSessionTree([...sessions, ...offPagePins], project.projectId, projectPins.map((pin) => pin.sessionId));
+  }, [sessions, project.projectId, pins?.sessions, includeOffPagePins]);
   const selectedSessionId = selectedSession?.id ?? null;
   const targetAncestors = useMemo(() => {
     const parents = new Map(treeRows.map((row) => [row.session.id, row.parentId]));
@@ -150,8 +168,6 @@ export default function SidebarProjectSessions({
     }
     return visible;
   }, [treeRows, collapsedForks]);
-  const hasForks = treeRows.some((row) => row.hasChildren);
-
   if (!isExpanded) {
     return null;
   }
@@ -277,7 +293,8 @@ export default function SidebarProjectSessions({
         </div>
       ) : (
         <>
-          <div className={cn(!hasForks && 'space-y-1')} data-testid="project-session-tree">
+          <div data-testid="project-session-tree">
+            {/* Put spacing inside each row so the fork rails reach the next row. */}
             {visibleRows.map(({ session, parentId, depth, hasChildren, isLastSibling, continuationDepths }) => (
               <div
                 key={session.id}
@@ -285,7 +302,7 @@ export default function SidebarProjectSessions({
                 data-parent-session-id={parentId ?? undefined}
                 data-fork-depth={depth}
                 data-fork-branch={hasChildren || undefined}
-                className="relative flex min-w-0 items-stretch"
+                className={cn('relative flex min-w-0 items-stretch', isCompact ? 'py-1' : 'py-0.5')}
                 style={depth > 0 ? { paddingLeft: `${Math.min(depth, MAX_FORK_INDENT_DEPTH) * FORK_INDENT_PX}px` } : undefined}
               >
                 {parentId && (
@@ -316,11 +333,12 @@ export default function SidebarProjectSessions({
                     style={{ left: `${Math.min(depth, MAX_FORK_INDENT_DEPTH - 1) * FORK_INDENT_PX + FORK_INDENT_PX / 2}px`, top: 'calc(50% + 7px)' }}
                   />
                 )}
-                {hasForks && (
-                  hasChildren ? (
+                {/* Keep the same gutter before each card when branches are added or removed. */}
+                <div className="w-4 flex-shrink-0">
+                  {hasChildren && (
                     <button
                       type="button"
-                      className="relative flex w-3 flex-shrink-0 items-center justify-center rounded text-foreground/70 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="relative flex h-full w-3 items-center justify-center rounded text-foreground/70 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       aria-expanded={!collapsedForks.has(session.id)}
                       aria-label={collapsedForks.has(session.id)
                         ? t('sessions.expandForks', { session: session.summary || session.name || t('projects.newSession') })
@@ -334,9 +352,9 @@ export default function SidebarProjectSessions({
                     >
                       <ChevronRight className={cn('h-3 w-3 transition-transform', !collapsedForks.has(session.id) && 'rotate-90')} strokeWidth={2.5} aria-hidden="true" />
                     </button>
-                  ) : <span className="w-3 flex-shrink-0" aria-hidden="true" />
-                )}
-                <div className="min-w-0 flex-1">
+                  )}
+                </div>
+                <div className={cn('min-w-0 flex-1', isCompact && 'mr-3')}>
                   <SidebarSessionItem
                     project={project}
                     session={session}
@@ -359,7 +377,6 @@ export default function SidebarProjectSessions({
                     isSelecting={isSelecting}
                     isChecked={checkedSessionIds.has(session.id)}
                     onToggleSessionSelected={onToggleSessionSelected}
-                    treeRow={hasForks}
                     t={t}
                   />
                 </div>
