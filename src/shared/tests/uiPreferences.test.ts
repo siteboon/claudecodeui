@@ -39,6 +39,7 @@ test('a fresh install gets the documented defaults', () => {
     keepProjectsExpanded: false,
     voiceEnabled: false,
     speakSessionNames: false,
+    compactChat: false,
   });
 });
 
@@ -89,6 +90,25 @@ test('an unknown key is ignored', () => {
   });
 
   assert.equal(next, state);
+});
+
+test('compact mode and spoken session names persist without overwriting each other', () => {
+  const spoken = uiPreferencesReducer(baseline(), { type: 'set', key: 'speakSessionNames', value: true });
+  const compact = uiPreferencesReducer(spoken, { type: 'set', key: 'compactChat', value: true });
+  storeUiPreferences(compact);
+
+  const restored = readStoredUiPreferences();
+  assert.equal(restored.speakSessionNames, true);
+  assert.equal(restored.compactChat, true);
+  assert.equal(uiPreferencesReducer(restored, { type: 'set', key: 'compactChat', value: false }).speakSessionNames, true);
+});
+
+test('compactChat defaults to false and persists independently of other preferences', () => {
+  assert.equal(baseline().compactChat, false);
+  const next = uiPreferencesReducer(baseline(), { type: 'set', key: 'compactChat', value: true });
+  storeUiPreferences(next);
+  assert.equal(readStoredUiPreferences().compactChat, true);
+  assert.equal(readStoredUiPreferences().sidebarVisible, true);
 });
 
 test('a cross-tab update applies every changed key at once', () => {

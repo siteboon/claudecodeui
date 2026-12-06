@@ -153,6 +153,9 @@
     "routeSessionUnresolved": "השיחה הזו עדיין נטענת. המתינו רגע או פתחו אותה מחדש מסרגל הצד ואז שלחו שוב."
   },
   "composer": {
+    "compactMode": "מעבר למצב קומפקטי",
+    "exitCompactMode": "יציאה ממצב קומפקטי",
+    "moreTools": "עוד כלי צ'אט",
     "reasoning": "חשיבה",
     "model": "מודל",
     "effortDefault": "ברירת מחדל",
