@@ -5,13 +5,17 @@ import type { PendingPermissionRequest, PermissionMode,
   ProjectSession,
   LLMProvider,
   Project,
+  ChatDefaultsState,
   CustomProviderModelInput,
   ProviderModelActions,
   ProviderModelOption,
+  ProviderModelsApiResponse,
   ProviderModelsDefinition,
   SessionEstablishedContext } from '@/shared/types';
 import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
+import { readUserPreference, subscribeToUserPreferences } from '@/shared/userSettings';
+import { normalizeChatDefaults } from '@/shared/utils';
 
 const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly string[]>> = {
   // Superset used only before the model catalog loads; `ultracode` belongs to the
@@ -109,13 +113,6 @@ type UseChatProviderStateArgs = {
   currentSessionId?: string | null;
 };
 
-type ProviderModelsApiResponse = {
-  success?: boolean;
-  data?: {
-    models?: ProviderModelsDefinition;
-  };
-};
-
 type ProviderModelMutationApiResponse = {
   success?: boolean;
   data?: {
@@ -173,6 +170,11 @@ const getSessionSelectionKey = (provider: LLMProvider, sessionId: string): strin
   `${provider}:${sessionId}`
 );
 
+/** Reads the new-session defaults saved on the settings page from the preferences mirror. */
+function readChatDefaults(): ChatDefaultsState {
+  return normalizeChatDefaults(readUserPreference<unknown>('chatDefaults', {}));
+}
+
 export function useChatProviderState({
   selectedSession,
   selectedProject,
@@ -193,15 +195,22 @@ export function useChatProviderState({
   // must restore the model that provider was last used with, and the catalogue
   // that validates them arrives asynchronously per provider.
   const [providerModels, setProviderModels] = useState<Record<LLMProvider, string>>(() => {
+    const storedDefaults = readChatDefaults();
     return PROVIDERS.reduce<Record<LLMProvider, string>>((acc, targetProvider) => {
-      acc[targetProvider] = localStorage.getItem(providerModelStorageKey(targetProvider))
+      const model = storedDefaults[targetProvider]?.model;
+      acc[targetProvider] = model
+        || localStorage.getItem(providerModelStorageKey(targetProvider))
         || FALLBACK_DEFAULT_MODEL[targetProvider];
       return acc;
     }, {} as Record<LLMProvider, string>);
   });
   const [providerEfforts, setProviderEfforts] = useState<Partial<Record<LLMProvider, string>>>(() => {
+    const storedDefaults = readChatDefaults();
     return PROVIDERS.reduce<Partial<Record<LLMProvider, string>>>((acc, targetProvider) => {
-      acc[targetProvider] = localStorage.getItem(`${targetProvider}-effort`) || DEFAULT_EFFORT_VALUE;
+      const effort = storedDefaults[targetProvider]?.effort;
+      acc[targetProvider] = effort
+        || localStorage.getItem(`${targetProvider}-effort`)
+        || DEFAULT_EFFORT_VALUE;
       return acc;
     }, {});
   });
@@ -223,6 +232,13 @@ export function useChatProviderState({
   const [providerModelsLoading, setProviderModelsLoading] = useState(true);
 
   const providerModelsRequestIdRef = useRef(0);
+  /**
+   * The defaults last written into the composer. The preference subscription
+   * fires for every setting, so comparing against this tells an actual
+   * chat-defaults edit apart from an unrelated change (a theme switch, say),
+   * which must not overwrite a model the user just picked.
+   */
+  const appliedDefaultsRef = useRef<ChatDefaultsState | null>(null);
   const sessionSelectionLoadRequestIdRef = useRef(0);
   const sessionModelMutationIdRef = useRef(0);
   const sessionEffortMutationIdRef = useRef(0);
@@ -345,21 +361,6 @@ export function useChatProviderState({
     return Boolean(FALLBACK_PROVIDER_EFFORT_VALUES[targetProvider]?.length);
   }, [providerCapabilities]);
 
-  const pickStoredOrCurrent = (
-    storageKey: string,
-    current: string,
-    def: ProviderModelsDefinition,
-  ): string => {
-    const stored = localStorage.getItem(storageKey);
-    if (stored && def.OPTIONS.some((o) => o.value === stored)) {
-      return stored;
-    }
-    if (current && def.OPTIONS.some((o) => o.value === current)) {
-      return current;
-    }
-    return def.DEFAULT;
-  };
-
   const getModelOption = useCallback((
     targetProvider: LLMProvider,
     model: string,
@@ -427,15 +428,17 @@ export function useChatProviderState({
         continue;
       }
 
-      const storageKey = providerModelStorageKey(targetProvider);
       const currentModel = providerModels[targetProvider];
-      const nextModel = pickStoredOrCurrent(storageKey, currentModel, catalog);
+      const nextModel = catalog.OPTIONS.some((option) => option.value === currentModel)
+        ? currentModel : catalog.DEFAULT;
 
       if (nextModel !== currentModel) {
         reconciledModels[targetProvider] = nextModel;
       }
-      if (localStorage.getItem(storageKey) !== nextModel) {
-        localStorage.setItem(storageKey, nextModel);
+      const storageKey = providerModelStorageKey(targetProvider);
+      const rememberedModel = localStorage.getItem(storageKey);
+      if (rememberedModel && !catalog.OPTIONS.some((option) => option.value === rememberedModel)) {
+        localStorage.setItem(storageKey, catalog.DEFAULT);
       }
     }
 
@@ -456,7 +459,6 @@ export function useChatProviderState({
       }
 
       nextEfforts[targetProvider] = nextEffort;
-      localStorage.setItem(`${targetProvider}-effort`, nextEffort);
       hasUpdates = true;
     }
 
@@ -464,6 +466,62 @@ export function useChatProviderState({
       setProviderEfforts((previous) => ({ ...previous, ...nextEfforts }));
     }
   }, [providerEfforts, providerModels, reconcileStoredEffort]);
+
+  /**
+   * Applies the settings page's new-session defaults to the composer. Only
+   * fields the user actually configured are touched, so an unset default keeps
+   * the previous "remember my last pick" behaviour.
+   */
+  const applyStoredChatDefaults = useCallback((resetAll = false) => {
+    const storedDefaults = readChatDefaults();
+    const previousDefaults = appliedDefaultsRef.current;
+    const defaultsChanged = JSON.stringify(storedDefaults) !== JSON.stringify(previousDefaults);
+    appliedDefaultsRef.current = storedDefaults;
+
+    // 只更新发生变化的字段；改 Codex 默认不能抹掉当前 Claude 的手选。
+    setProviderModels((previous) => {
+      let changed = false;
+      const next = { ...previous };
+      for (const targetProvider of PROVIDERS) {
+        if (!resetAll && storedDefaults[targetProvider]?.model === previousDefaults?.[targetProvider]?.model) continue;
+        const model = storedDefaults[targetProvider]?.model
+          ?? localStorage.getItem(providerModelStorageKey(targetProvider))
+          ?? FALLBACK_DEFAULT_MODEL[targetProvider];
+        if (model !== previous[targetProvider]) {
+          next[targetProvider] = model;
+          changed = true;
+        }
+      }
+      // 默认值也决定是否采用项目历史；字符串相同仍须重新计算该优先级。
+      return changed || defaultsChanged ? next : previous;
+    });
+
+    setProviderEfforts((previous) => {
+      let changed = false;
+      const next = { ...previous };
+      for (const targetProvider of PROVIDERS) {
+        if (!resetAll && storedDefaults[targetProvider]?.effort === previousDefaults?.[targetProvider]?.effort) continue;
+        const effort = storedDefaults[targetProvider]?.effort
+          ?? localStorage.getItem(`${targetProvider}-effort`)
+          ?? DEFAULT_EFFORT_VALUE;
+        if (effort !== previous[targetProvider]) {
+          next[targetProvider] = effort;
+          changed = true;
+        }
+      }
+      return changed ? next : previous;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (selectedSession?.id) return;
+    // 再次点击 New chat 也要初始化，不能只观察一直为空的 session id。
+    applyStoredChatDefaults(true);
+    return subscribeToUserPreferences(() => {
+      if (JSON.stringify(readChatDefaults()) === JSON.stringify(appliedDefaultsRef.current)) return;
+      applyStoredChatDefaults();
+    });
+  }, [selectedSession?.id, newSessionTrigger, selectedProject?.projectId, applyStoredChatDefaults]);
 
   // Still remembered, so a new chat after this session starts with its provider.
   useEffect(() => {
@@ -643,14 +701,23 @@ export function useChatProviderState({
     && projectSelection.projectPath === selectedProjectPath
     ? projectSelection
     : null;
+  // A default saved on the settings page is an explicit answer from the user,
+  // so it outranks the project's remembered selection. The project answers
+  // only the fields left unset there; permission mode has no page default.
+  const configuredDefaults = appliedDefaultsRef.current ?? readChatDefaults();
+  const configuredDefaultModel = configuredDefaults[provider]?.model ?? null;
+  const configuredDefaultEffort = configuredDefaults[provider]?.effort ?? null;
   // Only a model the catalog lists is offered, so a deleted custom model is
   // never recorded on a new session. The effort belongs to that model, so it
   // goes when the model does (not listed, or replaced by the user's pick).
-  const projectModel = activeProjectSelection?.model
+  const projectModel = !configuredDefaultModel
+    && activeProjectSelection?.model
     && providerModelCatalog[provider]?.OPTIONS.some((option) => option.value === activeProjectSelection.model)
     ? activeProjectSelection.model
     : null;
-  const projectEffort = projectModel ? activeProjectSelection?.effort ?? null : null;
+  const projectEffort = projectModel && (!configuredDefaultEffort || pickedProjectFieldsRef.current.has(`${provider}:effort`))
+    ? activeProjectSelection?.effort ?? null
+    : null;
 
   // Picks belong to one new chat; a provider switch inside it keeps them.
   useEffect(() => {
@@ -1249,6 +1316,8 @@ export function useChatProviderState({
     currentProviderEffortOptions,
     currentProviderModel,
     currentProviderModelOptions,
+    sessionHasModelSelection: sessionModel !== null,
+    sessionHasEffortSelection: activeSessionSelection?.effort != null,
     permissionMode,
     pendingPermissionRequests,
     setPendingPermissionRequests,
