@@ -495,6 +495,73 @@ const addProviderModelEffortColumns = (db: Database): void => {
   addColumnToTableIfNotExists(db, 'provider_models', columnNames, 'effort_default', 'TEXT DEFAULT NULL');
 };
 
+const rebuildProviderModelsTableWithFiveProviderCheck = (db: Database): void => {
+  if (!tableExists(db, 'provider_models')) {
+    return;
+  }
+
+  const row = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'provider_models'")
+    .get() as { sql?: string } | undefined;
+
+  if (row?.sql?.includes("'antigravity'")) {
+    return;
+  }
+
+  console.log('Running migration: Rebuilding provider_models table with five-provider CHECK constraint');
+
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    db.exec(`
+      CREATE TABLE provider_models__new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        provider TEXT NOT NULL CHECK (provider IN ('claude', 'cursor', 'codex', 'opencode', 'antigravity')),
+        model_id TEXT NOT NULL,
+        model_name TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        effort_values TEXT DEFAULT NULL,
+        effort_default TEXT DEFAULT NULL,
+        UNIQUE(provider, model_id)
+      );
+      INSERT INTO provider_models__new (
+        id,
+        provider,
+        model_id,
+        model_name,
+        sort_order,
+        created_at,
+        updated_at,
+        effort_values,
+        effort_default
+      )
+      SELECT
+        id,
+        provider,
+        model_id,
+        model_name,
+        sort_order,
+        created_at,
+        updated_at,
+        effort_values,
+        effort_default
+      FROM provider_models;
+      DROP TABLE provider_models;
+      ALTER TABLE provider_models__new RENAME TO provider_models;
+      CREATE INDEX IF NOT EXISTS idx_provider_models_provider_order
+      ON provider_models(provider, sort_order, id);
+    `);
+    db.exec('COMMIT');
+  } catch (migrationError) {
+    db.exec('ROLLBACK');
+    throw migrationError;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+};
+
 const ensureProjectsForSessionPaths = (db: Database): void => {
   if (!tableExists(db, 'sessions')) {
     return;
@@ -543,6 +610,7 @@ export const runMigrations = (db: Database) => {
       ON provider_models(provider, sort_order, id)
     `);
     addProviderModelEffortColumns(db);
+    rebuildProviderModelsTableWithFiveProviderCheck(db);
     db.exec(USER_PREFERENCES_TABLE_SCHEMA_SQL);
     db.exec(SESSION_DRAFTS_TABLE_SCHEMA_SQL);
     db.exec(SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL);

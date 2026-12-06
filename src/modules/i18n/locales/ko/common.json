@@ -19,6 +19,7 @@
   },
   "tabs": {
     "chat": "채팅",
+    "usage": "Usage",
     "shell": "셸",
     "files": "파일",
     "git": "소스 관리",
