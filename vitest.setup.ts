@@ -21,3 +21,18 @@ if (typeof window.matchMedia !== 'function') {
     dispatchEvent: () => false,
   })) as typeof window.matchMedia;
 }
+
+// Jsdom has no IndexedDB. The single-document default grants each receipt
+// transaction synchronously. Tests can install a factory that queues requests.
+if (typeof indexedDB === 'undefined') {
+  const database = {
+    close: () => {},
+    transaction: () => ({
+      objectStore: () => ({ get: () => ({ set onsuccess(callback: () => void) { callback(); } }) }),
+    }),
+  };
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    value: { open: () => ({ result: database, set onsuccess(callback: () => void) { callback(); } }) },
+  });
+}

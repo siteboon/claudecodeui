@@ -340,39 +340,276 @@ export function classifyResponse(message: ServerEvent, turnComplete = false): Re
 //----------------- SESSION READ POSITION ------------
 
 const readPositionKey = (sessionId: string) => `cloudcli:session-read:v1:${sessionId}`;
+const pendingBaselineKey = (sessionId: string) => `cloudcli:pending-read-baseline:v1:${sessionId}`;
 const MAX_LIVE_HISTORY_DRIFT_MS = 30_000;
 
 // Storage can be disabled or full. Keep progress for the lifetime of this page in that case.
-const unsavedReadPositions = new Map<string, SessionReadPosition>();
+const unsavedReadPositions = new Map<string, {
+  position: SessionReadPosition;
+  previousStoredValue: string | null | undefined;
+}>();
 
-/** Gets the last acknowledged response, or the beginning of an unattended session update. */
-export function getSessionReadPosition(sessionId: string): SessionReadPosition | null {
-  const fallback = unsavedReadPositions.get(sessionId) ?? null;
-  try {
-    const stored = JSON.parse(localStorage.getItem(readPositionKey(sessionId)) ?? 'null');
-    if (!stored || !Number.isFinite(stored.throughTime)) return fallback;
-    if (fallback && (fallback.throughTime > stored.throughTime
-      || (fallback.throughTime === stored.throughTime && (fallback.tie ?? 0) > (stored.tie ?? 0)))) return fallback;
-    return stored as SessionReadPosition;
-  } catch {
-    return fallback;
-  }
+// An unattended visit can begin before its baseline acquires the storage lock.
+const pendingReadBaselines = new Map<string, SessionReadPosition>();
+
+type SessionReadSnapshot = {
+  position: SessionReadPosition | null;
+  storedValue: string | null | undefined;
+};
+
+/** Combines acknowledged clock bounds while keeping the chosen transcript anchor. */
+function retainReadHighWater(position: SessionReadPosition, other: SessionReadPosition): SessionReadPosition {
+  const highWaterTime = other.highWaterTime ?? other.throughTime;
+  return highWaterTime > (position.highWaterTime ?? position.throughTime)
+    ? { ...position, highWaterTime }
+    : position;
 }
 
-function saveReadPosition(sessionId: string, position: SessionReadPosition) {
+/** Returns the stored anchor's order relative to the unsaved anchor when both can be located. */
+function compareReadAnchors(
+  messages: ChatMessage[] | undefined,
+  stored: SessionReadPosition,
+  unsaved: SessionReadPosition,
+  fromHistoryStart: boolean,
+): number | undefined {
+  if (!messages) return undefined;
+  const storedIndex = findReadAnchor(messages, stored, fromHistoryStart);
+  const unsavedIndex = findReadAnchor(messages, unsaved, fromHistoryStart);
+  return storedIndex >= 0 && unsavedIndex >= 0 ? storedIndex - unsavedIndex : undefined;
+}
+
+/** Confirms a failed response receipt advances a saved time-only baseline. */
+function readAnchorFollowsBaseline(
+  messages: ChatMessage[], receipt: SessionReadPosition, baseline: SessionReadPosition, fromHistoryStart: boolean,
+): boolean {
+  const index = findReadAnchor(messages, receipt, fromHistoryStart);
+  return index >= 0 && responseTime(messages[index]) > (baseline.highWaterTime ?? baseline.throughTime);
+}
+
+/** Reconciles unsaved progress with storage, leaving any write to the session-locked caller. */
+function readSessionReadPosition(sessionId: string, messages?: ChatMessage[], fromHistoryStart = false) {
+  const fallback = unsavedReadPositions.get(sessionId);
+  let storedValue: string | null | undefined;
+  let position = fallback?.position ?? pendingReadBaselines.get(sessionId) ?? null;
+  if (!position) {
+    try {
+      // A reload can precede the queued receipt transaction. The tab-local
+      // baseline protects that visit without overwriting another tab's read.
+      const raw = sessionStorage.getItem(pendingBaselineKey(sessionId));
+      if (raw?.trim() && Number.isFinite(Number(raw))) position = { throughTime: Number(raw) };
+    } catch {
+      // The tab may have restricted storage.
+    }
+  }
+  let stored: SessionReadPosition | null = null;
+  let canRetry = false;
+  try {
+    storedValue = localStorage.getItem(readPositionKey(sessionId));
+    canRetry = Boolean(fallback && (storedValue === null || storedValue === fallback.previousStoredValue));
+    try {
+      const decoded: SessionReadPosition | null = JSON.parse(storedValue ?? 'null');
+      if (decoded && Number.isFinite(decoded.throughTime)) {
+        if (!Number.isFinite(decoded.highWaterTime)) delete decoded.highWaterTime;
+        stored = decoded;
+      }
+    } catch {
+      // A successful read can still yield a corrupt record.
+    }
+    if (fallback && !stored) canRetry = true;
+    if (!fallback) {
+      const earlierPendingBaseline = position && stored && !hasResponseIdentity(position) && !hasResponseIdentity(stored)
+        && position.throughTime < stored.throughTime;
+      if (!earlierPendingBaseline) position = stored ?? position;
+    } else if (!canRetry && stored && !hasResponseIdentity(stored) && !hasResponseIdentity(fallback.position)) {
+      if (stored.throughTime <= fallback.position.throughTime) {
+        position = stored;
+        unsavedReadPositions.delete(sessionId);
+      } else {
+        canRetry = true;
+      }
+    } else if (!canRetry && stored) {
+      const order = compareReadAnchors(messages, stored, fallback.position, fromHistoryStart);
+      // A partial transcript cannot compare clocks for two identified responses.
+      const adoptStored = order === undefined
+        ? !hasResponseIdentity(fallback.position) && stored.throughTime >= fallback.position.throughTime
+        : order >= 0;
+      if (adoptStored) {
+        position = retainReadHighWater(stored, fallback.position);
+        canRetry = position !== stored;
+        if (canRetry) {
+          unsavedReadPositions.set(sessionId, { position, previousStoredValue: storedValue });
+        } else {
+          unsavedReadPositions.delete(sessionId);
+        }
+      } else if (order !== undefined || (!hasResponseIdentity(stored) && messages
+        && readAnchorFollowsBaseline(messages, fallback.position, stored, fromHistoryStart))) {
+        // The loaded transcript proves the failed receipt advances storage.
+        position = retainReadHighWater(fallback.position, stored);
+        canRetry = true;
+        if (position !== fallback.position) {
+          unsavedReadPositions.set(sessionId, { ...fallback, position });
+        }
+      }
+    }
+  } catch {
+    // Storage reads can fail independently of writes.
+  }
+  return { position, stored, storedValue, canRetry };
+}
+
+/** Gets the last acknowledged response, or the beginning of an unattended session update. */
+export function getSessionReadPosition(
+  sessionId: string, messages?: ChatMessage[], fromHistoryStart = false,
+): SessionReadPosition | null {
+  return readSessionReadPosition(sessionId, messages, fromHistoryStart).position;
+}
+
+/** Captures a visit's effective cursor and the storage value against which it was read. */
+export function getSessionReadSnapshot(sessionId: string): SessionReadSnapshot {
+  const { position, storedValue } = readSessionReadPosition(sessionId);
+  return { position, storedValue };
+}
+
+function hasResponseIdentity(position: SessionReadPosition): boolean {
+  return Boolean(position.responseId || position.fingerprint);
+}
+
+/** Whether an anonymous response was acknowledged on a page missing its prompt. */
+function hasUnanchoredFingerprint(position: SessionReadPosition): boolean {
+  return Boolean(position.fingerprint && !position.responseId && !position.turnFingerprint);
+}
+
+function saveReadPosition(
+  sessionId: string,
+  position: SessionReadPosition,
+  previousStoredValue: string | null | undefined,
+  persist: boolean,
+) {
+  if (!persist || previousStoredValue === undefined) {
+    // A write may succeed even if the read failed. Wait until we can reconcile
+    // with other tabs before persisting this position.
+    unsavedReadPositions.set(sessionId, {
+      position,
+      previousStoredValue: previousStoredValue === undefined
+        ? unsavedReadPositions.get(sessionId)?.previousStoredValue : previousStoredValue,
+    });
+    return;
+  }
   try {
     localStorage.setItem(readPositionKey(sessionId), JSON.stringify(position));
     unsavedReadPositions.delete(sessionId);
   } catch {
-    unsavedReadPositions.set(sessionId, position);
+    unsavedReadPositions.set(sessionId, { position, previousStoredValue });
+    return;
+  }
+  try {
+    sessionStorage.removeItem(pendingBaselineKey(sessionId));
+  } catch {
+    // The saved shared receipt is usable even with restricted tab storage.
+  }
+}
+
+// Every shared receipt writer uses the same IndexedDB transaction lock.
+let readReceiptConnection: { factory: IDBFactory; database: IDBDatabase } | undefined;
+
+/** Re-reads and writes the receipt while holding the origin's receipt store transaction. */
+function updateSessionReadPosition(sessionId: string, update: (persist: boolean) => void): void {
+  let started = false;
+  const apply = (persist: boolean) => {
+    if (started) return;
+    started = true;
+    update(persist);
+  };
+  const keepTabLocal = () => apply(false);
+  const runReceiptTransaction = (database: IDBDatabase) => {
+    if (started) return;
+    try {
+      const transaction = database.transaction('locks', 'readwrite');
+      transaction.onabort = keepTabLocal;
+      transaction.onerror = keepTabLocal;
+      transaction.objectStore('locks').get(sessionId).onsuccess = () => apply(true);
+    } catch {
+      if (readReceiptConnection?.database === database) readReceiptConnection = undefined;
+      database.close();
+      keepTabLocal();
+    }
+  };
+
+  try {
+    const factory = globalThis.indexedDB;
+    if (!factory) return keepTabLocal();
+    if (readReceiptConnection?.factory === factory) return runReceiptTransaction(readReceiptConnection.database);
+    const opening = factory.open('cloudcli-read-receipt-locks', 1);
+    opening.onupgradeneeded = () => { opening.result.createObjectStore('locks'); };
+    opening.onerror = keepTabLocal;
+    opening.onblocked = keepTabLocal;
+    opening.onsuccess = () => {
+      const database = opening.result;
+      const existing = readReceiptConnection;
+      if (existing?.factory === factory && existing.database !== database) {
+        database.close();
+        runReceiptTransaction(existing.database);
+        return;
+      }
+      readReceiptConnection = { factory, database };
+      const invalidate = () => {
+        if (readReceiptConnection?.database === database) readReceiptConnection = undefined;
+      };
+      database.onclose = invalidate;
+      database.onversionchange = () => {
+        invalidate();
+        database.close();
+      };
+      runReceiptTransaction(database);
+    };
+  } catch {
+    keepTabLocal();
   }
 }
 
 /** Establishes the earliest possible unread boundary before the existing attention dot gets cleared. */
 export function startSessionReadTracking(sessionId: string, throughTime: number): void {
-  if (sessionId && Number.isFinite(throughTime) && !getSessionReadPosition(sessionId)) {
-    saveReadPosition(sessionId, { throughTime });
+  if (!sessionId || !Number.isFinite(throughTime)) return;
+  if (!getSessionReadPosition(sessionId)) {
+    pendingReadBaselines.set(sessionId, { throughTime });
+    try {
+      sessionStorage.setItem(pendingBaselineKey(sessionId), String(throughTime));
+    } catch {
+      // Keep the baseline in memory while the shared transaction waits.
+    }
   }
+  updateSessionReadPosition(sessionId, (persist) => {
+    const { position, stored, storedValue, canRetry } = readSessionReadPosition(sessionId);
+    pendingReadBaselines.delete(sessionId);
+    if (!position || (!stored && !hasResponseIdentity(position))) {
+      saveReadPosition(sessionId, position ?? { throughTime }, storedValue, persist);
+    } else if (!hasResponseIdentity(position)) {
+      if (stored && !hasResponseIdentity(stored) && position.throughTime < stored.throughTime) {
+        saveReadPosition(sessionId, position, storedValue, persist);
+      } else if (canRetry) {
+        saveReadPosition(sessionId, position, storedValue, persist);
+      }
+    }
+  });
+}
+
+/** Copies read progress when the active provider alias is replaced by the app session ID. */
+export function carrySessionReadPosition(previousSessionId: string, sessionId: string): void {
+  if (!previousSessionId || !sessionId || previousSessionId === sessionId || getSessionReadPosition(sessionId)) return;
+  const previous = getSessionReadPosition(previousSessionId);
+  if (!previous) return;
+
+  // The route switch can render before the shared transaction is scheduled.
+  pendingReadBaselines.set(sessionId, previous);
+  updateSessionReadPosition(sessionId, (persist) => {
+    if (pendingReadBaselines.get(sessionId) !== previous) return;
+    const { position, stored, storedValue } = readSessionReadPosition(sessionId);
+    pendingReadBaselines.delete(sessionId);
+    if (!stored || (position === previous && !hasResponseIdentity(previous)
+      && !hasResponseIdentity(stored) && previous.throughTime < stored.throughTime)) {
+      saveReadPosition(sessionId, previous, storedValue, persist);
+    }
+  });
 }
 
 /** Only classified answers and questions advance the reader past an actionable response. */
@@ -396,99 +633,391 @@ function textSignature(value: string): string {
 const responseFingerprint = (message: ChatMessage) =>
   `${message.responseKind}:${textSignature(message.content || JSON.stringify(message.toolInput ?? ''))}`;
 
-function precedingTurn(messages: ChatMessage[], index: number): string | undefined {
+/** User rows that open a turn and provide an independent response boundary. */
+function isTurnStart(row: ChatMessage): boolean {
+  return row.type === 'user' && !row.isSteeredMessage && !row.sideQuestion && !row.isLocalCommand;
+}
+
+/** Finds the prompt for one known response. Bulk matching tracks it in a forward pass. */
+function precedingTurn(messages: ChatMessage[], index: number): ChatMessage | undefined {
   for (let i = index - 1; i >= 0; i--) {
     const row = messages[i];
-    if (row.type === 'user' && !row.sideQuestion && !row.isLocalCommand) {
-      return textSignature(row.content ?? '');
+    if (isTurnStart(row)) {
+      return row;
     }
   }
 }
 
-// Match the exact displayed row first. A timestamp by itself cannot distinguish
-// multiple responses emitted in the same millisecond. Matching the closest
-// equivalent row also survives providers replacing a live row with its on-disk copy.
-function findReadAnchor(messages: ChatMessage[], position: SessionReadPosition): number {
-  if (!position.fingerprint && !position.responseId) return -1;
-  let nearest = -1;
-  let nearestDistance = Infinity;
-  let tiedResponse = 0;
+/** Counts matching responses through one known index when forming a receipt. */
+function responseOrdinalInTurn(messages: ChatMessage[], index: number, turn: ChatMessage): number {
+  const fingerprint = responseFingerprint(messages[index]);
+  let ordinal = 1;
+  for (let i = index - 1; i >= 0 && messages[i] !== turn; i--) {
+    if (isUnreadResponse(messages[i]) && Number.isFinite(responseTime(messages[i]))
+      && responseFingerprint(messages[i]) === fingerprint) ordinal++;
+  }
+  return ordinal;
+}
+
+/** Fingerprints the loaded page without storing any transcript text. */
+function readPageSignature(messages: ChatMessage[], includeClock = true): string {
+  return textSignature(JSON.stringify(messages.map((row) =>
+    [row.type, row.responseKind, includeClock ? responseTime(row) : null, row.responseId, responseFingerprint(row)],
+  )));
+}
+
+/** Rows that can identify an acknowledged response and the turn it belongs to. */
+function isReceiptIdentityRow(row: ChatMessage): boolean {
+  return isTurnStart(row) || isUnreadResponse(row);
+}
+
+/** Resolves a prefix only when both snapshots begin at the start of history. */
+function findAnonymousPageAnchor(
+  messages: ChatMessage[], position: SessionReadPosition, fromHistoryStart: boolean,
+): number {
+  const page = position.anonymousPage;
+  if (!fromHistoryStart || page?.fromHistoryStart !== true) return -1;
+  const { length, index } = page;
+  if (!Number.isInteger(length) || length > messages.length
+    || !Number.isInteger(index) || index < 0 || index >= length) return -1;
+  const prefix: ChatMessage[] = [];
+  let transcriptIndex = -1;
+  for (const [i, row] of messages.entries()) {
+    if (page.identityRowsOnly && !isReceiptIdentityRow(row)) continue;
+    if (prefix.length === index) transcriptIndex = i;
+    prefix.push(row);
+    if (prefix.length === length) break;
+  }
+  if (prefix.length !== length || transcriptIndex < 0 || !Number.isFinite(responseTime(messages[transcriptIndex]))) return -1;
+  if (page.signature === readPageSignature(prefix)) return transcriptIndex;
+  // Only a confirmed history origin can exclude a shift of identical partial rows.
+  if (page.clockIndependentSignature && page.clockIndependentSignature === readPageSignature(prefix, false)) return transcriptIndex;
+  return -1;
+}
+
+/** Prefers the exact response ID, then a native turn, then the earliest plausible anonymous turn. */
+function findReadAnchor(messages: ChatMessage[], position: SessionReadPosition, fromHistoryStart = false): number {
+  if (!hasResponseIdentity(position)) return -1;
+  const anonymousAnchor = findAnonymousPageAnchor(messages, position, fromHistoryStart);
+  if (anonymousAnchor >= 0) return anonymousAnchor;
+
+  let anchor = -1;
+  let matchedStableTurn = false;
+  let nativeTurnLoaded = false;
+  let earliestAnonymousMatch = -1;
+  let turn: ChatMessage | undefined;
+  let turnSignature: string | undefined;
+  let ordinal = 0;
+  const unanchored = hasUnanchoredFingerprint(position);
   for (let i = 0; i < messages.length; i++) {
     const row = messages[i];
-    if (!isUnreadResponse(row)) continue;
-    if (position.responseId && row.responseId === position.responseId) return i;
-    const time = responseTime(row);
-    const distance = Math.abs(time - position.throughTime);
-    const ordinal = distance === 0 ? ++tiedResponse : 0;
-    if (distance > MAX_LIVE_HISTORY_DRIFT_MS || distance > nearestDistance) continue;
-    if (position.responseId && row.responseId && position.responseId !== row.responseId) continue;
-    if (responseFingerprint(row) !== position.fingerprint) continue;
-    if (distance === 0 && ordinal === position.tie) {
-      nearest = i;
-      nearestDistance = 0;
+    if (isTurnStart(row)) {
+      turn = row;
+      if (position.turnId && row.transcriptAnchorId === position.turnId) nativeTurnLoaded = true;
+      turnSignature = position.turnFingerprint ? textSignature(row.content ?? '') : undefined;
+      ordinal = 0;
       continue;
     }
-    // With no shared id or clock, identical short replies in a later turn must
-    // not retire an unread answer merely because both contain the same words.
-    if (distance && (!position.turnFingerprint || precedingTurn(messages, i) !== position.turnFingerprint)) continue;
-    if (distance < nearestDistance) {
-      nearest = i;
-      nearestDistance = distance;
+    if (!isUnreadResponse(row)) continue;
+    if (position.responseId && row.responseId === position.responseId) return i;
+    // A saved stable response cannot be replaced by an anonymous lookalike.
+    if (position.responseId) continue;
+    const time = responseTime(row);
+    if (!Number.isFinite(time) || !position.fingerprint || responseFingerprint(row) !== position.fingerprint) continue;
+    ordinal++;
+    if (fromHistoryStart && unanchored && time < position.throughTime) {
+      // Clock drift alone cannot justify moving from an earlier matching
+      // occurrence to a later one when the receipt has no prompt identity.
+      if (earliestAnonymousMatch < 0) earliestAnonymousMatch = i;
+      else if (anchor < 0 && Math.abs(time - position.throughTime) <= MAX_LIVE_HISTORY_DRIFT_MS) {
+        anchor = earliestAnonymousMatch;
+      }
+    }
+    const matchedTurn = position.turnFingerprint ? turn : undefined;
+    const exactTurnId = Boolean(position.turnId && matchedTurn?.transcriptAnchorId === position.turnId);
+    if (exactTurnId && position.turnResponseOrdinal !== undefined) {
+      if (position.turnResponseOrdinal === ordinal) {
+        anchor = i;
+        matchedStableTurn = true;
+      }
+      continue;
+    }
+    // A matching prompt clock and response occurrence can locate the row
+    // even when that row's clock drifted beyond the normal tolerance.
+    const matchesTurnClock = matchedTurn && position.turnTime !== undefined
+      && turnSignature === position.turnFingerprint
+      && Math.abs(responseTime(matchedTurn) - position.turnTime) <= MAX_LIVE_HISTORY_DRIFT_MS;
+    if (matchedTurn && position.turnResponseOrdinal !== undefined
+      && position.turnResponseOrdinal !== ordinal) continue;
+    const distance = Math.abs(time - position.throughTime);
+    if (!Number.isFinite(distance) || (distance > MAX_LIVE_HISTORY_DRIFT_MS && !matchesTurnClock)) continue;
+    if (position.turnId && matchedTurn?.transcriptAnchorId && !exactTurnId) continue;
+    if (!exactTurnId && position.turnFingerprint && turnSignature !== position.turnFingerprint) continue;
+    if (unanchored) {
+      // A tied fingerprint without an independent origin could be an unread copy.
+      if (time >= position.throughTime) continue;
+    } else if (distance && !matchedTurn) {
+      continue;
+    }
+    if (exactTurnId) {
+      if (!matchedStableTurn || position.turnResponseOrdinal === ordinal) anchor = i;
+      matchedStableTurn = true;
+    } else if (!matchedStableTurn && anchor < 0) {
+      anchor = i;
     }
   }
-  return nearest;
+  return nativeTurnLoaded && !matchedStableTurn ? -1 : anchor;
+}
+
+/** Uses the same receipt boundary for landing and for the viewport's visible response run. */
+function unreadResponsePredicate(messages: ChatMessage[], position: SessionReadPosition, fromHistoryStart: boolean) {
+  const anchorIndex = findReadAnchor(messages, position, fromHistoryStart);
+  const repairingAnchor = fromHistoryStart && anchorIndex < 0 && hasResponseIdentity(position);
+  const readThroughTime = repairingAnchor ? position.throughTime : position.highWaterTime ?? position.throughTime;
+  const includeTiedResponses = readThroughTime === position.throughTime
+    && (hasUnanchoredFingerprint(position) || repairingAnchor);
+  return (row: ChatMessage, index: number): boolean => {
+    const time = responseTime(row);
+    if (!isUnreadResponse(row) || !Number.isFinite(time)) return false;
+    if (anchorIndex >= 0) return index > anchorIndex;
+    return time > readThroughTime || (includeTiedResponses && time === readThroughTime);
+  };
 }
 
 /** Finds the earliest eligible row after the saved position; returns -1 when the loaded transcript has none. */
-export function findFirstUnreadResponse(messages: ChatMessage[], position: SessionReadPosition): number {
-  const anchorIndex = findReadAnchor(messages, position);
-  return messages.findIndex((row, index) =>
-    isUnreadResponse(row) && (anchorIndex >= 0 ? index > anchorIndex : responseTime(row) > position.throughTime),
-  );
+export function findFirstUnreadResponse(
+  messages: ChatMessage[], position: SessionReadPosition, fromHistoryStart = false,
+): number {
+  return messages.findIndex(unreadResponsePredicate(messages, position, fromHistoryStart));
 }
 
 /** Whether unseen responses could precede this page; caller checks whether the server has older pages left. */
 export function readPositionNeedsOlderMessages(messages: ChatMessage[], position: SessionReadPosition): boolean {
-  if (findReadAnchor(messages, position) >= 0) return false;
-  const oldest = messages.find((row) => Number.isFinite(responseTime(row)));
-  return !oldest || responseTime(oldest) > position.throughTime
-    || (responseTime(oldest) === position.throughTime && Boolean(position.responseId || position.fingerprint));
+  if (position.responseId) return findReadAnchor(messages, position) < 0;
+  if (position.turnId) return !messages.some((row) => isTurnStart(row) && row.transcriptAnchorId === position.turnId);
+  // The first clock and any anonymous match cannot prove that an older page
+  // does not contain the original reply.
+  return true;
 }
 
-/** Monotonically acknowledges visible responses. On an ordinary first visit, the loaded tail establishes a baseline. */
-export function markResponsesRead(sessionId: string, messages: ChatMessage[], throughIndex: number): void {
+/** Keeps existing history unread after a jump opens an untracked transcript. */
+const EMPTY_JUMP_BASELINE_TIME = -Number.MAX_VALUE;
+
+/**
+ * Monotonically acknowledges visible responses. On an ordinary first visit, the loaded tail establishes a baseline.
+ * Pass the visit's entry cursor only after a deliberate jump that owns the viewport.
+ */
+export function markResponsesRead(
+  sessionId: string, messages: ChatMessage[], throughIndex: number, jumpedFrom?: SessionReadSnapshot | null,
+  viewport?: { visibleIndices?: ReadonlySet<number>; hasMore: boolean; isCurrent: () => boolean },
+): void {
   if (!sessionId) return;
-  const previous = getSessionReadPosition(sessionId);
+  const observed = viewport?.visibleIndices ? getSessionReadSnapshot(sessionId) : undefined;
+  updateSessionReadPosition(sessionId, (persist) => {
+    if (viewport && !viewport.isCurrent()) return;
+    let acknowledgedIndex = throughIndex;
+    if (viewport?.visibleIndices) {
+      const { position, storedValue, canRetry } = readSessionReadPosition(sessionId, messages, !viewport.hasMore);
+      const current = position ?? { throughTime: EMPTY_JUMP_BASELINE_TIME };
+      const deferReceipt = () => {
+        if (position && canRetry) saveReadPosition(sessionId, position, storedValue, persist);
+        // Preserve unread history for a later visit when the first search or
+        // reveal is below an unread response and cannot advance the receipt.
+        else if (!position && storedValue !== undefined && jumpedFrom !== undefined) {
+          saveReadPosition(sessionId, current, storedValue, persist);
+        }
+      };
+      if (viewport.hasMore && readPositionNeedsOlderMessages(messages, current)) return deferReceipt();
+      const isUnread = unreadResponsePredicate(messages, current, !viewport.hasMore);
+      const firstUnread = messages.findIndex(isUnread);
+      if (firstUnread < 0) return deferReceipt();
+      const repairsMissingAnchor = !viewport.hasMore && hasResponseIdentity(current)
+        && findReadAnchor(messages, current, true) < 0;
+      const timeOnly = !hasResponseIdentity(current);
+      const limit = Math.min(throughIndex, messages.length - 1);
+      let contiguousEnd = -1;
+      for (let index = firstUnread; index <= limit; index++) {
+        const row = messages[index];
+        const eligibleByPosition = isUnread(row, index);
+        // Once the cursor has a row, any later response can be unread even
+        // when its clock predates the baseline. A hidden one blocks the run.
+        const followsNewAnchor = (repairsMissingAnchor || timeOnly) && index > firstUnread
+          && isUnreadResponse(row) && Number.isFinite(responseTime(row));
+        if (!eligibleByPosition && !followsNewAnchor) continue;
+        if (!viewport.visibleIndices.has(index)) break;
+        if (eligibleByPosition || repairsMissingAnchor) contiguousEnd = index;
+      }
+      if (contiguousEnd < 0) return deferReceipt();
+      acknowledgedIndex = contiguousEnd;
+    }
+    acknowledgeResponses(sessionId, messages, acknowledgedIndex, persist, jumpedFrom, viewport, observed);
+  });
+}
+
+/** Reanchors a receipt only when the transcript edit removed its identified response. */
+export function rewindSessionReadPosition(
+  sessionId: string, messages: ChatMessage[], editAnchor: string, fromHistoryStart = false,
+): void {
+  const cutIndex = messages.findIndex((row) => row.transcriptAnchorId === editAnchor);
+  if (cutIndex < 0) return;
+  updateSessionReadPosition(sessionId, (persist) => {
+    const { position, stored, storedValue, canRetry } = readSessionReadPosition(sessionId, messages, fromHistoryStart);
+    if (!position || (stored && stored !== position && !canRetry)
+      || findReadAnchor(messages, position, fromHistoryStart) < cutIndex) return;
+    for (let index = cutIndex - 1; index >= 0; index--) {
+      if (isUnreadResponse(messages[index]) && Number.isFinite(responseTime(messages[index]))) {
+        saveReadPosition(sessionId, responseReadPosition(messages, index, fromHistoryStart), storedValue, persist);
+        return;
+      }
+    }
+    // A partial page has no proof that the edit removed the first reply.
+    // Reconcile after the authoritative reload can see the surviving prefix.
+    if (fromHistoryStart) saveReadPosition(sessionId, { throughTime: 0 }, storedValue, persist);
+  });
+}
+
+/** Rewinds a removed receipt to the last response in the verified surviving history. */
+export function reconcileSessionReadPositionAfterEdit(
+  sessionId: string,
+  currentMessages: ChatMessage[],
+  previousReceipt: SessionReadSnapshot,
+  stillCurrent: () => boolean,
+  retainedMessages: ChatMessage[] = [],
+): Promise<void> {
+  return new Promise((resolve) => updateSessionReadPosition(sessionId, (persist) => {
+    try {
+      if (!stillCurrent()) return;
+      const { position, stored, storedValue, canRetry } = readSessionReadPosition(sessionId, currentMessages, true);
+      if (!position || !hasResponseIdentity(position) || (stored && stored !== position && !canRetry)
+        || findReadAnchor(currentMessages, position, true) >= 0) return;
+      // A full post-edit transcript can disprove a saved receipt that was
+      // outside the local window. Keep any independently updated receipt.
+      const unchanged = storedValue === previousReceipt.storedValue
+        && JSON.stringify(position) === JSON.stringify(previousReceipt.position);
+      if (!unchanged) return;
+      // Only provider identities can prove a missing receipt was removed.
+      // An anonymous receipt may just have drifted beyond its matching window.
+      if (position.responseId || position.turnId) {
+        for (let i = retainedMessages.length - 1; i >= 0; i--) {
+          const row = retainedMessages[i];
+          if (isUnreadResponse(row) && Number.isFinite(responseTime(row))) {
+            saveReadPosition(sessionId, responseReadPosition(retainedMessages, i, true), storedValue, persist);
+            return;
+          }
+        }
+      }
+      saveReadPosition(sessionId, { throughTime: 0 }, storedValue, persist);
+    } finally {
+      resolve();
+    }
+  }));
+}
+
+function acknowledgeResponses(
+  sessionId: string, messages: ChatMessage[], throughIndex: number, persist: boolean,
+  jumpedFrom?: SessionReadSnapshot | null,
+  viewport?: { hasMore: boolean; visibleIndices?: ReadonlySet<number> },
+  observed?: SessionReadSnapshot,
+): void {
+  const fromHistoryStart = viewport?.hasMore === false;
+  const { position: previous, stored, storedValue, canRetry } =
+    readSessionReadPosition(sessionId, messages, fromHistoryStart);
+  if (!previous && storedValue === undefined && jumpedFrom !== undefined) return;
   const limit = Math.min(throughIndex, messages.length - 1);
-  const previousIndex = previous ? findReadAnchor(messages, previous) : -1;
+  const previousIndex = previous ? findReadAnchor(messages, previous, fromHistoryStart) : -1;
   let index = limit;
-  while (index >= 0 && !isUnreadResponse(messages[index])) index--;
+  while (index >= 0 && (!isUnreadResponse(messages[index]) || !Number.isFinite(responseTime(messages[index])))) index--;
   if (index < 0) {
     if (!previous) {
-      const time = limit >= 0 ? responseTime(messages[limit]) : Date.now();
-      startSessionReadTracking(sessionId, Number.isFinite(time) ? time : Date.now());
+      const time = limit >= 0 ? responseTime(messages[limit]) : Number.NaN;
+      saveReadPosition(sessionId, { throughTime: Number.isFinite(time) ? time - 1 : EMPTY_JUMP_BASELINE_TIME }, storedValue, persist);
+    } else if (canRetry && !hasResponseIdentity(previous)) {
+      saveReadPosition(sessionId, previous, storedValue, persist);
     }
     return;
   }
-  if (index <= previousIndex) return;
+  if (index <= previousIndex) {
+    if (index === previousIndex && previous && canRetry) saveReadPosition(sessionId, previous, storedValue, persist);
+    return;
+  }
   const message = messages[index];
   const throughTime = responseTime(message);
-  if (!Number.isFinite(throughTime)) return;
   const previousTime = previous?.highWaterTime ?? previous?.throughTime ?? -Infinity;
   // Live events and persisted history can use different clocks. Once the
   // previous response is located, transcript order takes precedence.
-  if (previousIndex < 0 && (throughTime < previousTime || throughTime === previous?.highWaterTime)) return;
-  let tie = 1;
-  for (let i = index - 1; i >= 0 && responseTime(messages[i]) === throughTime; i--) {
-    if (isUnreadResponse(messages[i])) tie++;
+  const turn = precedingTurn(messages, index);
+  const sameEntryPosition = jumpedFrom && JSON.stringify(jumpedFrom.position) === JSON.stringify(previous);
+  const savedEntryBaseline = jumpedFrom?.storedValue === null && stored && !hasResponseIdentity(stored)
+    && (JSON.stringify(jumpedFrom.position) === JSON.stringify(stored)
+      || (!jumpedFrom.position && stored.throughTime === EMPTY_JUMP_BASELINE_TIME));
+  const sameJumpStart = sameEntryPosition
+    && (storedValue === undefined || storedValue === jumpedFrom.storedValue || savedEntryBaseline);
+  const unsavedMasksStorage = stored && stored !== previous && !canRetry;
+  const storageChangedSinceJump = jumpedFrom && storedValue !== jumpedFrom.storedValue && !savedEntryBaseline;
+  const storageChangedWhileQueued = observed && storedValue !== observed.storedValue
+    && JSON.stringify(stored) !== JSON.stringify(observed.position);
+  if (stored && (unsavedMasksStorage || storageChangedSinceJump || storageChangedWhileQueued)) {
+    if (hasResponseIdentity(stored)) {
+      const storedIndex = findReadAnchor(messages, stored, fromHistoryStart);
+      if (storedIndex < 0 || index <= storedIndex) return;
+    } else {
+      // A concurrent timestamp-only baseline has no row to match. Require
+      // transcript evidence that the retained receipt has passed the baseline.
+      const baselineTime = stored.highWaterTime ?? stored.throughTime;
+      const validatedBaseline = !jumpedFrom && viewport?.visibleIndices?.has(index)
+        && stored === previous && throughTime > baselineTime;
+      if (!validatedBaseline && (previousIndex < 0 || responseTime(messages[previousIndex]) <= baselineTime)) return;
+    }
   }
-  if (previousIndex < 0 && previous && throughTime === previous.throughTime && tie <= (previous.tie ?? 0)) return;
-  saveReadPosition(sessionId, {
+  const resolvesUnanchoredTie = sameJumpStart && previous && throughTime === previousTime
+    && previousTime === previous.throughTime && hasUnanchoredFingerprint(previous);
+  if (previousIndex < 0 && !resolvesUnanchoredTie) {
+    // A complete transcript can replace a missing anchor at its first unread
+    // response, including tied anonymous rows whose old position was ambiguous.
+    const firstUnread = fromHistoryStart && previous && hasResponseIdentity(previous)
+      ? findFirstUnreadResponse(messages, previous, fromHistoryStart) : -1;
+    const repairsMissingAnchor = firstUnread >= 0
+      && (firstUnread === index || (firstUnread < index && viewport?.visibleIndices?.has(firstUnread)));
+    if (throughTime <= previousTime && !repairsMissingAnchor) return;
+    if (previous && hasResponseIdentity(previous)) {
+      const savedTurn = previous.turnId ? messages.findIndex((row) =>
+        row.type === 'user' && row.transcriptAnchorId === previous.turnId,
+      ) : -1;
+      const laterTurn = savedTurn >= 0 && turn && messages.indexOf(turn) > savedTurn;
+      if (!laterTurn && !sameJumpStart && !repairsMissingAnchor
+        && (throughTime <= previousTime + MAX_LIVE_HISTORY_DRIFT_MS
+          || (!fromHistoryStart && readPositionNeedsOlderMessages(messages, previous)))) return;
+    }
+  }
+  saveReadPosition(sessionId, responseReadPosition(messages, index, fromHistoryStart, previousTime), storedValue, persist);
+}
+
+/** Creates a receipt for a validated response index and its transcript prefix. */
+function responseReadPosition(
+  messages: ChatMessage[], index: number, fromHistoryStart: boolean, previousTime = -Infinity,
+): SessionReadPosition {
+  const message = messages[index];
+  const throughTime = responseTime(message);
+  const turn = precedingTurn(messages, index);
+  const turnTime = turn ? responseTime(turn) : Number.NaN;
+  const prefix = fromHistoryStart && !message.responseId && !turn?.transcriptAnchorId
+    ? messages.slice(0, index + 1).filter(isReceiptIdentityRow) : null;
+  return {
     throughTime,
     highWaterTime: previousTime > throughTime ? previousTime : undefined,
     responseId: typeof message.responseId === 'string' ? message.responseId : undefined,
     fingerprint: responseFingerprint(message),
-    turnFingerprint: precedingTurn(messages, index),
-    tie,
-  });
+    turnFingerprint: turn ? textSignature(turn.content ?? '') : undefined,
+    turnId: turn?.transcriptAnchorId,
+    turnTime: Number.isFinite(turnTime) ? turnTime : undefined,
+    turnResponseOrdinal: turn ? responseOrdinalInTurn(messages, index, turn) : undefined,
+    anonymousPage: prefix ? {
+      fromHistoryStart: true,
+      identityRowsOnly: true,
+      signature: readPageSignature(prefix),
+      clockIndependentSignature: readPageSignature(prefix, false),
+      index: prefix.length - 1,
+      length: prefix.length,
+    } : undefined,
+  };
 }

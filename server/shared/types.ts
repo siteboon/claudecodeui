@@ -504,6 +504,8 @@ export type NormalizedMessage = {
   /** Identity of an assistant response that survives rebuilding the transcript; omitted for synthetic row IDs. */
   responseId?: string;
   id: string;
+  /** A Claude prompt read within a running turn, rather than starting another one. */
+  isSteeredMessage?: boolean;
   /**
    * The provider's own identifier for the transcript row this message came
    * from, when the provider has stable per-row identity (today: Claude's

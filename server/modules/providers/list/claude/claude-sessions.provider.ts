@@ -1293,12 +1293,16 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       const attachment = readObjectRecord(raw.attachment);
       const commandMode = attachment?.commandMode ?? 'prompt';
       if (attachment?.type === 'queued_command' && commandMode === 'prompt' && attachment.prompt) {
-        return this.normalizeMessageRows({
+        const rows = this.normalizeMessageRows({
           type: 'user',
           uuid: typeof attachment.source_uuid === 'string' && attachment.source_uuid ? attachment.source_uuid : baseId,
           timestamp: ts,
           message: { role: 'user', content: attachment.prompt },
         }, sessionId);
+        for (const row of rows) {
+          if (row.kind === 'text' && row.role === 'user') row.isSteeredMessage = true;
+        }
+        return rows;
       }
     }
 

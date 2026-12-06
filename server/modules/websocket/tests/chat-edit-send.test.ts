@@ -179,6 +179,7 @@ test('every subscribed client is told to drop the superseded turns', async () =>
     const truncation = socket.frames.find((frame) => frame.kind === 'history_truncated');
     assert.ok(truncation, 'a history_truncated frame is emitted');
     assert.equal(truncation?.anchorId, 'e-u2');
+    assert.equal(truncation?.resumeThroughId, 'e-a1');
     assert.equal(truncation?.sessionId, SESSION_ID);
     // Sequenced like every other run event, so a reconnecting tab replays it.
     assert.equal(typeof truncation?.seq, 'number');
@@ -303,7 +304,8 @@ test('a provider that has to branch to rewind is rewound before the run, not dur
     // business. And they hear about it first: a rewind that branches waits on
     // a spawned process, and holding the frame until it returned left the
     // replaced message on screen for about a second.
-    assert.ok(socket.frames.some((frame) => frame.kind === 'history_truncated'));
+    const truncation = socket.frames.find((frame) => frame.kind === 'history_truncated');
+    assert.equal(truncation?.resumeThroughId, 'turn-a');
     assert.equal(truncatedBeforeRewind, true);
   }, CODEX_TRANSCRIPT_ROWS);
 });

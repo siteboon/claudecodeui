@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect } from 'react';
+import { memo, useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useDeviceSettings } from '@/shared/hooks/useDeviceSettings';
@@ -63,6 +63,8 @@ function Sidebar({
   onCloseSettings,
   isMobile,
 }: SidebarProps) {
+  // Re-selecting the same search hit should trigger another intentional jump.
+  const searchRequestId = useRef(0);
   const { t } = useTranslation(['sidebar', 'common']);
   const { isPWA } = useDeviceSettings({ trackMobile: false });
   const { updateAvailable, restartRequired, latestVersion, currentVersion, releaseInfo, installMode } = useVersionCheck(
@@ -317,7 +319,11 @@ function Sidebar({
               // to the session so the user can open it from the URL.
               const resolvedProvider = (provider || 'claude') as LLMProvider;
               const project = projectId ? projects.find(p => p.projectId === projectId) : null;
-              const searchTarget = { __searchTargetTimestamp: messageTimestamp || null, __searchTargetSnippet: messageSnippet || null };
+              const searchTarget = {
+                __searchTargetTimestamp: messageTimestamp || null,
+                __searchTargetSnippet: messageSnippet || null,
+                __searchTargetId: ++searchRequestId.current,
+              };
               const sessionObj = {
                 id: sessionId,
                 __provider: resolvedProvider,

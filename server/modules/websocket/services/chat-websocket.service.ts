@@ -568,6 +568,7 @@ async function handleChatEditSend(
         provider,
         sessionId,
         anchorId,
+        resumeThroughId,
       });
 
       if (rewinds) {
@@ -773,6 +774,13 @@ function handleChatSubscribe(
       ? Math.max(0, Math.floor(lastSeqRaw))
       : 0;
 
+    // Echo the client's local revision so a delayed acknowledgement cannot
+    // reconcile a transcript edit that was announced after the subscription.
+    const requestedRevision = (target as AnyRecord).historyRevision;
+    const historyRevision = typeof requestedRevision === 'number'
+      && Number.isSafeInteger(requestedRevision) && requestedRevision >= 0
+      ? requestedRevision
+      : undefined;
     const run = chatRunRegistry.getRun(sessionId);
     const isProcessing = chatRunRegistry.isProcessing(sessionId);
 
@@ -795,6 +803,7 @@ function handleChatSubscribe(
       sessionId,
       isProcessing,
       lastSeq: run?.lastSeq ?? 0,
+      historyRevision,
       pendingPermissions,
       timestamp: new Date().toISOString(),
     });

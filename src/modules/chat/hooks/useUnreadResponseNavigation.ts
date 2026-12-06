@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 
 import type { ChatMessage, SessionReadPosition } from '@/shared/types';
 import {
-  findFirstUnreadResponse, getSessionReadPosition, markResponsesRead, readPositionNeedsOlderMessages,
+  findFirstUnreadResponse, getSessionReadPosition, getSessionReadSnapshot, markResponsesRead, readPositionNeedsOlderMessages, startSessionReadTracking,
 } from '@/shared/utils';
 
 type NavigationOptions = {
@@ -12,92 +12,162 @@ type NavigationOptions = {
   containerRef: RefObject<HTMLDivElement>;
   ready: boolean;
   hasMore: boolean;
+  historyRevision?: number;
   canLoadOlder: boolean;
   searchNavigation: boolean;
+  revealPending?: boolean;
+  initialHistoryFailed?: boolean;
   scrolledUp: boolean;
-  loadOlder: (container: HTMLDivElement, restoreScroll: boolean) => Promise<boolean>;
+  loadOlder: (container: HTMLDivElement, restoreScroll: boolean, fromHistoryStart?: boolean) => Promise<boolean>;
+  visibleMessageCount: number;
   widenWindow: (count: number) => void;
   onLanding: () => void;
 };
 
 /** Keeps the transcript's entry boundary fixed independently of subsequent viewport read receipts. */
 export function useUnreadResponseNavigation({
-  sessionId, messages, containerRef, ready, hasMore, canLoadOlder, searchNavigation,
-  scrolledUp, loadOlder, widenWindow, onLanding,
+  sessionId, messages, containerRef, ready, hasMore, historyRevision, canLoadOlder, searchNavigation,
+  scrolledUp, loadOlder, visibleMessageCount, widenWindow, onLanding, revealPending, initialHistoryFailed,
 }: NavigationOptions) {
   // Each visit starts with a snapshot; scrolling or another tab may advance storage while this divider stays put.
   const visit = useMemo(() => ({
-    entry: sessionId ? getSessionReadPosition(sessionId) : null,
+    snapshot: sessionId ? getSessionReadSnapshot(sessionId) : null,
+    openedAt: Date.now(),
   }), [sessionId]);
   // Only the first settled load takes ownership of the scroll position on a visit.
-  const settledVisit = useRef<typeof visit | null>(null);
-  // Avoid reissuing a failed or in-flight page request until this session or its transcript changes.
-  const attemptedPage = useRef<{ visit: typeof visit; messages: ChatMessage[] } | null>(null);
-  const settled = settledVisit.current === visit;
+  const [settledVisit, setSettledVisit] = useState<typeof visit | null>(null);
+  // Search and reveal can land below an unread reply. Keep receipts contiguous on that visit.
+  const jumpedVisit = useRef<typeof visit | null>(null);
+  // A page can outlive a render or visit. Only its own visit can retry it.
+  const attemptedPage = useRef<{ visit: typeof visit; messages: ChatMessage[]; revision?: number; pending: boolean } | null>(null);
+  // Page completion wakes the next automatic load or exposes a retry on failure.
+  const [finishedPage, setFinishedPage] = useState<{ visit: typeof visit; revision?: number; loaded: boolean } | null>(null);
+  const failedPage = finishedPage?.visit === visit && finishedPage.revision === historyRevision && !finishedPage.loaded;
+  const settled = settledVisit === visit;
+  const viewportHistoryAttempt = useRef<{ visit: typeof visit; revision?: number } | null>(null);
+  // The settled viewport offers a retry if it cannot load the receipt's history.
+  const [viewportHistoryFailure, setViewportHistoryFailure] = useState<{
+    visit: typeof visit; revision?: number;
+  } | null>(null);
+  const loadViewportHistory = useCallback((container: HTMLDivElement) => {
+    const attempt = { visit, revision: historyRevision };
+    viewportHistoryAttempt.current = attempt;
+    setViewportHistoryFailure(null);
+    void loadOlder(container, true, true).catch(() => false).then(loaded => {
+      if (!loaded && viewportHistoryAttempt.current === attempt) setViewportHistoryFailure(attempt);
+    });
+  }, [historyRevision, loadOlder, visit]);
   // A divider can also start during the visit if a response arrives while the reader is away from the tail.
   const [pinned, setPinned] = useState<{ visit: typeof visit; position: SessionReadPosition } | null>(null);
-  const boundary = pinned?.visit === visit ? pinned.position : !settled ? visit.entry : null;
+  const entry = visit.snapshot?.position;
+  const boundary = pinned?.visit === visit ? pinned.position : !settled ? entry : null;
   const needsHistory = Boolean(boundary && hasMore && readPositionNeedsOlderMessages(messages, boundary));
-  const unreadIndex = ready && !searchNavigation && boundary && !needsHistory ? findFirstUnreadResponse(messages, boundary) : -1;
+  // Clocks can move backwards within a transcript. Resolve a time-only
+  // boundary from the start in one request, without chaining older pages.
+  const needsHistoryStart = Boolean(boundary && !boundary.responseId && !boundary.fingerprint);
+  const unreadIndex = ready && !searchNavigation && boundary && !needsHistory ? findFirstUnreadResponse(messages, boundary, !hasMore) : -1;
   // Timers belonging to the existing bottom-follow behavior recheck this after a session change or landing.
   const blockBottomFollow = useRef(false);
-  blockBottomFollow.current = Boolean(sessionId && !searchNavigation && visit.entry && !settled);
+  blockBottomFollow.current = Boolean(sessionId && !searchNavigation && !initialHistoryFailed && entry && !settled);
+
+  const requestUnreadPage = useCallback((retry = false) => {
+    const container = containerRef.current;
+    if (!canLoadOlder || !container || !needsHistory || settled || searchNavigation) return;
+    const previous = attemptedPage.current;
+    if (previous?.visit === visit && previous.revision === historyRevision
+      && (previous.pending || (!retry && previous.messages === messages))) return;
+    const page = { visit, messages, revision: historyRevision, pending: true };
+    attemptedPage.current = page;
+    if (retry) setFinishedPage(null);
+    void loadOlder(container, false, needsHistoryStart).catch(() => false).then((loaded) => {
+      page.pending = false;
+      if (attemptedPage.current === page && blockBottomFollow.current) setFinishedPage({ visit, revision: historyRevision, loaded });
+    });
+  }, [canLoadOlder, containerRef, historyRevision, loadOlder, messages, needsHistory, needsHistoryStart, searchNavigation, settled, visit]);
 
   useLayoutEffect(() => {
-    if (!ready || !sessionId || searchNavigation || !containerRef.current) return;
+    if (searchNavigation) {
+      // Search owns this visit's landing. Receipts resume once it has finished.
+      jumpedVisit.current = visit;
+      if (!settled) setSettledVisit(visit);
+      return;
+    }
+    if (!ready || !sessionId || !containerRef.current) return;
     const container = containerRef.current;
     if (needsHistory && !settled) {
-      if (canLoadOlder && (attemptedPage.current?.visit !== visit || attemptedPage.current.messages !== messages)) {
-        attemptedPage.current = { visit, messages };
-        void loadOlder(container, false);
-      }
+      if (!failedPage) requestUnreadPage();
       return;
     }
 
     if (!settled) {
       if (unreadIndex >= 0) {
-        widenWindow(messages.length - unreadIndex + 1);
+        if (messages.length - unreadIndex > visibleMessageCount) {
+          widenWindow(messages.length - unreadIndex + 1);
+          return;
+        }
         const divider = container.querySelector<HTMLElement>('[data-unread-divider]');
         if (!divider) return;
         // Move only the transcript scroller, including inside the mobile shell.
         container.scrollTop += divider.getBoundingClientRect().top - container.getBoundingClientRect().top - 12;
         onLanding();
-        setPinned({ visit, position: visit.entry! });
-      } else if (!visit.entry) {
-        // With no previous read history the normal initial tail is the baseline.
-        markResponsesRead(sessionId, messages, messages.length - 1);
+        if (entry) setPinned({ visit, position: entry });
+      } else if (!entry) {
+        // Pre-visit history keeps the usual tail entry. Responses arriving
+        // during the first load need their own focused viewport receipt.
+        startSessionReadTracking(sessionId, !hasMore && messages.length === 0 ? 0 : visit.openedAt - 1);
       }
-      settledVisit.current = visit;
+      setSettledVisit(visit);
       blockBottomFollow.current = false;
     } else if (pinned?.visit !== visit && (scrolledUp || document.hidden || !document.hasFocus())) {
-      const position = getSessionReadPosition(sessionId);
-      if (position && findFirstUnreadResponse(messages, position) >= 0) setPinned({ visit, position });
+      const position = getSessionReadPosition(sessionId, messages, !hasMore);
+      if (position && findFirstUnreadResponse(messages, position, !hasMore) >= 0) setPinned({ visit, position });
     }
-  }, [canLoadOlder, containerRef, loadOlder, messages, needsHistory, onLanding, pinned, ready, scrolledUp,
-    searchNavigation, sessionId, settled, unreadIndex, visit, widenWindow]);
+  }, [containerRef, entry, failedPage, finishedPage, hasMore, messages, needsHistory, onLanding, pinned, ready, requestUnreadPage,
+    scrolledUp, searchNavigation, sessionId, settled, unreadIndex, visit, visibleMessageCount, widenWindow]);
 
-  useEffect(() => {
+  // Cancel the old frame in the same commit that updates the DOM indices.
+  useLayoutEffect(() => {
     const container = containerRef.current;
-    if (!sessionId || !container || !ready || settledVisit.current !== visit || searchNavigation) return;
+    if (!sessionId || !container || !ready || !settled || searchNavigation || revealPending) return;
     if (!messages.some((message) => message.responseKind)) return;
     let frame = 0;
+    let observing = true;
     const checkViewport = () => {
       frame = 0;
-      if (document.hidden || !document.hasFocus()) return;
+      if (!observing || document.hidden || !document.hasFocus()) return;
       const viewport = container.getBoundingClientRect();
       if (viewport.height <= 0 || viewport.width <= 0) return;
       let throughIndex = -1;
+      const visibleIndices = new Set<number>();
       // These endpoints exist only in mounted rows. The end of a long answer
       // must reach the viewport before a subsequent visit can skip the answer.
       for (const end of container.querySelectorAll<HTMLElement>('[data-response-end]')) {
         const rect = end.getBoundingClientRect();
-        if (rect.height > 0 && rect.bottom >= viewport.top && rect.bottom <= viewport.bottom) {
-          throughIndex = Math.max(throughIndex, Number(end.dataset.responseEnd));
+        if (rect.height > 0 && rect.bottom > viewport.top && rect.bottom <= viewport.bottom) {
+          const index = Number(end.dataset.responseEnd);
+          throughIndex = Math.max(throughIndex, index);
+          visibleIndices.add(index);
         }
       }
-      if (throughIndex >= 0) markResponsesRead(sessionId, messages, throughIndex);
+      if (throughIndex >= 0) {
+        // A read position may have been created or changed after landing.
+        // Resolve its older history before acknowledging a visible reply.
+        if (hasMore && canLoadOlder && jumpedVisit.current !== visit) {
+          const position = getSessionReadPosition(sessionId, messages);
+          const firstUnread = position ? findFirstUnreadResponse(messages, position) : -1;
+          const previous = viewportHistoryAttempt.current;
+          if (position && firstUnread >= 0 && firstUnread <= throughIndex
+            && readPositionNeedsOlderMessages(messages, position)
+            && (previous?.visit !== visit || previous.revision !== historyRevision)) {
+            loadViewportHistory(container);
+            return;
+          }
+        }
+        markResponsesRead(sessionId, messages, throughIndex, jumpedVisit.current === visit ? visit.snapshot : undefined,
+          { visibleIndices, hasMore, isCurrent: () => observing });
+      }
     };
-    const schedule = () => { if (!frame) frame = requestAnimationFrame(checkViewport); };
+    const schedule = () => { if (observing && !frame) frame = requestAnimationFrame(checkViewport); };
     schedule();
     container.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('focus', schedule);
@@ -105,7 +175,13 @@ export function useUnreadResponseNavigation({
     document.addEventListener('visibilitychange', schedule);
     const observer = new MutationObserver(schedule);
     observer.observe(container, { subtree: true, childList: true });
+    const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+    resizeObserver?.observe(container);
+    const content = container.querySelector('[data-transcript-content]');
+    if (content) resizeObserver?.observe(content);
     return () => {
+      observing = false;
+      resizeObserver?.disconnect();
       observer.disconnect();
       cancelAnimationFrame(frame);
       container.removeEventListener('scroll', schedule);
@@ -113,14 +189,24 @@ export function useUnreadResponseNavigation({
       window.removeEventListener('resize', schedule);
       document.removeEventListener('visibilitychange', schedule);
     };
-  }, [containerRef, messages, ready, searchNavigation, sessionId, visit, unreadIndex]);
+  }, [canLoadOlder, containerRef, hasMore, historyRevision, loadViewportHistory, messages, ready,
+    revealPending, searchNavigation, sessionId, settled, unreadIndex, visit]);
 
   // An explicit row jump takes ownership even if older unread pages are in flight.
   const cancelUnreadLanding = useCallback(() => {
+    jumpedVisit.current = visit;
     if (!blockBottomFollow.current) return;
-    settledVisit.current = visit;
+    setSettledVisit(visit);
     blockBottomFollow.current = false;
   }, [visit]);
 
-  return { unreadIndex, blockBottomFollow, cancelUnreadLanding };
+  const retryViewportHistory = settled && hasMore && !searchNavigation && canLoadOlder
+    && viewportHistoryFailure?.visit === visit && viewportHistoryFailure.revision === historyRevision;
+  const retryUnreadPage = needsHistory && !settled && !searchNavigation && failedPage && canLoadOlder
+    ? () => requestUnreadPage(true)
+    : retryViewportHistory ? () => {
+      if (containerRef.current) loadViewportHistory(containerRef.current);
+    } : undefined;
+
+  return { unreadIndex, blockBottomFollow, cancelUnreadLanding, retryUnreadPage };
 }

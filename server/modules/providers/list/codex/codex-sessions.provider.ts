@@ -2198,6 +2198,14 @@ export class CodexSessionsProvider implements IProviderSessions {
               toolInput: { plan: proposedPlan },
               toolId: itemId,
               memoryCitations: cited.memoryCitations,
+            }), createNormalizedMessage({
+              id: `${itemId}_result`,
+              sessionId,
+              timestamp: ts,
+              provider: PROVIDER,
+              kind: 'tool_result',
+              toolId: itemId,
+              content: '',
             })];
           }
           return [createNormalizedMessage({
@@ -2208,7 +2216,7 @@ export class CodexSessionsProvider implements IProviderSessions {
             kind: 'text',
             role: 'assistant',
             content: text,
-            responseId: readNonEmptyString(raw.itemId),
+            // Even a namespaced live row ID cannot identify its persisted history row.
             responsePhase: readResponsePhase(raw.responsePhase),
             memoryCitations: cited.memoryCitations,
           })];

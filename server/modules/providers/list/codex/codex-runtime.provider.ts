@@ -11,6 +11,8 @@
  * - codexRuntime.abort(sessionId) - Cancel an active session
  */
 
+import { randomUUID } from 'node:crypto';
+
 import { Codex } from '@openai/codex-sdk';
 import type { ModelReasoningEffort, Thread, ThreadOptions } from '@openai/codex-sdk';
 
@@ -81,9 +83,10 @@ function extractCodexTokenBudget(event: AnyRecord) {
 /**
  * Transform Codex SDK event to WebSocket message format
  * @param {object} event - SDK event
+ * @param {string} executionId - namespace for IDs that the SDK resets on each exec
  * @returns {object} - Transformed event for WebSocket
  */
-function transformCodexEvent(event: AnyRecord): AnyRecord {
+function transformCodexEvent(event: AnyRecord, executionId: string): AnyRecord {
   // Map SDK event types to a consistent format
   switch (event.type) {
     case 'item.started':
@@ -94,16 +97,15 @@ function transformCodexEvent(event: AnyRecord): AnyRecord {
         return { type: event.type, item: null };
       }
 
-      // `itemId` is the SDK's stable per-item id. Carrying it through means an
-      // in-progress row and its later completion normalize to the same message
-      // id, so the client updates one transcript entry instead of appending a
-      // new one for every progress tick.
+      // The SDK reuses its item counter across executions. Namespace the
+      // transport row so updates to one item consolidate only within a run.
+      const itemId = typeof item.id === 'string' && item.id ? `codex-live:${executionId}:${item.id}` : undefined;
       switch (item.type) {
         case 'agent_message':
           return {
             type: 'item',
             itemType: 'agent_message',
-            itemId: item.id,
+            itemId,
             responsePhase: item.phase,
             message: {
               role: 'assistant',
@@ -115,7 +117,7 @@ function transformCodexEvent(event: AnyRecord): AnyRecord {
           return {
             type: 'item',
             itemType: 'reasoning',
-            itemId: item.id,
+            itemId,
             message: {
               role: 'assistant',
               content: item.text,
@@ -127,7 +129,7 @@ function transformCodexEvent(event: AnyRecord): AnyRecord {
           return {
             type: 'item',
             itemType: 'command_execution',
-            itemId: item.id,
+            itemId,
             command: item.command,
             output: item.aggregated_output,
             exitCode: item.exit_code,
@@ -138,7 +140,7 @@ function transformCodexEvent(event: AnyRecord): AnyRecord {
           return {
             type: 'item',
             itemType: 'file_change',
-            itemId: item.id,
+            itemId,
             changes: item.changes,
             status: item.status
           };
@@ -147,7 +149,7 @@ function transformCodexEvent(event: AnyRecord): AnyRecord {
           return {
             type: 'item',
             itemType: 'mcp_tool_call',
-            itemId: item.id,
+            itemId,
             server: item.server,
             tool: item.tool,
             arguments: item.arguments,
@@ -160,7 +162,7 @@ function transformCodexEvent(event: AnyRecord): AnyRecord {
           return {
             type: 'item',
             itemType: 'web_search',
-            itemId: item.id,
+            itemId,
             query: item.query
           };
 
@@ -168,7 +170,7 @@ function transformCodexEvent(event: AnyRecord): AnyRecord {
           return {
             type: 'item',
             itemType: 'todo_list',
-            itemId: item.id,
+            itemId,
             items: item.items
           };
 
@@ -176,7 +178,7 @@ function transformCodexEvent(event: AnyRecord): AnyRecord {
           return {
             type: 'item',
             itemType: 'error',
-            itemId: item.id,
+            itemId,
             message: {
               role: 'error',
               content: item.message
@@ -187,7 +189,7 @@ function transformCodexEvent(event: AnyRecord): AnyRecord {
           return {
             type: 'item',
             itemType: item.type,
-            itemId: item.id,
+            itemId,
             item: item
           };
       }
@@ -375,6 +377,7 @@ async function queryCodex(
     const turnInput = normalizedImages.length > 0
       ? buildCodexInputItems(promptWithImageFallback, normalizedImages, workingDirectory)
       : promptWithFiles;
+    const executionId = randomUUID();
     const streamedTurn = await thread.runStreamed(turnInput, {
       signal: abortController.signal
     });
@@ -422,7 +425,7 @@ async function queryCodex(
         continue;
       }
 
-      const transformed = transformCodexEvent(event);
+      const transformed = transformCodexEvent(event, executionId);
       if (transformed.type === 'error' || transformed.itemType === 'error') {
         errorSurfaced = true;
       }

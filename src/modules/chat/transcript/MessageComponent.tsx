@@ -375,6 +375,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                       toolInput={message.toolInput}
                       toolResult={message.toolResult}
                       toolId={message.toolId}
+                      planApprovalId={message.responseKind === 'question' ? message.responseId : undefined}
                       mode="input"
                       onFileOpen={onFileOpen}
                       createDiff={createDiff}

@@ -234,6 +234,21 @@ function foldTaskStatus(
   lastTaskSourceByToolUseId.set(toolUseId, msg);
 }
 
+function planText(input: unknown): string | undefined {
+  try {
+    const value: unknown = typeof input === 'string' ? JSON.parse(input) : input;
+    if (value && typeof value === 'object' && 'plan' in value && typeof value.plan === 'string') {
+      return value.plan.trim() || undefined;
+    }
+  } catch {
+    // A malformed payload must not interrupt transcript rendering.
+  }
+}
+
+function isPlanTool(tool: string | undefined): boolean {
+  return tool === 'ExitPlanMode' || tool === 'exit_plan_mode';
+}
+
 // Some providers send their question only to the composer. Extract the user-facing
 // text so the transcript can give it a read position while the input panel is open.
 function promptText(tool: string | undefined, raw: unknown): string | undefined {
@@ -285,10 +300,14 @@ export function normalizedToChatMessages(messages: NormalizedMessage[], turnComp
   for (const msg of messages) {
     if (!msg.parentToolUseId) {
       if (msg.kind === 'text' && msg.role === 'user') {
-        if (pendingAnswer) unphasedAnswers.add(pendingAnswer);
-        pendingAnswer = undefined;
+        if (!msg.isSteeredMessage && !msg.isLocalCommand && !parseTaskNotification(msg.content ?? '')) {
+          if (pendingAnswer) unphasedAnswers.add(pendingAnswer);
+          pendingAnswer = undefined;
+        }
       } else if (msg.kind === 'text') {
-        pendingAnswer = !msg.responsePhase && classifyResponse(msg, true) === 'answer' ? msg : undefined;
+        if (msg.content?.trim() || msg.images?.length || msg.files?.length) {
+          pendingAnswer = !msg.responsePhase && classifyResponse(msg, true) === 'answer' ? msg : undefined;
+        }
       } else if (msg.kind === 'tool_use' || msg.kind === 'tool_result' || msg.kind === 'thinking'
         || msg.kind === 'error' || msg.compact || msg.contextCleared) {
         pendingAnswer = undefined;
@@ -427,6 +446,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[], turnComp
       // Carried through so a rendered user bubble can address its own
       // transcript row when the user edits or forks from it.
       transcriptAnchorId: msg.transcriptAnchorId,
+      isSteeredMessage: msg.isSteeredMessage,
       compact: msg.compact,
       contextCleared: msg.contextCleared,
       // Set by the provider only on an assistant reply, and only when it knows
@@ -649,13 +669,50 @@ export function normalizedToChatMessages(messages: NormalizedMessage[], turnComp
 
   if (pendingQuestions?.length) {
     const nativeQuestions = new Set<string>();
+    let currentTurnStart = -1;
     for (let index = converted.length - 1; index >= 0; index--) {
       const row = converted[index];
-      if (row.type === 'user') break;
+      if (row.type === 'user' && !row.isSteeredMessage && !row.isLocalCommand && !row.sideQuestion) {
+        currentTurnStart = index;
+        break;
+      }
       const text = row.responseKind === 'question' && !row.toolResult ? promptText(row.toolName, row.toolInput) : undefined;
       if (text) nativeQuestions.add(text);
     }
     for (const request of pendingQuestions) {
+      if (isPlanTool(request.toolName)) {
+        const plan = planText(request.input);
+        const fallbackInput = JSON.stringify({ plan });
+        // A permission replay can arrive before its tool row, or independently
+        // of it. Match an unfinished card in this turn before filling that gap.
+        let matchingIndex = -1;
+        let incompleteIndex = -1;
+        for (let index = converted.length - 1; index > currentTurnStart; index--) {
+          const row = converted[index];
+          if (!row.isToolUse || row.toolResult || row.responseKind || !isPlanTool(row.toolName)) continue;
+          const currentPlan = planText(row.toolInput);
+          if (!plan || currentPlan === plan) {
+            matchingIndex = index;
+            break;
+          }
+          if (!currentPlan && incompleteIndex === -1) incompleteIndex = index;
+        }
+        const index = matchingIndex >= 0 ? matchingIndex : incompleteIndex;
+        if (index >= 0) {
+          const row = converted[index];
+          converted[index] = { ...row, responseKind: 'question', responseId: request.requestId,
+            toolInput: planText(row.toolInput) ? row.toolInput : fallbackInput };
+        } else {
+          const receivedAt = request.receivedAt ? new Date(request.receivedAt).getTime() : Number.NaN;
+          const time = Number.isFinite(receivedAt) ? receivedAt : Date.now();
+          const after = converted.findIndex((message) => new Date(message.timestamp).getTime() > time);
+          converted.splice(after < 0 ? converted.length : after, 0, {
+            type: 'assistant', content: '', timestamp: time, isToolUse: true, toolName: request.toolName,
+            toolId: request.requestId, toolInput: fallbackInput, responseKind: 'question', responseId: request.requestId,
+          });
+        }
+        continue;
+      }
       const content = promptText(request.toolName, request.input);
       if (!content || nativeQuestions.has(content) || !request.receivedAt) continue;
       const time = new Date(request.receivedAt).getTime();

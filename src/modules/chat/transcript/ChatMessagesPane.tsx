@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { memo, useCallback, useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 
 import type { BackgroundTaskSummary,
@@ -9,7 +9,7 @@ import type { BackgroundTaskSummary,
   LLMProvider,
   ProviderModelActions,
   ProviderModelsDefinition } from '@/shared/types';
-import { getIntrinsicMessageKey } from '@/modules/chat/utils/messageKeys';
+import { getIntrinsicMessageKey, getMessageKeys } from '@/modules/chat/utils/messageKeys';
 import { groupConsecutiveTools, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
 import { useLazyRowObserver } from '@/modules/chat/hooks/useLazyRowObserver';
 import LazyMessageRow from '@/modules/chat/transcript/LazyMessageRow';
@@ -58,6 +58,7 @@ type ChatMessagesPaneProps = {
   visibleMessageCount: number;
   visibleMessages: ChatMessage[];
   unreadIndex?: number;
+  retryUnreadPage?: () => void;
   loadEarlierMessages: () => void;
   revealMessage: (message: ChatMessage) => void;
   /** The session's running background tasks from the activity map, for the strip to list ones whose rows are not loaded. */
@@ -128,6 +129,7 @@ function ChatMessagesPane({
   visibleMessageCount,
   visibleMessages,
   unreadIndex = -1,
+  retryUnreadPage,
   loadEarlierMessages,
   revealMessage,
   backgroundTasks,
@@ -148,7 +150,7 @@ function ChatMessagesPane({
   showThinking,
   selectedProject,
 }: ChatMessagesPaneProps) {
-  const { t } = useTranslation('chat');
+  const { t } = useTranslation(['chat', 'common']);
   const lazyRows = useLazyRowObserver(scrollContainerRef);
   const groupedVisibleMessages = useMemo(
     () => groupConsecutiveTools(visibleMessages, Boolean(showThinking)),
@@ -163,37 +165,7 @@ function ChatMessagesPane({
     });
     return indices;
   }, [chatMessages.length, visibleMessages]);
-  // Stable, deterministic keys for the messages rendered this pass.
-  //
-  // A server refresh can replace source records with equivalent new objects, so
-  // object identity is not a durable React key across pagination or hydration.
-  // Deriving keys from this render's ordered messages (intrinsic key,
-  // disambiguated by occurrence index on collision) preserves existing DOM
-  // nodes and component state when older history is prepended.
-  const messageKeyMap = useMemo(() => {
-    const keys = new WeakMap<ChatMessage, string>();
-    const occurrences = new Map<string, number>();
-    const assign = (message: ChatMessage) => {
-      const intrinsicKey = getIntrinsicMessageKey(message) ?? 'message-generated';
-      const seen = occurrences.get(intrinsicKey) ?? 0;
-      occurrences.set(intrinsicKey, seen + 1);
-      keys.set(message, seen === 0 ? intrinsicKey : `${intrinsicKey}__${seen}`);
-    };
-    for (const item of groupedVisibleMessages) {
-      if (isToolGroupItem(item)) {
-        item.messages.forEach(assign);
-      } else {
-        assign(item);
-      }
-    }
-    return keys;
-  }, [groupedVisibleMessages]);
-
-  const getMessageKey = useCallback(
-    (message: ChatMessage) =>
-      messageKeyMap.get(message) ?? getIntrinsicMessageKey(message) ?? 'message-generated',
-    [messageKeyMap],
-  );
+  const messageKeys = useMemo(() => getMessageKeys(chatMessages), [chatMessages]);
 
   return (
     <div
@@ -204,7 +176,7 @@ function ChatMessagesPane({
         hasActivityIndicator ? 'pb-12 sm:pb-14' : 'pb-3 sm:pb-4'
       }`}
     >
-      {chatMessages.length > 0 && (
+      {(chatMessages.length > 0 || retryUnreadPage) && (
         <div className="pointer-events-none sticky right-4 top-3 z-10 mb-2 flex items-start justify-between gap-2 sm:px-4">
           {/* Running background work stays in view while the transcript scrolls under it. */}
           <div className="pointer-events-auto min-w-0 pl-4 sm:pl-0">
@@ -217,19 +189,30 @@ function ChatMessagesPane({
               onLoadAll={loadAllMessages}
             />
           </div>
-          <div className="pointer-events-auto">
-            <ChatExportMenu
-              messages={chatMessages}
-              sessionTitle={selectedSession?.summary || selectedSession?.title}
-              provider={provider}
-              selectedProject={selectedProject}
-              createDiff={createDiff}
-              onLoadFullTranscript={onLoadFullTranscript}
-            />
+          <div className="pointer-events-auto flex items-center gap-2">
+            {retryUnreadPage && (
+              <button
+                type="button"
+                className="rounded-md bg-background px-2 py-1 text-sm underline hover:text-primary"
+                onClick={retryUnreadPage}
+              >
+                {t('common:buttons.retry')}
+              </button>
+            )}
+            {chatMessages.length > 0 && (
+              <ChatExportMenu
+                messages={chatMessages}
+                sessionTitle={selectedSession?.summary || selectedSession?.title}
+                provider={provider}
+                selectedProject={selectedProject}
+                createDiff={createDiff}
+                onLoadFullTranscript={onLoadFullTranscript}
+              />
+            )}
           </div>
         </div>
       )}
-      <div className="mx-auto w-full chat-content-width space-y-3 px-2 sm:space-y-4 sm:px-4">
+      <div data-transcript-content className="mx-auto w-full chat-content-width space-y-3 px-2 sm:space-y-4 sm:px-4">
       {(isLoadingSessionMessages || isProcessing) && chatMessages.length === 0 ? (
         <div className="mt-8 text-center text-gray-500 dark:text-gray-400">
           <div className="flex items-center justify-center space-x-2">
@@ -319,7 +302,8 @@ function ChatMessagesPane({
 
                 return (
                   <LazyMessageRow
-                    key={`tool-group-${getMessageKey(item.messages[0])}`}
+                    key={`tool-group-${messageKeys.get(item.messages[0])}`}
+                    groupMessageKeys={item.messages.map(message => messageKeys.get(message)!)}
                     lazyRows={lazyRows}
                     timestamp={item.timestamp}
                     initiallyNearViewport={initiallyNearViewport}
@@ -346,7 +330,8 @@ function ChatMessagesPane({
 
               return (
                 <LazyMessageRow
-                  key={getMessageKey(item)}
+                  key={messageKeys.get(item)}
+                  messageKey={messageKeys.get(item)}
                   lazyRows={lazyRows}
                   timestamp={item.timestamp}
                   responseIndex={responseIndices.get(item)}

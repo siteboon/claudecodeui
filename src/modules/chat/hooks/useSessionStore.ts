@@ -10,7 +10,9 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
-import type { LLMProvider, NormalizedMessage } from '@/shared/types';
+import type { LLMProvider, NormalizedMessage, SideQuestion } from '@/shared/types';
+import { classifyResponse, getSessionReadSnapshot, reconcileSessionReadPositionAfterEdit, rewindSessionReadPosition } from '@/shared/utils';
+import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
 import { removeOptimisticUserEchoes } from '@/modules/chat/utils/sessionMessageReconciliation';
 import {
@@ -30,6 +32,8 @@ import type { SessionMessagesRequestOptions } from '@/modules/chat/utils/session
 
 export type SessionStatus = 'idle' | 'loading' | 'streaming' | 'error';
 
+type HistoryEditBoundary = { provider: 'claude' | 'codex'; throughId: string | null };
+
 export type SessionSlot = {
   serverMessages: NormalizedMessage[];
   realtimeMessages: NormalizedMessage[];
@@ -42,6 +46,16 @@ export type SessionSlot = {
    * request calculates its offset after any latest-page refresh completes.
    */
   _historyMutationQueue: Promise<void>;
+  /** @internal Advances when a transcript edit invalidates existing requests. */
+  _historyRevision: number;
+  /** @internal A transcript cut awaiting authoritative provider history. */
+  _pendingHistoryEdit?: {
+    anchorId: string;
+    previousRealtime: NormalizedMessage[];
+    previousReceipt: ReturnType<typeof getSessionReadSnapshot>;
+    boundary?: HistoryEditBoundary;
+    ready: boolean;
+  };
   status: SessionStatus;
   fetchedAt: number;
   total: number;
@@ -73,6 +87,7 @@ function createEmptySlot(): SessionSlot {
     // endpoint with it.
     tokenUsage: undefined,
     _historyMutationQueue: Promise.resolve(),
+    _historyRevision: 0,
   };
 }
 
@@ -81,6 +96,7 @@ type SessionHistoryPage = {
   total: number;
   hasMore: boolean;
   tokenUsage?: unknown;
+  sideQuestions?: SideQuestion[];
 };
 
 function enqueueHistoryMutation<T>(
@@ -98,33 +114,39 @@ function enqueueHistoryMutation<T>(
 async function requestSessionHistoryPage(
   sessionId: string,
   options: SessionMessagesRequestOptions,
+  visitSignal?: AbortSignal,
 ): Promise<SessionHistoryPage> {
-  const response = await api.providers.sessionMessages(sessionId, options, {
-    signal: AbortSignal.timeout(SESSION_HISTORY_REQUEST_TIMEOUT_MS),
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const controller = new AbortController();
+  const cancelVisit = () => controller.abort(visitSignal?.reason);
+  const timer = setTimeout(() => controller.abort(new DOMException('History request timed out', 'TimeoutError')),
+    SESSION_HISTORY_REQUEST_TIMEOUT_MS);
+  if (visitSignal?.aborted) cancelVisit();
+  else visitSignal?.addEventListener('abort', cancelVisit, { once: true });
 
-  const body = await response.json();
-  const data = body?.data ?? body;
-  const messages: NormalizedMessage[] = Array.isArray(data.messages) ? data.messages : [];
+  try {
+    const response = await api.providers.sessionMessages(sessionId, options, { signal: controller.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
-  // The server sends the session's whole side-question list on every page
-  // (not just the page's own rows), so the store is replaced here rather
-  // than merged, regardless of which page this request fetched.
-  if (Array.isArray(data.sideQuestions)) {
-    sideQuestionStore.replaceForSession(sessionId, data.sideQuestions);
+    const body = await response.json();
+    const data = body?.data ?? body;
+    if (!Array.isArray(data?.messages)) throw new Error('History response is missing messages');
+    const messages: NormalizedMessage[] = data.messages;
+
+    return {
+      messages,
+      sideQuestions: Array.isArray(data.sideQuestions) ? data.sideQuestions : undefined,
+      total: typeof data.total === 'number' ? data.total : messages.length,
+      hasMore: Boolean(data.hasMore),
+      ...(
+        data && typeof data === 'object' && 'tokenUsage' in data
+          ? { tokenUsage: data.tokenUsage }
+          : {}
+      ),
+    };
+  } finally {
+    clearTimeout(timer);
+    visitSignal?.removeEventListener('abort', cancelVisit);
   }
-
-  return {
-    messages,
-    total: typeof data.total === 'number' ? data.total : messages.length,
-    hasMore: Boolean(data.hasMore),
-    ...(
-      data && typeof data === 'object' && 'tokenUsage' in data
-        ? { tokenUsage: data.tokenUsage }
-        : {}
-    ),
-  };
 }
 
 /**
@@ -432,6 +454,7 @@ async function refreshLatestSlotFromServer(
   slot: SessionSlot,
   limit: number,
   canRequest: CanRequestHistory = () => true,
+  signal?: AbortSignal,
 ): Promise<LatestHistoryRefreshResult> {
   if (!canRequest()) {
     return { applied: false, changed: false, deferred: true };
@@ -440,11 +463,21 @@ async function refreshLatestSlotFromServer(
   const previousServerMessages = slot.serverMessages;
   const previousTotal = slot.total;
   const previousHasMore = slot.hasMore;
+  const initialSideQuestions = sideQuestionStore.forSession(sessionId);
   const latestPage = await requestSessionHistoryPage(sessionId, {
     limit,
     offset: 0,
-  });
+  }, signal);
 
+  if (!canRequest()) return { applied: false, changed: false, deferred: true };
+
+  let acceptedSideQuestions = latestPage.sideQuestions;
+
+  const ownsSideQuestions = sideQuestionStore.forSession(sessionId) === initialSideQuestions;
+  if (latestPage.sideQuestions && ownsSideQuestions) {
+    sideQuestionStore.replaceForSession(sessionId, latestPage.sideQuestions);
+  }
+  const sideQuestionsAfterLatest = sideQuestionStore.forSession(sessionId);
   let nextServerMessages: NormalizedMessage[] | null = null;
   let nextHasMore = previousHasMore;
 
@@ -479,7 +512,8 @@ async function refreshLatestSlotFromServer(
         return { applied: false, changed: false, deferred: true };
       }
 
-      const bridgePage = await requestSessionHistoryPage(sessionId, bridgeRequest);
+      const bridgePage = await requestSessionHistoryPage(sessionId, bridgeRequest, signal);
+      if (!canRequest()) return { applied: false, changed: false, deferred: true };
       if (bridgePage.total !== latestPage.total) {
         console.warn(`[SessionStore] History changed while bridging ${sessionId}; retaining cached suffix.`);
         return { applied: false, changed: false, deferred: false };
@@ -495,6 +529,7 @@ async function refreshLatestSlotFromServer(
         return { applied: false, changed: false, deferred: false };
       }
 
+      acceptedSideQuestions = bridgePage.sideQuestions ?? acceptedSideQuestions;
       fetchedWindow = bridgeMerge.messages;
       oldestFetchedPage = bridgePage;
       bridgeRowsFetched += bridgePage.messages.length;
@@ -520,6 +555,13 @@ async function refreshLatestSlotFromServer(
     }
   }
 
+  if (!canRequest()) {
+    return { applied: false, changed: false, deferred: true };
+  }
+  if (nextServerMessages && ownsSideQuestions && acceptedSideQuestions !== latestPage.sideQuestions
+    && acceptedSideQuestions && sideQuestionStore.forSession(sessionId) === sideQuestionsAfterLatest) {
+    sideQuestionStore.replaceForSession(sessionId, acceptedSideQuestions);
+  }
   let changed = false;
   if (
     latestPage.tokenUsage !== undefined
@@ -546,6 +588,96 @@ async function refreshLatestSlotFromServer(
   recomputeMergedIfNeeded(slot);
 
   return { applied: true, changed: true, deferred: false };
+}
+
+/** Replaces the cached server window while preserving newer unsaved live rows. */
+function replaceHistoryPage(
+  sessionId: string,
+  slot: SessionSlot,
+  page: SessionHistoryPage,
+  offset: number,
+  initialSideQuestions: ReturnType<typeof sideQuestionStore.forSession>,
+) {
+  if (page.sideQuestions && sideQuestionStore.forSession(sessionId) === initialSideQuestions) {
+    sideQuestionStore.replaceForSession(sessionId, page.sideQuestions);
+  }
+  if (page.tokenUsage !== undefined) slot.tokenUsage = page.tokenUsage;
+  slot.serverMessages = page.messages;
+  slot.total = page.total;
+  slot.hasMore = page.hasMore;
+  slot.offset = offset + page.messages.length;
+  slot.fetchedAt = Date.now();
+  slot.realtimeMessages = pruneRealtimeSupersededByServer(page.messages, slot.realtimeMessages);
+  recomputeMergedIfNeeded(slot);
+}
+
+/** Locates the surviving prefix using the provider's inclusive resume address. */
+function retainedHistoryAfterEdit(
+  messages: NormalizedMessage[], boundary: HistoryEditBoundary | undefined,
+): NormalizedMessage[] {
+  if (!boundary?.throughId) return EMPTY;
+  const { provider, throughId } = boundary;
+  if (provider === 'claude') {
+    // Each content block from the resumed assistant row adds a numeric suffix to its UUID.
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const { id } = messages[i];
+      if (id === throughId || (id.startsWith(throughId + '_') && /^\d+$/.test(id.slice(throughId.length + 1)))) {
+        return messages.slice(0, i + 1);
+      }
+    }
+    return EMPTY;
+  }
+  // Codex forks through an entire turn. Its user row carries that native turn ID.
+  const index = messages.findIndex((row) => row.transcriptAnchorId === throughId);
+  if (index < 0) return EMPTY;
+  const nextTurn = messages.findIndex((row, i) =>
+    i > index && row.kind === 'text' && row.role === 'user' && !row.isSteeredMessage
+    && !row.isLocalCommand && row.transcriptAnchorId !== throughId,
+  );
+  // The run may stop after the fork and before it stores a replacement prompt.
+  return nextTurn < 0 ? messages : messages.slice(0, nextTurn);
+}
+
+/** Reopens the provider transcript after an edit has settled. */
+async function reconcileHistoryEdit(
+  sessionId: string,
+  slot: SessionSlot,
+  canRequest: CanRequestHistory,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const edit = slot._pendingHistoryEdit;
+  if (!edit?.ready || !canRequest()) return false;
+  const revision = slot._historyRevision;
+  const initialSideQuestions = sideQuestionStore.forSession(sessionId);
+  const page = await requestSessionHistoryPage(sessionId, { limit: null, offset: 0 }, signal);
+  if (!canRequest()) return false;
+  if (page.hasMore) throw new Error('Could not load complete history after an edit');
+
+  // A failed rewind can leave the original prompt and its responses intact.
+  const editWasApplied = !page.messages.some((message) => message.transcriptAnchorId === edit.anchorId);
+  if (editWasApplied) {
+    const retained = retainedHistoryAfterEdit(page.messages, edit.boundary);
+    await reconcileSessionReadPositionAfterEdit(
+      sessionId,
+      normalizedToChatMessages(page.messages, true),
+      edit.previousReceipt,
+      () => slot._historyRevision === revision && canRequest(),
+      normalizedToChatMessages(retained, true),
+    );
+    if (!canRequest()) return false;
+  }
+  if (!editWasApplied) {
+    slot.realtimeMessages = slot.realtimeMessages.filter((message) => message.replacesAnchorId !== edit.anchorId);
+  } else {
+    const beforeEdit = new Set(edit.previousRealtime);
+    const replacement = edit.previousRealtime.filter((message) => message.replacesAnchorId === edit.anchorId).at(-1);
+    slot.realtimeMessages = slot.realtimeMessages.filter((message) => message === replacement || !beforeEdit.has(message));
+  }
+
+  slot._pendingHistoryEdit = undefined;
+  replaceHistoryPage(sessionId, slot, page, 0, initialSideQuestions);
+  slot.status = 'idle';
+  return true;
 }
 
 // ─── Stale threshold ─────────────────────────────────────────────────────────
@@ -594,44 +726,45 @@ export function useSessionStore() {
       limit?: number | null;
       offset?: number;
       canRequest?: CanRequestHistory;
+      signal?: AbortSignal;
     } = {},
   ) => {
     const slot = getSlot(sessionId);
-    slot.status = 'loading';
-    notify(sessionId);
+    const revision = slot._historyRevision;
+    const { canRequest, signal, ...requestOptions } = opts;
+    const ownsHistory = () => slot._historyRevision === revision && !signal?.aborted && (canRequest?.() ?? true);
 
     return enqueueHistoryMutation(slot, async () => {
-      const { canRequest = () => true, ...requestOptions } = opts;
-      if (!canRequest()) {
-        slot.status = 'idle';
-        notify(sessionId);
-        return null;
-      }
+      if (!ownsHistory()) return null;
+      const previousStatus = slot.status;
+      slot.status = 'loading';
+      notify(sessionId);
 
       try {
-        const data = await requestSessionHistoryPage(sessionId, requestOptions);
-        slot.serverMessages = data.messages;
-        slot.total = data.total;
-        slot.hasMore = data.hasMore;
-        slot.offset = (requestOptions.offset ?? 0) + data.messages.length;
-        slot.fetchedAt = Date.now();
-        slot.status = 'idle';
-        slot.realtimeMessages = pruneRealtimeSupersededByServer(
-          slot.serverMessages,
-          slot.realtimeMessages,
-        );
-        recomputeMergedIfNeeded(slot);
-        if (data.tokenUsage !== undefined) {
-          slot.tokenUsage = data.tokenUsage;
+        if (slot._pendingHistoryEdit) {
+          if (!slot._pendingHistoryEdit.ready) return { ...slot, status: previousStatus };
+          if (!await reconcileHistoryEdit(sessionId, slot, ownsHistory, signal)) return null;
+        } else {
+          const initialSideQuestions = sideQuestionStore.forSession(sessionId);
+          const data = await requestSessionHistoryPage(sessionId, requestOptions, signal);
+          if (!ownsHistory()) return null;
+          replaceHistoryPage(sessionId, slot, data, requestOptions.offset ?? 0, initialSideQuestions);
         }
+        slot.status = 'idle';
 
         notify(sessionId);
-        return slot;
+        return { ...slot };
       } catch (error) {
+        if (!ownsHistory()) return null;
         console.error(`[SessionStore] fetch failed for ${sessionId}:`, error);
         slot.status = 'error';
         notify(sessionId);
-        return slot;
+        return { ...slot };
+      } finally {
+        if (slot.status === 'loading') {
+          slot.status = previousStatus;
+          notify(sessionId);
+        }
       }
     });
   }, [getSlot, notify]);
@@ -644,16 +777,28 @@ export function useSessionStore() {
     opts: {
       limit?: number;
       canRequest?: CanRequestHistory;
+      signal?: AbortSignal;
     } = {},
   ) => {
     const slot = getSlot(sessionId);
+    const revision = slot._historyRevision;
+    const canRequest = () => slot._historyRevision === revision && !opts.signal?.aborted && (opts.canRequest?.() ?? true);
+
     return enqueueHistoryMutation(slot, async () => {
       let prependedCount = 0;
       let changed = false;
-      const canRequest = opts.canRequest ?? (() => true);
-      if (!slot.hasMore || !canRequest()) return { slot, prependedCount };
+      if (!canRequest()) return { slot, prependedCount };
 
       try {
+        if (slot._pendingHistoryEdit) {
+          const previousOffset = slot.offset;
+          if (await reconcileHistoryEdit(sessionId, slot, canRequest, opts.signal)) {
+            prependedCount = Math.max(0, slot.offset - previousOffset);
+            notify(sessionId);
+          }
+          return { slot, prependedCount };
+        }
+        if (!slot.hasMore) return { slot, prependedCount };
         // A tail-relative offset can shift while JSONL is still growing. One
         // bounded latest-page reconciliation realigns the cache, after which
         // the older-page request is retried once with the new raw-row offset.
@@ -662,10 +807,15 @@ export function useSessionStore() {
 
           const cachedMessages = slot.serverMessages;
           const expectedTotal = slot.total;
+          const initialSideQuestions = sideQuestionStore.forSession(sessionId);
           const data = await requestSessionHistoryPage(sessionId, {
             limit: opts.limit ?? SESSION_MESSAGES_PAGE_SIZE,
             offset: slot.offset,
-          });
+          }, opts.signal);
+          if (!canRequest()) break;
+          if (data.sideQuestions && sideQuestionStore.forSession(sessionId) === initialSideQuestions) {
+            sideQuestionStore.replaceForSession(sessionId, data.sideQuestions);
+          }
           const olderMerge = mergeOlderServerPage(cachedMessages, data.messages);
           const shiftedWhileFetching = (
             data.total !== expectedTotal
@@ -680,6 +830,7 @@ export function useSessionStore() {
               slot,
               SESSION_MESSAGES_PAGE_SIZE,
               canRequest,
+              opts.signal,
             );
             changed = changed || latestResult.changed;
             if (!latestResult.applied) break;
@@ -702,6 +853,7 @@ export function useSessionStore() {
         if (changed) notify(sessionId);
         return { slot, prependedCount };
       } catch (error) {
+        if (!canRequest()) return { slot, prependedCount };
         console.error(`[SessionStore] fetchMore failed for ${sessionId}:`, error);
         if (changed) notify(sessionId);
         return { slot, prependedCount };
@@ -710,10 +862,6 @@ export function useSessionStore() {
   }, [getSlot, notify]);
 
   /**
-   * Append a realtime (WebSocket) message to the correct session slot.
-   * This works regardless of which session is actively viewed.
-   */
-  /**
    * Drops the message carrying `anchorId` and everything after it.
    *
    * Sent when an already-sent message is edited: the replacement streams in
@@ -721,15 +869,24 @@ export function useSessionStore() {
    * transcript shows the question twice. Runs on every subscribed client, not
    * just the one that made the edit.
    */
-  const truncateAt = useCallback((sessionId: string, anchorId: string) => {
-    const slot = storeRef.current.get(sessionId);
-    if (!slot) return;
+  const truncateAt = useCallback((sessionId: string, anchorId: string, boundary?: HistoryEditBoundary) => {
+    const slot = getSlot(sessionId);
+    // Even if the edit anchor is outside the cache, pre-edit pages may contain discarded rows.
+    slot._historyRevision++;
 
-    const cutIndex = slot.serverMessages.findIndex(
-      (message) => message.transcriptAnchorId === anchorId,
-    );
-    if (cutIndex < 0) return;
+    const cutIndex = slot.serverMessages.findIndex((message) => message.transcriptAnchorId === anchorId);
+    // Even a known cut must wait for the provider to finish before new
+    // history responses are allowed to replace the local truncated rows.
+    slot._pendingHistoryEdit = {
+      anchorId, previousRealtime: slot.realtimeMessages,
+      previousReceipt: getSessionReadSnapshot(sessionId), boundary, ready: false,
+    };
+    if (cutIndex < 0) {
+      notify(sessionId);
+      return;
+    }
 
+    rewindSessionReadPosition(sessionId, normalizedToChatMessages(slot.merged, true), anchorId, !slot.hasMore);
     slot.serverMessages = slot.serverMessages.slice(0, cutIndex);
     // Anything already streamed belonged to the turn being replaced — except
     // the replacement itself. The client that made the edit appends its
@@ -748,21 +905,53 @@ export function useSessionStore() {
       // turns it now sits after.
       ? [{ ...replacements[replacements.length - 1], replacesAfterRowCount: cutIndex }]
       : EMPTY;
+    slot._pendingHistoryEdit.previousRealtime = EMPTY;
     // `total` counts what the server would serve; it is about to be re-fetched
     // anyway, but leaving it high makes the pager offer pages that do not exist.
     slot.total = slot.serverMessages.length;
     slot.offset = slot.serverMessages.length;
     recomputeMergedIfNeeded(slot);
     notify(sessionId);
+  }, [getSlot, notify]);
+
+  const finishHistoryEdit = useCallback((sessionId: string, subscribedRevision?: number) => {
+    const slot = storeRef.current.get(sessionId);
+    const edit = slot?._pendingHistoryEdit;
+    if (!edit || edit.ready || (subscribedRevision !== undefined && subscribedRevision !== slot?._historyRevision)) return false;
+    edit.ready = true;
+    notify(sessionId);
+    return true;
   }, [notify]);
 
+  /** Appends a live message even when its session is in the background. */
   const appendRealtime = useCallback((sessionId: string, msg: NormalizedMessage) => {
     const slot = getSlot(sessionId);
     const normalizedMessage =
       msg.sessionId === sessionId
         ? msg
         : { ...msg, sessionId };
-    let updated = [...slot.realtimeMessages, normalizedMessage];
+    // Codex SDK progress frames and their terminal frame share a namespaced
+    // live row ID. The server assigns a new namespace for every execution.
+    const existingIndex = msg.provider === 'codex' && typeof msg.id === 'string' && msg.id.startsWith('codex-live:')
+      ? slot.realtimeMessages.findIndex((row) => row.id === msg.id && row.kind === msg.kind)
+      : -1;
+    let updated = [...slot.realtimeMessages];
+    if (existingIndex >= 0) {
+      const previous = updated[existingIndex];
+      // A row that just became an answer is unread from that frame's time.
+      const becameAnswer = classifyResponse(normalizedMessage) === 'answer' && classifyResponse(previous) !== 'answer';
+      if (becameAnswer) {
+        updated.splice(existingIndex, 1);
+        updated.push(normalizedMessage);
+        if (slot.serverMessages.length === 0) {
+          updated.sort((left, right) => readSortTime(left, 0) - readSortTime(right, 0));
+        }
+      } else {
+        updated[existingIndex] = { ...normalizedMessage, timestamp: previous.timestamp };
+      }
+    } else {
+      updated.push(normalizedMessage);
+    }
     if (updated.length > MAX_REALTIME_MESSAGES) {
       updated = updated.slice(-MAX_REALTIME_MESSAGES);
     }
@@ -781,23 +970,37 @@ export function useSessionStore() {
     opts: {
       limit?: number;
       canRequest?: CanRequestHistory;
+      signal?: AbortSignal;
     } = {},
   ) => {
     const slot = getSlot(sessionId);
+    const revision = slot._historyRevision;
+    const canRequest = () => slot._historyRevision === revision && !opts.signal?.aborted && (opts.canRequest?.() ?? true);
 
     return enqueueHistoryMutation(slot, async () => {
       try {
+        if (slot._pendingHistoryEdit) {
+          const applied = await reconcileHistoryEdit(sessionId, slot, canRequest, opts.signal);
+          if (applied) notify(sessionId);
+          return { slot, applied, changed: applied, deferred: !applied };
+        }
         const result = await refreshLatestSlotFromServer(
           sessionId,
           slot,
           opts.limit ?? SESSION_MESSAGES_PAGE_SIZE,
-          opts.canRequest,
+          canRequest,
+          opts.signal,
         );
         if (result.changed) notify(sessionId);
         return { slot, ...result };
       } catch (error) {
+        if (!canRequest()) return { slot, applied: false, changed: false, deferred: true };
         console.error(`[SessionStore] latest refresh failed for ${sessionId}:`, error);
-        return { slot, applied: false, changed: false, deferred: false };
+        if (slot._pendingHistoryEdit?.ready) {
+          slot.status = 'error';
+          notify(sessionId);
+        }
+        return { slot, applied: false, changed: false, deferred: Boolean(slot._pendingHistoryEdit) };
       }
     });
   }, [getSlot, notify]);
@@ -808,7 +1011,7 @@ export function useSessionStore() {
   const isStale = useCallback((sessionId: string) => {
     const slot = storeRef.current.get(sessionId);
     if (!slot) return true;
-    return Date.now() - slot.fetchedAt > STALE_THRESHOLD_MS;
+    return Boolean(slot._pendingHistoryEdit?.ready) || Date.now() - slot.fetchedAt > STALE_THRESHOLD_MS;
   }, []);
 
   /**
@@ -879,6 +1082,7 @@ export function useSessionStore() {
     fetchMore,
     appendRealtime,
     truncateAt,
+    finishHistoryEdit,
     refreshLatestFromServer,
     setActiveSession,
     isStale,
@@ -887,7 +1091,7 @@ export function useSessionStore() {
     getMessages,
     getSessionSlot,
   }), [
-    fetchFromServer, fetchMore, appendRealtime, truncateAt, refreshLatestFromServer,
+    fetchFromServer, fetchMore, appendRealtime, truncateAt, finishHistoryEdit, refreshLatestFromServer,
     setActiveSession, isStale, updateStreaming, finalizeStreaming,
     getMessages, getSessionSlot,
   ]);

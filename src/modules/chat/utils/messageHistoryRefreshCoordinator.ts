@@ -18,12 +18,14 @@ export function createMessageHistoryRefreshCoordinator(
   canRefreshNow: CanRefreshMessageHistory,
 ): MessageHistoryRefreshCoordinator {
   const pendingSessions = new Set<string>();
+  const requestedTrailingRefresh = new Set<string>();
   const inFlightBySession = new Map<string, Promise<void>>();
 
   const drain = (sessionId: string): Promise<void> => {
     const existing = inFlightBySession.get(sessionId);
     if (existing) {
       pendingSessions.add(sessionId);
+      requestedTrailingRefresh.add(sessionId);
       return existing;
     }
 
@@ -31,12 +33,10 @@ export function createMessageHistoryRefreshCoordinator(
       try {
         do {
           pendingSessions.delete(sessionId);
+          requestedTrailingRefresh.delete(sessionId);
           const completed = await executeRefresh(sessionId);
-          if (completed === false) {
-            pendingSessions.add(sessionId);
-            break;
-          }
-        } while (pendingSessions.has(sessionId) && canRefreshNow(sessionId));
+          if (completed === false) pendingSessions.add(sessionId);
+        } while (requestedTrailingRefresh.has(sessionId) && canRefreshNow(sessionId));
       } catch {
         pendingSessions.add(sessionId);
       }
@@ -66,6 +66,7 @@ export function createMessageHistoryRefreshCoordinator(
 
     discardPending(sessionId: string): void {
       pendingSessions.delete(sessionId);
+      requestedTrailingRefresh.delete(sessionId);
     },
 
     hasPending(sessionId: string): boolean {

@@ -1194,6 +1194,7 @@ async function queryClaudeSDK(
   // turn of its own.
   const pendingSteerIds = new Set<string>();
   let steerFollowUpTimer: ReturnType<typeof setTimeout> | null = null;
+  let nextSteerStartsTurn = false;
   let idleReleaseTimer: ReturnType<typeof setTimeout> | null = null;
   // The client is told the turn is over as soon as `result` lands, even though
   // the process lingers, so the UI never waits out the idle hold.
@@ -1612,11 +1613,13 @@ async function queryClaudeSDK(
     // drops them instead, so the run cannot sit "processing" until the idle
     // ceiling with nothing coming.
     const awaitSteerFollowUp = () => {
+      nextSteerStartsTurn = true;
       if (steerFollowUpTimer) {
         clearTimeout(steerFollowUpTimer);
       }
       steerFollowUpTimer = setTimeout(() => {
         steerFollowUpTimer = null;
+        nextSteerStartsTurn = false;
         console.warn(`[Claude SDK] Steered message(s) never started a follow-up turn for session ${sessionKey()}; ending the run.`);
         pendingSteerIds.clear();
         settleTurnResult();
@@ -1660,15 +1663,19 @@ async function queryClaudeSDK(
         const echoedId = typeof message.uuid === 'string' ? message.uuid : '';
         pendingSteerIds.delete(echoedId);
         if (steeredMessageIds.has(echoedId)) {
+          const startsTurn = nextSteerStartsTurn;
+          nextSteerStartsTurn = false;
           if (steerFollowUpTimer && pendingSteerIds.size === 0) {
             clearTimeout(steerFollowUpTimer);
             steerFollowUpTimer = null;
           }
           // Shown now, where Claude read it, on every tab watching the run.
           for (const steered of context.normalizeMessage(transformMessage(message), capturedSessionId || sessionId || null)) {
-            // A message read mid-turn is stored as an attachment of the turn,
-            // not a user row of its own, so it is no anchor for editing.
-            delete steered.transcriptAnchorId;
+            if (!startsTurn) {
+              // Mid-turn steering is stored as an attachment and has no edit anchor.
+              delete steered.transcriptAnchorId;
+              if (steered.kind === 'text' && steered.role === 'user') steered.isSteeredMessage = true;
+            }
             ws.send(steered);
           }
         }

@@ -144,7 +144,12 @@ export function useChatRealtimeHandlers({
           // session drops the superseded turns before the replacement streams
           // in, so a second tab does not end up showing the question twice.
           if (sid && typeof msg.anchorId === 'string') {
-            sessionStore.truncateAt(sid, msg.anchorId);
+            const { provider, resumeThroughId } = msg;
+            const boundary = (provider === 'claude' || provider === 'codex')
+              && (typeof resumeThroughId === 'string' || resumeThroughId === null)
+              ? { provider, throughId: resumeThroughId } as const
+              : undefined;
+            sessionStore.truncateAt(sid, msg.anchorId, boundary);
           }
           return;
         }
@@ -159,17 +164,24 @@ export function useChatRealtimeHandlers({
           } else {
             // Idle ack: ignore it if a newer request started after the
             // subscribe was sent — the ack describes the older state.
-            onSessionIdle?.(sid, {
-              ifStartedBefore: statusCheckSentAtRef.current.get(sid),
-            });
+            const subscribedAt = statusCheckSentAtRef.current.get(sid);
+            onSessionIdle?.(sid, { ifStartedBefore: subscribedAt });
+            if (msg.isProcessing === false && typeof msg.historyRevision === 'number'
+              && sessionStore.finishHistoryEdit(sid, msg.historyRevision) && sid === activeViewSessionId) {
+              void requestLatestMessages(sid, isActiveRef.current);
+            }
           }
 
           const isViewedSession = sid === activeViewSessionId;
           if (isViewedSession && Array.isArray(msg.pendingPermissions)) {
-            const nextPendingPermissionRequests = (msg.pendingPermissions as PendingPermissionRequest[]).map((request) => ({
-              ...request, sessionId: sid, receivedAt: request.receivedAt ?? new Date(),
-            }));
-            const hadActionablePermissionRequests = hasActionablePermissionRequests(pendingPermissionRequestsRef.current);
+            const previousPendingPermissionRequests = pendingPermissionRequestsRef.current;
+            const nextPendingPermissionRequests = (msg.pendingPermissions as PendingPermissionRequest[]).map((request) => {
+              const previous = previousPendingPermissionRequests.find((pending) =>
+                pending.sessionId === sid && pending.requestId === request.requestId,
+              );
+              return { ...request, sessionId: sid, receivedAt: request.receivedAt ?? previous?.receivedAt ?? new Date() };
+            });
+            const hadActionablePermissionRequests = hasActionablePermissionRequests(previousPendingPermissionRequests);
             const hasPendingActionablePermissionRequests = hasActionablePermissionRequests(nextPendingPermissionRequests);
 
             pendingPermissionRequestsRef.current = nextPendingPermissionRequests;
@@ -361,9 +373,11 @@ export function useChatRealtimeHandlers({
             setPendingPermissionRequests([]);
           }
 
+          const needsEditRefresh = sid ? sessionStore.finishHistoryEdit(sid) : false;
           if (msg.aborted) {
-            // Abort was requested — the complete event confirms it. No
-            // further UI action is needed beyond clearing the entry above.
+            if (sid && needsEditRefresh && sid === activeViewSessionId) {
+              void requestLatestMessages(sid, isActiveRef.current);
+            }
             break;
           }
 

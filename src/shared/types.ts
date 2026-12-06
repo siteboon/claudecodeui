@@ -373,11 +373,27 @@ export type SessionReadPosition = {
   responseId?: string;
   fingerprint?: string;
   turnFingerprint?: string;
-  tie?: number;
+  /** Identity and original clock of the preceding user prompt, when available. */
+  turnId?: string;
+  turnTime?: number;
+  /** Occurrence among responses with the same fingerprint after the preceding prompt. */
+  turnResponseOrdinal?: number;
+  /** Identifies an anonymous response by a prefix measured from the start of history. */
+  anonymousPage?: {
+    fromHistoryStart: true;
+    /** Position and length count prompts and responses only when set. */
+    identityRowsOnly?: true;
+    signature: string;
+    clockIndependentSignature?: string;
+    index: number;
+    length: number;
+  };
 };
 
 /** One rendered entry in a chat transcript — user turn, assistant turn, tool call and result, local command output, or subagent container — and the shape the chat message list and message components consume. */
 export type ChatMessage = {
+  /** User text injected within an active turn and excluded from read-cursor anchors. */
+  isSteeredMessage?: boolean;
   /** Present only on a response the reader can resume at, after provider and turn classification. */
   responseKind?: ResponseKind;
   /** Stable provider row identifier, when supplied; generated client or history IDs are excluded. */
@@ -572,6 +588,8 @@ export type NormalizedMessage = {
   /** Identity of an assistant response that survives rebuilding the transcript; omitted for synthetic row IDs. */
   responseId?: string;
   id: string;
+  /** A Claude prompt read within a running turn, rather than starting another one. */
+  isSteeredMessage?: boolean;
   /**
    * The provider's own id for the transcript row behind this message, when the
    * provider has stable per-row identity (today: Claude). Sent back as the

@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import type { Project, ServerEvent } from '@/shared/types';
-import { getSessionReadPosition } from '@/shared/utils';
+import { findFirstUnreadResponse, getSessionReadPosition, markResponsesRead } from '@/shared/utils';
 
 /**
  * The server announces every change to a session's scheduled messages
@@ -90,12 +90,18 @@ test('a scheduled-message announcement does not mark its session as needing atte
   assert.equal(result.current.sidebarSharedProps.attentionSessionIds.has(BACKGROUND_SESSION_ID), true);
 });
 
-test('opening an attention row retains the boundary from before its first background update', async () => {
+test('opening an attention row preserves a previously acknowledged response', async () => {
   const before = '2026-10-19T15:00:00.000Z';
   const session = { id: BACKGROUND_SESSION_ID, lastActivity: before };
   projectsResponse.mockResolvedValue({ ok: true, json: async () => [{ ...project, sessions: [session] }] });
   const { result } = await renderProjectsState();
   await waitFor(() => assert.equal(result.current.sidebarSharedProps.isLoading, false));
+
+  const earlierAnswer = { type: 'assistant', content: 'Read before the update', responseId: 'read-answer',
+    responseKind: 'answer', timestamp: before } as const;
+  markResponsesRead(session.id, [earlierAnswer], 0);
+  const originalPosition = getSessionReadPosition(session.id);
+  assert.equal(originalPosition?.responseId, 'read-answer');
 
   const event = { kind: 'session_upserted', sessionId: session.id, provider: 'codex', project,
     session: { ...session, lastActivity: '2026-10-19T16:01:00.000Z' } };
@@ -104,5 +110,105 @@ test('opening an attention row retains the boundary from before its first backgr
   assert.equal(result.current.sidebarSharedProps.attentionSessionIds.has(session.id), true);
   act(() => result.current.handleSessionSelect(session));
   assert.equal(result.current.sidebarSharedProps.attentionSessionIds.has(session.id), false);
-  assert.deepEqual(getSessionReadPosition(session.id), { throughTime: Date.parse(before) });
+  assert.deepEqual(getSessionReadPosition(session.id), originalPosition);
+});
+
+test('a metadata upsert for an unloaded session does not mark its answer read', async () => {
+  const { result } = await renderProjectsState();
+  await waitFor(() => assert.equal(result.current.sidebarSharedProps.isLoading, false));
+  const id = 'outside-the-sidebar-page';
+  emit({ kind: 'session_upserted', sessionId: id, provider: 'claude', project,
+    session: { id, lastActivity: '2026-10-19T16:01:00.000Z' } });
+  assert.equal(result.current.sidebarSharedProps.attentionSessionIds.has(id), true);
+  const position = getSessionReadPosition(id);
+  assert.ok(position);
+  assert.equal(findFirstUnreadResponse([
+    { type: 'assistant', content: 'The result', responseKind: 'answer', timestamp: '2026-10-19T16:00:58.000Z' },
+  ], position), 0);
+});
+
+test.each([0, 7, 8, undefined])('a same-time upsert with count %s keeps ambiguous answers unread', async (count) => {
+  const timestamp = '2026-10-19T16:01:00.000Z';
+  const session = { id: BACKGROUND_SESSION_ID, lastActivity: timestamp, messageCount: 7 };
+  projectsResponse.mockResolvedValue({ ok: true, json: async () => [{ ...project, sessions: [session] }] });
+  const { result } = await renderProjectsState();
+  await waitFor(() => assert.equal(result.current.sidebarSharedProps.isLoading, false));
+
+  emit({ kind: 'session_upserted', sessionId: session.id, provider: 'claude', project,
+    session: { ...session, messageCount: count } });
+  const position = getSessionReadPosition(session.id);
+  assert.ok(position);
+  assert.equal(findFirstUnreadResponse([
+    { type: 'assistant', content: 'The result', responseKind: 'answer', timestamp },
+  ], position), 0);
+});
+
+test('a canonical upsert keeps answers unread when only the provider alias has activity metadata', async () => {
+  const before = '2026-10-19T16:00:01.000Z';
+  projectsResponse.mockResolvedValue({ ok: true, json: async () => [
+    { ...project, sessions: [{ id: 'native', lastActivity: before }] },
+  ] });
+  const { result } = await renderProjectsState();
+  await waitFor(() => assert.equal(result.current.sidebarSharedProps.isLoading, false));
+  emit({ kind: 'session_upserted', sessionId: 'canonical', providerSessionId: 'native',
+    provider: 'claude', project,
+    session: { id: 'canonical', lastActivity: '2026-10-19T16:00:00.000Z' } });
+  assert.equal(findFirstUnreadResponse([
+    { type: 'assistant', content: 'The answer', responseKind: 'answer', timestamp: '2026-10-19T16:00:00.000Z' },
+  ], getSessionReadPosition('canonical')!), 0);
+});
+
+test('an unloaded session keeps an answer older than its first frame unread', async () => {
+  const { result } = await renderProjectsState();
+  await waitFor(() => assert.equal(result.current.sidebarSharedProps.isLoading, false));
+  const id = 'unloaded-first-frame';
+  emit({ kind: 'text', sessionId: id, timestamp: '2026-10-19T16:00:00.200Z' });
+  const position = getSessionReadPosition(id);
+  assert.ok(position);
+  assert.equal(findFirstUnreadResponse([
+    { type: 'assistant', content: 'The result', responseKind: 'answer', timestamp: '2026-10-19T16:00:00.100Z' },
+  ], position), 0);
+});
+
+test('metadata refreshed ahead of its first activity frame cannot mark the announced answer read', async () => {
+  const id = 'metadata-before-first-frame';
+  const session = { id, lastActivity: '2026-10-19T16:00:01.000Z' };
+  projectsResponse.mockResolvedValue({ ok: true, json: async () => [{ ...project, sessions: [session] }] });
+  const { result } = await renderProjectsState();
+  await waitFor(() => assert.equal(result.current.sidebarSharedProps.isLoading, false));
+  emit({ kind: 'text', sessionId: id, role: 'assistant', timestamp: '2026-10-19T16:00:02.000Z' });
+  const position = getSessionReadPosition(id);
+  assert.ok(position);
+  assert.equal(findFirstUnreadResponse([
+    { type: 'assistant', content: 'The answer', responseKind: 'answer', timestamp: '2026-10-19T16:00:00.000Z' },
+  ], position), 0);
+});
+
+test('a canonical upsert does not mark the viewed provider alias as newly unread', async () => {
+  const alias = { id: 'viewed-provider-native' };
+  projectsResponse.mockResolvedValue({ ok: true, json: async () => [{ ...project, sessions: [alias] }] });
+  const { result } = await renderProjectsState();
+  await waitFor(() => assert.equal(result.current.sidebarSharedProps.isLoading, false));
+  act(() => result.current.handleSessionSelect(alias));
+  emit({ kind: 'session_upserted', sessionId: 'viewed-canonical', providerSessionId: alias.id,
+    provider: 'claude', project, session: { id: 'viewed-canonical' } });
+  assert.equal(getSessionReadPosition('viewed-canonical'), null);
+  assert.equal(result.current.sidebarSharedProps.attentionSessionIds.has('viewed-canonical'), false);
+});
+
+test('a viewed provider alias carries its acknowledged response into the canonical visit', async () => {
+  const alias = { id: 'viewed-native-with-receipt' };
+  const answer = { type: 'assistant', responseKind: 'answer', content: 'Seen', responseId: 'seen-before-rename',
+    timestamp: '2026-10-19T16:00:00.000Z' } as const;
+  const unread = { ...answer, content: 'New', responseId: 'not-seen-yet', timestamp: '2026-10-19T16:00:02.000Z' };
+  projectsResponse.mockResolvedValue({ ok: true, json: async () => [{ ...project, sessions: [alias] }] });
+  const { result } = await renderProjectsState();
+  await waitFor(() => assert.equal(result.current.sidebarSharedProps.isLoading, false));
+  act(() => result.current.handleSessionSelect(alias));
+  markResponsesRead(alias.id, [answer], 0);
+  emit({ kind: 'session_upserted', sessionId: 'canonical-with-receipt', providerSessionId: alias.id,
+    provider: 'claude', project, session: { id: 'canonical-with-receipt' } });
+  const carried = getSessionReadPosition('canonical-with-receipt');
+  assert.equal(carried?.responseId, answer.responseId);
+  assert.equal(findFirstUnreadResponse([answer, unread], carried!), 1);
 });

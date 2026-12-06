@@ -72,7 +72,7 @@ const stable = {
   onGrantToolPermission: () => ({ success: true }),
 };
 
-function paneProps(chatMessages: ChatMessage[]) {
+function paneProps(chatMessages: ChatMessage[], visibleMessageCount = 1000) {
   return {
     ...stable,
     onWheel: noop,
@@ -92,8 +92,8 @@ function paneProps(chatMessages: ChatMessage[]) {
     hasMoreMessages: false,
     totalMessages: chatMessages.length,
     sessionMessagesCount: chatMessages.length,
-    visibleMessageCount: 1000,
-    visibleMessages: chatMessages,
+    visibleMessageCount,
+    visibleMessages: chatMessages.slice(-visibleMessageCount),
     loadEarlierMessages: noop,
     revealMessage: noop,
     sendMessage: noop,
@@ -108,9 +108,9 @@ function paneProps(chatMessages: ChatMessage[]) {
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const pane = (chatMessages: ChatMessage[]) => (
+const pane = (chatMessages: ChatMessage[], visibleMessageCount?: number, unreadIndex?: number) => (
   <UiPreferencesProvider>
-    <ChatMessagesPane {...(paneProps(chatMessages) as any)} />
+    <ChatMessagesPane {...(paneProps(chatMessages, visibleMessageCount) as any)} unreadIndex={unreadIndex} />
   </UiPreferencesProvider>
 );
 /* eslint-enable @typescript-eslint/no-explicit-any */
@@ -143,4 +143,45 @@ test('a stream tick re-renders the growing row, not the collapsed tool groups ab
     [1, 1, 1],
     `only the streaming row may re-render per flush; got ${JSON.stringify(perFlush)}`,
   );
+});
+
+test('a 100-row transcript window emits full indices for the visible response endpoints', () => {
+  const messages = Array.from({ length: 150 }, (_, index): ChatMessage => ({
+    ...assistantRow(index),
+    responseKind: index === 50 || index === 149 ? 'answer' : undefined,
+  }));
+  vi.stubGlobal('IntersectionObserver', undefined);
+  try {
+    const view = render(pane(messages, 100));
+    assert.deepEqual(
+      [...view.container.querySelectorAll<HTMLElement>('[data-response-end]')].map(row => row.dataset.responseEnd),
+      ['50', '149'],
+    );
+    view.unmount();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test.each(['AskUserQuestion', 'ExitPlanMode'])(
+  'an active %s question adjacent to a tool group owns its divider and endpoint',
+  (toolName) => {
+  const messages = Array.from({ length: 150 }, (_, index) => assistantRow(index));
+  for (let index = 17; index <= 20; index++) {
+    messages[index] = { ...toolRow(index, 0), toolName,
+      responseKind: index === 20 ? 'question' : undefined };
+  }
+  vi.stubGlobal('IntersectionObserver', undefined);
+  try {
+    const view = render(pane(messages, 100, 20));
+    assert.equal(view.container.querySelector('[data-unread-divider]'), null);
+    view.rerender(pane(messages, 135, 20));
+    assert.ok(view.container.querySelector('.chat-message.tool > button[aria-expanded]'));
+    const divider = view.container.querySelector('[data-unread-divider]');
+    assert.equal(divider?.parentElement?.dataset.responseIndex, '20');
+    assert.ok(divider?.parentElement?.querySelector('[data-response-end="20"]'));
+    view.unmount();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
