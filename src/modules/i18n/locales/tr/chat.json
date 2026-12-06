@@ -251,6 +251,7 @@
       "sessionMessages": "Oturum mesajları yükleniyor..."
     },
     "messages": {
+      "newMessages": "Yeni mesajlar",
       "showingOf": "{{total}} mesajdan {{shown}} tanesi gösteriliyor",
       "scrollToLoad": "Daha fazlasını yüklemek için yukarı kaydır",
       "showingLast": "Son {{count}} mesaj gösteriliyor ({{total}} toplam)",

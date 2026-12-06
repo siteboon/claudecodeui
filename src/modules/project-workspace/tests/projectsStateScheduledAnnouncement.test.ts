@@ -4,6 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import type { Project, ServerEvent } from '@/shared/types';
+import { getSessionReadPosition } from '@/shared/utils';
 
 /**
  * The server announces every change to a session's scheduled messages
@@ -87,4 +88,21 @@ test('a scheduled-message announcement does not mark its session as needing atte
   // is not passing just because nothing can mark this session.
   emit({ kind: 'text', sessionId: BACKGROUND_SESSION_ID, content: 'DONE' });
   assert.equal(result.current.sidebarSharedProps.attentionSessionIds.has(BACKGROUND_SESSION_ID), true);
+});
+
+test('opening an attention row retains the boundary from before its first background update', async () => {
+  const before = '2026-10-19T15:00:00.000Z';
+  const session = { id: BACKGROUND_SESSION_ID, lastActivity: before };
+  projectsResponse.mockResolvedValue({ ok: true, json: async () => [{ ...project, sessions: [session] }] });
+  const { result } = await renderProjectsState();
+  await waitFor(() => assert.equal(result.current.sidebarSharedProps.isLoading, false));
+
+  const event = { kind: 'session_upserted', sessionId: session.id, provider: 'codex', project,
+    session: { ...session, lastActivity: '2026-10-19T16:01:00.000Z' } };
+  emit(event);
+  emit({ kind: 'text', sessionId: session.id, timestamp: '2026-10-19T16:02:00.000Z' });
+  assert.equal(result.current.sidebarSharedProps.attentionSessionIds.has(session.id), true);
+  act(() => result.current.handleSessionSelect(session));
+  assert.equal(result.current.sidebarSharedProps.attentionSessionIds.has(session.id), false);
+  assert.deepEqual(getSessionReadPosition(session.id), { throughTime: Date.parse(before) });
 });

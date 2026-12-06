@@ -207,6 +207,7 @@
       "sessionMessages": "세션 메시지 로딩 중..."
     },
     "messages": {
+      "newMessages": "새 메시지",
       "showingOf": "{{total}}개 중 {{shown}}개 표시",
       "scrollToLoad": "위로 스크롤하여 더 로드",
       "showingLast": "마지막 {{count}}개 메시지 표시 (총 {{total}}개)",

@@ -3,7 +3,8 @@ import type { MutableRefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { api } from '@/shared/api';
-import type { MarkSessionIdle, SessionActivityMap,Project,ProjectSession,LLMProvider,NormalizedMessage,ChatMessage,DiffCalculator } from '@/shared/types';
+import { useUnreadResponseNavigation } from '@/modules/chat/hooks/useUnreadResponseNavigation';
+import type { MarkSessionIdle, SessionActivityMap,Project,ProjectSession,LLMProvider,NormalizedMessage,ChatMessage,PendingPermissionRequest,DiffCalculator } from '@/shared/types';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
 import { createMessageHistoryRefreshCoordinator } from '@/modules/chat/utils/messageHistoryRefreshCoordinator';
@@ -93,6 +94,7 @@ export function visibleCountToReveal(total: number, index: number, current: numb
 }
 
 type UseChatSessionStateArgs = {
+  pendingPermissionRequests?: PendingPermissionRequest[];
   isActive: boolean;
   selectedProject: Project | null;
   selectedSession: ProjectSession | null;
@@ -200,6 +202,7 @@ export function useChatSessionState({
   sendMessage,
   externalMessageUpdate,
   newSessionTrigger,
+  pendingPermissionRequests,
   processingSessions,
   onSessionIdle,
   resetStreamingState,
@@ -420,7 +423,9 @@ export function useChatSessionState({
   const sideQuestions = useSideQuestions(activeSessionId);
 
   const chatMessages = useMemo(() => {
-    const all = normalizedToChatMessages(storeMessages);
+    const all = normalizedToChatMessages(storeMessages, !isProcessing, pendingPermissionRequests?.filter(
+      (request) => request.sessionId === activeSessionId,
+    ));
     // Show pending user message when no session data exists yet (new session, pre-backend-response)
     if (pendingUserMessage && all.length === 0) {
       return [pendingUserMessage];
@@ -432,7 +437,7 @@ export function useChatSessionState({
       hasOlder: hasMoreMessages,
       failedText: t('sideQuestion.failed'),
     });
-  }, [storeMessages, pendingUserMessage, sideQuestions, hasMoreMessages, t]);
+  }, [storeMessages, isProcessing, pendingPermissionRequests, activeSessionId, pendingUserMessage, sideQuestions, hasMoreMessages, t]);
 
   /* ---------------------------------------------------------------- */
   /*  addMessage                                                       */
@@ -482,7 +487,7 @@ export function useChatSessionState({
   }, []);
 
   const loadOlderMessages = useCallback(
-    async (container: HTMLDivElement) => {
+    async (container: HTMLDivElement, restoreScroll = true) => {
       if (!isActive) return false;
       if (!container || isLoadingMoreRef.current || isLoadingMoreMessages) return false;
       if (allMessagesLoadedRef.current) return false;
@@ -490,7 +495,7 @@ export function useChatSessionState({
 
       isLoadingMoreRef.current = true;
       setIsLoadingMoreMessages(true);
-      const scrollRestoreState = captureScrollRestoreState(container);
+      const scrollRestoreState = restoreScroll ? captureScrollRestoreState(container) : null;
 
       try {
         const result = await sessionStore.fetchMore(selectedSession.id, {
@@ -500,6 +505,7 @@ export function useChatSessionState({
             && activeSessionIdRef.current === selectedSession.id
           ),
         });
+        if (activeSessionIdRef.current !== selectedSession.id) return false;
         const { slot, prependedCount } = result;
         setHasMoreMessages(slot.hasMore);
         setTotalMessages(slot.total);
@@ -582,6 +588,26 @@ export function useChatSessionState({
     }
   }, [hasMoreMessages, isActive, isNearBottom, loadOlderMessages]);
 
+  const unreadSlot = activeSessionId ? sessionStore.getSessionSlot(activeSessionId) : null;
+  const { unreadIndex, blockBottomFollow, cancelUnreadLanding } = useUnreadResponseNavigation({
+    sessionId: isActive ? activeSessionId : null,
+    messages: chatMessages,
+    containerRef: scrollContainerRef,
+    ready: Boolean(isActive && unreadSlot?.fetchedAt && unreadSlot.status === 'idle'
+      && !isLoadingSessionMessages && lastLoadedSessionKeyRef.current === `${activeSessionId}:${selectedProject?.projectId}`),
+    hasMore: Boolean(unreadSlot?.hasMore),
+    canLoadOlder: hasMoreMessages && !isLoadingMoreMessages && !isLoadingMoreRef.current,
+    searchNavigation: Boolean(searchTarget || searchScrollActiveRef.current || selectedSession?.__searchTargetSnippet),
+    scrolledUp: isUserScrolledUp,
+    loadOlder: loadOlderMessages,
+    widenWindow: (count) => setVisibleMessageCount((current) => Math.max(current, count)),
+    onLanding: () => {
+      pendingInitialScrollRef.current = false;
+      isUserScrolledUpRef.current = !isNearBottom();
+      setIsUserScrolledUp(isUserScrolledUpRef.current);
+    },
+  });
+
   const wasChatActiveRef = useRef(isActive);
   useLayoutEffect(() => {
     const becameActive = isActive && !wasChatActiveRef.current;
@@ -604,12 +630,12 @@ export function useChatSessionState({
       return;
     }
 
-    if (becameActive) {
+    if (becameActive && !blockBottomFollow.current && unreadIndex < 0) {
       container.scrollTop = isUserScrolledUp
         ? scrollPositionRef.current.top
         : container.scrollHeight;
     }
-  }, [chatMessages.length, isActive, isUserScrolledUp]);
+  }, [blockBottomFollow, chatMessages.length, isActive, isUserScrolledUp, unreadIndex]);
 
   // Reset scroll/pagination state on session change
   useEffect(() => {
@@ -650,7 +676,7 @@ export function useChatSessionState({
   // frames. Cancels cleanly on session change via the pending flag.
   useEffect(() => {
     if (!isActive) return;
-    if (!pendingInitialScrollRef.current || !scrollContainerRef.current || isLoadingSessionMessages) return;
+    if (blockBottomFollow.current || !pendingInitialScrollRef.current || !scrollContainerRef.current || isLoadingSessionMessages) return;
     if (chatMessages.length === 0) { pendingInitialScrollRef.current = false; return; }
     if (searchScrollActiveRef.current) { pendingInitialScrollRef.current = false; return; }
 
@@ -661,7 +687,7 @@ export function useChatSessionState({
     let rafId = 0;
 
     const tick = () => {
-      if (!pendingInitialScrollRef.current || !scrollContainerRef.current) return;
+      if (blockBottomFollow.current || !pendingInitialScrollRef.current || !scrollContainerRef.current) return;
       container.scrollTop = container.scrollHeight;
       if (container.scrollHeight === lastHeight) {
         stableCount++;
@@ -680,7 +706,7 @@ export function useChatSessionState({
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [chatMessages.length, isActive, isLoadingSessionMessages, scrollToBottom]);
+  }, [blockBottomFollow, chatMessages.length, isActive, isLoadingSessionMessages, scrollToBottom]);
 
   // Session replay/subscription remains active regardless of which main tab is
   // visible. Only persisted-history HTTP traffic is visibility-gated below.
@@ -788,6 +814,7 @@ export function useChatSessionState({
         && activeSessionIdRef.current === selectedSessionId
       ),
     }).then(slot => {
+      if (activeSessionIdRef.current !== selectedSessionId) return;
       if (slot) {
         setHasMoreMessages(slot.hasMore);
         setTotalMessages(slot.total);
@@ -837,7 +864,7 @@ export function useChatSessionState({
 
           if (shouldStickToBottom) {
             setTimeout(() => {
-              if (!isUserScrolledUpRef.current) {
+              if (!blockBottomFollow.current && !isUserScrolledUpRef.current) {
                 scrollToBottom();
               }
             }, 200);
@@ -850,7 +877,9 @@ export function useChatSessionState({
 
     reloadExternalMessages();
   }, [
+    blockBottomFollow,
     externalMessageUpdate,
+    isNearBottom,
     requestLatestMessages,
     scrollToBottom,
     selectedProject,
@@ -1020,12 +1049,12 @@ export function useChatSessionState({
 
     if (!isUserScrolledUp) {
       setTimeout(() => {
-        if (!isUserScrolledUpRef.current) {
+        if (!blockBottomFollow.current && !isUserScrolledUpRef.current) {
           scrollToBottom();
         }
       }, 50);
     }
-  }, [chatMessages.length, isActive, isLoadingMoreMessages, isUserScrolledUp, scrollToBottom]);
+  }, [blockBottomFollow, chatMessages.length, isActive, isLoadingMoreMessages, isUserScrolledUp, scrollToBottom]);
 
   useEffect(() => {
     const container = scrollContainerRef.current;
@@ -1137,6 +1166,8 @@ export function useChatSessionState({
   // then scroll to the row's wrapper, which is in the DOM as soon as the row
   // is inside the window, mounted or not.
   const revealMessage = useCallback((message: ChatMessage) => {
+    cancelUnreadLanding();
+    pendingInitialScrollRef.current = false;
     const index = chatMessages.indexOf(message);
     if (index >= 0) {
       setVisibleMessageCount((prev) => visibleCountToReveal(chatMessages.length, index, prev));
@@ -1159,7 +1190,7 @@ export function useChatSessionState({
       }
     };
     requestAnimationFrame(() => attempt(10));
-  }, [chatMessages]);
+  }, [cancelUnreadLanding, chatMessages]);
 
   return {
     chatMessages,
@@ -1179,6 +1210,7 @@ export function useChatSessionState({
     setTokenBudget,
     visibleMessageCount,
     visibleMessages,
+    unreadIndex,
     loadEarlierMessages,
     revealMessage,
     loadAllMessages,

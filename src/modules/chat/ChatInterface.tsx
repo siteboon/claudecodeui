@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon } from 'lucide-react';
 
@@ -12,6 +12,7 @@ import { api } from '@/shared/api';
 import type {
   ChatMessage,
   LLMProvider,
+  PendingPermissionRequest,
   Project,
   ProjectSession,
   SessionEstablishedContext,
@@ -79,6 +80,13 @@ function ChatInterface({
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
   const { subscribe, isConnected } = useWebSocket();
   const { t } = useTranslation('chat');
+  // The composer and transcript share pending questions, including ones restored on subscription.
+  const [pendingPermissionRequests, setPendingPermissionRequests] = useState<PendingPermissionRequest[]>([]);
+  useEffect(() => {
+    setPendingPermissionRequests((previous) =>
+      previous.filter((request) => !request.sessionId || request.sessionId === selectedSession?.id),
+    );
+  }, [selectedSession?.id]);
   const processingSessions = useProcessingSessions();
   const {
     markSessionProcessing: onSessionProcessing,
@@ -124,6 +132,7 @@ function ChatInterface({
     setTokenBudget,
     visibleMessageCount,
     visibleMessages,
+    unreadIndex,
     loadEarlierMessages,
     revealMessage,
     loadAllMessages,
@@ -147,6 +156,7 @@ function ChatInterface({
     externalMessageUpdate,
     newSessionTrigger,
     processingSessions,
+    pendingPermissionRequests,
     onSessionIdle,
     resetStreamingState,
     statusCheckSentAtRef,
@@ -163,8 +173,6 @@ function ChatInterface({
     currentProviderModel,
     currentProviderModelOptions,
     permissionMode,
-    pendingPermissionRequests,
-    setPendingPermissionRequests,
     availablePermissionModes,
     selectPermissionMode,
     cyclePermissionMode,
@@ -551,6 +559,7 @@ function ChatInterface({
               sessionMessagesCount={chatMessages.length}
               visibleMessageCount={visibleMessageCount}
               visibleMessages={visibleMessages}
+              unreadIndex={unreadIndex}
               loadEarlierMessages={loadEarlierMessages}
               revealMessage={revealMessage}
               backgroundTasks={sessionActivity?.tasks}

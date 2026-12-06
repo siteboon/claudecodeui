@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
-import type { PendingPermissionRequest, PermissionMode,
+import type { PermissionMode,
   ProjectSession,
   LLMProvider,
   Project,
@@ -180,7 +180,6 @@ export function useChatProviderState({
   currentSessionId = null,
 }: UseChatProviderStateArgs) {
   const [permissionMode, setPermissionMode] = useState<PermissionMode>('default');
-  const [pendingPermissionRequests, setPendingPermissionRequests] = useState<PendingPermissionRequest[]>([]);
   // The provider the composer sends under. Held here rather than read from
   // storage per render because switching it has to reset the model menu, the
   // permission mode and the session in one commit.
@@ -474,14 +473,6 @@ export function useChatProviderState({
     setProvider(selectedSession.__provider);
     writeSelectedProvider(selectedSession.__provider);
   }, [storedProvider, selectedSession]);
-
-  // Permission prompts belong to a session, not to the transient provider
-  // selection that is synchronized after navigation.
-  useEffect(() => {
-    setPendingPermissionRequests((previous) =>
-      previous.filter((request) => !request.sessionId || request.sessionId === selectedSession?.id),
-    );
-  }, [selectedSession?.id]);
 
   const availablePermissionModes = useMemo(
     () => getPermissionModesForProvider(provider),
@@ -1250,8 +1241,6 @@ export function useChatProviderState({
     currentProviderModel,
     currentProviderModelOptions,
     permissionMode,
-    pendingPermissionRequests,
-    setPendingPermissionRequests,
     availablePermissionModes,
     selectPermissionMode,
     cyclePermissionMode,

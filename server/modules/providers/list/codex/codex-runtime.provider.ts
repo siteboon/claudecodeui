@@ -104,6 +104,7 @@ function transformCodexEvent(event: AnyRecord): AnyRecord {
             type: 'item',
             itemType: 'agent_message',
             itemId: item.id,
+            responsePhase: item.phase,
             message: {
               role: 'assistant',
               content: item.text

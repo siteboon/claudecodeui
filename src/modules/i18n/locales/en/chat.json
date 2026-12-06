@@ -269,6 +269,7 @@
       "sessionMessages": "Loading session messages..."
     },
     "messages": {
+      "newMessages": "New messages",
       "showingOf": "Showing {{shown}} of {{total}} messages",
       "scrollToLoad": "Scroll up to load more",
       "showingLast": "Showing last {{count}} messages ({{total}} total)",
