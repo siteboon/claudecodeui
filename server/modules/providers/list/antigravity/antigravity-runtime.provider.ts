@@ -58,7 +58,7 @@ type ActiveRun = {
   aborted: boolean;
 };
 
-const activeRuns = new Map<string, ActiveRun>();
+const activeRuns = new Map<string, Set<ActiveRun>>();
 
 export function resolveAgyBinary(): string {
   return process.env.AGY_CLI_PATH?.trim()
@@ -74,7 +74,10 @@ function buildPermissionArgs(permissionMode: unknown, skipPermissions: unknown):
     // blanket approval flag is deliberately NOT passed here.
     return ['--mode', 'plan'];
   }
-  if (skipPermissions === true || mode === 'bypassPermissions' || mode === 'acceptEdits') {
+  if (mode === 'acceptEdits' && skipPermissions !== true) {
+    return ['--mode', 'accept-edits'];
+  }
+  if (skipPermissions === true || mode === 'bypassPermissions') {
     return ['--dangerously-skip-permissions'];
   }
   // Print mode has no one to answer a permission prompt; agy would auto-deny
@@ -149,10 +152,17 @@ export const antigravityRuntime: IProviderRuntime = {
     });
 
     const run: ActiveRun = { child, aborted: false };
-    activeRuns.set(appSessionId, run);
+    let sessionRuns = activeRuns.get(appSessionId);
+    if (!sessionRuns) {
+      sessionRuns = new Set();
+      activeRuns.set(appSessionId, sessionRuns);
+    }
+    sessionRuns.add(run);
 
     let conversationId = providerSessionId;
     let resultStatus: string | null = null;
+    let exitCode: number | null = null;
+    let exitSignal: NodeJS.Signals | null = null;
     let stderr = '';
     let sawError = false;
 
@@ -337,8 +347,10 @@ export const antigravityRuntime: IProviderRuntime = {
     try {
       await new Promise<void>((resolve) => {
         let buffer = '';
-        child.stdout?.on('data', (chunk: Buffer) => {
-          buffer += chunk.toString('utf8');
+        child.stdout?.setEncoding('utf8');
+        child.stderr?.setEncoding('utf8');
+        child.stdout?.on('data', (chunk: string) => {
+          buffer += chunk;
           let boundary = buffer.indexOf('\n');
           while (boundary >= 0) {
             handleLine(buffer.slice(0, boundary));
@@ -346,8 +358,8 @@ export const antigravityRuntime: IProviderRuntime = {
             boundary = buffer.indexOf('\n');
           }
         });
-        child.stderr?.on('data', (chunk: Buffer) => {
-          stderr += chunk.toString('utf8');
+        child.stderr?.on('data', (chunk: string) => {
+          stderr += chunk;
           if (stderr.length > 64_000) {
             stderr = stderr.slice(-32_000);
           }
@@ -362,7 +374,9 @@ export const antigravityRuntime: IProviderRuntime = {
           }));
           resolve();
         });
-        child.on('close', () => {
+        child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
+          exitCode = code;
+          exitSignal = signal;
           if (buffer.trim()) {
             handleLine(buffer);
           }
@@ -370,17 +384,32 @@ export const antigravityRuntime: IProviderRuntime = {
         });
       });
     } finally {
-      activeRuns.delete(appSessionId);
+      const runs = activeRuns.get(appSessionId);
+      if (runs) {
+        runs.delete(run);
+        if (runs.size === 0) {
+          activeRuns.delete(appSessionId);
+        }
+      }
 
       // The turn's closing text arrives as its own agent_response step; flush
       // it before the terminal frame so the reply is not lost.
       flushTextSegment();
 
-      const failed = sawError || (resultStatus !== null && resultStatus !== 'SUCCESS');
+      const processFailed = !run.aborted && ((exitCode !== null && exitCode !== 0) || exitSignal !== null);
+      const failed = sawError || (resultStatus !== null && resultStatus !== 'SUCCESS') || (processFailed && resultStatus !== 'SUCCESS');
       if (failed && stderr.trim()) {
         emit(createNormalizedMessage({
           kind: 'error',
           content: stderr.trim().slice(-4000),
+          sessionId: appSessionId,
+          provider: PROVIDER,
+        }));
+      } else if (failed && processFailed && !sawError) {
+        const detail = exitSignal ? `signal ${exitSignal}` : `exit code ${exitCode}`;
+        emit(createNormalizedMessage({
+          kind: 'error',
+          content: `agy exited abnormally (${detail})`,
           sessionId: appSessionId,
           provider: PROVIDER,
         }));
@@ -442,8 +471,16 @@ export const antigravityRuntime: IProviderRuntime = {
           if (usageRecord) {
             await appendTranscriptUsage(conversationId, usageRecord);
           }
-        } catch {
-          // A failed transcript write must not turn a finished run into an error.
+        } catch (transcriptError) {
+          // A failed transcript write must not turn a finished run into an error,
+          // but the failure should be logged and surfaced as a persistence warning.
+          console.error('[Antigravity] Failed to persist transcript:', transcriptError);
+          emit(createNormalizedMessage({
+            kind: 'status',
+            text: 'Turn completed, but chat history could not be saved to disk.',
+            sessionId: appSessionId,
+            provider: PROVIDER,
+          }));
         }
       }
 
@@ -451,7 +488,7 @@ export const antigravityRuntime: IProviderRuntime = {
         provider: PROVIDER,
         sessionId: appSessionId,
         actualSessionId: finalId,
-        exitCode: failed ? 1 : 0,
+        exitCode: failed ? (exitCode ?? 1) : 0,
         aborted: run.aborted,
       }));
     }
@@ -460,12 +497,14 @@ export const antigravityRuntime: IProviderRuntime = {
   },
 
   abort(sessionId: string): boolean {
-    const run = activeRuns.get(sessionId);
-    if (!run) {
+    const runs = activeRuns.get(sessionId);
+    if (!runs || runs.size === 0) {
       return false;
     }
-    run.aborted = true;
-    run.child.kill();
+    for (const run of runs) {
+      run.aborted = true;
+      run.child.kill();
+    }
     return true;
   },
 };

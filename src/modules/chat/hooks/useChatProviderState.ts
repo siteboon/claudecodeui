@@ -11,7 +11,12 @@ import type { PendingPermissionRequest, PermissionMode,
   ProviderModelsDefinition,
   SessionEstablishedContext } from '@/shared/types';
 import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
-import { primeAuthenticatedProviders, readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
+import {
+  getExplicitSelectionRevision,
+  primeAuthenticatedProviders,
+  readSelectedProvider,
+  writeSelectedProvider,
+} from '@/shared/selectedProvider';
 
 const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly string[]>> = {
   // Superset used only before the model catalog loads; `ultracode` belongs to the
@@ -502,6 +507,7 @@ export function useChatProviderState({
   // Guards the probe against running twice: the effect fires again if the
   // selection changes, and a second round of five auth requests is noise.
   const authProbeStartedRef = useRef(false);
+  const initialExplicitRevisionRef = useRef(getExplicitSelectionRevision());
 
   useEffect(() => {
     providerRef.current = provider;
@@ -512,6 +518,9 @@ export function useChatProviderState({
   }, [selectedSession]);
 
   const applyAuthenticatedDefault = useCallback(() => {
+    if (getExplicitSelectionRevision() !== initialExplicitRevisionRef.current) {
+      return;
+    }
     const ready = authenticatedProvidersRef.current;
     if (!ready || ready.length === 0) {
       return;
@@ -523,7 +532,7 @@ export function useChatProviderState({
       return;
     }
     setProvider(ready[0]);
-    writeSelectedProvider(ready[0]);
+    writeSelectedProvider(ready[0], { explicit: false });
   }, []);
 
   useEffect(() => {
@@ -531,6 +540,7 @@ export function useChatProviderState({
       return;
     }
     authProbeStartedRef.current = true;
+    const probeRevision = getExplicitSelectionRevision();
 
     let cancelled = false;
     void (async () => {
@@ -546,7 +556,7 @@ export function useChatProviderState({
           return [targetProvider, false] as const;
         }
       }));
-      if (cancelled) {
+      if (cancelled || getExplicitSelectionRevision() !== probeRevision) {
         return;
       }
 
@@ -556,7 +566,7 @@ export function useChatProviderState({
       authenticatedProvidersRef.current = ready;
       // Also published for session creation, which reads the provider outside
       // React state (a brand-new session is allocated before the composer runs).
-      primeAuthenticatedProviders(ready);
+      primeAuthenticatedProviders(ready, probeRevision);
       applyAuthenticatedDefault();
     })();
 

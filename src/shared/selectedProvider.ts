@@ -26,13 +26,24 @@ const DEFAULT_PROVIDER: LLMProvider = 'claude';
  * keeps the stored choice authoritative until a real answer exists.
  */
 let authenticatedProviders: LLMProvider[] | null = null;
+let explicitSelectionRevision = 0;
+
+export function getExplicitSelectionRevision(): number {
+  return explicitSelectionRevision;
+}
 
 /**
  * Records which providers are logged in. Called once per page load by the chat
  * state hook; earlier callers are simply ignored, since a later probe is the
  * more accurate one.
  */
-export function primeAuthenticatedProviders(providers: LLMProvider[]): void {
+export function primeAuthenticatedProviders(
+  providers: LLMProvider[],
+  expectedRevision?: number,
+): void {
+  if (expectedRevision !== undefined && expectedRevision !== explicitSelectionRevision) {
+    return;
+  }
   authenticatedProviders = [...providers];
 }
 
@@ -69,6 +80,7 @@ export function writeSelectedProvider(
   { explicit = true }: { explicit?: boolean } = {},
 ): void {
   if (explicit) {
+    explicitSelectionRevision += 1;
     authenticatedProviders = null;
   }
   writeUserPreference('selectedProvider', provider);
