@@ -1,0 +1,13 @@
+{
+  "name": "agy-powertools",
+  "displayName": "Agy Powertools",
+  "version": "2.19.17",
+  "description": "Antigravity local analytics, cache anomaly detection, TTFT/TPS telemetry, and activity heatmap powered by Agy Powertools.",
+  "author": "WhiteBr1ck (CloudCLI Adapter)",
+  "icon": "icon.svg",
+  "type": "module",
+  "slot": "tab",
+  "entry": "dist/index.js",
+  "server": "dist/server.js",
+  "permissions": []
+}

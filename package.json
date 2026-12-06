@@ -16,6 +16,7 @@
     "public/api-docs.html",
     "dist/",
     "dist-server/",
+    "plugins/",
     "scripts/",
     "README.md"
   ],
@@ -82,6 +83,7 @@
       "dist-server/",
       "shared/",
       "server/",
+      "plugins/",
       "package.json",
       "!**/node_modules/@anthropic-ai/claude-agent-sdk-{darwin,linux,win32}-*/**"
     ],
