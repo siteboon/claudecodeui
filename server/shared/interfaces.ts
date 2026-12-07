@@ -256,7 +256,9 @@ export interface IProviderSessions {
   /**
    * Rewinds the session so `keepThroughId` is the last row of its
    * conversation, and points the session at whatever provider session now
-   * holds it. `null` keeps nothing: the conversation starts over.
+   * holds it. `null` keeps nothing: the conversation starts over. Returns
+   * the fork summaries to refresh if the new provider session had already
+   * been indexed under a different app ID.
    *
    * Implemented only by providers whose runtime cannot resume a transcript
    * partway and have to branch instead. Codex is one — it has no
@@ -266,7 +268,7 @@ export interface IProviderSessions {
    * runtime as a resume option instead; that is the difference the edit
    * gateway branches on.
    */
-  rewindSession?(sessionId: string, keepThroughId: string | null): Promise<void>;
+  rewindSession?(sessionId: string, keepThroughId: string | null): Promise<string[]>;
 
   /**
    * Reads what one agent of a workflow run did, from the transcript the run

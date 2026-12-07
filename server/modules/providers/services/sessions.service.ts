@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 
 import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
-import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
+import { broadcastSessionUpserted, broadcastSessionUpsertedBatch, chatRunRegistry } from '@/modules/websocket/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
@@ -533,9 +533,8 @@ export const sessionsService = {
       title: sessionName,
     });
 
-    const forkSessionId = randomUUID();
-    sessionsDb.createForkedSession({
-      sessionId: forkSessionId,
+    const { sessionId: forkSessionId, affectedForkIds } = sessionsDb.createForkedSession({
+      sessionId: randomUUID(),
       provider,
       projectPath: source.project_path ?? '',
       customName: sessionName,
@@ -549,7 +548,7 @@ export const sessionsService = {
       permissionMode: source.permission_mode,
     });
 
-    await broadcastSessionUpserted(forkSessionId);
+    await broadcastSessionUpsertedBatch([forkSessionId, ...affectedForkIds]);
 
     return {
       sessionId: forkSessionId,
@@ -655,7 +654,14 @@ export const sessionsService = {
     }
 
     const sessions = providerRegistry.resolveProvider(session.provider as LLMProvider).sessions;
-    await sessions.rewindSession?.(sessionId, keepThroughId);
+    const affectedForkIds = await sessions.rewindSession?.(sessionId, keepThroughId);
+    if (affectedForkIds?.length) {
+      // The edit already committed. Keep notification errors out of the
+      // edit-and-send outcome so the caller doesn't retry the rewind.
+      void broadcastSessionUpsertedBatch([sessionId, ...affectedForkIds]).catch((error: unknown) => {
+        console.warn(`[Sessions] Failed to publish updated forks after rewinding ${sessionId}:`, error);
+      });
+    }
   },
 
   /**

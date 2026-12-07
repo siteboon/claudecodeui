@@ -1,11 +1,11 @@
 import { sessionsDb } from '@/modules/database/index.js';
 import { ChatSessionWriter } from '@/modules/websocket/services/chat-session-writer.service.js';
-import { broadcastSessionUpserted } from '@/modules/websocket/services/session-upsert-broadcast.service.js';
+import { broadcastSessionUpsertedBatch } from '@/modules/websocket/services/session-upsert-broadcast.service.js';
 import type {
   LLMProvider,
   NormalizedMessage,
   RealtimeClientConnection,
-} from '@/shared/types.js';
+} from '@/shared/index.js';
 
 type ChatRunStatus = 'running' | 'completed';
 
@@ -186,8 +186,8 @@ function recordProviderSessionId(run: ChatRun, providerSessionId: string): void 
   run.providerSessionId = providerSessionId;
 
   try {
-    sessionsDb.assignProviderSessionId(run.appSessionId, providerSessionId);
-    void broadcastSessionUpserted(run.appSessionId).catch((error) => {
+    const affectedForkIds = sessionsDb.assignProviderSessionId(run.appSessionId, providerSessionId);
+    void broadcastSessionUpsertedBatch([run.appSessionId, ...affectedForkIds]).catch((error) => {
       const message = error instanceof Error ? error.message : String(error);
       console.error('[ChatRunRegistry] Failed to broadcast canonical session mapping', {
         appSessionId: run.appSessionId,

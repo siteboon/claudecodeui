@@ -29,20 +29,42 @@ type RecentSessionsPage = {
 };
 
 // The caller's transaction replaces a duplicate row. Keep its pins and native
-// children attached to the canonical app session when its id changes.
-function replaceSessionPreservingReferences(sourceId: string, targetId: string, replace: () => void): void {
+// children attached to the canonical app session, and return the visible forks
+// whose summaries need to be refreshed once the transaction commits.
+function replaceSessionPreservingReferences(sourceId: string, targetId: string, replace: () => void): string[] {
   const db = getConnection();
-  const pins = sourceId === targetId ? [] : db.prepare(
+  if (sourceId === targetId) {
+    replace();
+    return [];
+  }
+
+  const pins = db.prepare(
     'SELECT pin_id, user_id FROM session_pins WHERE session_id = ?'
   ).all(sourceId) as Array<{ pin_id: number; user_id: number }>;
   replace();
   const restore = db.prepare('INSERT OR IGNORE INTO session_pins (pin_id, user_id, session_id) VALUES (?, ?, ?)');
   for (const pin of pins) restore.run(pin.pin_id, pin.user_id, targetId);
-  if (sourceId !== targetId) {
-    db.prepare(`UPDATE sessions SET forked_from_session_id = ?
-      WHERE forked_from_session_id = ? AND native_fork_parent_id IS NOT NULL AND session_id <> ?`
-    ).run(targetId, sourceId, targetId);
-  }
+
+  const redirected = db.prepare(`UPDATE sessions SET forked_from_session_id = ?
+    WHERE forked_from_session_id = ? AND native_fork_parent_id IS NOT NULL AND session_id <> ?
+    RETURNING session_id`
+  ).all(targetId, sourceId, targetId) as Array<{ session_id: string }>;
+  if (redirected.length === 0) return [];
+
+  // A paginated descendant can carry the old ancestor hint even if its own
+  // parent didn't change. Follow the same visibility boundaries as its summary.
+  const affected = db.prepare(`WITH RECURSIVE affected_forks(session_id, provider, project_path) AS (
+      SELECT session_id, provider, project_path FROM sessions
+      WHERE isArchived = 0 AND session_id IN (SELECT value FROM json_each(?))
+      UNION
+      SELECT child.session_id, child.provider, child.project_path FROM sessions AS child
+      JOIN affected_forks AS parent ON child.forked_from_session_id = parent.session_id
+        AND child.provider = parent.provider AND child.project_path = parent.project_path
+      WHERE child.isArchived = 0 AND child.session_id <> ?
+    )
+    SELECT session_id FROM affected_forks`
+  ).all(JSON.stringify(redirected.map((row) => row.session_id)), targetId) as Array<{ session_id: string }>;
+  return affected.map((row) => row.session_id);
 }
 
 const SESSION_ROW_COLUMNS =
@@ -289,7 +311,8 @@ export const sessionsDb = {
    * Unlike `createAppSession` this writes `provider_session_id` and
    * `jsonl_path` immediately, because a fork's transcript file exists before
    * the row does — and the filesystem watcher would otherwise index it as an
-   * unrelated session under its own id.
+   * unrelated session under its own id. Returns the new app ID and any
+   * existing forks whose saved summary changed when replacing that alias.
    */
   createForkedSession(input: {
     sessionId: string;
@@ -302,7 +325,7 @@ export const sessionsDb = {
     model: string | null;
     effort: string | null;
     permissionMode?: string | null;
-  }): string {
+  }): { sessionId: string; affectedForkIds: string[] } {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPathForProvider(input.provider, input.projectPath);
 
@@ -311,7 +334,7 @@ export const sessionsDb = {
     // The watcher may already have created a row for the new transcript. Its
     // id is the provider-native one, which is what this row claims, so replace
     // it rather than leaving two sidebar entries for one conversation.
-    db.transaction(() => replaceSessionPreservingReferences(input.providerSessionId, input.sessionId, () => {
+    const affectedForkIds = db.transaction(() => replaceSessionPreservingReferences(input.providerSessionId, input.sessionId, () => {
       db.prepare('DELETE FROM sessions WHERE session_id = ? AND session_id <> ?')
         .run(input.providerSessionId, input.sessionId);
       db.prepare(
@@ -331,7 +354,7 @@ export const sessionsDb = {
       );
     }))();
 
-    return input.sessionId;
+    return { sessionId: input.sessionId, affectedForkIds };
   },
 
   /**
@@ -341,9 +364,10 @@ export const sessionsDb = {
    * mapping was recorded (a duplicate row keyed by the provider id exists),
    * the duplicate is merged into the app row: its transcript path and name
    * are adopted and the duplicate row is removed. Runs in a transaction so
-   * the sidebar can never observe both rows at once.
+   * the sidebar can never observe both rows at once. Returns the IDs of
+   * visible forks that the caller must refresh after the transaction.
    */
-  assignProviderSessionId(sessionId: string, providerSessionId: string): void {
+  assignProviderSessionId(sessionId: string, providerSessionId: string): string[] {
     const db = getConnection();
 
     const merge = db.transaction(() => {
@@ -357,7 +381,7 @@ export const sessionsDb = {
         .get(providerSessionId, providerSessionId, sessionId) as SessionRow | undefined;
 
       if (duplicate) {
-        replaceSessionPreservingReferences(duplicate.session_id, sessionId, () => {
+        return replaceSessionPreservingReferences(duplicate.session_id, sessionId, () => {
           db.prepare('DELETE FROM sessions WHERE session_id = ?').run(duplicate.session_id);
           db.prepare(
             `UPDATE sessions SET
@@ -368,7 +392,6 @@ export const sessionsDb = {
              WHERE session_id = ?`
           ).run(providerSessionId, duplicate.jsonl_path, duplicate.custom_name, sessionId);
         });
-        return;
       }
 
       db.prepare(
@@ -377,9 +400,10 @@ export const sessionsDb = {
            updated_at = CURRENT_TIMESTAMP
          WHERE session_id = ?`
       ).run(providerSessionId, sessionId);
+      return [];
     });
 
-    merge();
+    return merge();
   },
 
   /**
@@ -393,15 +417,16 @@ export const sessionsDb = {
    *
    * The watcher may already have indexed the new transcript under its own id.
    * That row is the same conversation this one is about to become, so it is
-   * replaced rather than left behind as a second sidebar entry.
+   * replaced rather than left behind as a second sidebar entry. Returns the
+   * visible fork IDs whose summaries changed when their ancestor was replaced.
    */
   repointSessionToProviderSession(
     sessionId: string,
     input: { providerSessionId: string; jsonlPath: string },
-  ): void {
+  ): string[] {
     const db = getConnection();
 
-    db.transaction(() => replaceSessionPreservingReferences(input.providerSessionId, sessionId, () => {
+    return db.transaction(() => replaceSessionPreservingReferences(input.providerSessionId, sessionId, () => {
       db.prepare('DELETE FROM sessions WHERE session_id = ? AND session_id <> ?')
         .run(input.providerSessionId, sessionId);
       db.prepare(
