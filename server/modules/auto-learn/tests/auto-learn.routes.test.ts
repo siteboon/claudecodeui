@@ -10,7 +10,7 @@ import { AppError } from '@/shared/utils.js';
 import { createAutoLearnRouter } from '../auto-learn.routes.js';
 
 type Service = Parameters<typeof createAutoLearnRouter>[0];
-type Call = (method: string, body?: unknown) => Promise<{ status: number; json: any }>;
+type Call = (method: string, body?: unknown, subPath?: string) => Promise<{ status: number; json: any }>;
 
 const STATUS = { enabled: false, reviewFilePath: '/data/review.md', providers: [] };
 
@@ -21,6 +21,10 @@ async function withAutoLearnApi(runTest: (call: Call, updates: unknown[]) => Pro
     getStatus: async () => STATUS,
     update: async (update: unknown) => {
       updates.push(update);
+      return { ...STATUS, enabled: true };
+    },
+    approveCodexHook: async () => {
+      updates.push('approve-codex-hook');
       return { ...STATUS, enabled: true };
     },
   } as unknown as Service;
@@ -39,8 +43,8 @@ async function withAutoLearnApi(runTest: (call: Call, updates: unknown[]) => Pro
   await once(server, 'listening');
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/auto-learn`;
 
-  const call: Call = async (method, body) => {
-    const response = await fetch(url, {
+  const call: Call = async (method, body, subPath = '') => {
+    const response = await fetch(`${url}${subPath}`, {
       method,
       headers: { 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -66,6 +70,15 @@ test('GET returns the status and PUT passes a parsed change to the service', asy
 
     await call('PUT', { enabled: false });
     assert.deepEqual(updates[1], { enabled: false });
+  });
+});
+
+test('POST codex-approval asks the service to approve the Codex hook', async () => {
+  await withAutoLearnApi(async (call, updates) => {
+    const approved = await call('POST', undefined, '/codex-approval');
+    assert.equal(approved.status, 200);
+    assert.equal(approved.json.enabled, true);
+    assert.deepEqual(updates, ['approve-codex-hook']);
   });
 });
 

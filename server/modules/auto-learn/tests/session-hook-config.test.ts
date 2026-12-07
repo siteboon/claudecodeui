@@ -39,6 +39,8 @@ test('install then remove leaves a file with other hooks byte-identical', async 
 
     await sessionHookConfig.install(target);
     assert.equal(await sessionHookConfig.isInstalled(target), true);
+    // The hook went in as the second group of its event, and is that group's only hook.
+    assert.deepEqual(await sessionHookConfig.locate(target), { command: COMMAND, groupIndex: 1, handlerIndex: 0 });
     const installed = JSON.parse(await readFile(filePath, 'utf8'));
     assert.deepEqual(installed.hooks.SessionEnd, [
       { hooks: [{ type: 'command', command: 'say done' }] },

@@ -1881,3 +1881,24 @@ export type AutoLearnConfig = {
   /** How long a transcript must stay unchanged before its session is analysed, in milliseconds. */
   quietPeriodMs: number;
 };
+
+/**
+ * One hook as Codex's own inventory lists it (`hooks/list` of the app-server).
+ * The Codex app-server client returns it, and the Auto learn service finds
+ * its session hook in the list to show whether Codex will run it.
+ *
+ * `key` is `<hooks file>:<event in snake case>:<group index>:<handler index>`.
+ * `currentHash` is Codex's hash of the hook as it stands now. Codex runs a
+ * user hook once its config holds that hash for the key: `trusted`. A hook
+ * nobody approved is `untrusted`, one changed after its approval `modified`,
+ * and one an administrator configured `managed`.
+ */
+export type CodexHook = {
+  key: string;
+  currentHash: string;
+  trustStatus: string;
+  /** The event in camel case, as the protocol names it: `stop`, `sessionStart`. */
+  eventName: string;
+  /** The file the hook was read from. */
+  sourcePath: string;
+};

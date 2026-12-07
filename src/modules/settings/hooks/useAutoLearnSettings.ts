@@ -71,11 +71,12 @@ export function useAutoLearnSettings() {
     };
   }, []);
 
-  const save = useCallback(async (change: AutoLearnChange) => {
+  /** Sends one change and takes the state the server answers with. */
+  const save = useCallback(async (send: () => Promise<Response>) => {
     setIsSaving(true);
     setError(null);
     try {
-      setStatus(await readStatus(await api.autoLearn.update(change)));
+      setStatus(await readStatus(await send()));
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : String(saveError));
     } finally {
@@ -83,12 +84,15 @@ export function useAutoLearnSettings() {
     }
   }, []);
 
+  const update = (change: AutoLearnChange) => save(() => api.autoLearn.update(change));
+
   return {
     status,
     modelOptions,
     isSaving,
     error,
-    setEnabled: (enabled: boolean) => save({ enabled }),
-    setModel: (provider: AutoLearnProvider, model: string) => save({ models: { [provider]: model } }),
+    setEnabled: (enabled: boolean) => update({ enabled }),
+    setModel: (provider: AutoLearnProvider, model: string) => update({ models: { [provider]: model } }),
+    approveCodexHook: () => save(() => api.autoLearn.approveCodexHook()),
   };
 }

@@ -1,9 +1,9 @@
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import * as nodeModule from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { AutoLearnConfig, AutoLearnProvider, ProviderModelsDefinition } from '@/shared/types.js';
+import type { AutoLearnConfig, AutoLearnProvider, CodexHook, ProviderModelsDefinition } from '@/shared/types.js';
 import { AppError, readObjectRecord } from '@/shared/utils.js';
 
 import { AUTO_LEARN_FILES, DEFAULT_QUIET_PERIOD_MS } from './auto-learn-hook.js';
@@ -22,6 +22,10 @@ type AutoLearnDependencies = {
   nodeCommand: string;
   /** The hook script as JavaScript. */
   readHookScript(): Promise<string>;
+  /** The hooks Codex itself lists for a directory. Rejects when Codex cannot be asked. */
+  listCodexHooks(cwd: string): Promise<CodexHook[]>;
+  /** Records the user's approval of one hook in Codex. */
+  trustCodexHook(hook: Pick<CodexHook, 'key' | 'currentHash'>): Promise<void>;
 };
 
 /** What Settings shows for one CLI. */
@@ -31,11 +35,21 @@ type AutoLearnProviderStatus = {
   available: boolean;
   hookInstalled: boolean;
   hookFilePath: string;
+  /** The installed hook's command line, as the hooks file holds it. */
+  hookCommand?: string;
+  /**
+   * Whether Codex will run the installed hook. Codex skips a user hook until
+   * the user has approved it: `needed`. `unknown` when Codex could not be
+   * asked. Claude Code has no such step, and its row carries no value.
+   */
+  approval?: 'approved' | 'needed' | 'unknown';
   /** The model that analyses this CLI's sessions. */
   model: string;
   /** Why the hooks file could not be read. */
   error?: string;
 };
+
+type InstalledHook = NonNullable<Awaited<ReturnType<typeof sessionHookConfig.locate>>>;
 
 type AutoLearnUpdate = {
   enabled?: boolean;
@@ -158,6 +172,37 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
     await writeFile(scriptPath, await dependencies.readHookScript());
   };
 
+  /**
+   * Auto learn's Codex hook as Codex's own inventory lists it. Codex keys a
+   * hook by its file, its event and its two positions in the file. Null when
+   * Codex does not list it.
+   */
+  const findCodexHook = async (installed: InstalledHook): Promise<CodexHook | null> => {
+    const target = hookTarget('codex');
+    const resolvedFilePath = await realpath(target.filePath).catch(() => target.filePath);
+    const keyEnding = `:${installed.groupIndex}:${installed.handlerIndex}`;
+    const hooks = await dependencies.listCodexHooks(path.dirname(target.filePath));
+    return hooks.find((hook) => (
+      hook.eventName.toLowerCase() === target.event.toLowerCase()
+      && (hook.sourcePath === target.filePath || hook.sourcePath === resolvedFilePath)
+      && hook.key.endsWith(keyEnding)
+    )) ?? null;
+  };
+
+  const readCodexApproval = async (installed: InstalledHook): Promise<AutoLearnProviderStatus['approval']> => {
+    try {
+      const trustStatus = (await findCodexHook(installed))?.trustStatus;
+      if (trustStatus === 'trusted' || trustStatus === 'managed') {
+        return 'approved';
+      }
+      return trustStatus === 'untrusted' || trustStatus === 'modified' ? 'needed' : 'unknown';
+    } catch {
+      // A Codex that cannot be started, or one without this API: Settings
+      // falls back to pointing at Codex's own review screen.
+      return 'unknown';
+    }
+  };
+
   const readProviderStatus = async (
     provider: AutoLearnProvider,
     config: AutoLearnConfig,
@@ -171,7 +216,14 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
       model: config.models[provider] ?? await defaultModel(provider),
     };
     try {
-      status.hookInstalled = await sessionHookConfig.isInstalled(target);
+      const installed = await sessionHookConfig.locate(target);
+      if (installed) {
+        status.hookInstalled = true;
+        status.hookCommand = installed.command;
+        if (provider === 'codex') {
+          status.approval = await readCodexApproval(installed);
+        }
+      }
     } catch (error) {
       status.error = readErrorMessage(error);
     }
@@ -258,6 +310,26 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
         await installHooks();
       } else if (update.enabled === false) {
         await removeHooks();
+      }
+      return getStatus();
+    },
+
+    /**
+     * Records the user's approval of the session hook in Codex and returns
+     * the state it leaves. Codex computes the hash that stands for the hook,
+     * and writes its own config.
+     */
+    async approveCodexHook() {
+      const installed = await sessionHookConfig.locate(hookTarget('codex'));
+      const hook = installed ? await findCodexHook(installed) : null;
+      if (!hook) {
+        throw new AppError('Codex does not list the Auto learn hook. Turn Auto learn on first.', {
+          code: 'AUTO_LEARN_HOOK_NOT_LISTED',
+          statusCode: 409,
+        });
+      }
+      if (hook.trustStatus === 'untrusted' || hook.trustStatus === 'modified') {
+        await dependencies.trustCodexHook({ key: hook.key, currentHash: hook.currentHash });
       }
       return getStatus();
     },

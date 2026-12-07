@@ -65,6 +65,9 @@
     "hookInstalled": "Hook installed in {{path}}",
     "hookNotInstalled": "No hook in {{path}}",
     "codexApproval": "Codex runs a new hook once you approve it: start Codex and enter /hooks.",
+    "codexApproved": "Codex has your approval and runs it.",
+    "codexNeedsApproval": "Codex runs a new hook once you approve it. This is the command it will run:",
+    "approve": "Approve in Codex",
     "notAvailable": "Not set up on this machine",
     "reviewTitle": "Review file",
     "reviewDescription": "Proposals are appended here, newest last. Each one names the file it would change: CLAUDE.md or AGENTS.md, in the project or for your user."

@@ -1,13 +1,20 @@
 import os from 'node:os';
 import path from 'node:path';
 
-import { providerModelsService, resolveCodexCommandLine } from '@/modules/providers/index.js';
+import {
+  listCodexHooks,
+  providerModelsService,
+  resolveCodexCommandLine,
+  trustCodexHook,
+} from '@/modules/providers/index.js';
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import type { AutoLearnProvider } from '@/shared/types.js';
 import { resolveClaudeUserSettingsPath } from '@/shared/utils.js';
 
 import { createAutoLearnRouter } from './auto-learn.routes.js';
 import { createAutoLearnService, readHookScript } from './auto-learn.service.js';
+
+const CODEX_HOOKS_TIMEOUT_MS = 10_000;
 
 /**
  * Shell text that runs a script under the Node this server runs on. The
@@ -51,6 +58,9 @@ const autoLearnService = createAutoLearnService({
   resolveCommand: resolveCliCommand,
   nodeCommand: resolveNodeCommand(),
   readHookScript,
+  // Settings waits on this answer. A Codex that hangs is given up on, and the row falls back.
+  listCodexHooks: (cwd) => listCodexHooks(cwd, AbortSignal.timeout(CODEX_HOOKS_TIMEOUT_MS)),
+  trustCodexHook: (hook) => trustCodexHook(hook),
 });
 
 /** Auto learn router assembled for the authenticated server mount. */

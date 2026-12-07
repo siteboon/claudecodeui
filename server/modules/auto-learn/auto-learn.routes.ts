@@ -50,5 +50,6 @@ export function createAutoLearnRouter(
 
   router.get('/', respond(() => service.getStatus()));
   router.put('/', respond((req) => service.update(readUpdate(req.body))));
+  router.post('/codex-approval', respond(() => service.approveCodexHook()));
   return router;
 }

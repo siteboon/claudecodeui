@@ -28,6 +28,8 @@ const BUILT_IN_CODEX = catalog(['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna', 'gpt
 async function setup(options: {
   clis?: AutoLearnProvider[];
   catalogs?: Partial<Record<AutoLearnProvider, ProviderModelsDefinition>>;
+  /** Stands in for a Codex that cannot be asked for its hooks. */
+  codexUnavailable?: boolean;
 } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'auto-learn-service-'));
   const hookFiles: Record<AutoLearnProvider, { filePath: string; event: string }> = {
@@ -40,6 +42,7 @@ async function setup(options: {
   const dataDirectory = path.join(home, '.cloudcli', 'auto-learn');
   const catalogs = { claude: BUILT_IN_CLAUDE, codex: BUILT_IN_CODEX, ...options.catalogs };
   const catalogRequests: AutoLearnProvider[] = [];
+  const approvals: { key: string; currentHash: string }[] = [];
   const service = createAutoLearnService({
     dataDirectory,
     hookFile: (provider) => hookFiles[provider],
@@ -50,12 +53,36 @@ async function setup(options: {
     resolveCommand: (provider) => (provider === 'claude' ? ['/opt/claude'] : null),
     nodeCommand: '"/usr/bin/node"',
     readHookScript: async () => '// hook script\n',
+    // Codex's inventory: every Stop hook of the hooks file under its positional
+    // key, untrusted until that key has been approved.
+    listCodexHooks: async () => {
+      if (options.codexUnavailable) {
+        throw new Error('codex app-server exited');
+      }
+      const { hooks } = JSON.parse(await readFile(hookFiles.codex.filePath, 'utf8'));
+      return (hooks?.Stop ?? []).flatMap((group: { hooks: unknown[] }, groupIndex: number) => (
+        group.hooks.map((_hook, handlerIndex) => {
+          const key = `${hookFiles.codex.filePath}:stop:${groupIndex}:${handlerIndex}`;
+          return {
+            key,
+            currentHash: `sha256:${groupIndex}-${handlerIndex}`,
+            trustStatus: approvals.some((approval) => approval.key === key) ? 'trusted' : 'untrusted',
+            eventName: 'stop',
+            sourcePath: hookFiles.codex.filePath,
+          };
+        })
+      ));
+    },
+    trustCodexHook: async (hook) => {
+      approvals.push(hook);
+    },
   });
   return {
     service,
     hookFiles,
     dataDirectory,
     catalogRequests,
+    approvals,
     readJson: async (filePath: string) => JSON.parse(await readFile(filePath, 'utf8')),
     cleanup: () => rm(home, { recursive: true, force: true }),
   };
@@ -199,6 +226,54 @@ test('a model change is checked against the catalog and leaves the hooks file al
 
     assert.deepEqual(status.providers.map((provider) => provider.model), ['haiku', 'gpt-6-astra']);
     assert.equal(await readFile(hookFiles.claude.filePath, 'utf8'), before);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('the Codex row needs approval until Codex trusts the hook, and the approval carries Codex\'s own hash', async () => {
+  const { service, hookFiles, dataDirectory, approvals, cleanup } = await setup();
+  try {
+    // Another hook already sits under the event: Auto learn's is the second group.
+    await writeFile(hookFiles.codex.filePath, JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] } }));
+    const enabled = await service.update({ enabled: true });
+    const [claude, codex] = enabled.providers;
+
+    assert.equal(claude.approval, undefined);
+    assert.equal(claude.hookCommand, `"/usr/bin/node" "${path.join(dataDirectory, 'session-hook.mjs')}" hook claude`);
+    assert.equal(codex.approval, 'needed');
+    assert.equal(codex.hookCommand, `"/usr/bin/node" "${path.join(dataDirectory, 'session-hook.mjs')}" hook codex`);
+
+    const approved = await service.approveCodexHook();
+    assert.equal(approved.providers[1].approval, 'approved');
+    assert.deepEqual(approvals, [{ key: `${hookFiles.codex.filePath}:stop:1:0`, currentHash: 'sha256:1-0' }]);
+
+    // An approved hook is left alone.
+    await service.approveCodexHook();
+    assert.equal(approvals.length, 1);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a Codex that cannot be asked leaves the approval unknown and the rest of the status intact', async () => {
+  const { service, cleanup } = await setup({ codexUnavailable: true });
+  try {
+    const status = await service.update({ enabled: true });
+    assert.equal(status.enabled, true);
+    assert.equal(status.providers[1].hookInstalled, true);
+    assert.equal(status.providers[1].approval, 'unknown');
+    await assert.rejects(service.approveCodexHook(), /codex app-server exited/);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('approving is refused while Codex has no Auto learn hook', async () => {
+  const { service, approvals, cleanup } = await setup();
+  try {
+    await assert.rejects(service.approveCodexHook(), { code: 'AUTO_LEARN_HOOK_NOT_LISTED', statusCode: 409 });
+    assert.deepEqual(approvals, []);
   } finally {
     await cleanup();
   }

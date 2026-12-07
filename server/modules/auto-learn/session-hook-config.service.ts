@@ -16,6 +16,13 @@ type SessionHookTarget = {
   marker: string;
 };
 
+/** A command hook found in a hooks file: its command line and where it sits under its event. */
+type InstalledSessionHook = {
+  command: string;
+  groupIndex: number;
+  handlerIndex: number;
+};
+
 /** A hooks file as read, with what is needed to write it back in the same form. */
 type HookFile = {
   document: JsonRecord;
@@ -114,12 +121,27 @@ const groupHooks = (group: JsonRecord): unknown[] => (Array.isArray(group.hooks)
  * written back as it was read.
  */
 export const sessionHookConfig = {
+  /**
+   * The command hook carrying the marker, as the file holds it: its command
+   * line, the index of its matcher group, and its index inside that group.
+   * Codex names a hook by these two positions. Null when the event holds no
+   * such hook.
+   */
+  async locate(target: SessionHookTarget): Promise<InstalledSessionHook | null> {
+    const { document } = await readHookFile(target.filePath);
+    for (const [groupIndex, group] of readEventGroups(document, target).entries()) {
+      const hooks = groupHooks(group);
+      const handlerIndex = hooks.findIndex((hook) => isOwnHook(hook, target.marker));
+      if (handlerIndex >= 0) {
+        return { command: (hooks[handlerIndex] as JsonRecord).command as string, groupIndex, handlerIndex };
+      }
+    }
+    return null;
+  },
+
   /** True when the event holds a command hook carrying the marker. */
   async isInstalled(target: SessionHookTarget): Promise<boolean> {
-    const { document } = await readHookFile(target.filePath);
-    return readEventGroups(document, target).some((group) => (
-      groupHooks(group).some((hook) => isOwnHook(hook, target.marker))
-    ));
+    return await sessionHookConfig.locate(target) !== null;
   },
 
   /**
