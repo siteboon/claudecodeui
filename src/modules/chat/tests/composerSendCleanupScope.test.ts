@@ -280,3 +280,24 @@ test('a side question finishing after a chat switch keeps text edited meanwhile 
 
   assert.equal(readDraftText('session-a'), 'edited in a');
 });
+
+test('isSubmitting stays true only for the uploading chat scope and clears once the upload settles', async () => {
+  const { view } = renderComposer(SESSION_A);
+  assert.equal(view.result.current.isSubmitting, false);
+
+  await act(async () => {
+    view.result.current.setInput('sending image');
+    view.result.current.setAttachedFiles([new File(['a'], 'a.txt')]);
+  });
+  await act(async () => { void submit(view); });
+  assert.equal(view.result.current.isSubmitting, true, 'uploading chat reports isSubmitting');
+
+  await act(async () => { view.rerender({ session: SESSION_B }); });
+  assert.equal(view.result.current.isSubmitting, false, 'other chat stays interactive');
+
+  await act(async () => { view.rerender({ session: SESSION_A }); });
+  assert.equal(view.result.current.isSubmitting, true, 'returning while upload runs still shows submitting');
+
+  await release(pendingUploads, { attachments: [{ id: 'asset-a' }] });
+  assert.equal(view.result.current.isSubmitting, false, 'clears once upload and send settle');
+});
