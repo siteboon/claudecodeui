@@ -93,7 +93,6 @@ test('status is off with default models before anything is written', async () =>
   try {
     const status = await service.getStatus();
     assert.equal(status.enabled, false);
-    assert.equal(status.reviewFilePath, path.join(dataDirectory, 'review.md'));
     assert.deepEqual(
       status.providers.map(({ provider, available, hookInstalled, model }) => ({ provider, available, hookInstalled, model })),
       [

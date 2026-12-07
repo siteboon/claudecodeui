@@ -1883,6 +1883,42 @@ export type AutoLearnConfig = {
 };
 
 /**
+ * One change the Auto learn learner proposed. The installed hook script
+ * writes each proposal as a JSON file of its own in the `proposals` folder of
+ * the Auto learn data directory. The Auto learn proposals service lists them
+ * for Settings, applies one when the user approves it, and deletes its file
+ * either way.
+ *
+ * An `instruction` proposal appends `text` to an instruction file of the
+ * session's CLI: the project's (`scope: 'project'`, found from `cwd`) or the
+ * user's. A `skill` proposal creates a skill from `name`, `description` and
+ * `text`, the body of its `SKILL.md`, in the project's or the user's skills
+ * folder.
+ */
+export type AutoLearnProposal = {
+  /** File name of the proposal without its extension, unique in the folder. */
+  id: string;
+  /** ISO 8601 time the worker stored it. */
+  createdAt: string;
+  /** The CLI whose session produced it, which decides the files it targets. */
+  provider: AutoLearnProvider;
+  sessionId: string;
+  /** Working directory of the session. */
+  cwd: string;
+  /** The learner model that wrote it. */
+  model: string;
+  kind: 'instruction' | 'skill';
+  scope: 'project' | 'user';
+  text: string;
+  /** What in the session supports the proposal, in the learner's words. */
+  reason: string;
+  /** Skills only: lower-case words joined by hyphens, the skill's folder name. */
+  name?: string;
+  /** Skills only: one sentence on what the skill does and when to use it. */
+  description?: string;
+};
+
+/**
  * One hook as Codex's own inventory lists it (`hooks/list` of the app-server).
  * The Codex app-server client returns it, and the Auto learn service finds
  * its session hook in the list to show whether Codex will run it.

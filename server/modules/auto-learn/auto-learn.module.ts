@@ -11,6 +11,7 @@ import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import type { AutoLearnProvider } from '@/shared/types.js';
 import { resolveClaudeUserSettingsPath } from '@/shared/utils.js';
 
+import { createAutoLearnProposalsService } from './auto-learn-proposals.service.js';
 import { createAutoLearnRouter } from './auto-learn.routes.js';
 import { createAutoLearnService, readHookScript } from './auto-learn.service.js';
 
@@ -36,11 +37,16 @@ function resolveNodeCommand(): string {
  * a thread is closed or archived.
  */
 function resolveHookFile(provider: AutoLearnProvider): { filePath: string; event: string } {
-  if (provider === 'claude') {
-    return { filePath: resolveClaudeUserSettingsPath(), event: 'SessionEnd' };
-  }
-  const codexHome = process.env.CODEX_HOME?.trim() || path.join(os.homedir(), '.codex');
-  return { filePath: path.join(codexHome, 'hooks.json'), event: 'Stop' };
+  return provider === 'claude'
+    ? { filePath: resolveClaudeUserSettingsPath(), event: 'SessionEnd' }
+    : { filePath: path.join(resolveUserConfigDirectory('codex'), 'hooks.json'), event: 'Stop' };
+}
+
+/** The directory a CLI keeps the user's own configuration, instructions and skills in. */
+function resolveUserConfigDirectory(provider: AutoLearnProvider): string {
+  return provider === 'claude'
+    ? path.dirname(resolveClaudeUserSettingsPath())
+    : process.env.CODEX_HOME?.trim() || path.join(os.homedir(), '.codex');
 }
 
 function resolveCliCommand(provider: AutoLearnProvider): string[] | null {
@@ -51,8 +57,10 @@ function resolveCliCommand(provider: AutoLearnProvider): string[] | null {
   return claudePath ? [claudePath] : null;
 }
 
+const dataDirectory = path.join(os.homedir(), '.cloudcli', 'auto-learn');
+
 const autoLearnService = createAutoLearnService({
-  dataDirectory: path.join(os.homedir(), '.cloudcli', 'auto-learn'),
+  dataDirectory,
   hookFile: resolveHookFile,
   getModels: (provider) => providerModelsService.getProviderModels(provider),
   resolveCommand: resolveCliCommand,
@@ -63,8 +71,16 @@ const autoLearnService = createAutoLearnService({
   trustCodexHook: (hook) => trustCodexHook(hook),
 });
 
+const autoLearnProposalsService = createAutoLearnProposalsService({
+  dataDirectory,
+  userInstructionFile: (provider) => (
+    path.join(resolveUserConfigDirectory(provider), provider === 'claude' ? 'CLAUDE.md' : 'AGENTS.md')
+  ),
+  userSkillsDirectory: (provider) => path.join(resolveUserConfigDirectory(provider), 'skills'),
+});
+
 /** Auto learn router assembled for the authenticated server mount. */
-export const autoLearnRoutes = createAutoLearnRouter(autoLearnService);
+export const autoLearnRoutes = createAutoLearnRouter(autoLearnService, autoLearnProposalsService);
 
 /**
  * Brings an enabled Auto learn install in line with the running server. A

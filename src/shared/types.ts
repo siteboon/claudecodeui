@@ -1523,11 +1523,25 @@ export type AutoLearnProviderStatus = {
   error?: string;
 };
 
-/** The Auto learn settings state returned by `GET` and `PUT /api/auto-learn`; `enabled` is true while at least one CLI has the session hook installed, and `reviewFilePath` is the one file proposals are appended to. */
+/** The Auto learn settings state returned by `GET` and `PUT /api/auto-learn`; `enabled` is true while at least one CLI has the session hook installed. */
 export type AutoLearnStatus = {
   enabled: boolean;
-  reviewFilePath: string;
   providers: AutoLearnProviderStatus[];
+};
+
+/** One change the Auto learn learner proposed, as `GET /api/auto-learn/proposals` returns it for a card in Settings. An `instruction` appends `text` to the instruction file at `targetPath`; a `skill` creates `targetPath` as the `SKILL.md` of a skill called `name`, with `description` and `text` as its body. `scope` says whether the target belongs to the project at `cwd` or to the user, and `reason` is the learner's one line on what in the session supports it. Send `id` back to approve or dismiss the proposal. */
+export type AutoLearnProposal = {
+  id: string;
+  createdAt: string;
+  provider: AutoLearnProvider;
+  cwd: string;
+  kind: 'instruction' | 'skill';
+  scope: 'project' | 'user';
+  text: string;
+  reason: string;
+  name?: string;
+  description?: string;
+  targetPath: string;
 };
 
 /** The coding-agent CLI a settings screen is configuring, aliasing LLMProvider so agent-scoped settings read as being about an agent rather than a chat model. */

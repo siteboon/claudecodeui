@@ -77,31 +77,34 @@ test('the digest cuts a long message, drops the oldest first, and keeps the tran
   assert.doesNotMatch(long, /\[user\]\n0 y/);
 });
 
-test('an answer keeps its filled sections, and one with none left is empty', () => {
-  for (const answer of ['', 'NONE', ' none. \n', '- NONE', '### Skills\n- NONE\n', 'Nothing new.\n\n### Skills\nNONE']) {
-    assert.equal(readProposals(answer), '');
+test('an answer gives the proposals of its JSON array, whatever stands around it', () => {
+  for (const answer of ['', '[]', 'Nothing to propose.', 'NONE', '[not json]', '{"kind":"instruction"}']) {
+    assert.deepEqual(readProposals(answer), []);
   }
-  assert.equal(readProposals('- Use pnpm.\n'), '- Use pnpm.');
-  assert.equal(
-    readProposals([
-      '### Project instructions (CLAUDE.md)',
-      '- Use pnpm, the user said so.',
-      '',
-      '### User instructions (~/.claude/CLAUDE.md)',
-      '- NONE',
-      '',
-      '### Skills',
-      '- release: tags and publishes, when the user asks for a release.',
-      '',
-    ].join('\n')),
-    [
-      '### Project instructions (CLAUDE.md)',
-      '- Use pnpm, the user said so.',
-      '',
-      '### Skills',
-      '- release: tags and publishes, when the user asks for a release.',
-    ].join('\n'),
-  );
+
+  const answer = [
+    'Here is what I found:',
+    '```json',
+    JSON.stringify([
+      { kind: 'instruction', scope: 'project', text: '  Use pnpm in this project, never npm.  ', reason: 'The user\ncorrected the agent.' },
+      { kind: 'instruction', scope: 'everywhere', text: 'Answer in Australian English.', reason: 'Stated preference.' },
+      { kind: 'skill', scope: 'user', name: 'Release Notes!', description: 'Writes release notes\nwhen a release is cut.', text: '1. Read the log.\n2. Group the changes.', reason: 'Asked for twice.' },
+      { kind: 'skill', scope: 'user', name: '---', description: 'No usable name.', text: 'Steps.', reason: '' },
+      { kind: 'instruction', scope: 'project', text: '   ', reason: 'No text.' },
+      { kind: 'memory', text: 'Unknown kind.' },
+      'not an object',
+    ]),
+    '```',
+  ].join('\n');
+  assert.deepEqual(readProposals(answer), [
+    { kind: 'instruction', scope: 'project', text: 'Use pnpm in this project, never npm.', reason: 'The user corrected the agent.' },
+    // A scope the learner made up reads as the narrower one.
+    { kind: 'instruction', scope: 'project', text: 'Answer in Australian English.', reason: 'Stated preference.' },
+    { kind: 'skill', scope: 'user', name: 'release-notes', description: 'Writes release notes when a release is cut.', text: '1. Read the log.\n2. Group the changes.', reason: 'Asked for twice.' },
+  ]);
+
+  const many = JSON.stringify(Array.from({ length: 20 }, (_, index) => ({ kind: 'instruction', scope: 'user', text: `Rule ${index}.`, reason: '' })));
+  assert.equal(readProposals(many).length, 8);
 });
 
 test('a Claude learner run has no tools, no MCP servers, no hooks, and keeps no transcript', () => {
@@ -166,6 +169,11 @@ if (args[0] === 'mcp') {
 }
 `;
 
+// What the stand-in CLI answers unless a test replaces it: one instruction for the project.
+const PNPM_ANSWER = JSON.stringify([
+  { kind: 'instruction', scope: 'project', text: 'Use pnpm in this project, never npm.', reason: 'The user corrected the agent.' },
+]);
+
 async function installScript() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'auto-learn-hook-'));
   const dataDirectory = path.join(root, 'data');
@@ -176,7 +184,7 @@ async function installScript() {
   const fakeCliPath = path.join(root, 'fake-cli.mjs');
   await writeFile(scriptPath, await readHookScript());
   await writeFile(fakeCliPath, FAKE_CLI);
-  await writeFile(path.join(root, 'answer.txt'), '### Project instructions (CLAUDE.md)\n- Use pnpm, the user said so.\n');
+  await writeFile(path.join(root, 'answer.txt'), PNPM_ANSWER);
   await writeFile(path.join(dataDirectory, AUTO_LEARN_FILES.config), JSON.stringify({
     models: { claude: 'haiku', codex: 'gpt-6-luna' },
     commands: { claude: [process.execPath, fakeCliPath], codex: [process.execPath, fakeCliPath] },
@@ -218,13 +226,25 @@ async function installScript() {
     fireHook,
     readCalls,
     waitForWorker,
-    readReview: () => readFile(path.join(dataDirectory, AUTO_LEARN_FILES.review), 'utf8').catch(() => ''),
+    /** The proposals the worker stored, oldest first, without the two fields that differ on every run. */
+    readStoredProposals: async () => {
+      const directory = path.join(dataDirectory, AUTO_LEARN_FILES.proposals);
+      const names = await readdir(directory).catch(() => [] as string[]);
+      const proposals = await Promise.all(names.map(async (name) => {
+        const proposal = JSON.parse(await readFile(path.join(directory, name), 'utf8'));
+        assert.equal(`${proposal.id}.json`, name);
+        return proposal;
+      }));
+      return proposals
+        .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
+        .map(({ id: _id, createdAt: _createdAt, ...rest }) => rest);
+    },
     cleanup: () => rm(root, { recursive: true, force: true }),
   };
 }
 
 test('a Claude session is analysed once, from where the last analysis stopped', async () => {
-  const { root, dataDirectory, project, fireHook, readCalls, waitForWorker, readReview, cleanup } = await installScript();
+  const { root, dataDirectory, project, fireHook, readCalls, waitForWorker, readStoredProposals, cleanup } = await installScript();
   const transcriptPath = path.join(root, 'session.jsonl');
   const hookInput = { session_id: 'abc-123', transcript_path: transcriptPath, cwd: project, hook_event_name: 'SessionEnd' };
   try {
@@ -246,12 +266,19 @@ test('a Claude session is analysed once, from where the last analysis stopped', 
     assert.equal(calls[0].cwd, project);
     assert.deepEqual(calls[0].args.slice(0, 3), ['--print', '--model', 'haiku']);
     assert.match(calls[0].input, /<transcript>\n\[user\]\nInstall the deps\.\n\n\[assistant\]\nRan npm install\.\n\n\[user\]\nNo\. This repo uses pnpm\.\n<\/transcript>/);
-    assert.match(calls[0].input, /### Project instructions \(CLAUDE\.md\)/);
+    assert.match(calls[0].input, /appended as it stands to CLAUDE\.md, or to ~\/\.claude\/CLAUDE\.md/);
 
-    const review = await readReview();
-    assert.match(review, /^## \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2} \| Claude Code \| /);
-    assert.match(review, /Session `abc-123`, learner model `haiku`\./);
-    assert.match(review, /- Use pnpm, the user said so\./);
+    const proposals = await readStoredProposals();
+    assert.deepEqual(proposals, [{
+      provider: 'claude',
+      sessionId: 'abc-123',
+      cwd: project,
+      model: 'haiku',
+      kind: 'instruction',
+      scope: 'project',
+      text: 'Use pnpm in this project, never npm.',
+      reason: 'The user corrected the agent.',
+    }]);
 
     // Nothing new in the transcript: the next hook starts no learner.
     await fireHook('claude', hookInput);
@@ -260,15 +287,32 @@ test('a Claude session is analysed once, from where the last analysis stopped', 
 
     // A later turn is analysed without the part already seen.
     await writeFile(transcriptPath, `${line({ type: 'user', message: { role: 'user', content: 'Also run the linter before a commit.' } })}\n`, { flag: 'a' });
-    await writeFile(path.join(root, 'answer.txt'), 'NONE\n');
+    // The learner repeats the proposal that is still waiting, and adds a skill.
+    await writeFile(path.join(root, 'answer.txt'), JSON.stringify([
+      ...JSON.parse(PNPM_ANSWER),
+      { kind: 'skill', scope: 'user', name: 'pre-commit-check', description: 'Runs the linter before a commit.', text: '1. Run the linter.\n2. Fix what it reports.', reason: 'Asked for it.' },
+    ]));
     await fireHook('claude', hookInput);
     await waitForWorker();
 
     const laterCalls = await readCalls();
     assert.equal(laterCalls.length, 2);
     assert.match(laterCalls[1].input, /<transcript>\n\[user\]\nAlso run the linter before a commit\.\n<\/transcript>/);
-    // An answer of NONE adds nothing to the review file.
-    assert.equal(await readReview(), review);
+    // A proposal that already waits is stored once.
+    const laterProposals = await readStoredProposals();
+    assert.deepEqual(laterProposals.map((proposal) => proposal.kind), ['instruction', 'skill']);
+    assert.deepEqual(laterProposals[1], {
+      provider: 'claude',
+      sessionId: 'abc-123',
+      cwd: project,
+      model: 'haiku',
+      kind: 'skill',
+      scope: 'user',
+      name: 'pre-commit-check',
+      description: 'Runs the linter before a commit.',
+      text: '1. Run the linter.\n2. Fix what it reports.',
+      reason: 'Asked for it.',
+    });
     assert.deepEqual(await readdir(path.join(dataDirectory, AUTO_LEARN_FILES.queue)), []);
   } finally {
     await cleanup();
@@ -295,7 +339,7 @@ test('a hook fired inside a learner run queues nothing', async () => {
 });
 
 test('a Codex session is analysed by Codex, which answers through its answer file', async () => {
-  const { root, project, fireHook, readCalls, waitForWorker, readReview, cleanup } = await installScript();
+  const { root, project, fireHook, readCalls, waitForWorker, readStoredProposals, cleanup } = await installScript();
   const transcriptPath = path.join(root, 'rollout.jsonl');
   try {
     await writeFile(transcriptPath, [
@@ -312,15 +356,19 @@ test('a Codex session is analysed by Codex, which answers through its answer fil
     assert.equal(calls[0].marker, '1');
     assert.deepEqual(calls[0].args.slice(0, 3), ['exec', '--model', 'gpt-6-luna']);
     assert.ok(calls[0].args.includes('mcp_servers.browser.enabled=false'));
-    assert.match(calls[0].input, /### Project instructions \(AGENTS\.md\)/);
-    assert.match(await readReview(), /\| Codex \| .*\n\nSession `thread-1`, learner model `gpt-6-luna`\.\n\n### Project instructions/);
+    assert.match(calls[0].input, /appended as it stands to AGENTS\.md, or to ~\/\.codex\/AGENTS\.md/);
+    const [proposal] = await readStoredProposals();
+    assert.deepEqual(
+      { provider: proposal.provider, sessionId: proposal.sessionId, model: proposal.model, kind: proposal.kind },
+      { provider: 'codex', sessionId: 'thread-1', model: 'gpt-6-luna', kind: 'instruction' },
+    );
   } finally {
     await cleanup();
   }
 });
 
-test('a failed learner run leaves the review file alone and the session to be retried', async () => {
-  const { root, dataDirectory, project, fireHook, readCalls, waitForWorker, readReview, cleanup } = await installScript();
+test('a failed learner run stores no proposal and leaves the session to be retried', async () => {
+  const { root, dataDirectory, project, fireHook, readCalls, waitForWorker, readStoredProposals, cleanup } = await installScript();
   const transcriptPath = path.join(root, 'session.jsonl');
   const hookInput = { session_id: 'abc', transcript_path: transcriptPath, cwd: project };
   try {
@@ -330,14 +378,15 @@ test('a failed learner run leaves the review file alone and the session to be re
     await fireHook('claude', hookInput);
     await waitForWorker();
 
-    assert.equal(await readReview(), '');
+    assert.deepEqual(await readStoredProposals(), []);
     assert.match(await readFile(path.join(dataDirectory, AUTO_LEARN_FILES.log), 'utf8'), /claude abc: learner failed, exit 1/);
 
-    await writeFile(path.join(root, 'answer.txt'), '- A proposal.\n');
+    await writeFile(path.join(root, 'answer.txt'), PNPM_ANSWER);
     await fireHook('claude', hookInput);
     await waitForWorker();
     assert.equal((await readCalls()).length, 2);
-    assert.match(await readReview(), /- A proposal\./);
+    assert.equal((await readStoredProposals()).length, 1);
+    assert.match(await readFile(path.join(dataDirectory, AUTO_LEARN_FILES.log), 'utf8'), /analysed 1 messages with haiku, 1 new proposals/);
   } finally {
     await cleanup();
   }

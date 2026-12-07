@@ -1,20 +1,21 @@
 import assert from 'node:assert/strict';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import '@/modules/i18n';
 import AutoLearnSettingsTab from '@/modules/settings/tabs/AutoLearnSettingsTab';
-import type { AutoLearnStatus } from '@/shared/types';
+import { AUTO_LEARN_PROPOSALS_CHANGED_EVENT } from '@/shared/constants';
+import type { AutoLearnProposal, AutoLearnStatus } from '@/shared/types';
 
 /**
  * The Auto learn tab shows the server's state, sends each change on its own,
- * and offers every CLI the models of that CLI's own catalog.
+ * offers every CLI the models of that CLI's own catalog, and lists the
+ * proposals that wait as cards the user approves or dismisses.
  */
 
 const status = (overrides: Partial<AutoLearnStatus> = {}): AutoLearnStatus => ({
   enabled: false,
-  reviewFilePath: '/home/user/.cloudcli/auto-learn/review.md',
   providers: [
     { provider: 'claude', available: true, hookInstalled: false, hookFilePath: '/home/user/.claude/settings.json', model: 'haiku' },
     { provider: 'codex', available: false, hookInstalled: false, hookFilePath: '/home/user/.codex/hooks.json', model: 'gpt-6-luna' },
@@ -27,31 +28,81 @@ const CATALOGS: Record<string, string[]> = {
   codex: ['gpt-6-astra', 'gpt-6-luna'],
 };
 
+const INSTRUCTION: AutoLearnProposal = {
+  id: 'p-1',
+  createdAt: '2026-01-01T00:00:01.000Z',
+  provider: 'claude',
+  cwd: '/work/app',
+  kind: 'instruction',
+  scope: 'project',
+  text: 'Use pnpm in this project, never npm.',
+  reason: 'The user corrected the agent.',
+  targetPath: '/work/app/CLAUDE.md',
+};
+
+const SKILL: AutoLearnProposal = {
+  id: 'p-2',
+  createdAt: '2026-01-01T00:00:02.000Z',
+  provider: 'codex',
+  cwd: '/work/app',
+  kind: 'skill',
+  scope: 'user',
+  name: 'release-notes',
+  description: 'Writes release notes when a release is cut.',
+  text: '1. Read the log.\n2. Group the changes.',
+  reason: 'Asked for twice.',
+  targetPath: '/home/user/.codex/skills/release-notes/SKILL.md',
+};
+
+// The skill's body spans two lines, and the page collapses the line break when it is searched for.
+const SKILL_TEXT = /1\. Read the log\.\s+2\. Group the changes\./;
+
 const json = (body: unknown, init?: ResponseInit) => new Response(JSON.stringify(body), init);
 
-/** Answers the tab's requests, and records every change it sends. `loaded` is the state the first load returns. */
-function stubApi(answerUpdate: (change: unknown) => Response, loaded: AutoLearnStatus = status()) {
+type Stub = {
+  /** The state the first load returns. */
+  loaded?: AutoLearnStatus;
+  /** The proposals the first load returns. */
+  proposals?: AutoLearnProposal[];
+  /** Answers a settings change or the Codex approval. */
+  answerUpdate?: (change: unknown) => Response;
+  /** Answers a decision on a proposal. */
+  answerDecision?: (decision: string) => Response;
+};
+
+/** Answers the tab's requests, and records every change and decision it sends. */
+function stubApi({ loaded = status(), proposals = [], answerUpdate, answerDecision }: Stub = {}) {
   const changes: unknown[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    const method = init?.method ?? 'GET';
     const models = url.match(/\/api\/providers\/(\w+)\/models$/);
     if (models) {
       const OPTIONS = CATALOGS[models[1]].map((value) => ({ value, label: `Label ${value}` }));
       return json({ success: true, data: { models: { OPTIONS, DEFAULT: OPTIONS[0].value } } });
     }
-    if (url.endsWith('/api/auto-learn/codex-approval') && init?.method === 'POST') {
-      changes.push('codex-approval');
-      return answerUpdate('codex-approval');
+    const decision = url.match(/\/api\/auto-learn\/proposals\/([^/]+)(\/approve)?$/);
+    if (decision && (method === 'POST' || method === 'DELETE')) {
+      const sent = `${method === 'POST' ? 'approve' : 'dismiss'} ${decision[1]}`;
+      changes.push(sent);
+      return (answerDecision ?? (() => json({ proposals: [] })))(sent);
     }
-    if (url.endsWith('/api/auto-learn') && init?.method === 'PUT') {
-      const change = JSON.parse(String(init.body));
+    if (url.endsWith('/api/auto-learn/proposals')) {
+      return json({ proposals });
+    }
+    if (url.endsWith('/api/auto-learn/codex-approval') && method === 'POST') {
+      changes.push('codex-approval');
+      return (answerUpdate ?? (() => json(loaded)))('codex-approval');
+    }
+    if (url.endsWith('/api/auto-learn') && method === 'PUT') {
+      const change = JSON.parse(String(init?.body));
       changes.push(change);
-      return answerUpdate(change);
+      return (answerUpdate ?? (() => json(loaded)))(change);
     }
     if (url.endsWith('/api/auto-learn')) {
       return json(loaded);
     }
-    throw new Error(`Unexpected request: ${url}`);
+    throw new Error(`Unexpected request: ${method} ${url}`);
   }));
   return changes;
 }
@@ -67,6 +118,13 @@ const installed = (approval: 'approved' | 'needed' | 'unknown'): AutoLearnStatus
   ],
 });
 
+/** The card that shows the given proposal text. */
+const cardOf = (text: string | RegExp): HTMLElement => {
+  const card = screen.getByText(text).parentElement;
+  assert.ok(card);
+  return card;
+};
+
 beforeEach(() => {
   localStorage.clear();
 });
@@ -76,7 +134,7 @@ afterEach(() => {
 });
 
 test('shows the state the server reports, with each CLI offered its own models', async () => {
-  stubApi(() => json(status()));
+  stubApi();
   render(<AutoLearnSettingsTab />);
 
   const toggle = await screen.findByRole('switch', { name: 'Learn from finished sessions' });
@@ -96,11 +154,11 @@ test('shows the state the server reports, with each CLI offered its own models',
 
   assert.ok(screen.getByText('No hook in /home/user/.claude/settings.json'));
   assert.ok(screen.getByText('Not set up on this machine'));
-  assert.ok(screen.getByText('/home/user/.cloudcli/auto-learn/review.md'));
+  assert.ok(await screen.findByText('No proposals are waiting.'));
 });
 
 test('turning it on sends the flag alone and shows what the server installed', async () => {
-  const changes = stubApi(() => json(installed('unknown')));
+  const changes = stubApi({ answerUpdate: () => json(installed('unknown')) });
   render(<AutoLearnSettingsTab />);
 
   const toggle = await screen.findByRole('switch', { name: 'Learn from finished sessions' });
@@ -116,7 +174,7 @@ test('turning it on sends the flag alone and shows what the server installed', a
 });
 
 test('a hook Codex has not approved shows its command, and the button records the approval', async () => {
-  const changes = stubApi(() => json(installed('approved')), installed('needed'));
+  const changes = stubApi({ loaded: installed('needed'), answerUpdate: () => json(installed('approved')) });
   render(<AutoLearnSettingsTab />);
 
   // The command is on screen before anything is approved.
@@ -131,10 +189,10 @@ test('a hook Codex has not approved shows its command, and the button records th
 });
 
 test('an approval Codex refuses shows its reason and keeps the button', async () => {
-  stubApi(
-    () => json({ success: false, error: { code: 'CODEX_APP_SERVER_ERROR', message: 'unknown method config/batchWrite' } }, { status: 502 }),
-    installed('needed'),
-  );
+  stubApi({
+    loaded: installed('needed'),
+    answerUpdate: () => json({ success: false, error: { code: 'CODEX_APP_SERVER_ERROR', message: 'unknown method config/batchWrite' } }, { status: 502 }),
+  });
   render(<AutoLearnSettingsTab />);
 
   fireEvent.click(await screen.findByRole('button', { name: 'Approve in Codex' }));
@@ -144,12 +202,14 @@ test('an approval Codex refuses shows its reason and keeps the button', async ()
 });
 
 test('picking a model sends that CLI\'s model alone', async () => {
-  const changes = stubApi(() => json(status({
-    providers: [
-      { provider: 'claude', available: true, hookInstalled: false, hookFilePath: '/home/user/.claude/settings.json', model: 'global.anthropic.claude-haiku-5-5' },
-      { provider: 'codex', available: false, hookInstalled: false, hookFilePath: '/home/user/.codex/hooks.json', model: 'gpt-6-luna' },
-    ],
-  })));
+  const changes = stubApi({
+    answerUpdate: () => json(status({
+      providers: [
+        { provider: 'claude', available: true, hookInstalled: false, hookFilePath: '/home/user/.claude/settings.json', model: 'global.anthropic.claude-haiku-5-5' },
+        { provider: 'codex', available: false, hookInstalled: false, hookFilePath: '/home/user/.codex/hooks.json', model: 'gpt-6-luna' },
+      ],
+    })),
+  });
   render(<AutoLearnSettingsTab />);
 
   const claudeModel = await screen.findByRole('combobox', { name: 'Claude Code learner model' }) as HTMLSelectElement;
@@ -161,10 +221,12 @@ test('picking a model sends that CLI\'s model alone', async () => {
 });
 
 test('a refused change shows the server\'s reason and keeps the old state', async () => {
-  stubApi(() => json(
-    { success: false, error: { code: 'AUTO_LEARN_HOOK_FILE_INVALID', message: '/home/user/.claude/settings.json is not valid JSON. Auto learn left it unchanged.' } },
-    { status: 409 },
-  ));
+  stubApi({
+    answerUpdate: () => json(
+      { success: false, error: { code: 'AUTO_LEARN_HOOK_FILE_INVALID', message: '/home/user/.claude/settings.json is not valid JSON. Auto learn left it unchanged.' } },
+      { status: 409 },
+    ),
+  });
   render(<AutoLearnSettingsTab />);
 
   const toggle = await screen.findByRole('switch', { name: 'Learn from finished sessions' });
@@ -174,4 +236,72 @@ test('a refused change shows the server\'s reason and keeps the old state', asyn
   const alert = await screen.findByRole('alert');
   assert.equal(alert.textContent, '/home/user/.claude/settings.json is not valid JSON. Auto learn left it unchanged.');
   assert.equal(toggle.getAttribute('aria-checked'), 'false');
+});
+
+test('a proposal card shows the text, the file it goes to, and why', async () => {
+  stubApi({ proposals: [INSTRUCTION, SKILL] });
+  render(<AutoLearnSettingsTab />);
+
+  await screen.findByText(INSTRUCTION.text);
+  const instruction = within(cardOf(INSTRUCTION.text));
+  assert.ok(instruction.getByText('Project instruction'));
+  assert.ok(instruction.getByText('Claude Code session in /work/app'));
+  assert.ok(instruction.getByText('/work/app/CLAUDE.md'));
+  assert.ok(instruction.getByText(/Appends to/));
+  assert.ok(instruction.getByText('Why: The user corrected the agent.'));
+
+  // A skill card also carries the skill's name and what it is for.
+  const skill = within(cardOf(SKILL_TEXT));
+  assert.ok(skill.getByText('User skill'));
+  assert.ok(skill.getByText('release-notes'));
+  assert.ok(skill.getByText('Writes release notes when a release is cut.'));
+  assert.ok(skill.getByText('/home/user/.codex/skills/release-notes/SKILL.md'));
+  assert.ok(skill.getByText(/Creates/));
+  assert.equal(screen.queryByText('No proposals are waiting.'), null);
+});
+
+test('approving and dismissing send the proposal\'s id, take the cards the server leaves, and tell the sidebar', async () => {
+  const changes = stubApi({
+    proposals: [INSTRUCTION, SKILL],
+    answerDecision: (decision) => json({ proposals: decision === 'approve p-1' ? [SKILL] : [] }),
+  });
+  const changed = vi.fn();
+  window.addEventListener(AUTO_LEARN_PROPOSALS_CHANGED_EVENT, changed);
+  try {
+    render(<AutoLearnSettingsTab />);
+
+    await screen.findByText(INSTRUCTION.text);
+    fireEvent.click(within(cardOf(INSTRUCTION.text)).getByRole('button', { name: 'Approve' }));
+    // A boolean, not the element: a failed comparison of a DOM node prints the whole node, React internals included.
+    await waitFor(() => assert.equal(screen.queryByText(INSTRUCTION.text) === null, true));
+    assert.ok(screen.getByText('release-notes'));
+
+    fireEvent.click(within(cardOf(SKILL_TEXT)).getByRole('button', { name: 'Dismiss' }));
+    assert.ok(await screen.findByText('No proposals are waiting.'));
+
+    assert.deepEqual(changes, ['approve p-1', 'dismiss p-2']);
+    assert.equal(changed.mock.calls.length, 2);
+  } finally {
+    window.removeEventListener(AUTO_LEARN_PROPOSALS_CHANGED_EVENT, changed);
+  }
+});
+
+test('an approval the server refuses shows its reason and keeps the card', async () => {
+  stubApi({
+    proposals: [SKILL],
+    answerDecision: () => json(
+      { success: false, error: { code: 'AUTO_LEARN_SKILL_EXISTS', message: 'A skill named "release-notes" already exists at /home/user/.codex/skills/release-notes.' } },
+      { status: 409 },
+    ),
+  });
+  render(<AutoLearnSettingsTab />);
+
+  await screen.findByText('release-notes');
+  fireEvent.click(within(cardOf(SKILL_TEXT)).getByRole('button', { name: 'Approve' }));
+
+  assert.equal(
+    (await screen.findByRole('alert')).textContent,
+    'A skill named "release-notes" already exists at /home/user/.codex/skills/release-notes.',
+  );
+  assert.ok(screen.getByText('release-notes'));
 });

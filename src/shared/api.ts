@@ -616,6 +616,13 @@ export const api = {
       put('/api/auto-learn', change),
     // Records in Codex the approval the user gives for the installed session hook.
     approveCodexHook: () => post('/api/auto-learn/codex-approval'),
+    // What the learner proposed and the user has not decided on yet. Approving
+    // writes the proposal's change; both answers return the proposals still waiting.
+    proposals: () => get('/api/auto-learn/proposals'),
+    proposalCount: () => get('/api/auto-learn/proposals/count'),
+    approveProposal: (proposalId: string) =>
+      post(`/api/auto-learn/proposals/${encodeURIComponent(proposalId)}/approve`),
+    dismissProposal: (proposalId: string) => del(`/api/auto-learn/proposals/${encodeURIComponent(proposalId)}`),
   },
 
   plugins: {

@@ -4,14 +4,69 @@ import SettingsCard from '@/modules/settings/SettingsCard';
 import SettingsRow from '@/modules/settings/SettingsRow';
 import SettingsSection from '@/modules/settings/SettingsSection';
 import SettingsToggle from '@/modules/settings/SettingsToggle';
+import { useAutoLearnProposals } from '@/modules/settings/hooks/useAutoLearnProposals';
 import { useAutoLearnSettings } from '@/modules/settings/hooks/useAutoLearnSettings';
-import type { AutoLearnProviderStatus } from '@/shared/types';
-import { Button } from '@/shared/ui';
+import type { AutoLearnProposal, AutoLearnProviderStatus } from '@/shared/types';
+import { Badge, Button } from '@/shared/ui';
 
-/** Rendered by Settings for the "autoLearn" tab: the on/off switch of the session hooks, the learner model of each CLI, the approval Codex asks for its hook, and the review file. */
+type ProposalCardProps = {
+  proposal: AutoLearnProposal;
+  isDeciding: boolean;
+  isDisabled: boolean;
+  onApprove: () => void;
+  onDismiss: () => void;
+};
+
+/** One proposal: what would be written, where, and why, with the two decisions. */
+function ProposalCard({ proposal, isDeciding, isDisabled, onApprove, onDismiss }: ProposalCardProps) {
+  const { t } = useTranslation('settings');
+  const provider = t(`autoLearn.providers.${proposal.provider}`);
+
+  return (
+    <SettingsCard className="space-y-3 p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant="secondary">{t(`autoLearn.proposals.kinds.${proposal.kind}.${proposal.scope}`)}</Badge>
+        <span className="text-xs text-muted-foreground">
+          {t('autoLearn.proposals.from', { provider, cwd: proposal.cwd })}
+        </span>
+      </div>
+
+      {proposal.kind === 'skill' && (
+        <div>
+          <div className="text-sm font-medium text-foreground">{proposal.name}</div>
+          <div className="text-sm text-muted-foreground">{proposal.description}</div>
+        </div>
+      )}
+
+      {/* The exact text an approval writes, and the exact file it goes to. */}
+      <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted px-3 py-2 text-xs text-foreground">
+        {proposal.text}
+      </pre>
+      <div className="break-all text-xs text-muted-foreground">
+        {t(proposal.kind === 'skill' ? 'autoLearn.proposals.creates' : 'autoLearn.proposals.appendsTo')}{' '}
+        <code className="text-foreground">{proposal.targetPath}</code>
+      </div>
+      {proposal.reason && (
+        <div className="text-xs text-muted-foreground">{t('autoLearn.proposals.reason', { reason: proposal.reason })}</div>
+      )}
+
+      <div className="flex justify-end gap-2">
+        <Button variant="outline" size="sm" disabled={isDisabled} onClick={onDismiss}>
+          {t('autoLearn.proposals.dismiss')}
+        </Button>
+        <Button size="sm" disabled={isDisabled} onClick={onApprove}>
+          {t(isDeciding ? 'autoLearn.proposals.deciding' : 'autoLearn.proposals.approve')}
+        </Button>
+      </div>
+    </SettingsCard>
+  );
+}
+
+/** Rendered by Settings for the "autoLearn" tab: the on/off switch of the session hooks, the proposals that wait for a decision, the learner model of each CLI, and the approval Codex asks for its hook. */
 export default function AutoLearnSettingsTab() {
   const { t } = useTranslation('settings');
   const { status, modelOptions, isSaving, error, setEnabled, setModel, approveCodexHook } = useAutoLearnSettings();
+  const { proposals, pendingId, error: proposalsError, approve, dismiss } = useAutoLearnProposals();
 
   const describeHook = (provider: AutoLearnProviderStatus): string => {
     if (provider.error) {
@@ -53,6 +108,25 @@ export default function AutoLearnSettingsTab() {
         {error && (
           <p role="alert" className="text-sm text-destructive">{error}</p>
         )}
+      </SettingsSection>
+
+      <SettingsSection title={t('autoLearn.proposals.title')} description={t('autoLearn.proposals.description')}>
+        {proposalsError && (
+          <p role="alert" className="text-sm text-destructive">{proposalsError}</p>
+        )}
+        {proposals?.length === 0 && (
+          <p className="text-sm text-muted-foreground">{t('autoLearn.proposals.empty')}</p>
+        )}
+        {proposals?.map((proposal) => (
+          <ProposalCard
+            key={proposal.id}
+            proposal={proposal}
+            isDeciding={pendingId === proposal.id}
+            isDisabled={pendingId !== null}
+            onApprove={() => void approve(proposal.id)}
+            onDismiss={() => void dismiss(proposal.id)}
+          />
+        ))}
       </SettingsSection>
 
       {status && (
@@ -100,14 +174,6 @@ export default function AutoLearnSettingsTab() {
                 </div>
               );
             })}
-          </SettingsCard>
-        </SettingsSection>
-      )}
-
-      {status && (
-        <SettingsSection title={t('autoLearn.reviewTitle')} description={t('autoLearn.reviewDescription')}>
-          <SettingsCard className="px-4 py-3">
-            <code className="break-all text-sm text-foreground">{status.reviewFilePath}</code>
           </SettingsCard>
         </SettingsSection>
       )}

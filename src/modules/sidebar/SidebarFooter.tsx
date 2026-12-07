@@ -1,8 +1,9 @@
-import { Settings, ArrowUpCircle, Bug, AlertTriangle } from 'lucide-react';
+import { Settings, ArrowUpCircle, Bug, AlertTriangle, GraduationCap } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
+import { useAutoLearnProposalCount } from '@/shared/hooks/useAutoLearnProposalCount';
 import { IS_PLATFORM } from '@/shared/utils';
-import type { ReleaseInfo } from '@/shared/types';
+import type { ReleaseInfo, SettingsMainTab } from '@/shared/types';
 
 const GITHUB_ISSUES_URL = 'https://github.com/siteboon/claudecodeui/issues/new';
 const GITHUB_REPO_URL = 'https://github.com/siteboon/claudecodeui';
@@ -24,7 +25,7 @@ type SidebarFooterProps = {
   latestVersion: string | null;
   currentVersion: string;
   onShowVersionModal: () => void;
-  onShowSettings: () => void;
+  onShowSettings: (tab?: SettingsMainTab) => void;
   t: TFunction;
 };
 
@@ -39,6 +40,8 @@ export default function SidebarFooter({
   onShowSettings,
   t,
 }: SidebarFooterProps) {
+  const proposalCount = useAutoLearnProposalCount();
+
   return (
     <div className="flex-shrink-0" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0)' }}>
       {/* Restart-required banner: the running server version differs from the
@@ -105,6 +108,49 @@ export default function SidebarFooter({
         </>
       )}
 
+      {/* Auto learn proposals that wait for a decision. The row opens Settings on that page. */}
+      {proposalCount > 0 && (
+        <>
+          <div className="nav-divider" />
+          {/* Desktop proposals */}
+          <div className="hidden px-2 py-1.5 md:block">
+            <button
+              className="group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-blue-50/80 dark:hover:bg-blue-900/15"
+              onClick={() => onShowSettings('autoLearn')}
+            >
+              <div className="relative flex-shrink-0">
+                <GraduationCap className="h-4 w-4 text-blue-500 dark:text-blue-400" />
+                <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-normal text-blue-600 dark:text-blue-300">
+                  {t('autoLearn.proposalsWaiting', { count: proposalCount })}
+                </span>
+                <span className="text-[10px] text-blue-500/70 dark:text-blue-400/60">
+                  {t('autoLearn.proposalsHint')}
+                </span>
+              </div>
+            </button>
+          </div>
+
+          {/* Mobile proposals */}
+          <div className="px-3 py-2 md:hidden">
+            <button
+              className="flex h-11 w-full items-center gap-3 rounded-xl border border-blue-200/60 bg-blue-50/80 px-3.5 transition-all active:scale-[0.98] dark:border-blue-700/40 dark:bg-blue-900/15"
+              onClick={() => onShowSettings('autoLearn')}
+            >
+              <div className="relative flex-shrink-0">
+                <GraduationCap className="h-4 w-4 text-blue-500 dark:text-blue-400" />
+                <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" />
+              </div>
+              <span className="min-w-0 flex-1 truncate text-left text-sm font-normal text-blue-600 dark:text-blue-300">
+                {t('autoLearn.proposalsWaiting', { count: proposalCount })}
+              </span>
+            </button>
+          </div>
+        </>
+      )}
+
       {/* Community + Settings */}
       <div className="nav-divider" />
 
@@ -138,7 +184,7 @@ export default function SidebarFooter({
       <div className="hidden px-2 py-1.5 md:block">
         <button
           className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
-          onClick={onShowSettings}
+          onClick={() => onShowSettings()}
         >
           <Settings className="h-3.5 w-3.5" />
           <span className="text-sm">{t('actions.settings')}</span>
@@ -193,7 +239,7 @@ export default function SidebarFooter({
       <div className="px-3 pb-3 pt-2 md:hidden">
         <button
           className="flex h-10 w-full items-center gap-3 rounded-xl bg-muted/40 px-3.5 transition-all hover:bg-muted/60 active:scale-[0.98]"
-          onClick={onShowSettings}
+          onClick={() => onShowSettings()}
         >
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-background/80">
             <Settings className="h-4 w-4 text-muted-foreground" />

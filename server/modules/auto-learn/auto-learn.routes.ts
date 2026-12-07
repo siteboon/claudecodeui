@@ -3,6 +3,7 @@ import express from 'express';
 import type { AutoLearnProvider } from '@/shared/types.js';
 import { AppError, readObjectRecord } from '@/shared/utils.js';
 
+import type { createAutoLearnProposalsService } from './auto-learn-proposals.service.js';
 import type { createAutoLearnService } from './auto-learn.service.js';
 
 const invalidInput = (message: string): AppError => new AppError(message, {
@@ -38,9 +39,10 @@ function readUpdate(body: unknown) {
   return { enabled: input.enabled as boolean | undefined, models };
 }
 
-/** Creates thin Auto learn transport handlers around the application service. */
+/** Creates thin Auto learn transport handlers around the application services. */
 export function createAutoLearnRouter(
   service: ReturnType<typeof createAutoLearnService>,
+  proposals: ReturnType<typeof createAutoLearnProposalsService>,
 ): express.Router {
   const router = express.Router();
   const respond = (operation: (req: express.Request) => unknown | Promise<unknown>) =>
@@ -51,5 +53,10 @@ export function createAutoLearnRouter(
   router.get('/', respond(() => service.getStatus()));
   router.put('/', respond((req) => service.update(readUpdate(req.body))));
   router.post('/codex-approval', respond(() => service.approveCodexHook()));
+
+  router.get('/proposals', respond(() => proposals.list()));
+  router.get('/proposals/count', respond(() => proposals.count()));
+  router.post('/proposals/:proposalId/approve', respond((req) => proposals.approve(String(req.params.proposalId))));
+  router.delete('/proposals/:proposalId', respond((req) => proposals.dismiss(String(req.params.proposalId))));
   return router;
 }

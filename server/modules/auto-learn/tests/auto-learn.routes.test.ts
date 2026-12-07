@@ -12,7 +12,8 @@ import { createAutoLearnRouter } from '../auto-learn.routes.js';
 type Service = Parameters<typeof createAutoLearnRouter>[0];
 type Call = (method: string, body?: unknown, subPath?: string) => Promise<{ status: number; json: any }>;
 
-const STATUS = { enabled: false, reviewFilePath: '/data/review.md', providers: [] };
+const STATUS = { enabled: false, providers: [] };
+const WAITING = { proposals: [{ id: 'p-1', kind: 'instruction', text: 'Use pnpm.' }] };
 
 /** Mounts the router the way server/index.ts does, over a service that records what it is asked. */
 async function withAutoLearnApi(runTest: (call: Call, updates: unknown[]) => Promise<void>): Promise<void> {
@@ -28,10 +29,22 @@ async function withAutoLearnApi(runTest: (call: Call, updates: unknown[]) => Pro
       return { ...STATUS, enabled: true };
     },
   } as unknown as Service;
+  const proposals = {
+    list: async () => WAITING,
+    count: async () => ({ count: 1 }),
+    approve: async (id: string) => {
+      updates.push(`approve ${id}`);
+      return { proposals: [] };
+    },
+    dismiss: async (id: string) => {
+      updates.push(`dismiss ${id}`);
+      return { proposals: [] };
+    },
+  } as unknown as Parameters<typeof createAutoLearnRouter>[1];
 
   const app = express();
   app.use(express.json());
-  app.use('/api/auto-learn', createAutoLearnRouter(service));
+  app.use('/api/auto-learn', createAutoLearnRouter(service, proposals));
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof AppError) {
       res.status(error.statusCode).json({ success: false, error: { code: error.code, message: error.message } });
@@ -79,6 +92,17 @@ test('POST codex-approval asks the service to approve the Codex hook', async () 
     assert.equal(approved.status, 200);
     assert.equal(approved.json.enabled, true);
     assert.deepEqual(updates, ['approve-codex-hook']);
+  });
+});
+
+test('the proposal routes list, count, approve and dismiss by id', async () => {
+  await withAutoLearnApi(async (call, updates) => {
+    assert.deepEqual(await call('GET', undefined, '/proposals'), { status: 200, json: WAITING });
+    assert.deepEqual(await call('GET', undefined, '/proposals/count'), { status: 200, json: { count: 1 } });
+
+    assert.deepEqual(await call('POST', undefined, '/proposals/p-1/approve'), { status: 200, json: { proposals: [] } });
+    assert.deepEqual(await call('DELETE', undefined, '/proposals/p-2'), { status: 200, json: { proposals: [] } });
+    assert.deepEqual(updates, ['approve p-1', 'dismiss p-2']);
   });
 });
 

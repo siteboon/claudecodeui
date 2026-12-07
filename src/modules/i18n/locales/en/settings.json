@@ -52,7 +52,7 @@
   },
   "autoLearn": {
     "title": "Auto learn",
-    "description": "When a session has been quiet for a few minutes, a small model reads its transcript and proposes additions to your instruction files and skills. The proposals wait in a review file. Auto learn never edits an instruction file.",
+    "description": "When a session has been quiet for a few minutes, a small model reads its transcript and proposes additions to your instruction files and new skills. The proposals wait below, and a change is written only when you approve it.",
     "enable": "Learn from finished sessions",
     "enableDescription": "Adds a session hook to the configuration of Claude Code and Codex. Turning it off removes that hook and leaves the rest of the file as it is.",
     "modelsTitle": "Learner models",
@@ -69,8 +69,28 @@
     "codexNeedsApproval": "Codex runs a new hook once you approve it. This is the command it will run:",
     "approve": "Approve in Codex",
     "notAvailable": "Not set up on this machine",
-    "reviewTitle": "Review file",
-    "reviewDescription": "Proposals are appended here, newest last. Each one names the file it would change: CLAUDE.md or AGENTS.md, in the project or for your user."
+    "proposals": {
+      "title": "Proposals",
+      "description": "What the learner proposed from your sessions. Approve writes the change to the file named on the card. Dismiss drops the proposal and writes nothing.",
+      "empty": "No proposals are waiting.",
+      "kinds": {
+        "instruction": {
+          "project": "Project instruction",
+          "user": "User instruction"
+        },
+        "skill": {
+          "project": "Project skill",
+          "user": "User skill"
+        }
+      },
+      "from": "{{provider}} session in {{cwd}}",
+      "appendsTo": "Appends to",
+      "creates": "Creates",
+      "reason": "Why: {{reason}}",
+      "approve": "Approve",
+      "deciding": "Working…",
+      "dismiss": "Dismiss"
+    }
   },
   "voiceSettings": {
     "title": "Voice",

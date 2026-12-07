@@ -235,7 +235,6 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
     const providers = await Promise.all(AUTO_LEARN_PROVIDERS.map((provider) => readProviderStatus(provider, config)));
     return {
       enabled: providers.some((provider) => provider.hookInstalled),
-      reviewFilePath: path.join(dependencies.dataDirectory, AUTO_LEARN_FILES.review),
       providers,
     };
   };
