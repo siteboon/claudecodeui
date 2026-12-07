@@ -206,9 +206,12 @@ export const antigravityRuntime: IProviderRuntime = {
         provider: PROVIDER,
       });
       textSegment = null;
+      // Close the live streaming placeholder before emitting the canonical
+      // assistant text message so clients never briefly render both or keep
+      // the synthetic placeholder over the canonical metadata-bearing message.
+      emit(createNormalizedMessage({ kind: 'stream_end', sessionId: appSessionId, provider: PROVIDER }));
       emit(final);
       persisted.push(final);
-      emit(createNormalizedMessage({ kind: 'stream_end', sessionId: appSessionId, provider: PROVIDER }));
     };
 
     const onInit = (event: Record<string, unknown>) => {
