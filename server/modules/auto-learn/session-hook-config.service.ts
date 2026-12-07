@@ -1,0 +1,181 @@
+import { readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
+
+import { AppError, readObjectRecord } from '@/shared/utils.js';
+
+type JsonRecord = Record<string, unknown>;
+
+/**
+ * Where one command hook lives: the CLI's JSON hooks file, the event it is
+ * registered under, the command line to run, and the text that identifies the
+ * command as ours when it is looked up or removed.
+ */
+type SessionHookTarget = {
+  filePath: string;
+  event: string;
+  command: string;
+  marker: string;
+};
+
+/** A hooks file as read, with what is needed to write it back in the same form. */
+type HookFile = {
+  document: JsonRecord;
+  /** Indentation of the file's first nested key; two spaces for a new file. */
+  indent: string;
+  trailingNewline: boolean;
+  /** Permission bits of the existing file; null when there is none yet. */
+  mode: number | null;
+};
+
+const invalidFile = (filePath: string, reason: string): AppError => new AppError(
+  `${filePath} ${reason}. Auto learn left it unchanged.`,
+  { code: 'AUTO_LEARN_HOOK_FILE_INVALID', statusCode: 409 },
+);
+
+/**
+ * Reads a hooks file. A missing file reads as an empty document. A file that
+ * is not a JSON object is refused: writing it back would drop whatever the
+ * user has in it.
+ */
+async function readHookFile(filePath: string): Promise<HookFile> {
+  let text: string;
+  let mode: number;
+  try {
+    text = await readFile(filePath, 'utf8');
+    mode = (await stat(filePath)).mode & 0o777;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { document: {}, indent: '  ', trailingNewline: true, mode: null };
+    }
+    throw error;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw invalidFile(filePath, 'is not valid JSON');
+  }
+  const document = readObjectRecord(parsed);
+  if (!document) {
+    throw invalidFile(filePath, 'does not hold a JSON object');
+  }
+
+  return {
+    document,
+    indent: text.match(/^([ \t]+)"/m)?.[1] ?? '  ',
+    trailingNewline: text.endsWith('\n'),
+    mode,
+  };
+}
+
+/**
+ * Writes the document through a temporary file and a rename, so a reader never
+ * sees half a file. A symlinked hooks file keeps its link: the rename lands on
+ * the link's target.
+ */
+async function writeHookFile(filePath: string, file: HookFile, document: JsonRecord): Promise<void> {
+  const targetPath = file.mode === null ? filePath : await realpath(filePath);
+  const temporaryPath = `${targetPath}.cloudcli-${process.pid}.tmp`;
+  const text = JSON.stringify(document, null, file.indent) + (file.trailingNewline ? '\n' : '');
+  await writeFile(temporaryPath, text, { mode: file.mode ?? 0o600 });
+  await rename(temporaryPath, targetPath);
+}
+
+/** The matcher groups registered for an event; refuses a shape the CLI itself would not load. */
+function readEventGroups(document: JsonRecord, target: SessionHookTarget): JsonRecord[] {
+  if (document.hooks === undefined) {
+    return [];
+  }
+  const hooks = readObjectRecord(document.hooks);
+  if (!hooks) {
+    throw invalidFile(target.filePath, 'has a "hooks" value that is not an object');
+  }
+  const groups = hooks[target.event];
+  if (groups === undefined) {
+    return [];
+  }
+  if (!Array.isArray(groups) || !groups.every((group) => readObjectRecord(group))) {
+    throw invalidFile(target.filePath, `has a "hooks.${target.event}" value that is not a list of objects`);
+  }
+  return groups as JsonRecord[];
+}
+
+const isOwnHook = (hook: unknown, marker: string): boolean => {
+  const command = readObjectRecord(hook)?.command;
+  return typeof command === 'string' && command.includes(marker);
+};
+
+const groupHooks = (group: JsonRecord): unknown[] => (Array.isArray(group.hooks) ? group.hooks : []);
+
+/**
+ * Used by the Auto learn service to register, look up and remove its session
+ * hook in a CLI's JSON hooks file (`hooks.<event>[].hooks[]`, the layout
+ * Claude Code and Codex share). Every other key and hook in the file is
+ * written back as it was read.
+ */
+export const sessionHookConfig = {
+  /** True when the event holds a command hook carrying the marker. */
+  async isInstalled(target: SessionHookTarget): Promise<boolean> {
+    const { document } = await readHookFile(target.filePath);
+    return readEventGroups(document, target).some((group) => (
+      groupHooks(group).some((hook) => isOwnHook(hook, target.marker))
+    ));
+  },
+
+  /**
+   * Adds the command hook as a matcher group of its own. A hook of ours that
+   * is already there has its command replaced, so a moved Node binary or
+   * script is picked up without a second entry.
+   */
+  async install(target: SessionHookTarget): Promise<void> {
+    const file = await readHookFile(target.filePath);
+    const document = structuredClone(file.document);
+    const groups = readEventGroups(document, target);
+
+    const existing = groups.flatMap(groupHooks).find((hook) => isOwnHook(hook, target.marker));
+    if (existing) {
+      if ((existing as JsonRecord).command === target.command) {
+        return;
+      }
+      (existing as JsonRecord).command = target.command;
+    } else {
+      const hooks = readObjectRecord(document.hooks) ?? {};
+      hooks[target.event] = [...groups, { hooks: [{ type: 'command', command: target.command }] }];
+      document.hooks = hooks;
+    }
+    await writeHookFile(target.filePath, file, document);
+  },
+
+  /**
+   * Removes the command hook and nothing else. A matcher group, the event key
+   * and the `hooks` object go only when this removal left them empty.
+   */
+  async remove(target: SessionHookTarget): Promise<void> {
+    const file = await readHookFile(target.filePath);
+    const document = structuredClone(file.document);
+    const groups = readEventGroups(document, target);
+    if (!groups.some((group) => groupHooks(group).some((hook) => isOwnHook(hook, target.marker)))) {
+      return;
+    }
+
+    const remainingGroups = groups.flatMap((group) => {
+      const hooks = groupHooks(group);
+      const remainingHooks = hooks.filter((hook) => !isOwnHook(hook, target.marker));
+      if (remainingHooks.length === hooks.length) {
+        return [group];
+      }
+      return remainingHooks.length > 0 ? [{ ...group, hooks: remainingHooks }] : [];
+    });
+
+    const hooks = document.hooks as JsonRecord;
+    if (remainingGroups.length > 0) {
+      hooks[target.event] = remainingGroups;
+    } else {
+      delete hooks[target.event];
+      if (Object.keys(hooks).length === 0) {
+        delete document.hooks;
+      }
+    }
+    await writeHookFile(target.filePath, file, document);
+  },
+};

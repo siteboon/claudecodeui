@@ -1506,7 +1506,27 @@ export type AgentContext = {
 };
 
 /** Identifier of a top-level section in the settings dialog; use it whenever a tab is stored, compared or requested so deep links, the sidebar and the command palette all agree on the same set of names. */
-export type SettingsMainTab = 'agents' | 'appearance' | 'git' | 'api' | 'voice' | 'tasks' | 'browser' | 'notifications' | 'plugins' | 'about';
+export type SettingsMainTab = 'agents' | 'appearance' | 'git' | 'api' | 'autoLearn' | 'voice' | 'tasks' | 'browser' | 'notifications' | 'plugins' | 'about';
+
+/** A CLI that Auto learn can hook; use it to key the Auto learn settings rows and the learner model each CLI's sessions are analysed with. */
+export type AutoLearnProvider = Extract<LLMProvider, 'claude' | 'codex'>;
+
+/** One CLI's row of the Auto learn settings as `GET /api/auto-learn` returns it: whether the CLI is set up, whether its session hook is installed and in which file, and the model that analyses its sessions. `error` says why the hooks file could not be read. */
+export type AutoLearnProviderStatus = {
+  provider: AutoLearnProvider;
+  available: boolean;
+  hookInstalled: boolean;
+  hookFilePath: string;
+  model: string;
+  error?: string;
+};
+
+/** The Auto learn settings state returned by `GET` and `PUT /api/auto-learn`; `enabled` is true while at least one CLI has the session hook installed, and `reviewFilePath` is the one file proposals are appended to. */
+export type AutoLearnStatus = {
+  enabled: boolean;
+  reviewFilePath: string;
+  providers: AutoLearnProviderStatus[];
+};
 
 /** The coding-agent CLI a settings screen is configuring, aliasing LLMProvider so agent-scoped settings read as being about an agent rather than a chat model. */
 export type AgentProvider = LLMProvider;

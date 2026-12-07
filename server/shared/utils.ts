@@ -43,6 +43,23 @@ import type {
  */
 export const IS_PLATFORM = process.env.VITE_IS_PLATFORM === 'true';
 
+/**
+ * The Claude CLI's user settings file. The CLI reads it from
+ * `CLAUDE_CONFIG_DIR` when that holds an absolute path, and from `~/.claude`
+ * otherwise. The server forwards its whole environment to every CLI it
+ * spawns, and the same override applies here. Used by the Claude settings
+ * permissions service, which reads the file's permission rules, and by the
+ * Auto learn module, which installs its session hook there. Evaluated on each
+ * call: tests change the environment.
+ */
+export const resolveClaudeUserSettingsPath = (): string => {
+  const configDirectory = process.env.CLAUDE_CONFIG_DIR?.trim();
+  const baseDirectory = configDirectory && path.isAbsolute(configDirectory)
+    ? configDirectory
+    : path.join(os.homedir(), '.claude');
+  return path.join(baseDirectory, 'settings.json');
+};
+
 // ---------------------------
 //----------------- SECRET COMPARISON UTILITIES ------------
 /**

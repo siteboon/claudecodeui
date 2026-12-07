@@ -1852,3 +1852,32 @@ export type CliApplication = {
 export type SandboxCommandService = {
   execute(argumentsList: string[]): Promise<number>;
 };
+
+// ---------------------------
+//----------------- AUTO LEARN MODULE CONTRACTS ------------
+/**
+ * The provider CLIs Auto learn works with: the ones that run a user-level
+ * session hook and have a headless mode for the learner. The Auto learn
+ * service keys its hook targets, models and status rows by it, and the
+ * installed hook script receives it as an argument so one script serves both
+ * CLIs.
+ */
+export type AutoLearnProvider = Extract<LLMProvider, 'claude' | 'codex'>;
+
+/**
+ * Auto learn's `config.json`. The Auto learn service writes it next to the
+ * installed hook script, and the script reads it at the start of every pass,
+ * so a model change applies to the next analysis without touching any CLI's
+ * hooks file. The script treats a missing or unreadable file as empty.
+ */
+export type AutoLearnConfig = {
+  /** Learner model per CLI, in the form that CLI's `--model` flag takes. */
+  models: Partial<Record<AutoLearnProvider, string>>;
+  /**
+   * Program and leading arguments that start each CLI, as the server resolved
+   * them. A CLI with no entry is started by its name from PATH.
+   */
+  commands: Partial<Record<AutoLearnProvider, string[]>>;
+  /** How long a transcript must stay unchanged before its session is analysed, in milliseconds. */
+  quietPeriodMs: number;
+};

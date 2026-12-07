@@ -3,6 +3,7 @@ import {
   getStoredAuthToken,
   storeAuthToken,
 } from '@/shared/authToken';
+import type { AutoLearnProvider } from '@/shared/types';
 import { IS_PLATFORM } from '@/shared/utils';
 import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
 
@@ -606,6 +607,13 @@ export const api = {
       removeSecret: () => del('/api/notifications/webhook/secret'),
       sendTest: () => post('/api/notifications/webhook/test'),
     },
+  },
+
+  // Auto learn: the session hooks in each CLI's config and the learner models.
+  autoLearn: {
+    status: () => get('/api/auto-learn'),
+    update: (change: { enabled?: boolean; models?: Partial<Record<AutoLearnProvider, string>> }) =>
+      put('/api/auto-learn', change),
   },
 
   plugins: {

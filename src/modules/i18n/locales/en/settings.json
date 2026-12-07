@@ -50,6 +50,25 @@
     "resetToDefaults": "Reset to Defaults",
     "cancelChanges": "Cancel Changes"
   },
+  "autoLearn": {
+    "title": "Auto learn",
+    "description": "When a session has been quiet for a few minutes, a small model reads its transcript and proposes additions to your instruction files and skills. The proposals wait in a review file. Auto learn never edits an instruction file.",
+    "enable": "Learn from finished sessions",
+    "enableDescription": "Adds a session hook to the configuration of Claude Code and Codex. Turning it off removes that hook and leaves the rest of the file as it is.",
+    "modelsTitle": "Learner models",
+    "modelsDescription": "A session is analysed by the CLI it ran in, with the model picked here.",
+    "providers": {
+      "claude": "Claude Code",
+      "codex": "Codex"
+    },
+    "modelLabel": "{{provider}} learner model",
+    "hookInstalled": "Hook installed in {{path}}",
+    "hookNotInstalled": "No hook in {{path}}",
+    "codexApproval": "Codex runs a new hook once you approve it: start Codex and enter /hooks.",
+    "notAvailable": "Not set up on this machine",
+    "reviewTitle": "Review file",
+    "reviewDescription": "Proposals are appended here, newest last. Each one names the file it would change: CLAUDE.md or AGENTS.md, in the project or for your user."
+  },
   "voiceSettings": {
     "title": "Voice",
     "description": "Speech-to-text input and read-aloud, via an OpenAI-compatible audio backend.",
@@ -129,6 +148,7 @@
     "appearance": "Appearance",
     "git": "Git",
     "apiTokens": "API & Tokens",
+    "autoLearn": "Auto learn",
     "voice": "Voice",
     "tasks": "Tasks",
     "browser": "Browser",

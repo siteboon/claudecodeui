@@ -1,0 +1,69 @@
+import os from 'node:os';
+import path from 'node:path';
+
+import { providerModelsService, resolveCodexCommandLine } from '@/modules/providers/index.js';
+import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
+import type { AutoLearnProvider } from '@/shared/types.js';
+import { resolveClaudeUserSettingsPath } from '@/shared/utils.js';
+
+import { createAutoLearnRouter } from './auto-learn.routes.js';
+import { createAutoLearnService, readHookScript } from './auto-learn.service.js';
+
+/**
+ * Shell text that runs a script under the Node this server runs on. The
+ * desktop app's runtime is Electron, which acts as Node only while
+ * `ELECTRON_RUN_AS_NODE` is set. Windows has no inline form for that, and
+ * falls back to the `node` on PATH there.
+ */
+function resolveNodeCommand(): string {
+  if (!process.versions.electron) {
+    return `"${process.execPath}"`;
+  }
+  return process.platform === 'win32' ? 'node' : `ELECTRON_RUN_AS_NODE=1 "${process.execPath}"`;
+}
+
+/**
+ * Each CLI's user-level hooks file, and the event that reports a session's
+ * activity. Claude Code ends a process per chat turn and fires `SessionEnd`
+ * each time. Codex fires `Stop` when a turn ends, and `SessionEnd` only once
+ * a thread is closed or archived.
+ */
+function resolveHookFile(provider: AutoLearnProvider): { filePath: string; event: string } {
+  if (provider === 'claude') {
+    return { filePath: resolveClaudeUserSettingsPath(), event: 'SessionEnd' };
+  }
+  const codexHome = process.env.CODEX_HOME?.trim() || path.join(os.homedir(), '.codex');
+  return { filePath: path.join(codexHome, 'hooks.json'), event: 'Stop' };
+}
+
+function resolveCliCommand(provider: AutoLearnProvider): string[] | null {
+  if (provider === 'codex') {
+    return resolveCodexCommandLine();
+  }
+  const claudePath = resolveClaudeCodeExecutablePath();
+  return claudePath ? [claudePath] : null;
+}
+
+const autoLearnService = createAutoLearnService({
+  dataDirectory: path.join(os.homedir(), '.cloudcli', 'auto-learn'),
+  hookFile: resolveHookFile,
+  getModels: (provider) => providerModelsService.getProviderModels(provider),
+  resolveCommand: resolveCliCommand,
+  nodeCommand: resolveNodeCommand(),
+  readHookScript,
+});
+
+/** Auto learn router assembled for the authenticated server mount. */
+export const autoLearnRoutes = createAutoLearnRouter(autoLearnService);
+
+/**
+ * Brings an enabled Auto learn install in line with the running server. A
+ * failure is logged and never stops the start.
+ */
+export async function refreshAutoLearnHooks(): Promise<void> {
+  try {
+    await autoLearnService.refreshInstalledHooks();
+  } catch (error) {
+    console.warn('[AutoLearn] Could not refresh the installed session hooks:', error);
+  }
+}
