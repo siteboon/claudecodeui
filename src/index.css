@@ -588,20 +588,13 @@
     clip-path: inset(-8px -8px 0 -8px);
   }
 
+  /*
+   * No `content-visibility: auto` here: its placeholder heights resize rows
+   * during upward scrolls and WebKit/Firefox do not compensate, so the
+   * transcript jumps. LazyMessageRow already unmounts off-screen content.
+   */
   .chat-message {
     contain: layout style paint;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 180px;
-  }
-
-  .chat-message.assistant {
-    contain-intrinsic-size: auto 240px;
-  }
-
-  .chat-message.user,
-  .chat-message.tool,
-  .chat-message.error {
-    contain-intrinsic-size: auto 96px;
   }
 
   /* Mobile touch optimization and safe areas */
