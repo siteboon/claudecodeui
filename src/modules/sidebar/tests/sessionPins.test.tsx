@@ -486,3 +486,27 @@ test('a timed-out save clears pending state and permits a subsequent explicit sa
     assert.equal(mocks.save.mock.calls.length, 2);
   } finally { unmount(); vi.useRealTimers(); }
 });
+
+
+test('all-pinned recents still expose a failed refresh and retry, and hide an unknown count', async () => {
+  mocks.load.mockResolvedValue(response([A, B]));
+  const retry = vi.fn();
+  const props = { ...contentProps('conversations'), recentConversationsError: true, recentConversationsTotal: null, onRetryRecentConversations: retry };
+  const view = render(<SessionPinsProvider projects={PROJECTS}><SidebarContent {...props} /></SessionPinsProvider>);
+  await waitFor(() => assert.equal(view.getAllByRole('button', { name: /Unpin session:/ }).length, 2));
+  const recent = view.getByTestId('recent-conversations-list');
+  assert.ok(within(recent).getByRole('alert'));
+  assert.equal(recent.querySelector('.tabular-nums')?.textContent, '');
+  fireEvent.click(within(recent).getByRole('button', { name: 'Try again' }));
+  assert.equal(retry.mock.calls.length, 1);
+  view.rerender(<SessionPinsProvider projects={PROJECTS}><SidebarContent {...props} isRecentConversationsLoading /></SessionPinsProvider>);
+  const busyRetry = within(recent).getByRole('button', { name: 'Loading...' });
+  assert.equal(busyRetry.hasAttribute('disabled'), true);
+  fireEvent.click(busyRetry);
+  assert.equal(retry.mock.calls.length, 1);
+  assert.equal(view.getAllByRole('button', { name: /Unpin session:/ }).length, 2);
+  view.rerender(<SessionPinsProvider projects={PROJECTS}><SidebarContent {...props} /></SessionPinsProvider>);
+  assert.equal(within(recent).getByRole('button', { name: 'Try again' }).hasAttribute('disabled'), false);
+  view.rerender(<SessionPinsProvider projects={PROJECTS}><SidebarContent {...props} recentConversationsError={false} /></SessionPinsProvider>);
+  assert.equal(view.queryByTestId('recent-conversations-list'), null);
+});

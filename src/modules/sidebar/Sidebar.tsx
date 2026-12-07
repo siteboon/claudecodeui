@@ -9,7 +9,7 @@ import { useSidebarController } from '@/modules/sidebar/hooks/useSidebarControll
 import { useTaskMaster, useTasksSettings } from '@/modules/task-master';
 import { usePaletteOps } from '@/modules/command-palette';
 import { useBackgroundSessionIdSet, useBusySessionIdSet } from '@/shared/context/SessionProtectionContext';
-import type { LLMProvider, LoadingProgress, MCPServerStatus, Project, ProjectSession, SidebarProjectListProps } from '@/shared/types';
+import type { LLMProvider, LoadingProgress, MCPServerStatus, Project, ProjectSession, SidebarProjectListProps, SubscribeToWorkspaceTitleRenames } from '@/shared/types';
 import SidebarCollapsed from '@/modules/sidebar/SidebarCollapsed';
 import SidebarContent from '@/modules/sidebar/SidebarContent';
 import SidebarModals from '@/modules/sidebar/SidebarModals';
@@ -31,6 +31,7 @@ type SidebarProps = {
   isLoading: boolean;
   loadingProgress: LoadingProgress | null;
   onRefresh: () => Promise<void> | void;
+  subscribeToWorkspaceTitleRenames?: SubscribeToWorkspaceTitleRenames;
   onShowSettings: () => void;
   showSettings: boolean;
   settingsInitialTab: string;
@@ -58,6 +59,7 @@ function Sidebar({
   isLoading,
   loadingProgress,
   onRefresh,
+  subscribeToWorkspaceTitleRenames,
   onShowSettings,
   showSettings,
   settingsInitialTab,
@@ -112,7 +114,7 @@ function Sidebar({
     isRecentConversationsLoading,
     isLoadingMoreRecentConversations,
     recentConversationsError,
-    reloadRecentConversations,
+    retryRecentConversations,
     loadMoreRecentConversations,
     toggleProject,
     handleSessionClick,
@@ -152,6 +154,7 @@ function Sidebar({
     setShowVersionModal,
   } = useSidebarController({
     subscribeToSessionEvents: subscribe,
+    subscribeToWorkspaceTitleRenames,
     projects,
     selectedProject,
     selectedSession,
@@ -307,7 +310,7 @@ function Sidebar({
             searchProgress={searchProgress}
             onRestoreArchivedProject={restoreArchivedProject}
             onLoadMoreRecentConversations={loadMoreRecentConversations}
-            onRetryRecentConversations={reloadRecentConversations}
+            onRetryRecentConversations={retryRecentConversations}
             onArchivedSessionClick={openArchivedSession}
             onRestoreArchivedSession={restoreArchivedSession}
             onDeleteArchivedSession={(session) => {

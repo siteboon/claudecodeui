@@ -514,6 +514,63 @@ const ensureProjectsForSessionPaths = (db: Database): void => {
   `);
 };
 
+// Install after legacy table repairs. The triggers advance the revision in
+// the writer's own transaction, including writes from another connection.
+function installRecentSessionsRevision(db: Database): void {
+  db.transaction(() => db.exec(`
+    CREATE TABLE IF NOT EXISTS recent_sessions_revision (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      revision INTEGER NOT NULL
+    );
+    INSERT OR IGNORE INTO recent_sessions_revision (id, revision) VALUES (1, 0);
+
+    CREATE TRIGGER IF NOT EXISTS recent_sessions_insert AFTER INSERT ON sessions
+    WHEN NEW.isArchived = 0
+    BEGIN
+      UPDATE recent_sessions_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS recent_sessions_delete AFTER DELETE ON sessions
+    WHEN OLD.isArchived = 0
+    BEGIN
+      UPDATE recent_sessions_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS recent_sessions_update
+    AFTER UPDATE OF session_id, isArchived, project_path, updated_at, created_at, custom_name ON sessions
+    WHEN (OLD.isArchived = 0 OR NEW.isArchived = 0)
+      AND (OLD.isArchived IS NOT NEW.isArchived
+        OR OLD.session_id IS NOT NEW.session_id
+        OR OLD.project_path IS NOT NEW.project_path
+        OR OLD.custom_name IS NOT NEW.custom_name
+        OR COALESCE(OLD.updated_at, OLD.created_at) IS NOT COALESCE(NEW.updated_at, NEW.created_at))
+    BEGIN
+      UPDATE recent_sessions_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+
+    -- An absent project and an active project both keep its sessions visible.
+    CREATE TRIGGER IF NOT EXISTS recent_sessions_project_insert AFTER INSERT ON projects
+    WHEN COALESCE(NEW.isArchived, 0) <> 0
+    BEGIN
+      UPDATE recent_sessions_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS recent_sessions_project_delete AFTER DELETE ON projects
+    WHEN COALESCE(OLD.isArchived, 0) <> 0
+    BEGIN
+      UPDATE recent_sessions_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS recent_sessions_project_update
+    AFTER UPDATE OF isArchived, project_path ON projects
+    WHEN (COALESCE(OLD.isArchived, 0) <> 0) <> (COALESCE(NEW.isArchived, 0) <> 0)
+      OR (COALESCE(OLD.isArchived, 0) <> 0 AND OLD.project_path IS NOT NEW.project_path)
+    BEGIN
+      UPDATE recent_sessions_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+  `))();
+}
+
 export const runMigrations = (db: Database) => {
   try {
     const usersTableInfo = db.prepare('PRAGMA table_info(users)').all() as { name: string }[];
@@ -586,6 +643,7 @@ export const runMigrations = (db: Database) => {
       db.exec('DROP TABLE workspace_original_paths');
     }
 
+    installRecentSessionsRevision(db);
     db.exec(LAST_SCANNED_AT_SQL);
     console.log('Database migrations completed successfully');
   } catch (error: any) {
