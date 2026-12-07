@@ -172,6 +172,59 @@ function encodeWireField(field: number, value: Buffer): Buffer {
   return Buffer.concat([Buffer.from(encodeVarint(field * 8 + 2)), Buffer.from(encodeVarint(value.length)), value]);
 }
 
+test('Antigravity imports terminal transcripts with a single workspace in the native summaries database', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'agy-summary-workspace-'));
+  const restore = patchHomeDir(root);
+  try {
+    const native = path.join(root, '.gemini', 'antigravity-cli');
+    const first = await writeAntigravityTranscript(root, 'terminal-first', 'First terminal prompt');
+    const second = await writeAntigravityTranscript(root, 'terminal-second', 'Second terminal prompt');
+    const ambiguous = await writeAntigravityTranscript(root, 'terminal-ambiguous');
+    const mapped = await writeAntigravityTranscript(root, 'app-mapped');
+    for (const transcript of [first, second, ambiguous, mapped]) {
+      await utimes(transcript, new Date('2020-01-01'), new Date('2020-01-01'));
+    }
+    await writeFile(path.join(native, 'history.jsonl'), [
+      { display: '/clear', timestamp: '2026-12-07T20:00:00Z', workspace: '/unrelated', type: 'command' },
+      { conversationId: 'app-mapped', workspace: '/old-workspace' },
+    ].map((row) => JSON.stringify(row)).join('\n'));
+
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createSession('app-mapped', 'antigravity', '/app-workspace', 'Keep app title');
+      const sync = new AntigravitySessionSynchronizer();
+      assert.equal(await sync.synchronizeFile(first), null);
+      assert.equal(await sync.synchronizeFile(second), null);
+      assert.equal(await sync.synchronizeFile(ambiguous), null);
+      await sync.synchronize();
+
+      const summaries = new Database(path.join(native, 'conversation_summaries.db'));
+      try {
+        summaries.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT)');
+        const insert = summaries.prepare('INSERT INTO conversation_summaries VALUES (?, ?)');
+        insert.run('terminal-first', JSON.stringify(['file:///project%20one']));
+        insert.run('terminal-second', JSON.stringify(['file:///project-two']));
+        insert.run('terminal-ambiguous', JSON.stringify(['file:///project-one', 'file:///project-two']));
+        insert.run('app-mapped', JSON.stringify(['file:///old-native-workspace']));
+
+        assert.ok(await sync.synchronizeFile(first));
+        assert.equal(sessionsDb.getSessionByProviderSessionId('terminal-first')?.project_path, '/project one');
+        assert.equal(sessionsDb.getSessionByProviderSessionId('terminal-first')?.custom_name, 'First terminal prompt');
+        assert.equal(await sync.synchronize(new Date()), 1, 'late native metadata retries an unchanged transcript');
+        assert.equal(sessionsDb.getSessionByProviderSessionId('terminal-second')?.project_path, '/project-two');
+        assert.ok(!sessionsDb.getSessionByProviderSessionId('terminal-ambiguous'));
+        assert.ok(await sync.synchronizeFile(mapped));
+        assert.equal(sessionsDb.getSessionByProviderSessionId('app-mapped')?.project_path, '/app-workspace');
+        assert.equal(sessionsDb.getSessionByProviderSessionId('app-mapped')?.custom_name, 'Keep app title');
+      } finally {
+        summaries.close();
+      }
+    });
+  } finally {
+    restore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('Antigravity synchronizer indexes transcript rows from history metadata', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'antigravity-session-sync-'));
   const workspacePath = path.join(tempRoot, 'workspace');

@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import type { AnyRecord, NormalizedMessage, ProviderPermissionDecision } from '@/shared/index.js';
 import { parseAntigravityModelVariant, readObjectRecord } from '@/shared/index.js';
 
+type PermissionOutcome = 'allow_once' | 'reject_once' | 'timeout';
+
 type PendingPermission = {
   requestId: string;
   sessionId: string;
@@ -32,7 +34,7 @@ type AcpTurnOptions = {
 
 const SETUP_TIMEOUT_MS = 15_000;
 const CLOSE_TIMEOUT_MS = 3_000;
-const APPROVAL_TIMEOUT_MS = 55_000;
+const APPROVAL_TIMEOUT_MS = 120_000;
 
 /** The runtime may use protected stream-json if ACP is unavailable before submission. */
 export class AntigravityAcpUnavailable extends Error {}
@@ -64,7 +66,7 @@ export class AntigravityAcpPermissions {
 export class AntigravityAcpTurn {
   private nextId = 0;
   private readonly requests = new Map<number, { resolve(result: AnyRecord): void; reject(error: Error): void }>();
-  private readonly permissions = new Map<string | number, (outcome?: 'allow_once' | 'reject_once') => void>();
+  private readonly permissions = new Map<string | number, (outcome?: PermissionOutcome) => void>();
   private readonly tools = new Map<string, { index: number; name?: string; input?: unknown }>();
   private sessionId: string | null = null;
   private acceptsUpdates = false;
@@ -145,15 +147,21 @@ export class AntigravityAcpTurn {
     const toolName = typeof tool.name === 'string' ? tool.name : 'Antigravity Tool';
     const input = tool.rawInput ?? tool.args ?? { title: tool.title };
     const context = { onceOnly: true } as const;
-    const settle = (outcome?: 'allow_once' | 'reject_once') => {
+    const settle = (outcome?: PermissionOutcome) => {
       clearTimeout(timer);
       this.permissions.delete(id);
       this.options.permissions.remove(requestId);
-      this.options.onPermission({ kind: outcome ? 'permission_resolved' : 'permission_cancelled', requestId });
-      if (outcome) reply(outcome === 'allow_once' ? allowOnce : rejectOnce);
-      else reply(null);
+      const decided = outcome === 'allow_once' || outcome === 'reject_once';
+      this.options.onPermission({ kind: decided ? 'permission_resolved' : 'permission_cancelled', requestId });
+      if (outcome === 'reject_once') {
+        this.options.onPermission({ kind: 'error', content: 'Antigravity tool approval was denied.' });
+      } else if (outcome === 'timeout') {
+        this.options.onPermission({ kind: 'error', content: 'Antigravity tool approval timed out.' });
+      }
+      if (outcome === 'allow_once') reply(allowOnce);
+      else reply(outcome === 'reject_once' ? rejectOnce : null);
     };
-    const timer = setTimeout(settle, APPROVAL_TIMEOUT_MS);
+    const timer = setTimeout(() => settle('timeout'), APPROVAL_TIMEOUT_MS);
     timer.unref();
     this.permissions.set(id, settle);
     this.options.permissions.add({

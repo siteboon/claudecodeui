@@ -3,6 +3,8 @@ import path from 'node:path';
 import { access, readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
+import Database from 'better-sqlite3';
+
 import { sessionsDb } from '@/modules/database/index.js';
 import { antigravityRunBindings } from '@/modules/providers/services/antigravity-run-bindings.service.js';
 import type { IProviderSessionSynchronizer } from '@/shared/index.js';
@@ -39,6 +41,7 @@ function readWorkspacePath(value: unknown): string | undefined {
 /** Providers registry and session watcher use this to index Antigravity transcript metadata. */
 export class AntigravitySessionSynchronizer implements IProviderSessionSynchronizer {
   private readonly brainDir = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain');
+  private readonly summariesPath = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'conversation_summaries.db');
   private readonly historyPath = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'history.jsonl');
   private readonly deferredFiles = new Set<string>();
   private hasCompletedStartupScan = false;
@@ -50,10 +53,15 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
       // Reconstruct deferred work after restart before honoring the durable cursor.
       ...await findFilesRecursivelyModifiedAfter(this.brainDir, 'transcript.jsonl', this.hasCompletedStartupScan ? since ?? null : null),
     ]);
+    if (files.size === 0) {
+      this.hasCompletedStartupScan = true;
+      return 0;
+    }
     const history = await this.readHistoryMetadata();
+    const workspaces = this.readSummaryWorkspaces();
     let processed = 0;
     for (const filePath of files) {
-      if (await this.synchronizeTranscript(filePath, history)) processed += 1;
+      if (await this.synchronizeTranscript(filePath, history, workspaces)) processed += 1;
     }
     this.hasCompletedStartupScan = true;
     return processed;
@@ -68,9 +76,10 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
   private async synchronizeTranscript(
     filePath: string,
     history: Map<string, { projectPath?: string; sessionName?: string }>,
+    workspaces?: ReadonlyMap<string, string>,
   ): Promise<string | null> {
     if (path.basename(filePath) !== 'transcript.jsonl') return null;
-    const parsed = await this.processTranscriptFile(filePath, history);
+    const parsed = await this.processTranscriptFile(filePath, history, workspaces);
     if (!parsed) return null;
     const existing = sessionsDb.getSessionByProviderSessionId(parsed.sessionId)
       ?? sessionsDb.getSessionById(parsed.sessionId);
@@ -112,6 +121,7 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
   private async processTranscriptFile(
     filePath: string,
     history: Map<string, { projectPath?: string; sessionName?: string }>,
+    workspaces?: ReadonlyMap<string, string>,
   ): Promise<ParsedAntigravitySession | null> {
     const relative = path.relative(this.brainDir, filePath);
     const parts = relative.split(path.sep);
@@ -144,9 +154,9 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
     // The app mapping owns the workspace even if native history still names
     // an older directory. Tool targets must not relocate a conversation.
     const existing = sessionsDb.getSessionByProviderSessionId(sessionId);
-    const projectPath = existing?.provider === PROVIDER
-      ? existing.project_path ?? fromHistory?.projectPath
-      : fromHistory?.projectPath;
+    const projectPath = (existing?.provider === PROVIDER ? existing.project_path : null)
+      ?? fromHistory?.projectPath
+      ?? (workspaces ?? this.readSummaryWorkspaces(sessionId)).get(sessionId);
     let hasCompleteStep = false;
     try {
       const lines = (await readFile(filePath, 'utf8')).split(/\r?\n/);
@@ -178,6 +188,40 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
       sessionId, projectPath,
       sessionName: normalizeSessionName(firstUserMessage, UNTITLED_ANTIGRAVITY_SESSION),
     };
+  }
+
+  /** Newer AGY prompt history can omit the ID; its native SQLite index retains it. */
+  private readSummaryWorkspaces(sessionId?: string): Map<string, string> {
+    const workspaces = new Map<string, string>();
+    try {
+      const db = new Database(this.summariesPath, { readonly: true, fileMustExist: true, timeout: 0 });
+      try {
+        const rows = sessionId
+          ? db.prepare('SELECT conversation_id, workspace_uris FROM conversation_summaries WHERE conversation_id = ?').all(sessionId)
+          : db.prepare('SELECT conversation_id, workspace_uris FROM conversation_summaries').all();
+        for (const row of rows) {
+          const record = readObjectRecord(row);
+          const id = readOptionalString(record?.conversation_id);
+          const value = readOptionalString(record?.workspace_uris);
+          if (!id || !value) continue;
+          try {
+            const uris: unknown = JSON.parse(value);
+            // CloudCLI sessions belong to one project. Leave multi-root and
+            // malformed metadata deferred rather than guessing a project.
+            if (!Array.isArray(uris) || uris.length !== 1 || typeof uris[0] !== 'string'
+              || !uris[0].startsWith('file://')) continue;
+            const workspace = readWorkspacePath(uris[0]);
+            if (workspace) workspaces.set(id, workspace);
+          } catch { /* Ignore an invalid row and keep other conversations. */ }
+        }
+      } finally {
+        db.close();
+      }
+    } catch {
+      // Older stores may lack this table. A busy or absent DB is retried
+      // through the existing deferred transcript scan.
+    }
+    return workspaces;
   }
 
   private async readHistoryMetadata(): Promise<Map<string, { projectPath?: string; sessionName?: string }>> {

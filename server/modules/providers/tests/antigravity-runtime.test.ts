@@ -769,11 +769,37 @@ test('AGY ACP default mode exposes one-time approvals and binds the native sessi
   assert.deepEqual(acp.result('permit-2'), { outcome: { outcome: 'selected', optionId: 'no' } });
   assert.equal(acp.messages.filter((message) => message.kind === 'permission_resolved').length, 2);
   assert.deepEqual(acp.runtime.permissions?.listPending('app'), []);
+  assert.deepEqual(acp.messages.filter((message) => message.kind === 'error').map((message) => message.content),
+    ['Antigravity tool approval was denied.']);
 
   const prompt = acp.sent.find((frame) => frame.method === 'session/prompt');
   acp.reply(prompt?.id, { stopReason: 'end_turn' });
   await acp.run;
   assert.ok(acp.sent.some((frame) => frame.method === 'session/close'));
+  assert.equal(acp.messages.at(-1)?.kind, 'complete');
+  assert.equal(acp.messages.at(-1)?.success, true);
+});
+
+test('AGY ACP waits two minutes, explains a timeout, and leaves the turn able to finish', async (t) => {
+  const acp = createAcpHarness();
+  await tick();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  acp.ask('permit-timeout');
+  const [pending] = acp.runtime.permissions?.listPending('app') as AnyRecord[];
+  t.mock.timers.tick(119_999);
+  assert.equal(acp.result('permit-timeout'), undefined);
+  t.mock.timers.tick(1);
+  assert.deepEqual(acp.result('permit-timeout'), { outcome: { outcome: 'cancelled' } });
+  assert.equal(acp.messages.filter((message) => message.kind === 'permission_cancelled').length, 1);
+  assert.deepEqual(acp.runtime.permissions?.listPending('app'), []);
+  acp.runtime.permissions?.resolve(pending.requestId, { allow: true });
+  assert.equal(acp.sent.filter((frame) => frame.id === 'permit-timeout').length, 1);
+  assert.deepEqual(acp.messages.filter((message) => message.kind === 'error').map((message) => message.content),
+    ['Antigravity tool approval timed out.']);
+  t.mock.timers.reset();
+
+  acp.reply(acp.sent.find((frame) => frame.method === 'session/prompt')?.id, { stopReason: 'end_turn' });
+  await acp.run;
   assert.equal(acp.messages.at(-1)?.kind, 'complete');
   assert.equal(acp.messages.at(-1)?.success, true);
 });
