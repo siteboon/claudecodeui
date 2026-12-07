@@ -3,6 +3,28 @@
 All notable changes to CloudCLI UI will be documented in this file.
 
 
+## [1.37.12](https://github.com/siteboon/claudecodeui/compare/v1.37.11...v1.37.12) (2026-12-07)
+
+### New Features
+
+* **notifications:** say the project and session name after the sound ([#1892](https://github.com/siteboon/claudecodeui/issues/1892)) ([e2f59c2](https://github.com/siteboon/claudecodeui/commit/e2f59c293672c894c835c4ec0d01070a2a0983c3)), closes [#1891](https://github.com/siteboon/claudecodeui/issues/1891)
+* **opencode:** add MiniMax M3.1 Flash to the OpenCode Go catalog ([#1883](https://github.com/siteboon/claudecodeui/issues/1883)) ([f000b29](https://github.com/siteboon/claudecodeui/commit/f000b29932ba039d01acf824f2a94bd2bea2420f))
+* **plugins:** let plugin UIs archive or delete projects and sessions ([#1880](https://github.com/siteboon/claudecodeui/issues/1880)) ([64d2c97](https://github.com/siteboon/claudecodeui/commit/64d2c973ebef9f7061b2d9ff6ab96f04e6f02ac6))
+* **shell:** keep a detached PTY alive while it is producing output ([#1912](https://github.com/siteboon/claudecodeui/issues/1912)) ([a96c00a](https://github.com/siteboon/claudecodeui/commit/a96c00a165ebc91e4da36ff8781c0db3fc95c91d)), closes [#1904](https://github.com/siteboon/claudecodeui/issues/1904)
+* **sidebar:** collapse projects in the archive ([#1909](https://github.com/siteboon/claudecodeui/issues/1909)) ([5a789ef](https://github.com/siteboon/claudecodeui/commit/5a789ef47de2b4691531ca143cbc09345b8af08b))
+
+### Bug Fixes
+
+* **chat:** refuse to send while the routed session is unresolved ([#1932](https://github.com/siteboon/claudecodeui/issues/1932)) ([747a8e2](https://github.com/siteboon/claudecodeui/commit/747a8e2fd219ca9c0baa576e710577f2056dabd2)), closes [#1847](https://github.com/siteboon/claudecodeui/issues/1847)
+* **chat:** stop the transcript jumping while scrolling up ([#1931](https://github.com/siteboon/claudecodeui/issues/1931)) ([21fe7cd](https://github.com/siteboon/claudecodeui/commit/21fe7cdfdb64cb20c6693c39659d60d8ef2c721e))
+* **i18n:** fill Korean translation gaps and localize plugin labels ([#1903](https://github.com/siteboon/claudecodeui/issues/1903)) ([7f8c8fc](https://github.com/siteboon/claudecodeui/commit/7f8c8fc4beca442ce08a0fb05fff4f39a871b496))
+* **sidebar:** keep project session row heights stable ([#1900](https://github.com/siteboon/claudecodeui/issues/1900)) ([06a6fe7](https://github.com/siteboon/claudecodeui/commit/06a6fe73c092272f13e116f05103829456697964))
+
+### Documentation
+
+* **plugins:** list the Bedrock Usage plugin ([#1910](https://github.com/siteboon/claudecodeui/issues/1910)) ([f66351f](https://github.com/siteboon/claudecodeui/commit/f66351fa10360921234dac2efa6605602cd54a6d)), closes [#1907](https://github.com/siteboon/claudecodeui/issues/1907)
+* **plugins:** list the CoAgent plugin ([#1885](https://github.com/siteboon/claudecodeui/issues/1885)) ([0aa1a35](https://github.com/siteboon/claudecodeui/commit/0aa1a35f2216939eeb40b8117626c6bee0e77b9b)), closes [#1862](https://github.com/siteboon/claudecodeui/issues/1862) [#1863](https://github.com/siteboon/claudecodeui/issues/1863)
+
 ## [1.37.11](https://github.com/siteboon/claudecodeui/compare/v1.37.10...v1.37.11) (2026-11-27)
 
 ### New Features
