@@ -172,6 +172,8 @@ CloudCLI UI — это open source UI-слой, на котором постро
 | **[Task Queue](https://github.com/TadMSTR/cloudcli-plugin-task-queue)** | Дашборд очереди задач для просмотра, фильтрации и запуска агентских задач |
 | **[GitHub Issues Board](https://github.com/szmidtpiotr/claude-github-issue)** | Kanban-доска для GitHub Issues с двусторонней синхронизацией TaskMaster и автоустановкой CLI-навыка /github-task |
 | **[ccx](https://github.com/AaronWong1999/cloudcli-plugin-ccx)** | Показывает расход лимитов Claude и Codex и передаёт открытую сессию другому агенту вместе с историей диалога (macOS, нужен ccx) |
+| **[CoAgent](https://github.com/hectorqin/cloudcli-plugin-coagent)** | Позволяет сессии Claude или Codex руководить рабочими сессиями обоих провайдеров (каждый пишущий воркер — в отдельном git worktree), с утверждением плана, ревью и слияния во вкладке с таймлайном |
+| **[Bedrock Usage](https://github.com/aichholzer/cloudcli-plugin-bedrock-usage)** | Расход токенов и оценка стоимости Claude Code и Codex на Amazon Bedrock по прайс-листу AWS, с необязательным сравнением со счётом из Cost Explorer |
 
 ### Создать свой
 

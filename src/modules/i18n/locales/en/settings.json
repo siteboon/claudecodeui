@@ -120,7 +120,8 @@
     "handle": {
       "closePanel": "Close shortcuts panel",
       "openPanel": "Open shortcuts panel"
-    }
+    },
+    "paste": "Paste"
   },
   "mainTabs": {
     "label": "Settings",
@@ -158,7 +159,10 @@
       "title": "Sound",
       "description": "Play a short tone when a chat run finishes or needs tool approval.",
       "enabled": "Enabled",
-      "test": "Test sound"
+      "test": "Test sound",
+      "speech": "Say the project and session name",
+      "speechHint": "After the sound, your browser says which session it was, so you know where to look when many sessions run.",
+      "speechSample": "my-project, Fix login bug"
     },
     "events": {
       "title": "Event Types",

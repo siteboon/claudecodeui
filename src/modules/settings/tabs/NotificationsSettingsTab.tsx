@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 
 import NotificationWebhookCard from '@/modules/settings/tabs/NotificationWebhookCard';
 import { Button } from '@/shared/ui';
+import { useSetUiPreference, useUiPreferences } from '@/shared/context/UiPreferencesContext';
+import { speakNotificationText } from '@/shared/spokenSessionNames';
 import { playChatCompletionSound } from '@/shared/utils';
 import type { NotificationPreferencesState } from '@/shared/types';
 
@@ -41,6 +43,8 @@ export default function NotificationsSettingsTab({
   onDisableDesktopNotifications,
 }: NotificationsSettingsTabProps) {
   const { t } = useTranslation('settings');
+  const { speakSessionNames } = useUiPreferences();
+  const setUiPreference = useSetUiPreference();
 
   const pushSupported = pushPermission !== 'unsupported';
   const pushDenied = pushPermission === 'denied';
@@ -186,12 +190,40 @@ export default function NotificationsSettingsTab({
           </label>
         </div>
 
+        <div className="space-y-1 pl-6">
+          <label
+            className={`flex items-center gap-2 text-sm ${
+              notificationPreferences.channels.sound ? 'text-foreground' : 'text-muted-foreground'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={speakSessionNames}
+              disabled={!notificationPreferences.channels.sound}
+              onChange={(event) => setUiPreference('speakSessionNames', event.target.checked)}
+              className="h-4 w-4"
+            />
+            {t('notifications.sound.speech', { defaultValue: 'Say the project and session name' })}
+          </label>
+          <p className="pl-6 text-sm text-muted-foreground">
+            {t('notifications.sound.speechHint', {
+              defaultValue: 'After the sound, your browser says which session it was, so you know where to look when many sessions run.',
+            })}
+          </p>
+        </div>
+
         <Button
           type="button"
           variant="outline"
           size="sm"
           onClick={() => {
-            void playChatCompletionSound({ force: true });
+            // The sample name follows the chime, as in a real notification; like the chime,
+            // the preview plays even while Sound is off.
+            void playChatCompletionSound({ force: true }).then(() => {
+              if (speakSessionNames) {
+                speakNotificationText(t('notifications.sound.speechSample', { defaultValue: 'my-project, Fix login bug' }));
+              }
+            });
           }}
         >
           <Play className="h-4 w-4" />

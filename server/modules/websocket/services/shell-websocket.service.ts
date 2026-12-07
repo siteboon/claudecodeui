@@ -31,6 +31,10 @@ type PtySessionEntry = {
   ws: WebSocket | null;
   buffer: string[];
   timeoutId: NodeJS.Timeout | null;
+  // When the pty last showed signs of life (ms since the epoch): its latest
+  // output, or the moment its client detached if that came later. A detached
+  // pty is only ended once it has been quiet for the whole timeout.
+  lastActivityAt: number;
   projectPath: string;
   sessionId: string | null;
   // The app theme a Claude CLI in this pty was launched for; null for any other
@@ -40,6 +44,7 @@ type PtySessionEntry = {
 };
 
 const ptySessionsMap = new Map<string, PtySessionEntry>();
+// How long a detached pty may go without output before it is ended.
 const PTY_SESSION_TIMEOUT = 30 * 60 * 1000;
 const SHELL_URL_PARSE_BUFFER_LIMIT = 32768;
 const TRAILING_URL_PUNCTUATION_REGEX = /[)\]}>.,;:!?]+$/;
@@ -536,6 +541,44 @@ function prioritizeUserNpmGlobalBin(env: NodeJS.ProcessEnv): { key: string; valu
 }
 
 /**
+ * Arms the timer that ends a detached pty once it has been quiet for
+ * PTY_SESSION_TIMEOUT. Output does not touch the timer: it only moves
+ * `lastActivityAt`, and the timer re-arms itself for the time still left when
+ * it finds the pty was active in the meantime. That keeps the per-chunk cost of
+ * a busy pty at a single timestamp write.
+ */
+function scheduleDetachedPtyCleanup(
+  ptySessionKey: string,
+  session: PtySessionEntry,
+  delayMs: number
+): void {
+  session.timeoutId = setTimeout(() => {
+    // A reconnect may win just as this timer becomes runnable. Re-check the
+    // active socket so a queued cleanup can never kill a reattached PTY.
+    if (ptySessionsMap.get(ptySessionKey) !== session || session.ws !== null) {
+      return;
+    }
+
+    // Capped at the full timeout so a clock that jumped backwards cannot keep
+    // the pty alive for longer than one extra timeout.
+    const remainingMs = Math.min(
+      PTY_SESSION_TIMEOUT - (Date.now() - session.lastActivityAt),
+      PTY_SESSION_TIMEOUT
+    );
+    if (remainingMs > 0) {
+      scheduleDetachedPtyCleanup(ptySessionKey, session, remainingMs);
+      return;
+    }
+
+    console.log(
+      `[INFO] Ending detached shell session after ${PTY_SESSION_TIMEOUT / 60000} minutes without a client or output: project=${session.projectPath} session=${session.sessionId ?? 'default'}`
+    );
+    session.pty.kill();
+    ptySessionsMap.delete(ptySessionKey);
+  }, delayMs);
+}
+
+/**
  * Used by this module's websocket gateway to connect the standalone Shell UI
  * to a retained PTY while keeping process lifecycle ownership on the server.
  */
@@ -682,6 +725,7 @@ export function handleShellConnection(
           ws,
           buffer: [],
           timeoutId: null,
+          lastActivityAt: Date.now(),
           projectPath,
           sessionId,
           claudeColorScheme,
@@ -696,6 +740,10 @@ export function handleShellConnection(
           if (!session) {
             return;
           }
+
+          // Output counts as activity, so a detached pty that is still working
+          // is not ended; see scheduleDetachedPtyCleanup.
+          session.lastActivityAt = Date.now();
 
           if (session.buffer.length < 5000) {
             session.buffer.push(chunk);
@@ -863,16 +911,11 @@ export function handleShellConnection(
     if (session.timeoutId) {
       clearTimeout(session.timeoutId);
     }
-    session.timeoutId = setTimeout(() => {
-      // A reconnect may win just as this timer becomes runnable. Re-check the
-      // active socket so a queued cleanup can never kill a reattached PTY.
-      if (ptySessionsMap.get(ptySessionKey as string) !== session || session.ws !== null) {
-        return;
-      }
 
-      session.pty.kill();
-      ptySessionsMap.delete(ptySessionKey as string);
-    }, PTY_SESSION_TIMEOUT);
+    // The quiet period starts at the detach: output from before it does not
+    // shorten the time a client has to come back.
+    session.lastActivityAt = Date.now();
+    scheduleDetachedPtyCleanup(ptySessionKey, session, PTY_SESSION_TIMEOUT);
   });
 
   ws.on('error', (error) => {
