@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import Database from 'better-sqlite3';
+
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { CodexSessionSynchronizer } from '@/modules/providers/list/codex/codex-session-synchronizer.provider.js';
 import { CodexSessionsProvider, parseCodexExecScript, readCodexMemoryCitations } from '@/modules/providers/list/codex/codex-sessions.provider.js';
@@ -457,6 +459,99 @@ test('Codex history attaches a spawned agent\'s own transcript to the Task row',
   } finally {
     restoreHomeDir();
     await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('Codex history restores same-named agents from their projected spawn calls and own turns', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'codex-subagent-projection-'));
+  const workspace = path.join(home, 'workspace');
+  const restoreHomeDir = patchHomeDir(home);
+  try {
+    await mkdir(workspace);
+    const parentThread = 'parent-projected';
+    const rollout = await writeCodexTranscript(home, parentThread, workspace);
+    const entries = ['spawn-failed', 'spawn-completed', 'spawn-unindexed'].map((callId) => ({
+      type: 'response_item',
+      timestamp: '2026-07-07T12:00:00.000Z',
+      payload: {
+        type: 'function_call',
+        name: 'spawn_agent',
+        call_id: callId,
+        arguments: JSON.stringify({ task_name: 'audit', message: 'gAAAAAencrypted' }),
+      },
+    }));
+    const parentMeta = { type: 'session_meta', payload: { id: parentThread, cwd: workspace } };
+    await writeFile(rollout, [parentMeta, ...entries].map((entry) => JSON.stringify(entry)).join('\n') + '\n');
+
+    const nativeDb = new Database(path.join(home, '.codex', 'thread_history_1.sqlite'));
+    try {
+      nativeDb.exec(`
+        CREATE TABLE thread_items (
+          thread_id TEXT, turn_id TEXT, item_id TEXT, rollout_ordinal INTEGER,
+          created_at_ms INTEGER, item_json TEXT, item_type TEXT
+        );
+        CREATE TABLE thread_turns (
+          thread_id TEXT, turn_id TEXT, rollout_ordinal INTEGER, status TEXT, error_json TEXT
+        );
+      `);
+      const insertItem = nativeDb.prepare('INSERT INTO thread_items VALUES (?, ?, ?, ?, ?, ?, ?)');
+      const insertTurn = nativeDb.prepare('INSERT INTO thread_turns VALUES (?, ?, ?, ?, ?)');
+      const item = (thread: string, ordinal: number, itemId: string, data: { type: string }) => {
+        insertItem.run(thread, 'turn', itemId, ordinal, 1783425600000 + ordinal, JSON.stringify({ ...data, id: itemId }), data.type);
+      };
+      const spawn = (thread: string, ordinal: number, itemId: string, childThread: string) => {
+        const data = {
+          type: 'subAgentActivity',
+          kind: 'started',
+          agentThreadId: childThread,
+          agentPath: '/root/audit',
+          model: 'test-model',
+        };
+        item(thread, ordinal, itemId, data);
+      };
+      spawn(parentThread, 1, 'spawn-failed', 'child-failed');
+      spawn(parentThread, 2, 'spawn-completed', 'child-completed');
+      spawn('another-parent', 1, 'spawn-unindexed', 'child-completed');
+      insertTurn.run('child-failed', 'turn', 0, 'failed', JSON.stringify({
+        message: 'Usage limit reached.',
+        codexErrorInfo: 'usageLimitExceeded',
+      }));
+      insertTurn.run('child-completed', 'turn', 0, 'completed', null);
+      const command = {
+        type: 'commandExecution', command: 'du -sh cache', status: 'failed', aggregatedOutput: 'Partial scan', exitCode: 124,
+      };
+      item('child-failed', 1, 'command', command);
+      const progress = { type: 'agentMessage', phase: 'commentary', text: 'Checking the browser.' };
+      const answer = { type: 'agentMessage', phase: 'final_answer', text: 'Both locales verified.' };
+      item('child-completed', 1, 'progress', progress);
+      item('child-completed', 2, 'answer', answer);
+    } finally {
+      nativeDb.close();
+    }
+
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createAppSession('app-projected', 'codex', workspace);
+      sessionsDb.assignProviderSessionId('app-projected', parentThread);
+      await new CodexSessionSynchronizer().synchronize();
+      const history = await new CodexSessionsProvider().fetchHistory('app-projected');
+      const tasks = history.messages.filter((message) => message.kind === 'tool_use' && message.toolName === 'Task');
+      assert.equal(tasks.length, 3);
+      const [failed, completed, unindexed] = tasks;
+      assert.equal(failed.subagent?.id, 'child-failed');
+      assert.equal(failed.subagent?.status, 'failed');
+      assert.deepEqual(failed.toolResult, { content: 'Usage limit reached.', isError: true });
+      assert.deepEqual(failed.subagentTools?.[0].toolResult, { content: 'Partial scan', isError: true });
+      assert.deepEqual(failed.subagentTools?.[0].toolInput, { command: 'du -sh cache' });
+      assert.equal(completed.subagent?.id, 'child-completed');
+      assert.equal(completed.subagent?.status, 'completed');
+      assert.deepEqual(completed.toolResult, { content: 'Both locales verified.', isError: false });
+      assert.deepEqual(completed.subagentTools?.map((entry) => entry.content), ['Checking the browser.']);
+      assert.equal(unindexed.subagent?.status, 'running');
+      assert.equal(unindexed.subagentTools, undefined);
+    });
+  } finally {
+    restoreHomeDir();
+    await rm(home, { recursive: true, force: true });
   }
 });
 

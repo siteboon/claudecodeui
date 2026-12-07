@@ -3,6 +3,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
 
+import Database from 'better-sqlite3';
+
 import { sessionsDb } from '@/modules/database/index.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { parseFilesInputTag, toImageAttachments } from '@/shared/image-attachments.js';
@@ -966,9 +968,20 @@ function rewritePatchRows(
 type CodexSubagentRecord = {
   toolCallId: string;
   message: AnyRecord;
+  result?: AnyRecord;
   agentPath?: string;
   agentThreadId?: string;
   isComplete: boolean;
+};
+
+type CodexProjectedSubagent = {
+  threadId: string;
+  agentPath?: string;
+  model?: string;
+  status: SubagentInfo['status'];
+  activity: SubagentActivity[];
+  activityCount: number;
+  outcome?: string;
 };
 
 function parseCodexSubagentMessage(payload: AnyRecord): {
@@ -988,6 +1001,184 @@ function parseCodexSubagentMessage(payload: AnyRecord): {
     messageType: header?.[1]?.trim().toUpperCase() || 'MESSAGE',
     result: header?.[3]?.trim() || '',
   };
+}
+
+function parseProjectedRecord(json: string | null): AnyRecord | undefined {
+  try {
+    return json ? readObjectRecord(JSON.parse(json)) ?? undefined : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizeProjectedSubagentItem(item: AnyRecord, timestamp: string): SubagentActivity[] {
+  if (item.type === 'agentMessage') {
+    const content = readNonEmptyString(item.text);
+    return content ? [{ kind: 'text', content, timestamp }] : [];
+  }
+
+  const toolId = readNonEmptyString(item.id);
+  if (!toolId) {
+    return [];
+  }
+
+  const base = { kind: 'tool' as const, timestamp, toolId };
+  const isError = item.status === 'failed' || item.status === 'declined' || Boolean(item.error);
+  switch (item.type) {
+    case 'commandExecution':
+      return [{
+        ...base,
+        toolName: 'Bash',
+        toolInput: { command: item.command },
+        toolResult: item.status === 'inProgress' && item.aggregatedOutput == null ? null : {
+          content: item.aggregatedOutput ?? '',
+          isError: isError || (typeof item.exitCode === 'number' && item.exitCode !== 0),
+        },
+      }];
+    case 'fileChange':
+      return (Array.isArray(item.changes) ? item.changes : []).flatMap((change: AnyRecord, index: number) => {
+        const filePath = readNonEmptyString(change?.path);
+        const diff = typeof change?.diff === 'string' ? change.diff : '';
+        if (!filePath) {
+          return [];
+        }
+        const kind = typeof change.kind === 'string' ? change.kind : change.kind?.type;
+        const { oldText, newText } = unifiedDiffToTexts(diff);
+        return [{
+          ...base,
+          toolId: `${toolId}_${index}`,
+          toolName: kind === 'add' ? 'Write' : 'Edit',
+          toolInput: kind === 'add'
+            ? { file_path: filePath, content: newText }
+            : { file_path: filePath, old_string: oldText, new_string: newText },
+          toolResult: item.status === 'inProgress' ? null : { isError },
+        }];
+      });
+    case 'webSearch':
+      return [{ ...base, toolName: 'WebSearch', toolInput: { query: item.query } }];
+    case 'mcpToolCall':
+      return [{
+        ...base,
+        toolName: item.server ? `mcp__${item.server}__${item.tool}` : (item.tool ?? 'MCP'),
+        toolInput: item.arguments,
+        toolResult: item.status === 'inProgress' ? null : {
+          content: item.error?.message ?? JSON.stringify(item.result ?? ''),
+          isError,
+        },
+      }];
+    default:
+      return [];
+  }
+}
+
+/**
+ * Codex can project spawn events into SQLite without writing them to the parent
+ * rollout. Join on the parent thread and exact call id; task names can be reused.
+ * Open the database beside this rollout's sessions tree so profiles stay isolated.
+ */
+function readProjectedSubagents(
+  parentFilePath: string,
+  parentThreadId: string,
+  records: ReadonlyMap<string, CodexSubagentRecord>,
+): Map<string, CodexProjectedSubagent> {
+  const histories = new Map<string, CodexProjectedSubagent>();
+  let directory = path.dirname(parentFilePath);
+  while (!['sessions', 'archived_sessions'].includes(path.basename(directory))) {
+    const parent = path.dirname(directory);
+    if (parent === directory) {
+      return histories;
+    }
+    directory = parent;
+  }
+
+  let database: Database.Database | undefined;
+  try {
+    database = new Database(path.join(path.dirname(directory), 'thread_history_1.sqlite'), {
+      readonly: true,
+      fileMustExist: true,
+      timeout: 100,
+    });
+    const spawnItems = database.prepare<[string], { item_id: string; item_json: string }>(`
+      SELECT item_id, item_json FROM thread_items
+      WHERE thread_id = ? AND item_type = 'subAgentActivity'
+    `);
+    const latestTurn = database.prepare<[string], {
+      turn_id: string;
+      status: string;
+      error_json: string | null;
+    }>(`
+      SELECT turn_id, status, error_json FROM thread_turns
+      WHERE thread_id = ? ORDER BY rollout_ordinal DESC LIMIT 1
+    `);
+    const activityItems = database.prepare<[string], {
+      turn_id: string;
+      created_at_ms: number;
+      item_json: string;
+    }>(`
+      SELECT turn_id, created_at_ms, item_json FROM thread_items
+      WHERE thread_id = ? AND item_type IN ('agentMessage', 'commandExecution', 'fileChange', 'webSearch', 'mcpToolCall')
+      ORDER BY rollout_ordinal DESC
+    `);
+
+    const spawns = new Map<string, AnyRecord>();
+    for (const row of spawnItems.iterate(parentThreadId)) {
+      const spawn = parseProjectedRecord(row.item_json);
+      if (spawn?.kind === 'started' && records.has(row.item_id)) {
+        spawns.set(row.item_id, spawn);
+      }
+    }
+
+    for (const [callId, record] of records) {
+      const spawn = spawns.get(callId);
+      const threadId = record.agentThreadId ?? readNonEmptyString(spawn?.agentThreadId);
+      if (!threadId || threadId === parentThreadId) {
+        continue;
+      }
+
+      const turn = latestTurn.get(threadId);
+      if (!turn) {
+        continue;
+      }
+      const status = turn.status === 'completed' ? 'completed'
+        : turn.status === 'failed' ? 'failed'
+          : turn.status === 'interrupted' ? 'stopped' : 'running';
+      let outcome = readNonEmptyString(parseProjectedRecord(turn.error_json)?.message);
+      const activity: SubagentActivity[] = [];
+      let activityCount = 0;
+      for (const row of activityItems.iterate(threadId)) {
+        const item = parseProjectedRecord(row.item_json);
+        if (!item) {
+          continue;
+        }
+        if (status === 'completed' && row.turn_id === turn.turn_id && !outcome
+          && item.type === 'agentMessage' && item.phase === 'final_answer') {
+          outcome = readNonEmptyString(item.text);
+          if (outcome) {
+            continue;
+          }
+        }
+        const items = normalizeProjectedSubagentItem(item, new Date(row.created_at_ms).toISOString());
+        activityCount += items.length;
+        const capacity = MAX_TRANSMITTED_SUBAGENT_ACTIVITIES - activity.length;
+        activity.push(...items.reverse().slice(0, capacity).map(truncateSubagentActivity));
+      }
+
+      histories.set(callId, {
+        threadId,
+        agentPath: readNonEmptyString(spawn?.agentPath),
+        model: readNonEmptyString(spawn?.model),
+        status,
+        activity: activity.reverse(),
+        activityCount,
+        outcome,
+      });
+    }
+  } catch {
+    // Older installations or a temporarily unavailable projection still use rollout history.
+  } finally {
+    database?.close();
+  }
+  return histories;
 }
 
 /**
@@ -1283,7 +1474,8 @@ const CODEX_COLLABORATION_CONTROL_TOOLS = new Set([
  * `normalizeHistoryEntry` turns into `NormalizedMessage`s.
  */
 async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryResult> {
-  const sessionFilePath = sessionsDb.getSessionById(sessionId)?.jsonl_path;
+  const session = sessionsDb.getSessionById(sessionId);
+  const sessionFilePath = session?.jsonl_path;
 
   if (!sessionFilePath) {
     console.warn(`Codex session file not found for session ${sessionId}`);
@@ -1578,12 +1770,13 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
       }
 
       if (!subagent.isComplete) {
-        messages.push({
+        subagent.result = {
           type: 'tool_result',
           timestamp,
           toolCallId: subagent.toolCallId,
           output: agentMessage.result,
-        });
+        };
+        messages.push(subagent.result);
         subagent.isComplete = true;
       }
       continue;
@@ -1879,7 +2072,7 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
     }
   }
 
-  await attachCodexSubagentTranscripts(sessionFilePath, subagentsByCallId);
+  await attachCodexSubagentTranscripts(sessionFilePath, session.provider_session_id, subagentsByCallId, messages);
 
   // A rollback is recorded after the turns it retires, so a prompt can be
   // anchored and then retired later in the same file. Its rows still render —
@@ -1901,8 +2094,14 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
  */
 async function attachCodexSubagentTranscripts(
   parentFilePath: string,
+  parentThreadId: string | null | undefined,
   subagentsByCallId: Map<string, CodexSubagentRecord>,
+  messages: AnyRecord[],
 ): Promise<void> {
+  const projected = parentThreadId && subagentsByCallId.size > 0
+    ? readProjectedSubagents(parentFilePath, parentThreadId, subagentsByCallId)
+    : undefined;
+
   for (const record of subagentsByCallId.values()) {
     let parsedInput: AnyRecord = {};
     try {
@@ -1911,17 +2110,34 @@ async function attachCodexSubagentTranscripts(
       parsedInput = {};
     }
 
-    const agentName = record.agentPath?.split('/').filter(Boolean).pop();
+    const history = projected?.get(record.toolCallId);
+    const agentName = (history?.agentPath ?? record.agentPath)?.split('/').filter(Boolean).pop();
     // Codex has no agent-type concept the way Claude does, so `type` is left
     // unset rather than filled with the provider's own name; the panel falls
     // back to a neutral label.
     const subagent: SubagentInfo = {
-      id: record.agentThreadId ?? record.toolCallId,
-      description: readNonEmptyString(parsedInput.description as string | undefined) ?? agentName,
-      status: record.isComplete ? 'completed' : 'running',
+      id: history?.threadId ?? record.agentThreadId ?? record.toolCallId,
+      description: readNonEmptyString(parsedInput.description) ?? agentName,
+      status: history?.status ?? (record.isComplete ? 'completed' : 'running'),
+      model: history?.model,
     };
 
-    if (record.agentThreadId) {
+    if (history) {
+      record.message.subagentTools = history.activity;
+      subagent.activityCount = history.activityCount;
+      if (history.outcome) {
+        const result = record.result ?? {
+          type: 'tool_result',
+          timestamp: record.message.timestamp,
+          toolCallId: record.toolCallId,
+        };
+        result.output = history.outcome;
+        result.isError = history.status === 'failed';
+        if (!record.result) {
+          messages.push(result);
+        }
+      }
+    } else if (record.agentThreadId) {
       const rolloutPath = await findCodexSubagentRollout(parentFilePath, record.agentThreadId);
       if (rolloutPath) {
         const transcript = await readCodexSubagentTranscript(rolloutPath);

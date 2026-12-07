@@ -163,3 +163,31 @@ test('invalidating a session re-parses its unchanged transcript on the next read
     assert.equal(second?.messages[0]?.content, 'load-2');
   });
 });
+
+test('Codex subagent status is refreshed when its parent transcript has not changed', async () => {
+  await withTranscriptFile(async (transcriptPath) => {
+    const cache = createSessionHistoryCache();
+    let status: 'running' | 'failed' = 'running';
+    let loads = 0;
+    const loadFull = async () => {
+      loads += 1;
+      const full = historyResult(`load-${loads}`);
+      full.messages[0] = {
+        ...full.messages[0],
+        provider: 'codex',
+        subagent: { id: 'child', status },
+      };
+      return full;
+    };
+    const args = { sessionId: 'parent', transcriptPath, loadFull };
+    const running = await cache.getFullHistory(args);
+    status = 'failed';
+    const failed = await cache.getFullHistory(args);
+    const cached = await cache.getFullHistory(args);
+
+    assert.equal(running?.messages[0].subagent?.status, 'running');
+    assert.equal(failed?.messages[0].subagent?.status, 'failed');
+    assert.equal(cached, failed);
+    assert.equal(loads, 2);
+  });
+});

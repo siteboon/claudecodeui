@@ -23,7 +23,9 @@ import type { FetchHistoryResult } from '@/shared/types.js';
  * status from that, so a session's entry is also dropped explicitly when its
  * process starts or ends (`invalidate`) — otherwise a page read while the
  * process was up would keep reporting `running` after it had gone, until the
- * next row happened to land in the file.
+ * next row happened to land in the file. A running Codex subagent can update
+ * its own history while the parent file stays unchanged, so those snapshots
+ * are shared with concurrent reads but not cached.
  *
  * Only history readers that read `jsonl_path` itself may use this cache —
  * callers pass `transcriptPath: null` for providers whose messages live
@@ -123,13 +125,15 @@ export function createSessionHistoryCache(
 
       const load = loadFull().then((full) => {
         entries.delete(sessionId);
-        entries.set(sessionId, {
-          transcriptPath,
-          mtimeMs: stat.mtimeMs,
-          size: stat.size,
-          full,
-        });
-        evictOverBudget();
+        if (!full.messages.some((message) => message.provider === 'codex' && message.subagent?.status === 'running')) {
+          entries.set(sessionId, {
+            transcriptPath,
+            mtimeMs: stat.mtimeMs,
+            size: stat.size,
+            full,
+          });
+          evictOverBudget();
+        }
         return full;
       });
       pendingLoads.set(sessionId, load);
