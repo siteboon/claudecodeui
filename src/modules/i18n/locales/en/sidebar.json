@@ -206,6 +206,8 @@
     "emptyDescription": "Archived workspaces and sessions will appear here when you hide them from the active list.",
     "title": "Archive",
     "restoreHint": "Restore items whenever you need them",
+    "collapseProject": "Collapse {{project}}",
+    "expandProject": "Expand {{project}}",
     "restoreProject": "Restore workspace",
     "restoreAction": "Restore",
     "restore": "Restore session",
