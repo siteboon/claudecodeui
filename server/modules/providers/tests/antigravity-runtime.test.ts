@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { antigravityRuntime } from '@/modules/providers/list/antigravity/antigravity-runtime.provider.js';
+import { antigravitySessions } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import type { NormalizedMessage, ProviderRuntimeContext } from '@/shared/index.js';
 
 test('antigravityRuntime emits stream_end before the finalized assistant text message', async () => {
@@ -62,6 +63,20 @@ for (const line of lines) {
       `expected stream_end (index ${streamEndIndex}) before final assistant text (index ${finalTextIndex}), got kinds: ${emitted.map((m) => m.kind).join(', ')}`,
     );
     assert.equal(emitted[finalTextIndex]?.content, '在线，请直接说你要处理的事情。\n');
+
+    const history = await antigravitySessions.fetchHistory('app-session-1', {
+      providerSessionId: 'conv-test-1',
+    });
+    assert.deepEqual(history.tokenUsage, {
+      used: 15,
+      total: 0,
+      inputTokens: 10,
+      outputTokens: 5,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      cacheTokens: 0,
+      breakdown: { input: 10, output: 5 },
+    });
   } finally {
     if (prevBin === undefined) {
       delete process.env.AGY_CLI_PATH;

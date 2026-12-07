@@ -372,3 +372,123 @@ test('Codex token usage falls back to the whole file when the tail has no token_
     await rm(tempDirectory, { recursive: true, force: true });
   }
 });
+
+test('Antigravity token usage returns the latest non-zero usage snapshot from the transcript', async () => {
+  const tempDirectory = await mkdtemp(path.join(tmpdir(), 'provider-token-usage-antigravity-'));
+  const sessionFilePath = path.join(tempDirectory, 'provider-session.jsonl');
+
+  try {
+    await writeFile(sessionFilePath, [
+      JSON.stringify({
+        type: 'meta',
+        sessionId: 'provider-session',
+        projectPath: '/workspace/demo',
+        title: 'demo',
+        model: 'gemini-4-neon-high',
+        createdAt: '2026-12-07T07:00:00.000Z',
+      }),
+      JSON.stringify({
+        type: 'usage',
+        usage: {
+          inputTokens: 14_372,
+          outputTokens: 104,
+          thinkingTokens: 94,
+          cacheReadTokens: 0,
+          totalTokens: 14_476,
+        },
+        model: 'gemini-4-neon-high',
+        timestamp: '2026-12-07T07:01:00.000Z',
+      }),
+      JSON.stringify({
+        type: 'usage',
+        usage: {
+          inputTokens: 688_399,
+          outputTokens: 37_592,
+          thinkingTokens: 23_738,
+          cacheReadTokens: 3_378_283,
+          totalTokens: 725_991,
+        },
+        model: 'gemini-4-neon-high',
+        timestamp: '2026-12-07T07:35:24.751Z',
+      }),
+      JSON.stringify({
+        type: 'usage',
+        usage: {
+          inputTokens: 0,
+          outputTokens: 0,
+          thinkingTokens: 0,
+          cacheReadTokens: 0,
+          totalTokens: 0,
+        },
+        model: 'gemini-4-neon-high',
+        timestamp: '2026-12-07T07:36:00.000Z',
+      }),
+      '{incomplete',
+    ].join('\n'));
+
+    const service = createProviderTokenUsageService({
+      getSessionById: () => createSessionRow({
+        provider: 'antigravity',
+        jsonl_path: sessionFilePath,
+      }),
+    });
+
+    assert.deepEqual(await service.getSessionTokenUsage('app-session'), {
+      used: 725_991,
+      total: 0,
+      inputTokens: 688_399,
+      outputTokens: 37_592,
+      cacheReadTokens: 3_378_283,
+      cacheCreationTokens: 0,
+      cacheTokens: 3_378_283,
+      breakdown: { input: 688_399, output: 37_592 },
+    });
+  } finally {
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity token usage resolves the default transcript path when jsonl_path is null', async () => {
+  const tempDirectory = await mkdtemp(path.join(tmpdir(), 'provider-token-usage-antigravity-fallback-'));
+  const sessionFilePath = path.join(tempDirectory, 'provider-session.jsonl');
+  const prevDir = process.env.ANTIGRAVITY_TRANSCRIPTS_DIR;
+  process.env.ANTIGRAVITY_TRANSCRIPTS_DIR = tempDirectory;
+
+  try {
+    await writeFile(sessionFilePath, [
+      JSON.stringify({
+        type: 'usage',
+        usage: {
+          inputTokens: 12_000,
+          outputTokens: 500,
+          thinkingTokens: 200,
+          cacheReadTokens: 4_000,
+          totalTokens: 12_500,
+        },
+        model: 'gemini-4-neon-high',
+        timestamp: '2026-12-07T07:35:24.751Z',
+      }),
+    ].join('\n'));
+
+    const service = createProviderTokenUsageService({
+      getSessionById: () => createSessionRow({
+        provider: 'antigravity',
+        provider_session_id: 'provider-session',
+        jsonl_path: null,
+      }),
+    });
+
+    const usage = await service.getSessionTokenUsage('app-session');
+    assert.equal(usage.used, 12_500);
+    assert.equal(usage.inputTokens, 12_000);
+    assert.equal(usage.outputTokens, 500);
+    assert.equal(usage.cacheReadTokens, 4_000);
+  } finally {
+    if (prevDir === undefined) {
+      delete process.env.ANTIGRAVITY_TRANSCRIPTS_DIR;
+    } else {
+      process.env.ANTIGRAVITY_TRANSCRIPTS_DIR = prevDir;
+    }
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+});

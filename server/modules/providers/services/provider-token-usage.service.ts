@@ -6,6 +6,10 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import {
+  transcriptPathFor as getAntigravityTranscriptPath,
+  type AntigravityUsageRecord,
+} from '@/modules/providers/list/antigravity/antigravity-store.js';
 import type { AnyRecord } from '@/shared/types.js';
 import { AppError, getOpenCodeDatabasePath } from '@/shared/utils.js';
 
@@ -21,6 +25,7 @@ type ProviderTokenUsageServiceDependencies = {
   getSessionById: (sessionId: string) => SessionRow | null | undefined;
   getHomeDirectory: () => string;
   getOpenCodeDatabasePath: () => string;
+  getAntigravityTranscriptPath: (providerSessionId: string) => string;
   fileExists: (filePath: string) => boolean;
   readDirectory: (directoryPath: string) => Promise<Dirent[]>;
   readTextFile: (filePath: string) => Promise<string>;
@@ -68,6 +73,7 @@ const defaultDependencies: ProviderTokenUsageServiceDependencies = {
   getSessionById: (sessionId) => sessionsDb.getSessionById(sessionId),
   getHomeDirectory: () => os.homedir(),
   getOpenCodeDatabasePath,
+  getAntigravityTranscriptPath,
   fileExists: (filePath) => fsSync.existsSync(filePath),
   readDirectory: (directoryPath) => fsp.readdir(directoryPath, { withFileTypes: true }),
   readTextFile: (filePath) => fsp.readFile(filePath, 'utf8'),
@@ -230,6 +236,83 @@ function emptyCodexTokenUsage(): TokenUsageResult {
     outputTokens: 0,
     breakdown: { input: 0, output: 0 },
   };
+}
+
+function emptyAntigravityTokenUsage(): TokenUsageResult {
+  return {
+    used: 0,
+    total: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheCreationTokens: 0,
+    cacheTokens: 0,
+    breakdown: { input: 0, output: 0 },
+  };
+}
+
+function toAntigravityTokenUsageResult(usage: Record<string, unknown>): TokenUsageResult | null {
+  const inputTokens = readUsageNumber(usage.inputTokens ?? usage.input_tokens);
+  const outputTokens = readUsageNumber(usage.outputTokens ?? usage.output_tokens);
+  const cacheReadTokens = readUsageNumber(usage.cacheReadTokens ?? usage.cache_read_tokens);
+  const used = readUsageNumber(usage.totalTokens ?? usage.total_tokens) || inputTokens + outputTokens;
+
+  if (used === 0 && inputTokens === 0 && outputTokens === 0 && cacheReadTokens === 0) {
+    return null;
+  }
+
+  return {
+    used,
+    total: 0,
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheCreationTokens: 0,
+    cacheTokens: cacheReadTokens,
+    breakdown: { input: inputTokens, output: outputTokens },
+  };
+}
+
+/**
+ * Latest non-zero usage snapshot from an Antigravity transcript's `usage`
+ * records, or null when no turn has reported usage yet.
+ */
+export function summarizeAntigravityUsageRecords(
+  records: AntigravityUsageRecord[],
+): TokenUsageResult | null {
+  for (let index = records.length - 1; index >= 0; index -= 1) {
+    const usage = records[index]?.usage;
+    if (!usage) {
+      continue;
+    }
+    const summarized = toAntigravityTokenUsageResult(usage as unknown as Record<string, unknown>);
+    if (summarized) {
+      return summarized;
+    }
+  }
+  return null;
+}
+
+/** Newest non-zero `usage` row in an Antigravity JSONL transcript, or null when none exists. */
+function findAntigravityTokenUsage(fileContent: string): TokenUsageResult | null {
+  const lines = fileContent.trim().split('\n');
+
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    try {
+      const entry = JSON.parse(lines[index]) as AnyRecord;
+      if (entry.type !== 'usage' || !entry.usage || typeof entry.usage !== 'object') {
+        continue;
+      }
+      const summarized = toAntigravityTokenUsageResult(entry.usage as Record<string, unknown>);
+      if (summarized) {
+        return summarized;
+      }
+    } catch {
+      // A run may still be flushing the trailing JSONL line during this read.
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -466,6 +549,31 @@ export function createProviderTokenUsageService(
         }
 
         return readOpenCodeTokenUsage(databasePath, providerSessionId);
+      }
+
+      if (session.provider === 'antigravity') {
+        const indexedFilePath = session.jsonl_path && dependencies.fileExists(session.jsonl_path)
+          ? session.jsonl_path
+          : null;
+        const defaultTranscriptPath = dependencies.getAntigravityTranscriptPath(providerSessionId);
+        const sessionFilePath = indexedFilePath
+          ?? (dependencies.fileExists(defaultTranscriptPath) ? defaultTranscriptPath : null);
+
+        if (!sessionFilePath) {
+          throw new AppError(`Antigravity session file for "${sessionId}" was not found.`, {
+            code: 'SESSION_FILE_NOT_FOUND',
+            statusCode: 404,
+          });
+        }
+
+        const tail = await dependencies.readTextFileTail(sessionFilePath, TOKEN_USAGE_TAIL_BYTES);
+        const tailUsage = findAntigravityTokenUsage(tail.content);
+        if (tailUsage || tail.isComplete) {
+          return tailUsage ?? emptyAntigravityTokenUsage();
+        }
+
+        return findAntigravityTokenUsage(await dependencies.readTextFile(sessionFilePath))
+          ?? emptyAntigravityTokenUsage();
       }
 
       if (session.provider === 'codex') {
