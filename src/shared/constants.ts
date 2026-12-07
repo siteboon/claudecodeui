@@ -91,6 +91,19 @@ export const MAX_FILE_UPLOAD_SIZE_LABEL = `${MAX_FILE_UPLOAD_SIZE_MB}MB`;
 
 // ---------------------------
 
+//----------------- CHAT ATTACHMENT LIMITS ------------
+
+/** Most files the chat composer holds at once; the composer refuses the rest and names them in its rejection notice. */
+export const MAX_CHAT_ATTACHMENT_COUNT = 10;
+
+/** Largest single chat attachment, in megabytes. Source of truth for the byte limit below and for the size shown in the rejection notice. */
+export const MAX_CHAT_ATTACHMENT_SIZE_MB = 10;
+
+/** `MAX_CHAT_ATTACHMENT_SIZE_MB` in bytes, for comparing against `File.size` when a file is attached. */
+export const MAX_CHAT_ATTACHMENT_SIZE_BYTES = MAX_CHAT_ATTACHMENT_SIZE_MB * 1024 * 1024;
+
+// ---------------------------
+
 //----------------- GIT CHANGE GROUPS ------------
 
 /** Shape of one entry in `FILE_STATUS_GROUPS`; only that constant needs it. */
@@ -238,3 +251,23 @@ export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Record<LLMProvider, UserPrefer
  * the layer is all that Escape does.
  */
 export const ESCAPE_LAYER_SELECTOR = '[data-escape-layer], [aria-modal="true"], [role="menu"]';
+
+// ---------------------------
+
+//----------------- PLUGIN LOCALIZATION ------------
+
+/** Links installed manifest IDs to the settings resource shared by recommendation cards and tab labels. */
+export const PLUGIN_TRANSLATION_KEYS = {
+  'project-stats': 'starterPlugin',
+  'web-terminal': 'terminalPlugin',
+  'workspace-scheduled-prompts': 'scheduledPromptPlugin',
+  'prism': 'prismCloudCLI',
+  'session-manager': 'sessionManagerPlugin',
+  'token-cost-calculator': 'tokenCostCalculatorPlugin',
+  'task-queue': 'taskQueuePlugin',
+  'claude-github-issue': 'githubIssuesBoardPlugin',
+  'claude-usage': 'claudeUsagePlugin',
+  'codex-usage': 'codexUsagePlugin',
+  'glm-usage': 'glmUsagePlugin',
+  'agent-monitor': 'agentMonitorPlugin',
+} as const;
