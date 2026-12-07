@@ -5,6 +5,7 @@ import { useTheme } from '@/shared/context/ThemeContext';
 import { api } from '@/shared/api';
 import { usePlugins } from '@/modules/plugins/context/PluginsContext';
 import { usePluginProjectActions, usePluginSessionActions } from '@/modules/plugins/usePluginProjectActions';
+import { getPluginProviderUsage } from '@/modules/plugins/pluginProviderUsage';
 import type { Project, ProjectSession } from '@/shared/types';
 
 type PluginTabContentProps = {
@@ -139,6 +140,8 @@ export default function PluginTabContent({
           // Archive or delete a single session (e.g. one that shares its project with others).
           archiveSession: (sessionId: string) => runSessionAction(sessionId, 'archive'),
           deleteSession: (sessionId: string) => runSessionAction(sessionId, 'delete'),
+          // The settings usage panel's reading (plan, rate-limit windows, token statistics), read-only and cached.
+          getProviderUsage: getPluginProviderUsage,
         };
 
         await mod.mount?.(container, pluginHostApi);

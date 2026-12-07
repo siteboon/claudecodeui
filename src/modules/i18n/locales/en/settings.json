@@ -515,7 +515,59 @@
       "button": "Login",
       "reLoginButton": "Re-login"
     },
-    "error": "Error: {{error}}"
+    "error": "Error: {{error}}",
+    "usage": {
+      "title": "Subscription usage",
+      "loading": "Loading usage…",
+      "loadFailed": "Could not load usage: {{error}}",
+      "refresh": "Refresh usage",
+      "updatedAt": "Updated {{time}}",
+      "limitsTitle": "Plan limits",
+      "statsTitle": "Activity on this machine",
+      "range": "Time range",
+      "lastDays_one": "Last {{count}} day",
+      "lastDays_other": "Last {{count}} days",
+      "percentUsed": "{{percent}}% used",
+      "resets": "Resets {{when}}",
+      "extra": "Extra usage",
+      "noLimits": "The provider reported no usage limits for this account.",
+      "limitsError": "Could not read plan limits: {{error}}",
+      "limitsUnavailable": {
+        "api_key": "Signed in with an API key, which is billed per token and has no plan limits.",
+        "no_subscription": "Plan limits are only available when signed in with a subscription (claude /login).",
+        "no_chatgpt": "Plan limits are only available when Codex is signed in with ChatGPT.",
+        "sdk_unsupported": "This Claude Agent SDK version cannot report plan limits."
+      },
+      "window": {
+        "session": "Current session (5 hours)",
+        "weekly": "Weekly (all models)",
+        "weekly_opus": "Weekly (Opus)",
+        "weekly_sonnet": "Weekly (Sonnet)",
+        "days_one": "{{count}}-day window",
+        "days_other": "{{count}}-day window",
+        "hours_one": "{{count}}-hour window",
+        "hours_other": "{{count}}-hour window",
+        "model": "Weekly ({{name}})"
+      },
+      "stat": {
+        "requests": "Requests",
+        "sessions": "Sessions",
+        "output": "Output tokens",
+        "total": "Total tokens"
+      },
+      "tokens": {
+        "input": "Input",
+        "output": "Output",
+        "cacheRead": "Cache read",
+        "cacheCreation": "Cache write"
+      },
+      "dailyTokens": "Tokens per day",
+      "model": "Model",
+      "noActivity_one": "No activity in the last {{count}} day.",
+      "noActivity_other": "No activity in the last {{count}} days.",
+      "statsUnavailable": "Could not read local transcripts.",
+      "statsNote": "Counted from the session transcripts on this server, including sessions not started from CloudCLI."
+    }
   },
   "permissions": {
     "title": "Permission Settings",

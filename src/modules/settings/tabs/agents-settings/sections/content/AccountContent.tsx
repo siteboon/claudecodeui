@@ -1,6 +1,7 @@
 import { AlertTriangle, LogIn } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import ProviderUsagePanel from '@/modules/settings/tabs/agents-settings/sections/content/ProviderUsagePanel';
 import ProviderCliVersion from '@/modules/settings/tabs/agents-settings/sections/content/ProviderCliVersion';
 import { Badge, Button, LLMProviderLogo } from '@/shared/ui';
 import type { AgentProvider, ProviderAuthStatus, ProviderAuthSubscriptionOverride } from '@/shared/types';
@@ -99,6 +100,8 @@ function SubscriptionOverrideNotice({ override }: SubscriptionOverrideNoticeProp
 export default function AccountContent({ agent, authStatus, onLogin }: AccountContentProps) {
   const { t } = useTranslation('settings');
   const config = agentConfig[agent];
+  // A Claude subscription login with no account id cannot be told apart from the next one.
+  const loginUnidentified = agent === 'claude' && authStatus.method !== 'api_key' && !authStatus.accountId;
 
   return (
     <div className="space-y-6">
@@ -195,6 +198,13 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
           )}
         </div>
       </div>
+
+      {authStatus.authenticated && (agent === 'claude' || agent === 'codex') && !(loginUnidentified && authStatus.loading) && (
+        // Keyed by the signed-in account too: limits belong to the login, so another login starts a fresh read.
+        // A `claude /login` email is often only the `Authenticated` placeholder; its account id tells logins apart.
+        // Without an id, each status check (such as the one after a re-login) closes the panel, so it reads again.
+        <ProviderUsagePanel key={`${agent}:${authStatus.method ?? ''}:${authStatus.accountId ?? authStatus.email ?? ''}`} agent={agent} />
+      )}
     </div>
   );
 }

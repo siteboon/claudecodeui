@@ -356,3 +356,27 @@ test('getStatus: passes the subscription override through to the wire shape, and
     });
   });
 });
+
+test('getStatus: reports the claude /login account id from ~/.claude.json, and omits it when unknown', async () => {
+  await withTempHome(async (homeDir) => {
+    // `.credentials.json` holds tokens only, so the email falls back to the placeholder.
+    await writeCredentialsFile(homeDir, validSubscriptionCredentials());
+
+    await withEnv({}, async () => {
+      const unknown = await getStatusWithCliInstalled(new ClaudeProviderAuth());
+      assert.equal(unknown.email, 'Authenticated');
+      assert.equal('accountId' in unknown, false);
+
+      await writeFile(path.join(homeDir, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'account-b' } }));
+      const known = await getStatusWithCliInstalled(new ClaudeProviderAuth());
+      assert.equal(known.email, 'Authenticated');
+      assert.equal(known.accountId, 'account-b');
+    });
+
+    // An API key wins over the login, so the login's account is not the one in use.
+    await withEnv({ ANTHROPIC_API_KEY: 'test-api-key' }, async () => {
+      const apiKey = await getStatusWithCliInstalled(new ClaudeProviderAuth());
+      assert.equal('accountId' in apiKey, false);
+    });
+  });
+});

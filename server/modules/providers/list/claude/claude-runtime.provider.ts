@@ -30,6 +30,7 @@ import {
   CLAUDE_ULTRACODE_EFFORT
 } from '@/modules/providers/list/claude/claude-models.provider.js';
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
+import { claudeRateLimits } from '@/modules/providers/list/claude/claude-rate-limits.js';
 import { askClaudeSideQuestion } from '@/modules/providers/list/claude/claude-side-question.provider.js';
 import {
   createNotificationEvent,
@@ -1628,6 +1629,10 @@ async function queryClaudeSDK(
     console.log('Starting async generator loop for session:', capturedSessionId || 'NEW');
     for await (const rawMessage of queryInstance) {
       const message = rawMessage as AnyRecord;
+      // Plan windows for the settings usage panel; the message is not shown in chat.
+      if (message.type === 'rate_limit_event') {
+        claudeRateLimits.recordEvent(message.rate_limit_info);
+      }
       // Capture session ID from first message
       if (message.session_id && !capturedSessionId) {
 
