@@ -492,3 +492,74 @@ test('Antigravity token usage resolves the default transcript path when jsonl_pa
     await rm(tempDirectory, { recursive: true, force: true });
   }
 });
+
+test('Antigravity token usage prefers latest PLANNER_RESPONSE current-turn context size over cumulative transcript totals', async () => {
+  const tempDirectory = await mkdtemp(path.join(tmpdir(), 'provider-token-usage-antigravity-context-'));
+  const sessionFilePath = path.join(tempDirectory, 'provider-session.jsonl');
+  const brainLogPath = path.join(tempDirectory, 'brain-transcript.jsonl');
+
+  try {
+    // Cumulative usage in CloudCLI's transcript (much larger than a single turn's prompt)
+    await writeFile(sessionFilePath, [
+      JSON.stringify({
+        type: 'usage',
+        usage: {
+          inputTokens: 3_968_061,
+          outputTokens: 134_327,
+          thinkingTokens: 54_188,
+          cacheReadTokens: 11_887_237,
+          totalTokens: 4_102_388,
+        },
+        model: 'gemini-4-neon-high',
+        timestamp: '2026-12-07T07:35:24.751Z',
+      }),
+    ].join('\n'));
+
+    // agy's native per-step transcript log showing pre-compact 300k then post-compact 42k
+    await writeFile(brainLogPath, [
+      JSON.stringify({
+        step_index: 100,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        input_tokens: 5_000,
+        cache_read_tokens: 295_000,
+        output_tokens: 800,
+      }),
+      JSON.stringify({
+        step_index: 101,
+        type: 'GENERIC',
+        status: 'DONE',
+        content: 'compacted',
+      }),
+      JSON.stringify({
+        step_index: 102,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        input_tokens: 3_251,
+        cache_read_tokens: 38_749,
+        output_tokens: 659,
+      }),
+    ].join('\n'));
+
+    const service = createProviderTokenUsageService({
+      getSessionById: () => createSessionRow({
+        provider: 'antigravity',
+        jsonl_path: sessionFilePath,
+      }),
+      getAntigravityBrainTranscriptPath: () => brainLogPath,
+    });
+
+    assert.deepEqual(await service.getSessionTokenUsage('app-session'), {
+      used: 42_659,
+      total: 0,
+      inputTokens: 42_000,
+      outputTokens: 659,
+      cacheReadTokens: 38_749,
+      cacheCreationTokens: 0,
+      cacheTokens: 38_749,
+      breakdown: { input: 42_000, output: 659 },
+    });
+  } finally {
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+});

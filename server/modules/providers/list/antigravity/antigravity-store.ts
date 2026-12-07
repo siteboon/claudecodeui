@@ -59,6 +59,12 @@ export function getAntigravityTranscriptsRoot(): string {
     || path.join(os.homedir(), '.cloudcli', 'antigravity');
 }
 
+/** Root of agy's own local app data (`~/.gemini/antigravity-cli`). Override with ANTIGRAVITY_APP_DATA_DIR. */
+export function getAntigravityAppDataDir(): string {
+  return process.env.ANTIGRAVITY_APP_DATA_DIR
+    || path.join(os.homedir(), '.gemini', 'antigravity-cli');
+}
+
 /** Keeps a provider-native id from escaping the transcripts directory. */
 function safeTranscriptName(sessionId: string): string {
   const cleaned = String(sessionId || '').trim().replace(/[^A-Za-z0-9._-]/g, '_');
@@ -67,6 +73,23 @@ function safeTranscriptName(sessionId: string): string {
 
 export function transcriptPathFor(sessionId: string): string {
   return path.join(getAntigravityTranscriptsRoot(), `${safeTranscriptName(sessionId)}.jsonl`);
+}
+
+/** Path to agy's native SQLite conversation database for a provider session id. */
+export function antigravityConversationDbPathFor(sessionId: string): string {
+  return path.join(getAntigravityAppDataDir(), 'conversations', `${safeTranscriptName(sessionId)}.db`);
+}
+
+/** Path to agy's native per-step transcript log (carries exact per-request PLANNER_RESPONSE token counts). */
+export function antigravityBrainTranscriptPathFor(sessionId: string): string {
+  return path.join(
+    getAntigravityAppDataDir(),
+    'brain',
+    safeTranscriptName(sessionId),
+    '.system_generated',
+    'logs',
+    'transcript.jsonl',
+  );
 }
 
 export async function ensureTranscriptsRoot(): Promise<void> {

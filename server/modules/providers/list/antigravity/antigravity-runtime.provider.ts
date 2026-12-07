@@ -18,6 +18,7 @@ import {
   writeTranscriptMeta,
 } from '@/modules/providers/list/antigravity/antigravity-store.js';
 import type { AntigravityUsageRecord } from '@/modules/providers/list/antigravity/antigravity-store.js';
+import { readAntigravityContextTokenUsage } from '@/modules/providers/services/provider-token-usage.service.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
 import type { NormalizedMessage, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/types.js';
 import { createCompleteMessage, createNormalizedMessage } from '@/shared/utils.js';
@@ -418,11 +419,14 @@ export const antigravityRuntime: IProviderRuntime = {
         }));
       }
 
-      // agy reports tokens only on its result event. Forward them as the
-      // context-window reading the composer shows, and keep a copy in the
-      // transcript so the usage panel can aggregate them later.
+      // agy reports cumulative turn tokens on its result event (stored for the
+      // usage panel), while the composer's counter shows the current turn's
+      // context window read from agy's latest PLANNER_RESPONSE log entry.
       let usageRecord: AntigravityUsageRecord | null = null;
       const turnUsage = turnState.usage;
+      const liveContextUsage = conversationId
+        ? await readAntigravityContextTokenUsage(conversationId)
+        : null;
       if (turnUsage) {
         const inputTokens = readUsageNumber(turnUsage.input_tokens);
         const outputTokens = readUsageNumber(turnUsage.output_tokens);
@@ -440,21 +444,31 @@ export const antigravityRuntime: IProviderRuntime = {
           timestamp: new Date().toISOString(),
         };
 
+        const tokenBudget = liveContextUsage ?? {
+          used: inputTokens + outputTokens,
+          // agy publishes no context-window size; the composer only reads
+          // `used`, so this stays 0 rather than inventing a denominator.
+          total: 0,
+          inputTokens,
+          outputTokens,
+          cacheReadTokens,
+          cacheCreationTokens: 0,
+          cacheTokens: cacheReadTokens,
+          breakdown: { input: inputTokens, output: outputTokens },
+        };
+
         emit(createNormalizedMessage({
           kind: 'status',
           text: 'token_budget',
-          tokenBudget: {
-            used: inputTokens + outputTokens,
-            // agy publishes no context-window size; the composer only reads
-            // `used`, so this stays 0 rather than inventing a denominator.
-            total: 0,
-            inputTokens,
-            outputTokens,
-            cacheReadTokens,
-            cacheCreationTokens: 0,
-            cacheTokens: cacheReadTokens,
-            breakdown: { input: inputTokens, output: outputTokens },
-          },
+          tokenBudget,
+          sessionId: appSessionId,
+          provider: PROVIDER,
+        }));
+      } else if (liveContextUsage) {
+        emit(createNormalizedMessage({
+          kind: 'status',
+          text: 'token_budget',
+          tokenBudget: liveContextUsage,
           sessionId: appSessionId,
           provider: PROVIDER,
         }));

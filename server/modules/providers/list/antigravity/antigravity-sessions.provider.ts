@@ -1,5 +1,8 @@
 import { readTranscript } from '@/modules/providers/list/antigravity/antigravity-store.js';
-import { summarizeAntigravityUsageRecords } from '@/modules/providers/services/provider-token-usage.service.js';
+import {
+  readAntigravityContextTokenUsage,
+  summarizeAntigravityUsageRecords,
+} from '@/modules/providers/services/provider-token-usage.service.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import type {
   FetchHistoryOptions,
@@ -46,7 +49,8 @@ export class AntigravitySessionsProvider implements IProviderSessions {
     const { limit = null, offset = 0 } = options;
     const providerSessionId = options.providerSessionId ?? sessionId;
     const { messages: stored, usage } = await readTranscript(providerSessionId);
-    const tokenUsage = summarizeAntigravityUsageRecords(usage);
+    const tokenUsage = (await readAntigravityContextTokenUsage(providerSessionId))
+      ?? summarizeAntigravityUsageRecords(usage);
 
     const replayable = stored.filter((message) => REPLAYABLE_KINDS.has(message.kind));
     const total = replayable.length;

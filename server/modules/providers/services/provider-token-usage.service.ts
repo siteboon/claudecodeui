@@ -7,6 +7,7 @@ import Database from 'better-sqlite3';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import {
+  antigravityBrainTranscriptPathFor as getAntigravityBrainTranscriptPath,
   transcriptPathFor as getAntigravityTranscriptPath,
   type AntigravityUsageRecord,
 } from '@/modules/providers/list/antigravity/antigravity-store.js';
@@ -26,6 +27,7 @@ type ProviderTokenUsageServiceDependencies = {
   getHomeDirectory: () => string;
   getOpenCodeDatabasePath: () => string;
   getAntigravityTranscriptPath: (providerSessionId: string) => string;
+  getAntigravityBrainTranscriptPath: (providerSessionId: string) => string;
   fileExists: (filePath: string) => boolean;
   readDirectory: (directoryPath: string) => Promise<Dirent[]>;
   readTextFile: (filePath: string) => Promise<string>;
@@ -74,6 +76,7 @@ const defaultDependencies: ProviderTokenUsageServiceDependencies = {
   getHomeDirectory: () => os.homedir(),
   getOpenCodeDatabasePath,
   getAntigravityTranscriptPath,
+  getAntigravityBrainTranscriptPath,
   fileExists: (filePath) => fsSync.existsSync(filePath),
   readDirectory: (directoryPath) => fsp.readdir(directoryPath, { withFileTypes: true }),
   readTextFile: (filePath) => fsp.readFile(filePath, 'utf8'),
@@ -316,6 +319,80 @@ function findAntigravityTokenUsage(fileContent: string): TokenUsageResult | null
 }
 
 /**
+ * Latest per-request context-window usage from agy's native `transcript.jsonl`.
+ *
+ * Unlike agy's `result.usage` (which accumulates across every step and turn in
+ * the conversation), each `PLANNER_RESPONSE` step records the exact prompt
+ * (`input_tokens + cache_read_tokens`) and `output_tokens` of that single model
+ * call — matching the context-window size the next turn will send, and dropping
+ * immediately after `/compact`.
+ */
+export function findAntigravityContextTokenUsage(fileContent: string): TokenUsageResult | null {
+  const lines = fileContent.trim().split('\n');
+
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index];
+    if (!line.includes('PLANNER_RESPONSE')) {
+      continue;
+    }
+    try {
+      const entry = JSON.parse(line) as AnyRecord;
+      if (entry.type !== 'PLANNER_RESPONSE') {
+        continue;
+      }
+      const directInputTokens = readUsageNumber(entry.input_tokens ?? entry.inputTokens);
+      const cacheReadTokens = readUsageNumber(entry.cache_read_tokens ?? entry.cacheReadTokens);
+      const inputTokens = directInputTokens + cacheReadTokens;
+      const outputTokens = readUsageNumber(entry.output_tokens ?? entry.outputTokens);
+      const used = inputTokens + outputTokens;
+
+      if (used <= 0) {
+        continue;
+      }
+
+      return {
+        used,
+        total: 0,
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheCreationTokens: 0,
+        cacheTokens: cacheReadTokens,
+        breakdown: { input: inputTokens, output: outputTokens },
+      };
+    } catch {
+      // Skip a torn trailing line while agy is still appending to the log.
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Reads the latest per-turn context-window usage for an Antigravity provider
+ * session from agy's native brain transcript log, or null when unavailable.
+ */
+export async function readAntigravityContextTokenUsage(
+  providerSessionId: string,
+): Promise<TokenUsageResult | null> {
+  const brainTranscriptPath = getAntigravityBrainTranscriptPath(providerSessionId);
+  if (!defaultDependencies.fileExists(brainTranscriptPath)) {
+    return null;
+  }
+
+  try {
+    const tail = await defaultDependencies.readTextFileTail(brainTranscriptPath, TOKEN_USAGE_TAIL_BYTES);
+    const tailUsage = findAntigravityContextTokenUsage(tail.content);
+    if (tailUsage || tail.isComplete) {
+      return tailUsage;
+    }
+    return findAntigravityContextTokenUsage(await defaultDependencies.readTextFile(brainTranscriptPath));
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Latest context-window usage from a Claude transcript's already-parsed rows.
  *
  * Exported because the session-messages reader hands the same usage back on
@@ -552,6 +629,23 @@ export function createProviderTokenUsageService(
       }
 
       if (session.provider === 'antigravity') {
+        const brainTranscriptPath = dependencies.getAntigravityBrainTranscriptPath(providerSessionId);
+        if (dependencies.fileExists(brainTranscriptPath)) {
+          const brainTail = await dependencies.readTextFileTail(brainTranscriptPath, TOKEN_USAGE_TAIL_BYTES);
+          const brainTailUsage = findAntigravityContextTokenUsage(brainTail.content);
+          if (brainTailUsage) {
+            return brainTailUsage;
+          }
+          if (!brainTail.isComplete) {
+            const brainFullUsage = findAntigravityContextTokenUsage(
+              await dependencies.readTextFile(brainTranscriptPath),
+            );
+            if (brainFullUsage) {
+              return brainFullUsage;
+            }
+          }
+        }
+
         const indexedFilePath = session.jsonl_path && dependencies.fileExists(session.jsonl_path)
           ? session.jsonl_path
           : null;
@@ -560,6 +654,9 @@ export function createProviderTokenUsageService(
           ?? (dependencies.fileExists(defaultTranscriptPath) ? defaultTranscriptPath : null);
 
         if (!sessionFilePath) {
+          if (dependencies.fileExists(brainTranscriptPath)) {
+            return emptyAntigravityTokenUsage();
+          }
           throw new AppError(`Antigravity session file for "${sessionId}" was not found.`, {
             code: 'SESSION_FILE_NOT_FOUND',
             statusCode: 404,

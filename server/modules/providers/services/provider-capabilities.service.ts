@@ -177,7 +177,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsEffort: true,
     effortLevels: ['low', 'medium', 'high', 'xhigh'],
     supportsMessageEditing: false,
-    supportsSessionForking: false,
+    supportsSessionForking: true,
     supportsSideQuestions: false,
     supportsSteering: false,
     supportsContextClearing: false,
