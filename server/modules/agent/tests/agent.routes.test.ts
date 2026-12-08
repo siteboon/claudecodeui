@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import express from 'express';
 
-import { createAgentRouter } from '../agent.routes.js';
+import { createAgentRouter, normalizeGitHubUrl, redactRemoteUrl } from '../agent.routes.js';
 
 type AgentDependencies = Parameters<typeof createAgentRouter>[0];
 
@@ -266,6 +266,158 @@ test('Agent route rejects an existing directory checked out to a different repos
     assert.ok(
       body.error.includes('already exists with a different repository (https://github.com/owner/other-repo.git). Expected: https://github.com/owner/repo.git'),
     );
+  });
+
+  assert.deepEqual(spawnedArguments, [['config', '--get', 'remote.origin.url']]);
+  assert.equal(mkdirCalls, 0);
+  assert.deepEqual(removedPaths, []);
+});
+
+test('redactRemoteUrl strips credentials, queries and fragments and never echoes unparseable input', () => {
+  const unparseable = '<unparseable remote URL>';
+  const cases: Array<[string, string]> = [
+    ['https://x-access-token:secret@github.com/owner/other.git', 'https://github.com/owner/other.git'],
+    ['https://secret@github.com/owner/other.git', 'https://github.com/owner/other.git'],
+    ['https://user:p@ss@github.com/owner/other.git', 'https://github.com/owner/other.git'],
+    ['https://user:secret@github.com:badport/owner/other.git', unparseable],
+    ['https://github.com/@scope/repo.git', 'https://github.com/@scope/repo.git'],
+    ['ssh://user:pass@example.com/owner/repo.git', 'ssh://example.com/owner/repo.git'],
+    ['git@github.com:owner/repo.git', 'github.com:owner/repo.git'],
+    ['x-access-token:secret@github.com:owner/repo.git', 'github.com:owner/repo.git'],
+    ['user:secret@github.com/owner/repo.git', unparseable],
+    ['https://github.com/owner/repo.git?token=secret#x', 'https://github.com/owner/repo.git'],
+  ];
+
+  for (const [input, expected] of cases) {
+    const redacted = redactRemoteUrl(input);
+    assert.equal(redacted, expected, input);
+    assert.ok(!redacted.includes('secret'), input);
+    assert.ok(!redacted.includes('pass'), input);
+    assert.ok(!redacted.includes('ss@'), input);
+  }
+});
+
+test('normalizeGitHubUrl matches equivalent GitHub remotes and rejects others', () => {
+  const canonical = normalizeGitHubUrl('https://github.com/owner/repo');
+  assert.equal(canonical, 'github.com/owner/repo');
+
+  const matching = [
+    'https://x-access-token:secret@github.com/owner/repo.git',
+    'HTTPS://GitHub.com/Owner/Repo.GIT',
+    'https://github.com/owner/repo/',
+    'git@github.com:owner/repo.git',
+    'ssh://git@github.com/owner/repo.git',
+    'ssh://git@github.com:22/owner/repo.git',
+  ];
+  for (const url of matching) {
+    assert.equal(normalizeGitHubUrl(url), canonical, url);
+  }
+
+  const different = [
+    'https://evil.example/owner/repo',
+    'https://github.com:8443/owner/repo',
+    'http://github.com/owner/repo',
+    'https://github.com/owner/other',
+  ];
+  for (const url of different) {
+    assert.notEqual(normalizeGitHubUrl(url), canonical, url);
+  }
+
+  for (const url of ['', 'not a url', 'user:secret@github.com/owner/repo.git', 'https://github.com/', 'file:///owner/repo']) {
+    assert.equal(normalizeGitHubUrl(url), null, url);
+  }
+});
+
+function createRemoteUrlSpawn(remoteUrl: string, spawnedArguments: string[][]): AgentDependencies['spawnProcess'] {
+  return ((_command: string, args: readonly string[]) => {
+    spawnedArguments.push([...args]);
+    const child = new EventEmitter() as EventEmitter & {
+      stdout: PassThrough;
+      stderr: PassThrough;
+    };
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    process.nextTick(() => {
+      child.stdout.end(`${remoteUrl}\n`);
+      child.emit('close', 0);
+    });
+    return child;
+  }) as unknown as AgentDependencies['spawnProcess'];
+}
+
+test('Agent route redacts embedded credentials from a different-repository rejection', async () => {
+  const spawnedArguments: string[][] = [];
+  const removedPaths: string[] = [];
+  let mkdirCalls = 0;
+
+  await withAgentServer(createDependencies({
+    fileSystem: {
+      access: async () => undefined,
+      mkdir: async () => { mkdirCalls += 1; return undefined; },
+      rm: async (targetPath: string) => { removedPaths.push(targetPath); },
+    } as unknown as AgentDependencies['fileSystem'],
+    spawnProcess: createRemoteUrlSpawn(
+      'https://x-access-token:ghp_topsecret@github.com/owner/other-repo.git',
+      spawnedArguments,
+    ),
+  }), async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        githubUrl: 'https://github.com/owner/repo.git',
+        projectPath: '/home/test/.claude/external-projects/existing',
+        message: 'Run',
+        stream: false,
+        cleanup: true,
+      }),
+    });
+    const body = await response.json() as { success: boolean; error: string };
+
+    assert.equal(response.status, 500);
+    assert.equal(body.success, false);
+    assert.ok(body.error.includes('https://github.com/owner/other-repo.git'));
+    assert.ok(!body.error.includes('ghp_topsecret'));
+    assert.ok(!body.error.includes('x-access-token'));
+  });
+
+  assert.deepEqual(spawnedArguments, [['config', '--get', 'remote.origin.url']]);
+  assert.equal(mkdirCalls, 0);
+  assert.deepEqual(removedPaths, []);
+});
+
+test('Agent route reuses a matching checkout whose remote embeds credentials', async () => {
+  const spawnedArguments: string[][] = [];
+  const removedPaths: string[] = [];
+  let mkdirCalls = 0;
+
+  await withAgentServer(createDependencies({
+    fileSystem: {
+      access: async () => undefined,
+      mkdir: async () => { mkdirCalls += 1; return undefined; },
+      rm: async (targetPath: string) => { removedPaths.push(targetPath); },
+    } as unknown as AgentDependencies['fileSystem'],
+    spawnProcess: createRemoteUrlSpawn(
+      'https://x-access-token:ghp_topsecret@github.com/owner/repo.git',
+      spawnedArguments,
+    ),
+    models: {
+      getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'default-model' }),
+    } as unknown as AgentDependencies['models'],
+    queryClaude: (async () => undefined) as AgentDependencies['queryClaude'],
+  }), async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        githubUrl: 'https://github.com/owner/repo.git',
+        projectPath: '/home/test/.claude/external-projects/existing',
+        message: 'Run',
+        stream: false,
+        cleanup: true,
+      }),
+    });
+    assert.equal(response.status, 200);
   });
 
   assert.deepEqual(spawnedArguments, [['config', '--get', 'remote.origin.url']]);
