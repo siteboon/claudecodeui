@@ -73,6 +73,47 @@ async function withAgentServer(
   }
 }
 
+async function flushAsyncWork(): Promise<void> {
+  for (let i = 0; i < 3; i += 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
+function createCleanupFileSystem(options: {
+  directoryExists?: boolean;
+} = {}) {
+  const { directoryExists = true } = options;
+  const realpathCalls: string[] = [];
+  const removedPaths: string[] = [];
+  let mkdirCalls = 0;
+
+  const fileSystem = {
+    access: directoryExists
+      ? async () => undefined
+      : async () => {
+          throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+        },
+    mkdir: async () => {
+      mkdirCalls += 1;
+      return undefined;
+    },
+    realpath: async (targetPath: string) => {
+      realpathCalls.push(targetPath);
+      return targetPath;
+    },
+    rm: async (targetPath: string) => {
+      removedPaths.push(targetPath);
+    },
+  } as unknown as AgentDependencies['fileSystem'];
+
+  return {
+    fileSystem,
+    realpathCalls,
+    removedPaths,
+    getMkdirCalls: () => mkdirCalls,
+  };
+}
+
 test('Agent route rejects missing project input before invoking provider dependencies', async () => {
   await withAgentServer(createDependencies(), async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/agent`, {
@@ -174,9 +215,9 @@ test('GitHub cloning keeps credentials out of arguments and remote URL', async (
   assert.equal(cloneEnvironment?.GIT_CONFIG_KEY_1, 'credential.https://github.com.helper');
 });
 
-test('Agent route reuses a matching checkout without cloning or deleting it', async () => {
+test('Agent route reuses a matching checkout without cloning or deleting it', async (t) => {
   const spawnedArguments: string[][] = [];
-  const removedPaths: string[] = [];
+  const { fileSystem, realpathCalls, removedPaths, getMkdirCalls } = createCleanupFileSystem();
   const spawnProcess = ((_command: string, args: readonly string[]) => {
     spawnedArguments.push([...args]);
     const child = new EventEmitter() as EventEmitter & {
@@ -193,38 +234,45 @@ test('Agent route reuses a matching checkout without cloning or deleting it', as
   }) as unknown as AgentDependencies['spawnProcess'];
 
   await withAgentServer(createDependencies({
-    fileSystem: {
-      access: async () => undefined,
-      rm: async (targetPath: string) => { removedPaths.push(targetPath); },
-    } as unknown as AgentDependencies['fileSystem'],
+    fileSystem,
     spawnProcess,
     models: {
       getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'default-model' }),
     } as unknown as AgentDependencies['models'],
     queryClaude: (async () => undefined) as AgentDependencies['queryClaude'],
   }), async (baseUrl) => {
-    const response = await fetch(`${baseUrl}/api/agent`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        githubUrl: 'https://github.com/owner/repo.git',
-        projectPath: '/home/test/.claude/external-projects/existing',
-        message: 'Run',
-        stream: false,
-        cleanup: true,
-      }),
-    });
-    assert.equal(response.status, 200);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const response = await fetch(`${baseUrl}/api/agent`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          githubUrl: 'https://github.com/owner/repo.git',
+          projectPath: '/home/test/.claude/external-projects/existing',
+          message: 'Run',
+          stream: false,
+          cleanup: true,
+        }),
+      });
+      assert.equal(response.status, 200);
+      await response.json();
+
+      t.mock.timers.tick(5000);
+      await flushAsyncWork();
+    } finally {
+      t.mock.timers.reset();
+    }
   });
 
   assert.deepEqual(spawnedArguments, [['config', '--get', 'remote.origin.url']]);
+  assert.equal(getMkdirCalls(), 0);
+  assert.deepEqual(realpathCalls, []);
   assert.deepEqual(removedPaths, []);
 });
 
 test('Agent route rejects an existing directory checked out to a different repository without cloning', async () => {
   const spawnedArguments: string[][] = [];
-  const removedPaths: string[] = [];
-  let mkdirCalls = 0;
+  const { fileSystem, realpathCalls, removedPaths, getMkdirCalls } = createCleanupFileSystem();
   const spawnProcess = ((_command: string, args: readonly string[]) => {
     spawnedArguments.push([...args]);
     const child = new EventEmitter() as EventEmitter & {
@@ -241,11 +289,7 @@ test('Agent route rejects an existing directory checked out to a different repos
   }) as unknown as AgentDependencies['spawnProcess'];
 
   await withAgentServer(createDependencies({
-    fileSystem: {
-      access: async () => undefined,
-      mkdir: async () => { mkdirCalls += 1; return undefined; },
-      rm: async (targetPath: string) => { removedPaths.push(targetPath); },
-    } as unknown as AgentDependencies['fileSystem'],
+    fileSystem,
     spawnProcess,
   }), async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/agent`, {
@@ -269,7 +313,8 @@ test('Agent route rejects an existing directory checked out to a different repos
   });
 
   assert.deepEqual(spawnedArguments, [['config', '--get', 'remote.origin.url']]);
-  assert.equal(mkdirCalls, 0);
+  assert.equal(getMkdirCalls(), 0);
+  assert.deepEqual(realpathCalls, []);
   assert.deepEqual(removedPaths, []);
 });
 
@@ -305,7 +350,9 @@ test('normalizeGitHubUrl matches equivalent GitHub remotes and rejects others', 
     'https://x-access-token:secret@github.com/owner/repo.git',
     'HTTPS://GitHub.com/Owner/Repo.GIT',
     'https://github.com/owner/repo/',
+    'https://github.com/owner/repo.git?tab=readme#top',
     'git@github.com:owner/repo.git',
+    'x-access-token:tok?1#2@github.com:owner/repo.git',
     'ssh://git@github.com/owner/repo.git',
     'ssh://git@github.com:22/owner/repo.git',
   ];
@@ -323,7 +370,20 @@ test('normalizeGitHubUrl matches equivalent GitHub remotes and rejects others', 
     assert.notEqual(normalizeGitHubUrl(url), canonical, url);
   }
 
-  for (const url of ['', 'not a url', 'user:secret@github.com/owner/repo.git', 'https://github.com/', 'file:///owner/repo']) {
+  for (const url of [
+    '',
+    'not a url',
+    'user:secret@github.com/owner/repo.git',
+    'https://github.com/',
+    'file:///owner/repo',
+    'git@github.com:owner/repo.git#backup',
+    'git@github.com:owner/repo.git?foo=1',
+    'git@github.com:owner/repo.git?',
+    'ssh://git@github.com/owner/repo.git#backup',
+    'ssh://git@github.com/owner/repo.git?foo=1',
+    'ssh://git@github.com/owner/repo.git?',
+    'ssh://git@github.com/owner/repo.git#',
+  ]) {
     assert.equal(normalizeGitHubUrl(url), null, url);
   }
 });
@@ -347,15 +407,10 @@ function createRemoteUrlSpawn(remoteUrl: string, spawnedArguments: string[][]): 
 
 test('Agent route redacts embedded credentials from a different-repository rejection', async () => {
   const spawnedArguments: string[][] = [];
-  const removedPaths: string[] = [];
-  let mkdirCalls = 0;
+  const { fileSystem, realpathCalls, removedPaths, getMkdirCalls } = createCleanupFileSystem();
 
   await withAgentServer(createDependencies({
-    fileSystem: {
-      access: async () => undefined,
-      mkdir: async () => { mkdirCalls += 1; return undefined; },
-      rm: async (targetPath: string) => { removedPaths.push(targetPath); },
-    } as unknown as AgentDependencies['fileSystem'],
+    fileSystem,
     spawnProcess: createRemoteUrlSpawn(
       'https://x-access-token:ghp_topsecret@github.com/owner/other-repo.git',
       spawnedArguments,
@@ -382,21 +437,17 @@ test('Agent route redacts embedded credentials from a different-repository rejec
   });
 
   assert.deepEqual(spawnedArguments, [['config', '--get', 'remote.origin.url']]);
-  assert.equal(mkdirCalls, 0);
+  assert.equal(getMkdirCalls(), 0);
+  assert.deepEqual(realpathCalls, []);
   assert.deepEqual(removedPaths, []);
 });
 
-test('Agent route reuses a matching checkout whose remote embeds credentials', async () => {
+test('Agent route reuses a matching checkout whose remote embeds credentials', async (t) => {
   const spawnedArguments: string[][] = [];
-  const removedPaths: string[] = [];
-  let mkdirCalls = 0;
+  const { fileSystem, realpathCalls, removedPaths, getMkdirCalls } = createCleanupFileSystem();
 
   await withAgentServer(createDependencies({
-    fileSystem: {
-      access: async () => undefined,
-      mkdir: async () => { mkdirCalls += 1; return undefined; },
-      rm: async (targetPath: string) => { removedPaths.push(targetPath); },
-    } as unknown as AgentDependencies['fileSystem'],
+    fileSystem,
     spawnProcess: createRemoteUrlSpawn(
       'https://x-access-token:ghp_topsecret@github.com/owner/repo.git',
       spawnedArguments,
@@ -406,29 +457,38 @@ test('Agent route reuses a matching checkout whose remote embeds credentials', a
     } as unknown as AgentDependencies['models'],
     queryClaude: (async () => undefined) as AgentDependencies['queryClaude'],
   }), async (baseUrl) => {
-    const response = await fetch(`${baseUrl}/api/agent`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        githubUrl: 'https://github.com/owner/repo.git',
-        projectPath: '/home/test/.claude/external-projects/existing',
-        message: 'Run',
-        stream: false,
-        cleanup: true,
-      }),
-    });
-    assert.equal(response.status, 200);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const response = await fetch(`${baseUrl}/api/agent`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          githubUrl: 'https://github.com/owner/repo.git',
+          projectPath: '/home/test/.claude/external-projects/existing',
+          message: 'Run',
+          stream: false,
+          cleanup: true,
+        }),
+      });
+      assert.equal(response.status, 200);
+      await response.json();
+
+      t.mock.timers.tick(5000);
+      await flushAsyncWork();
+    } finally {
+      t.mock.timers.reset();
+    }
   });
 
   assert.deepEqual(spawnedArguments, [['config', '--get', 'remote.origin.url']]);
-  assert.equal(mkdirCalls, 0);
+  assert.equal(getMkdirCalls(), 0);
+  assert.deepEqual(realpathCalls, []);
   assert.deepEqual(removedPaths, []);
 });
 
 test('Agent route rejects an existing non-git directory without cloning or deleting it', async () => {
   const spawnedArguments: string[][] = [];
-  const removedPaths: string[] = [];
-  let mkdirCalls = 0;
+  const { fileSystem, realpathCalls, removedPaths, getMkdirCalls } = createCleanupFileSystem();
   const spawnProcess = ((_command: string, args: readonly string[]) => {
     spawnedArguments.push([...args]);
     const child = new EventEmitter() as EventEmitter & {
@@ -445,11 +505,7 @@ test('Agent route rejects an existing non-git directory without cloning or delet
   }) as unknown as AgentDependencies['spawnProcess'];
 
   await withAgentServer(createDependencies({
-    fileSystem: {
-      access: async () => undefined,
-      mkdir: async () => { mkdirCalls += 1; return undefined; },
-      rm: async (targetPath: string) => { removedPaths.push(targetPath); },
-    } as unknown as AgentDependencies['fileSystem'],
+    fileSystem,
     spawnProcess,
   }), async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/agent`, {
@@ -473,8 +529,113 @@ test('Agent route rejects an existing non-git directory without cloning or delet
   });
 
   assert.deepEqual(spawnedArguments, [['config', '--get', 'remote.origin.url']]);
-  assert.equal(mkdirCalls, 0);
+  assert.equal(getMkdirCalls(), 0);
+  assert.deepEqual(realpathCalls, []);
   assert.deepEqual(removedPaths, []);
+});
+
+test('Agent route rejects an existing SCP checkout with a literal fragment instead of matching HTTPS', async () => {
+  const spawnedArguments: string[][] = [];
+  const { fileSystem, realpathCalls, removedPaths, getMkdirCalls } = createCleanupFileSystem();
+
+  await withAgentServer(createDependencies({
+    fileSystem,
+    spawnProcess: createRemoteUrlSpawn('git@github.com:owner/repo.git#backup', spawnedArguments),
+  }), async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        githubUrl: 'https://github.com/owner/repo.git',
+        projectPath: '/home/test/.claude/external-projects/existing',
+        message: 'Run',
+        stream: false,
+        cleanup: true,
+      }),
+    });
+    const body = await response.json() as { success: boolean; error: string };
+
+    assert.equal(response.status, 500);
+    assert.equal(body.success, false);
+    assert.ok(
+      body.error.includes('already exists with a different repository (github.com:owner/repo.git). Expected: https://github.com/owner/repo.git'),
+    );
+  });
+
+  assert.deepEqual(spawnedArguments, [['config', '--get', 'remote.origin.url']]);
+  assert.equal(getMkdirCalls(), 0);
+  assert.deepEqual(realpathCalls, []);
+  assert.deepEqual(removedPaths, []);
+});
+
+test('Agent route schedules delayed cleanup after cloning a fresh repository', async (t) => {
+  const spawnedArguments: string[][] = [];
+  const { fileSystem, realpathCalls, removedPaths, getMkdirCalls } = createCleanupFileSystem({
+    directoryExists: false,
+  });
+  const spawnProcess = ((_command: string, args: readonly string[]) => {
+    spawnedArguments.push([...args]);
+    const child = new EventEmitter() as EventEmitter & {
+      stdout: PassThrough;
+      stderr: PassThrough;
+    };
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    process.nextTick(() => {
+      child.emit('close', 0);
+    });
+    return child;
+  }) as unknown as AgentDependencies['spawnProcess'];
+
+  await withAgentServer(createDependencies({
+    fileSystem,
+    spawnProcess,
+    models: {
+      getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'default-model' }),
+    } as unknown as AgentDependencies['models'],
+    queryClaude: (async () => undefined) as AgentDependencies['queryClaude'],
+  }), async (baseUrl) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const response = await fetch(`${baseUrl}/api/agent`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          githubUrl: 'https://github.com/owner/repo.git',
+          projectPath: '/home/test/.claude/external-projects/fresh-clone',
+          message: 'Run',
+          stream: false,
+          cleanup: true,
+        }),
+      });
+      assert.equal(response.status, 200);
+      await response.json();
+
+      assert.deepEqual(realpathCalls, []);
+      assert.deepEqual(removedPaths, []);
+
+      t.mock.timers.tick(5000);
+      await flushAsyncWork();
+
+      assert.deepEqual(realpathCalls, [
+        '/home/test/.claude/external-projects',
+        '/home/test/.claude/external-projects/fresh-clone',
+      ]);
+      assert.deepEqual(removedPaths, ['/home/test/.claude/external-projects/fresh-clone']);
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
+  assert.equal(getMkdirCalls(), 1);
+  assert.deepEqual(spawnedArguments, [[
+    'clone',
+    '--depth',
+    '1',
+    '--',
+    'https://github.com/owner/repo.git',
+    '/home/test/.claude/external-projects/fresh-clone',
+  ]]);
 });
 
 test('Agent route surfaces non-ENOENT access errors instead of attempting to clone', async () => {

@@ -108,17 +108,27 @@ export function normalizeGitHubUrl(raw: string): string | null {
 
   const scp = value.match(SCP_REMOTE_RE);
   if (scp) {
+    // Git treats ? and # as literal characters in SCP remote paths, not query or fragment delimiters.
+    if (/[?#]/.test(scp[3])) {
+      return null;
+    }
     host = scp[2];
-    pathname = `/${scp[3].replace(/[?#].*$/, '').replace(/^\/+/, '')}`;
+    pathname = `/${scp[3].replace(/^\/+/, '')}`;
   } else {
     try {
       const url = new URL(value);
       if ((url.protocol !== 'https:' && url.protocol !== 'ssh:') || !url.hostname) {
         return null;
       }
-      host = url.protocol === 'https:'
-        ? url.host
-        : (url.port && url.port !== '22' ? url.host : url.hostname);
+      if (url.protocol === 'ssh:') {
+        // Git treats ? and # as literal characters in ssh:// URLs rather than query or fragment delimiters.
+        if (/[?#]/.test(value)) {
+          return null;
+        }
+        host = url.port && url.port !== '22' ? url.host : url.hostname;
+      } else {
+        host = url.host;
+      }
       pathname = url.pathname;
     } catch {
       return null;
