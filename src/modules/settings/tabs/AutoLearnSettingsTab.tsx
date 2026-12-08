@@ -43,9 +43,15 @@ function ProposalCard({ proposal, isDeciding, isDisabled, onApprove, onDismiss }
         {proposal.text}
       </pre>
       <div className="break-all text-xs text-muted-foreground">
-        {t(proposal.kind === 'skill' ? 'autoLearn.proposals.creates' : 'autoLearn.proposals.appendsTo')}{' '}
+        {t(proposal.kind === 'skill' || proposal.targetImports ? 'autoLearn.proposals.creates' : 'autoLearn.proposals.appendsTo')}{' '}
         <code className="text-foreground">{proposal.targetPath}</code>
       </div>
+      {/* A CLAUDE.md created next to an AGENTS.md holds more than the text above: the lines that import it. */}
+      {proposal.targetImports && (
+        <div className="text-xs text-muted-foreground">
+          {t('autoLearn.proposals.startsWithImports', { imports: proposal.targetImports.join(', ') })}
+        </div>
+      )}
       {proposal.reason && (
         <div className="text-xs text-muted-foreground">{t('autoLearn.proposals.reason', { reason: proposal.reason })}</div>
       )}

@@ -90,6 +90,7 @@
       "from": "{{provider}} session in {{cwd}}",
       "appendsTo": "Appends to",
       "creates": "Creates",
+      "startsWithImports": "The new file starts with {{imports}}, and Claude Code keeps reading AGENTS.md through it.",
       "reason": "Why: {{reason}}",
       "approve": "Approve",
       "deciding": "Working…",

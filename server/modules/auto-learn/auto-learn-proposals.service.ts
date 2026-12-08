@@ -15,8 +15,12 @@ type AutoLearnProposalsDependencies = {
   userSkillsDirectory(provider: AutoLearnProvider): string;
 };
 
-/** A proposal as Settings shows it: with the file an approval would change or create. */
-type AutoLearnProposalCard = AutoLearnProposal & { targetPath: string };
+/**
+ * A proposal as Settings shows it: with the file an approval would change or
+ * create. `targetImports` is set when the approval creates a `CLAUDE.md`
+ * that starts with those import lines.
+ */
+type AutoLearnProposalCard = AutoLearnProposal & { targetPath: string; targetImports?: string[] };
 
 /** The instruction file a project gets when it holds none the CLI loads. */
 const PROJECT_INSTRUCTION_FILE: Record<AutoLearnProvider, string> = { claude: 'CLAUDE.md', codex: 'AGENTS.md' };
@@ -49,22 +53,46 @@ function readStoredProposal(value: unknown): AutoLearnProposal | null {
 }
 
 /**
- * The instruction file a project proposal goes to: the nearest file the CLI
- * loads for the session's directory, inside the session's repository. For a
- * Claude Code session in a project that holds an `AGENTS.md` and no
- * `CLAUDE.md`, that is the `AGENTS.md`. A new `CLAUDE.md` there would stop
- * Claude Code from reading the `AGENTS.md`. A project with no such file gets
- * one where the session ran.
+ * The instruction file a project proposal goes to: the nearest file of the
+ * CLI's own that it loads for the session's directory, inside the session's
+ * repository. A project with none gets one where the session ran.
+ *
+ * Claude Code reads a project's `AGENTS.md` only while the project holds no
+ * `CLAUDE.md`. A proposal from a Claude Code session still goes to a
+ * `CLAUDE.md`: the new file starts with an import of each `AGENTS.md` Claude
+ * Code reads there, and Claude Code keeps reading them through it. Claude Code
+ * skips an import that leaves the session's directory in a run without a
+ * terminal. Where an `AGENTS.md` it reads sits above the session's directory,
+ * the proposal is appended to the nearest `AGENTS.md`, and no `CLAUDE.md` is
+ * created.
  */
-function resolveProjectInstructionFile(provider: AutoLearnProvider, cwd: string, userFile: string): string {
+function resolveProjectInstructionTarget(
+  provider: AutoLearnProvider,
+  cwd: string,
+  userFile: string,
+): { targetPath: string; targetImports?: string[] } {
+  const loadedFiles = listProjectInstructionFiles(provider, cwd, userFile);
+  const readsAgentsFiles = provider === 'claude'
+    && loadedFiles.length > 0
+    && loadedFiles.every((filePath) => path.basename(filePath) === 'AGENTS.md');
+  if (readsAgentsFiles) {
+    const importPaths = loadedFiles.map((filePath) => path.relative(cwd, filePath));
+    if (importPaths.every((importPath) => !importPath.startsWith('..') && !path.isAbsolute(importPath))) {
+      return {
+        targetPath: path.join(cwd, PROJECT_INSTRUCTION_FILE.claude),
+        targetImports: importPaths.map((importPath) => `@${importPath.split(path.sep).join('/')}`),
+      };
+    }
+  }
+
   const repositoryRoot = findRepositoryRoot(cwd);
-  const nearest = listProjectInstructionFiles(provider, cwd, userFile)
+  const nearest = loadedFiles
     // A parent's file outside the repository belongs to other projects too, and a local file holds the user's own notes.
     .filter((filePath) => (
       !path.relative(repositoryRoot, filePath).startsWith('..') && path.basename(filePath) !== 'CLAUDE.local.md'
     ))
     .at(-1);
-  return nearest ?? path.join(cwd, PROJECT_INSTRUCTION_FILE[provider]);
+  return { targetPath: nearest ?? path.join(cwd, PROJECT_INSTRUCTION_FILE[provider]) };
 }
 
 /**
@@ -103,17 +131,18 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
     throw notFound();
   };
 
-  const resolveTargetPath = async (proposal: AutoLearnProposal): Promise<string> => {
+  /** The file an approval of the proposal writes, and the import lines a `CLAUDE.md` it creates starts with. */
+  const resolveTarget = (proposal: AutoLearnProposal): { targetPath: string; targetImports?: string[] } => {
     if (proposal.kind === 'skill') {
       const skillsDirectory = proposal.scope === 'project'
         ? path.join(proposal.cwd, PROJECT_SKILLS_DIRECTORY[proposal.provider])
         : dependencies.userSkillsDirectory(proposal.provider);
-      return path.join(skillsDirectory, proposal.name as string, 'SKILL.md');
+      return { targetPath: path.join(skillsDirectory, proposal.name as string, 'SKILL.md') };
     }
     const userFile = dependencies.userInstructionFile(proposal.provider);
     return proposal.scope === 'project'
-      ? resolveProjectInstructionFile(proposal.provider, proposal.cwd, userFile)
-      : userFile;
+      ? resolveProjectInstructionTarget(proposal.provider, proposal.cwd, userFile)
+      : { targetPath: userFile };
   };
 
   const list = async (): Promise<{ proposals: AutoLearnProposalCard[] }> => {
@@ -123,7 +152,7 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
         const proposal = readStoredProposal(JSON.parse(await readFile(path.join(proposalsDirectory, name), 'utf8')));
         if (proposal) {
           // The file name is the id a request comes back with, whatever the file says of itself.
-          proposals.push({ ...proposal, id: path.basename(name, '.json'), targetPath: await resolveTargetPath(proposal) });
+          proposals.push({ ...proposal, id: path.basename(name, '.json'), ...resolveTarget(proposal) });
         }
       } catch {
         // A file the worker is still writing, or one that is not a proposal: no card.
@@ -133,12 +162,16 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
     return { proposals };
   };
 
-  /** Appends the instruction below what the file holds, with one empty line between. */
-  const appendInstruction = async (targetPath: string, text: string): Promise<void> => {
+  /**
+   * Appends the instruction below what the file holds, with one empty line
+   * between. A file that holds nothing yet starts with the import lines.
+   */
+  const appendInstruction = async (targetPath: string, text: string, imports: string[] = []): Promise<void> => {
     const existing = await readFile(targetPath, 'utf8').catch(() => '');
+    const importLines = existing === '' && imports.length > 0 ? `${imports.join('\n')}\n\n` : '';
     const separator = existing === '' || existing.endsWith('\n\n') ? '' : existing.endsWith('\n') ? '\n' : '\n\n';
     await mkdir(path.dirname(targetPath), { recursive: true });
-    await appendFile(targetPath, `${separator}${text.trim()}\n`);
+    await appendFile(targetPath, `${importLines}${separator}${text.trim()}\n`);
   };
 
   /** Creates the skill. One of the same name is left as it is, and the approval is refused. */
@@ -172,11 +205,11 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
           statusCode: 409,
         });
       }
-      const targetPath = await resolveTargetPath(proposal);
+      const { targetPath, targetImports } = resolveTarget(proposal);
       if (proposal.kind === 'skill') {
         await createSkill(targetPath, proposal);
       } else {
-        await appendInstruction(targetPath, proposal.text);
+        await appendInstruction(targetPath, proposal.text, targetImports);
       }
       await rm(path.join(proposalsDirectory, `${id}.json`), { force: true });
       return list();

@@ -1535,7 +1535,7 @@ export type AutoLearnStatus = {
   providers: AutoLearnProviderStatus[];
 };
 
-/** One change the Auto learn learner proposed, as `GET /api/auto-learn/proposals` returns it for a card in Settings. An `instruction` appends `text` to the instruction file at `targetPath`; a `skill` creates `targetPath` as the `SKILL.md` of a skill called `name`, with `description` and `text` as its body. `scope` says whether the target belongs to the project at `cwd` or to the user, and `reason` is the learner's one line on what in the session supports it. Send `id` back to approve or dismiss the proposal. */
+/** One change the Auto learn learner proposed, as `GET /api/auto-learn/proposals` returns it for a card in Settings. An `instruction` appends `text` to the instruction file at `targetPath`; a `skill` creates `targetPath` as the `SKILL.md` of a skill called `name`, with `description` and `text` as its body. `scope` says whether the target belongs to the project at `cwd` or to the user, and `reason` is the learner's one line on what in the session supports it. `targetImports` is set when approving an instruction creates `targetPath` as a new `CLAUDE.md` next to an `AGENTS.md`: the new file starts with those import lines, ahead of `text`. Send `id` back to approve or dismiss the proposal. */
 export type AutoLearnProposal = {
   id: string;
   createdAt: string;
@@ -1548,6 +1548,7 @@ export type AutoLearnProposal = {
   name?: string;
   description?: string;
   targetPath: string;
+  targetImports?: string[];
 };
 
 /** The coding-agent CLI a settings screen is configuring, aliasing LLMProvider so agent-scoped settings read as being about an agent rather than a chat model. */

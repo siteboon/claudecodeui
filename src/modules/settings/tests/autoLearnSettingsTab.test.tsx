@@ -286,6 +286,18 @@ test('a proposal card shows the text, the file it goes to, and why', async () =>
   assert.equal(screen.queryByText('No proposals are waiting.'), null);
 });
 
+test('a card for a CLAUDE.md that will be created next to an AGENTS.md says so, with the import it starts with', async () => {
+  stubApi({ proposals: [{ ...INSTRUCTION, targetImports: ['@AGENTS.md'] }] });
+  render(<AutoLearnSettingsTab />);
+
+  await screen.findByText(INSTRUCTION.text);
+  const card = within(cardOf(INSTRUCTION.text));
+  assert.ok(card.getByText(/Creates/));
+  assert.equal(card.queryByText(/Appends to/) === null, true);
+  assert.ok(card.getByText('/work/app/CLAUDE.md'));
+  assert.ok(card.getByText('The new file starts with @AGENTS.md, and Claude Code keeps reading AGENTS.md through it.'));
+});
+
 test('approving and dismissing send the proposal\'s id, take the cards the server leaves, and tell the sidebar', async () => {
   const changes = stubApi({
     proposals: [INSTRUCTION, SKILL],

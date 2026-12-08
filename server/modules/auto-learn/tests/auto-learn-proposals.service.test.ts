@@ -95,6 +95,47 @@ test('the list names the file each proposal would change, oldest first', async (
   }
 });
 
+test('a Claude Code proposal for a project with an AGENTS.md alone creates a CLAUDE.md that imports it', async () => {
+  const { project, service, store, cleanup } = await setup();
+  try {
+    await mkdir(path.join(project, '.claude'));
+    await writeFile(path.join(project, 'AGENTS.md'), 'Run make check.\n');
+    await writeFile(path.join(project, '.claude', 'AGENTS.md'), 'App checks.\n');
+    const first = await store({});
+    await store({ text: 'Run the linter before a commit.' });
+    await store({ provider: 'codex' });
+
+    // Claude Code's own file takes the proposal. Codex's goes to the AGENTS.md both CLIs read.
+    const { proposals } = await service.list();
+    assert.deepEqual(proposals.map(({ targetPath, targetImports }) => ({ targetPath, targetImports })), [
+      { targetPath: path.join(project, 'CLAUDE.md'), targetImports: ['@AGENTS.md', '@.claude/AGENTS.md'] },
+      { targetPath: path.join(project, 'CLAUDE.md'), targetImports: ['@AGENTS.md', '@.claude/AGENTS.md'] },
+      { targetPath: path.join(project, 'AGENTS.md'), targetImports: undefined },
+    ]);
+
+    // The new file starts with the imports: Claude Code keeps reading the AGENTS.md files through them.
+    const afterFirst = await service.approve(first);
+    assert.equal(
+      await readFile(path.join(project, 'CLAUDE.md'), 'utf8'),
+      '@AGENTS.md\n@.claude/AGENTS.md\n\nUse pnpm in this project, never npm.\n',
+    );
+    assert.equal(await readFile(path.join(project, 'AGENTS.md'), 'utf8'), 'Run make check.\n');
+
+    // The CLAUDE.md exists now: the next proposal is appended to it, with no second set of imports.
+    assert.deepEqual(
+      { targetPath: afterFirst.proposals[0].targetPath, targetImports: afterFirst.proposals[0].targetImports },
+      { targetPath: path.join(project, 'CLAUDE.md'), targetImports: undefined },
+    );
+    await service.approve(afterFirst.proposals[0].id);
+    assert.equal(
+      await readFile(path.join(project, 'CLAUDE.md'), 'utf8'),
+      '@AGENTS.md\n@.claude/AGENTS.md\n\nUse pnpm in this project, never npm.\n\nRun the linter before a commit.\n',
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
 test('a project instruction goes to the nearest file its CLI reads, and never hides an AGENTS.md from Claude Code', async () => {
   const { home, repository, project, service, store, cleanup } = await setup();
   try {
@@ -102,7 +143,8 @@ test('a project instruction goes to the nearest file its CLI reads, and never hi
     const codexProposal = await store({ provider: 'codex' });
     const targets = async (): Promise<string[]> => (await service.list()).proposals.map((proposal) => proposal.targetPath);
 
-    // A project with an AGENTS.md alone: both CLIs read it. A new CLAUDE.md would stop Claude Code from reading it.
+    // The AGENTS.md sits above the session's directory. Claude Code skips an import that leaves that
+    // directory, and a new CLAUDE.md would stop it from reading the AGENTS.md: the AGENTS.md takes the proposal.
     await writeFile(path.join(repository, 'AGENTS.md'), 'Run make check.\n');
     // A file above the repository belongs to other projects too.
     await writeFile(path.join(home, 'work', 'AGENTS.md'), 'For every project.\n');
@@ -110,6 +152,7 @@ test('a project instruction goes to the nearest file its CLI reads, and never hi
     const afterApproval = await service.approve(claudeProposal);
     assert.equal(await readFile(path.join(repository, 'AGENTS.md'), 'utf8'), 'Run make check.\n\nUse pnpm in this project, never npm.\n');
     assert.deepEqual(afterApproval.proposals.map((proposal) => proposal.id), [codexProposal]);
+    assert.equal(afterApproval.proposals[0].targetImports, undefined);
 
     // Codex reads an override file in place of the AGENTS.md next to it.
     await writeFile(path.join(project, 'AGENTS.override.md'), 'Skip the slow suite.\n');
