@@ -221,6 +221,154 @@ test('Agent route reuses a matching checkout without cloning or deleting it', as
   assert.deepEqual(removedPaths, []);
 });
 
+test('Agent route rejects an existing directory checked out to a different repository without cloning', async () => {
+  const spawnedArguments: string[][] = [];
+  const removedPaths: string[] = [];
+  let mkdirCalls = 0;
+  const spawnProcess = ((_command: string, args: readonly string[]) => {
+    spawnedArguments.push([...args]);
+    const child = new EventEmitter() as EventEmitter & {
+      stdout: PassThrough;
+      stderr: PassThrough;
+    };
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    process.nextTick(() => {
+      child.stdout.end('https://github.com/owner/other-repo.git\n');
+      child.emit('close', 0);
+    });
+    return child;
+  }) as unknown as AgentDependencies['spawnProcess'];
+
+  await withAgentServer(createDependencies({
+    fileSystem: {
+      access: async () => undefined,
+      mkdir: async () => { mkdirCalls += 1; return undefined; },
+      rm: async (targetPath: string) => { removedPaths.push(targetPath); },
+    } as unknown as AgentDependencies['fileSystem'],
+    spawnProcess,
+  }), async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        githubUrl: 'https://github.com/owner/repo.git',
+        projectPath: '/home/test/.claude/external-projects/existing',
+        message: 'Run',
+        stream: false,
+        cleanup: true,
+      }),
+    });
+    const body = await response.json() as { success: boolean; error: string };
+
+    assert.equal(response.status, 500);
+    assert.equal(body.success, false);
+    assert.ok(
+      body.error.includes('already exists with a different repository (https://github.com/owner/other-repo.git). Expected: https://github.com/owner/repo.git'),
+    );
+  });
+
+  assert.deepEqual(spawnedArguments, [['config', '--get', 'remote.origin.url']]);
+  assert.equal(mkdirCalls, 0);
+  assert.deepEqual(removedPaths, []);
+});
+
+test('Agent route rejects an existing non-git directory without cloning or deleting it', async () => {
+  const spawnedArguments: string[][] = [];
+  const removedPaths: string[] = [];
+  let mkdirCalls = 0;
+  const spawnProcess = ((_command: string, args: readonly string[]) => {
+    spawnedArguments.push([...args]);
+    const child = new EventEmitter() as EventEmitter & {
+      stdout: PassThrough;
+      stderr: PassThrough;
+    };
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    process.nextTick(() => {
+      child.stderr.end('fatal: not a git repository\n');
+      child.emit('close', 128);
+    });
+    return child;
+  }) as unknown as AgentDependencies['spawnProcess'];
+
+  await withAgentServer(createDependencies({
+    fileSystem: {
+      access: async () => undefined,
+      mkdir: async () => { mkdirCalls += 1; return undefined; },
+      rm: async (targetPath: string) => { removedPaths.push(targetPath); },
+    } as unknown as AgentDependencies['fileSystem'],
+    spawnProcess,
+  }), async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        githubUrl: 'https://github.com/owner/repo.git',
+        projectPath: '/home/test/.claude/external-projects/empty-dir',
+        message: 'Run',
+        stream: false,
+        cleanup: true,
+      }),
+    });
+    const body = await response.json() as { success: boolean; error: string };
+
+    assert.equal(response.status, 500);
+    assert.equal(body.success, false);
+    assert.ok(
+      body.error.includes('already exists but is not a valid git repository or git command failed'),
+    );
+  });
+
+  assert.deepEqual(spawnedArguments, [['config', '--get', 'remote.origin.url']]);
+  assert.equal(mkdirCalls, 0);
+  assert.deepEqual(removedPaths, []);
+});
+
+test('Agent route surfaces non-ENOENT access errors instead of attempting to clone', async () => {
+  const spawnedArguments: string[][] = [];
+  let mkdirCalls = 0;
+  const spawnProcess = ((_command: string, args: readonly string[]) => {
+    spawnedArguments.push([...args]);
+    const child = new EventEmitter() as EventEmitter & {
+      stdout: PassThrough;
+      stderr: PassThrough;
+    };
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    return child;
+  }) as unknown as AgentDependencies['spawnProcess'];
+
+  await withAgentServer(createDependencies({
+    fileSystem: {
+      access: async () => {
+        throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      },
+      mkdir: async () => { mkdirCalls += 1; return undefined; },
+    } as unknown as AgentDependencies['fileSystem'],
+    spawnProcess,
+  }), async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        githubUrl: 'https://github.com/owner/repo.git',
+        projectPath: '/home/test/.claude/external-projects/restricted',
+        message: 'Run',
+        stream: false,
+      }),
+    });
+    const body = await response.json() as { success: boolean; error: string };
+
+    assert.equal(response.status, 500);
+    assert.equal(body.success, false);
+    assert.equal(body.error, 'permission denied');
+  });
+
+  assert.equal(mkdirCalls, 0);
+  assert.deepEqual(spawnedArguments, []);
+});
+
 test('Agent route starts opencode on the catalog default when the request names no model', async () => {
   const opencodeCalls: { model?: string }[] = [];
 

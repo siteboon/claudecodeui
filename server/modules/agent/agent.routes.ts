@@ -397,25 +397,35 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
         const cloneDir = path.resolve(projectPath);
 
         // Check if directory already exists
+        let directoryExists = false;
         try {
           await fs.access(cloneDir);
-          // Directory exists - check if it's a git repo with the same URL
-          try {
-            const existingUrl = await getGitRemoteUrl(cloneDir);
-            const normalizedExisting = normalizeGitHubUrl(existingUrl);
-            const normalizedRequested = normalizeGitHubUrl(cloneUrl);
+          directoryExists = true;
+        } catch (accessError) {
+          if (accessError?.code && accessError.code !== 'ENOENT') {
+            throw accessError;
+          }
+          // Directory doesn't exist - proceed with clone
+        }
 
-            if (normalizedExisting === normalizedRequested) {
-              console.log('✅ Repository already exists at path with correct URL');
-              return resolve({ path: cloneDir, created: false });
-            } else {
-              throw new Error(`Directory ${cloneDir} already exists with a different repository (${existingUrl}). Expected: ${githubUrl}`);
-            }
-          } catch (gitError) {
+        if (directoryExists) {
+          // Directory exists - check if it's a git repo with the same URL
+          let existingUrl;
+          try {
+            existingUrl = await getGitRemoteUrl(cloneDir);
+          } catch {
             throw new Error(`Directory ${cloneDir} already exists but is not a valid git repository or git command failed`);
           }
-        } catch (accessError) {
-          // Directory doesn't exist - proceed with clone
+
+          const normalizedExisting = normalizeGitHubUrl(existingUrl);
+          const normalizedRequested = normalizeGitHubUrl(cloneUrl);
+
+          if (normalizedExisting === normalizedRequested) {
+            console.log('✅ Repository already exists at path with correct URL');
+            return resolve({ path: cloneDir, created: false });
+          }
+
+          throw new Error(`Directory ${cloneDir} already exists with a different repository (${existingUrl}). Expected: ${githubUrl}`);
         }
 
         // Ensure parent directory exists
