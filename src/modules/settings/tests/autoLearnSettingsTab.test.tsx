@@ -10,15 +10,16 @@ import type { AutoLearnProposal, AutoLearnStatus } from '@/shared/types';
 
 /**
  * The Auto learn tab shows the server's state, sends each change on its own,
- * offers every CLI the models of that CLI's own catalog, and lists the
- * proposals that wait as cards the user approves or dismisses.
+ * offers one learner picker with the models of every CLI that is set up, and
+ * lists the proposals that wait as cards the user approves or dismisses.
  */
 
 const status = (overrides: Partial<AutoLearnStatus> = {}): AutoLearnStatus => ({
   enabled: false,
+  learner: { provider: 'claude', model: 'haiku' },
   providers: [
-    { provider: 'claude', available: true, hookInstalled: false, hookFilePath: '/home/user/.claude/settings.json', model: 'haiku' },
-    { provider: 'codex', available: false, hookInstalled: false, hookFilePath: '/home/user/.codex/hooks.json', model: 'gpt-6-luna' },
+    { provider: 'claude', available: true, hookInstalled: false, hookFilePath: '/home/user/.claude/settings.json' },
+    { provider: 'codex', available: false, hookInstalled: false, hookFilePath: '/home/user/.codex/hooks.json' },
   ],
   ...overrides,
 });
@@ -109,14 +110,26 @@ function stubApi({ loaded = status(), proposals = [], answerUpdate, answerDecisi
 
 const CODEX_COMMAND = '"/usr/bin/node" "/home/user/.cloudcli/auto-learn/session-hook.mjs" hook codex';
 
-/** Auto learn on, with the Codex hook in the approval state given. */
-const installed = (approval: 'approved' | 'needed' | 'unknown'): AutoLearnStatus => status({
+/** Auto learn on with both CLIs set up, and the Codex hook in the approval state given. */
+const installed = (
+  approval: 'approved' | 'needed' | 'unknown',
+  overrides: Partial<AutoLearnStatus> = {},
+): AutoLearnStatus => status({
   enabled: true,
   providers: [
-    { provider: 'claude', available: true, hookInstalled: true, hookFilePath: '/home/user/.claude/settings.json', model: 'haiku' },
-    { provider: 'codex', available: true, hookInstalled: true, hookFilePath: '/home/user/.codex/hooks.json', hookCommand: CODEX_COMMAND, approval, model: 'gpt-6-luna' },
+    { provider: 'claude', available: true, hookInstalled: true, hookFilePath: '/home/user/.claude/settings.json' },
+    { provider: 'codex', available: true, hookInstalled: true, hookFilePath: '/home/user/.codex/hooks.json', hookCommand: CODEX_COMMAND, approval },
   ],
+  ...overrides,
 });
+
+/** The groups of the learner picker, each with the labels of its options. */
+const groupsOf = (picker: HTMLSelectElement): Record<string, string[]> => Object.fromEntries(
+  [...picker.querySelectorAll('optgroup')].map((group) => [
+    group.label,
+    [...group.querySelectorAll('option')].map((option) => option.text),
+  ]),
+);
 
 /** The card that shows the given proposal text. */
 const cardOf = (text: string | RegExp): HTMLElement => {
@@ -133,7 +146,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test('shows the state the server reports, with each CLI offered its own models', async () => {
+test('shows the state the server reports, and offers the models of the one CLI that is set up', async () => {
   stubApi();
   render(<AutoLearnSettingsTab />);
 
@@ -141,16 +154,15 @@ test('shows the state the server reports, with each CLI offered its own models',
   await waitFor(() => assert.equal(toggle.hasAttribute('disabled'), false));
   assert.equal(toggle.getAttribute('aria-checked'), 'false');
 
-  const claudeModel = await screen.findByRole('combobox', { name: 'Claude Code learner model' }) as HTMLSelectElement;
-  await waitFor(() => assert.equal(claudeModel.options.length, 3));
-  assert.equal(claudeModel.value, 'haiku');
-  assert.deepEqual([...claudeModel.options].map((option) => option.text), [
-    'Label default',
-    'Label haiku',
-    'Label global.anthropic.claude-haiku-5-5',
-  ]);
-  const codexModel = screen.getByRole('combobox', { name: 'Codex learner model' }) as HTMLSelectElement;
-  await waitFor(() => assert.equal(codexModel.value, 'gpt-6-luna'));
+  const picker = await screen.findByRole('combobox', { name: 'Learner model' }) as HTMLSelectElement;
+  await waitFor(() => assert.equal(picker.options.length, 3));
+  assert.equal(picker.selectedOptions[0].text, 'Label haiku');
+  assert.deepEqual(groupsOf(picker), {
+    'Claude Code': ['Label default', 'Label haiku', 'Label global.anthropic.claude-haiku-5-5'],
+  });
+  assert.ok(screen.getByText('Runs through Claude Code'));
+  // Codex is not set up: its catalog is never asked for.
+  assert.equal(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes('/providers/codex/')), false);
 
   assert.ok(screen.getByText('No hook in /home/user/.claude/settings.json'));
   assert.ok(screen.getByText('Not set up on this machine'));
@@ -201,23 +213,37 @@ test('an approval Codex refuses shows its reason and keeps the button', async ()
   assert.ok(screen.getByRole('button', { name: 'Approve in Codex' }));
 });
 
-test('picking a model sends that CLI\'s model alone', async () => {
+test('the picker groups the models by CLI, and a model of another CLI is sent with that CLI', async () => {
   const changes = stubApi({
-    answerUpdate: () => json(status({
-      providers: [
-        { provider: 'claude', available: true, hookInstalled: false, hookFilePath: '/home/user/.claude/settings.json', model: 'global.anthropic.claude-haiku-5-5' },
-        { provider: 'codex', available: false, hookInstalled: false, hookFilePath: '/home/user/.codex/hooks.json', model: 'gpt-6-luna' },
-      ],
-    })),
+    loaded: installed('approved'),
+    answerUpdate: () => json(installed('approved', { learner: { provider: 'codex', model: 'gpt-6-luna' } })),
   });
   render(<AutoLearnSettingsTab />);
 
-  const claudeModel = await screen.findByRole('combobox', { name: 'Claude Code learner model' }) as HTMLSelectElement;
-  await waitFor(() => assert.equal(claudeModel.options.length, 3));
-  fireEvent.change(claudeModel, { target: { value: 'global.anthropic.claude-haiku-5-5' } });
+  const picker = await screen.findByRole('combobox', { name: 'Learner model' }) as HTMLSelectElement;
+  await waitFor(() => assert.equal(picker.options.length, 5));
+  assert.deepEqual(groupsOf(picker), {
+    'Claude Code': ['Label default', 'Label haiku', 'Label global.anthropic.claude-haiku-5-5'],
+    Codex: ['Label gpt-6-astra', 'Label gpt-6-luna'],
+  });
 
-  await waitFor(() => assert.equal(claudeModel.value, 'global.anthropic.claude-haiku-5-5'));
-  assert.deepEqual(changes, [{ models: { claude: 'global.anthropic.claude-haiku-5-5' } }]);
+  fireEvent.change(picker, { target: { value: 'codex gpt-6-luna' } });
+
+  assert.ok(await screen.findByText('Runs through Codex'));
+  assert.equal(picker.selectedOptions[0].text, 'Label gpt-6-luna');
+  assert.deepEqual(changes, [{ learner: { provider: 'codex', model: 'gpt-6-luna' } }]);
+});
+
+test('a stored learner that no loaded catalog lists stays selected under its model id', async () => {
+  // The learner's CLI is not set up here, and a model id may hold dots and colons.
+  stubApi({ loaded: status({ learner: { provider: 'codex', model: 'us.openai.gpt-6.2-sol-v1:0' } }) });
+  render(<AutoLearnSettingsTab />);
+
+  const picker = await screen.findByRole('combobox', { name: 'Learner model' }) as HTMLSelectElement;
+  await waitFor(() => assert.equal(picker.options.length, 4));
+  assert.equal(picker.value, 'codex us.openai.gpt-6.2-sol-v1:0');
+  assert.equal(picker.selectedOptions[0].text, 'us.openai.gpt-6.2-sol-v1:0');
+  assert.deepEqual(Object.keys(groupsOf(picker)), ['Claude Code']);
 });
 
 test('a refused change shows the server\'s reason and keeps the old state', async () => {

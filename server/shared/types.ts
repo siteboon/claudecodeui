@@ -1865,19 +1865,36 @@ export type SandboxCommandService = {
 export type AutoLearnProvider = Extract<LLMProvider, 'claude' | 'codex'>;
 
 /**
+ * The one learner Auto learn analyses every session with, whichever CLI ran
+ * the session: the CLI that runs the learner, and one of that CLI's models in
+ * the form its `--model` flag takes. The Auto learn service stores it and
+ * returns it to Settings, and the installed hook script starts it.
+ */
+export type AutoLearnLearner = {
+  provider: AutoLearnProvider;
+  model: string;
+};
+
+/**
  * Auto learn's `config.json`. The Auto learn service writes it next to the
- * installed hook script, and the script reads it at the start of every pass,
- * so a model change applies to the next analysis without touching any CLI's
- * hooks file. The script treats a missing or unreadable file as empty.
+ * installed hook script, and the script reads it at the start of every pass.
+ * A change of learner applies to the next analysis, and no CLI's hooks file
+ * changes for it. The script treats a missing or unreadable file as empty.
  */
 export type AutoLearnConfig = {
-  /** Learner model per CLI, in the form that CLI's `--model` flag takes. */
-  models: Partial<Record<AutoLearnProvider, string>>;
+  /** Absent until Auto learn was turned on or a learner was picked. */
+  learner?: AutoLearnLearner;
   /**
    * Program and leading arguments that start each CLI, as the server resolved
    * them. A CLI with no entry is started by its name from PATH.
    */
   commands: Partial<Record<AutoLearnProvider, string[]>>;
+  /**
+   * The instruction file each CLI loads for the user in every project, as the
+   * server resolved it. The script reads it for a learner of another CLI,
+   * which does not load that file by itself.
+   */
+  instructionFiles: Partial<Record<AutoLearnProvider, string>>;
   /** How long a transcript must stay unchanged before its session is analysed, in milliseconds. */
   quietPeriodMs: number;
 };

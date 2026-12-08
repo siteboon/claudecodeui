@@ -3,15 +3,23 @@ import * as nodeModule from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { AutoLearnConfig, AutoLearnProvider, CodexHook, ProviderModelsDefinition } from '@/shared/types.js';
+import type {
+  AutoLearnConfig,
+  AutoLearnLearner,
+  AutoLearnProvider,
+  CodexHook,
+  ProviderModelsDefinition,
+} from '@/shared/types.js';
 import { AppError, readObjectRecord } from '@/shared/utils.js';
 
 import { AUTO_LEARN_FILES, DEFAULT_QUIET_PERIOD_MS } from './auto-learn-hook.js';
 import { sessionHookConfig } from './session-hook-config.service.js';
 
 type AutoLearnDependencies = {
-  /** Where the hook script's copy, its config, its queue and the review file live. */
+  /** Where the hook script's copy, its config, its queue and the proposals live. */
   dataDirectory: string;
+  /** The instruction file a CLI loads for the user in every project. */
+  userInstructionFile(provider: AutoLearnProvider): string;
   /** Each CLI's user-level hooks file and the event its session hook is registered under. */
   hookFile(provider: AutoLearnProvider): { filePath: string; event: string };
   /** The model catalog a provider's picker shows. */
@@ -43,8 +51,6 @@ type AutoLearnProviderStatus = {
    * asked. Claude Code has no such step, and its row carries no value.
    */
   approval?: 'approved' | 'needed' | 'unknown';
-  /** The model that analyses this CLI's sessions. */
-  model: string;
   /** Why the hooks file could not be read. */
   error?: string;
 };
@@ -53,7 +59,7 @@ type InstalledHook = NonNullable<Awaited<ReturnType<typeof sessionHookConfig.loc
 
 type AutoLearnUpdate = {
   enabled?: boolean;
-  models?: Partial<Record<AutoLearnProvider, string>>;
+  learner?: AutoLearnLearner;
 };
 
 const AUTO_LEARN_PROVIDERS: AutoLearnProvider[] = ['claude', 'codex'];
@@ -88,8 +94,8 @@ export async function readHookScript(): Promise<string> {
 }
 
 /**
- * The model a CLI's learner starts with: the smallest current one its catalog
- * offers, since the learner reads a transcript and writes a short list.
+ * The model a learner run by a CLI starts with: the smallest current one its
+ * catalog offers. The learner reads a transcript and writes a short list.
  */
 function pickDefaultModel(provider: AutoLearnProvider, catalog: ProviderModelsDefinition): string {
   const values = catalog.OPTIONS.map((option) => option.value);
@@ -112,7 +118,7 @@ function pickDefaultModel(provider: AutoLearnProvider, catalog: ProviderModelsDe
 
 /**
  * Creates the Auto learn workflows: reading the state Settings shows, turning
- * the session hooks on and off, and choosing the learner models.
+ * the session hooks on and off, and choosing the learner.
  *
  * "On" has no flag of its own. It is the hook entry in a CLI's hooks file, so
  * an entry the user removes by hand reads as off.
@@ -136,31 +142,53 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
       // No config yet, or an unreadable one: the defaults stand in.
     }
     const quietPeriodMs = Number(stored?.quietPeriodMs);
+    const learner = readObjectRecord(stored?.learner);
+    const hasLearner = AUTO_LEARN_PROVIDERS.includes(learner?.provider) && typeof learner?.model === 'string' && learner.model !== '';
     return {
-      models: { ...readObjectRecord(stored?.models) },
+      ...(hasLearner ? { learner: { provider: learner?.provider, model: learner?.model } } : {}),
       commands: { ...readObjectRecord(stored?.commands) },
+      instructionFiles: { ...readObjectRecord(stored?.instructionFiles) },
       quietPeriodMs: Number.isFinite(quietPeriodMs) && quietPeriodMs >= 0 ? quietPeriodMs : DEFAULT_QUIET_PERIOD_MS,
     };
   };
 
   const writeConfig = async (config: AutoLearnConfig): Promise<void> => {
-    // The directory also takes the review file, which quotes sessions: owner only.
+    // The directory also takes the proposals, which quote sessions: owner only.
     await mkdir(dependencies.dataDirectory, { recursive: true, mode: 0o700 });
     await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
   };
 
-  const defaultModel = async (provider: AutoLearnProvider): Promise<string> => (
-    pickDefaultModel(provider, await dependencies.getModels(provider))
+  /** True when the CLI's config directory exists: the user has set that CLI up. */
+  const isSetUp = (provider: AutoLearnProvider): Promise<boolean> => (
+    pathExists(path.dirname(dependencies.hookFile(provider).filePath))
   );
 
   /**
+   * The learner Auto learn starts with: the small model of the first CLI the
+   * user has set up. With none set up it names Claude Code, for Settings to
+   * show something.
+   */
+  const defaultLearner = async (): Promise<AutoLearnLearner> => {
+    let provider: AutoLearnProvider = 'claude';
+    for (const candidate of AUTO_LEARN_PROVIDERS) {
+      if (await isSetUp(candidate)) {
+        provider = candidate;
+        break;
+      }
+    }
+    return { provider, model: pickDefaultModel(provider, await dependencies.getModels(provider)) };
+  };
+
+  /**
    * Puts the current hook script and a complete config into the data
-   * directory: a model for every CLI, and the command line that starts it.
+   * directory: a learner, the command line that starts each CLI, and the
+   * user-level instruction file of each.
    */
   const prepareDataDirectory = async (): Promise<void> => {
     const config = await readConfig();
+    config.learner ??= await defaultLearner();
     for (const provider of AUTO_LEARN_PROVIDERS) {
-      config.models[provider] ??= await defaultModel(provider);
+      config.instructionFiles[provider] = dependencies.userInstructionFile(provider);
       const command = dependencies.resolveCommand(provider);
       if (command) {
         config.commands[provider] = command;
@@ -203,17 +231,13 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
     }
   };
 
-  const readProviderStatus = async (
-    provider: AutoLearnProvider,
-    config: AutoLearnConfig,
-  ): Promise<AutoLearnProviderStatus> => {
+  const readProviderStatus = async (provider: AutoLearnProvider): Promise<AutoLearnProviderStatus> => {
     const target = hookTarget(provider);
     const status: AutoLearnProviderStatus = {
       provider,
-      available: await pathExists(path.dirname(target.filePath)),
+      available: await isSetUp(provider),
       hookInstalled: false,
       hookFilePath: target.filePath,
-      model: config.models[provider] ?? await defaultModel(provider),
     };
     try {
       const installed = await sessionHookConfig.locate(target);
@@ -232,29 +256,32 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
 
   const getStatus = async () => {
     const config = await readConfig();
-    const providers = await Promise.all(AUTO_LEARN_PROVIDERS.map((provider) => readProviderStatus(provider, config)));
+    const providers = await Promise.all(AUTO_LEARN_PROVIDERS.map((provider) => readProviderStatus(provider)));
     return {
       enabled: providers.some((provider) => provider.hookInstalled),
+      /** The model that analyses every session, and the CLI that runs it. */
+      learner: config.learner ?? await defaultLearner(),
       providers,
     };
   };
 
-  const saveModels = async (models: NonNullable<AutoLearnUpdate['models']>): Promise<void> => {
-    const config = await readConfig();
-    for (const provider of AUTO_LEARN_PROVIDERS) {
-      const model = models[provider];
-      if (model === undefined) {
-        continue;
-      }
-      const catalog = await dependencies.getModels(provider);
-      if (!catalog.OPTIONS.some((option) => option.value === model)) {
-        throw new AppError(`"${model}" is not a model of the ${provider} catalog`, {
-          code: 'AUTO_LEARN_MODEL_UNKNOWN',
-          statusCode: 400,
-        });
-      }
-      config.models[provider] = model;
+  /** Stores the learner the user picked: a model of the catalog of a CLI that is set up. */
+  const saveLearner = async (learner: AutoLearnLearner): Promise<void> => {
+    if (!AUTO_LEARN_PROVIDERS.includes(learner.provider) || !await isSetUp(learner.provider)) {
+      throw new AppError(`${learner.provider} is not set up on this machine and cannot run the learner`, {
+        code: 'AUTO_LEARN_LEARNER_UNAVAILABLE',
+        statusCode: 400,
+      });
     }
+    const catalog = await dependencies.getModels(learner.provider);
+    if (!catalog.OPTIONS.some((option) => option.value === learner.model)) {
+      throw new AppError(`"${learner.model}" is not a model of the ${learner.provider} catalog`, {
+        code: 'AUTO_LEARN_MODEL_UNKNOWN',
+        statusCode: 400,
+      });
+    }
+    const config = await readConfig();
+    config.learner = { provider: learner.provider, model: learner.model };
     await writeConfig(config);
   };
 
@@ -302,8 +329,8 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
 
     /** Applies a Settings change and returns the state it leaves. */
     async update(update: AutoLearnUpdate) {
-      if (update.models) {
-        await saveModels(update.models);
+      if (update.learner) {
+        await saveLearner(update.learner);
       }
       if (update.enabled === true) {
         await installHooks();

@@ -76,10 +76,10 @@ test('GET returns the status and PUT passes a parsed change to the service', asy
   await withAutoLearnApi(async (call, updates) => {
     assert.deepEqual(await call('GET'), { status: 200, json: STATUS });
 
-    const saved = await call('PUT', { enabled: true, models: { claude: ' haiku ', cursor: 'ignored' }, extra: 1 });
+    const saved = await call('PUT', { enabled: true, learner: { provider: 'codex', model: ' gpt-6-luna ', extra: 1 }, extra: 1 });
     assert.equal(saved.status, 200);
     assert.equal(saved.json.enabled, true);
-    assert.deepEqual(updates, [{ enabled: true, models: { claude: 'haiku' } }]);
+    assert.deepEqual(updates, [{ enabled: true, learner: { provider: 'codex', model: 'gpt-6-luna' } }]);
 
     await call('PUT', { enabled: false });
     assert.deepEqual(updates[1], { enabled: false });
@@ -108,7 +108,13 @@ test('the proposal routes list, count, approve and dismiss by id', async () => {
 
 test('PUT refuses a change of the wrong shape before the service sees it', async () => {
   await withAutoLearnApi(async (call, updates) => {
-    for (const body of [{ enabled: 'yes' }, { models: 'haiku' }, { models: { claude: '' } }, { models: { codex: 5 } }]) {
+    for (const body of [
+      { enabled: 'yes' },
+      { learner: 'haiku' },
+      { learner: { provider: 'cursor', model: 'auto' } },
+      { learner: { provider: 'claude', model: ' ' } },
+      { learner: { provider: 'codex', model: 5 } },
+    ]) {
       const refused = await call('PUT', body);
       assert.equal(refused.status, 400);
       assert.equal(refused.json.error.code, 'AUTO_LEARN_INVALID_INPUT');

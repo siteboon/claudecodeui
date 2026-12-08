@@ -59,8 +59,14 @@ function resolveCliCommand(provider: AutoLearnProvider): string[] | null {
 
 const dataDirectory = path.join(os.homedir(), '.cloudcli', 'auto-learn');
 
+/** The instruction file a CLI loads for the user in every project. */
+const resolveUserInstructionFile = (provider: AutoLearnProvider): string => (
+  path.join(resolveUserConfigDirectory(provider), provider === 'claude' ? 'CLAUDE.md' : 'AGENTS.md')
+);
+
 const autoLearnService = createAutoLearnService({
   dataDirectory,
+  userInstructionFile: resolveUserInstructionFile,
   hookFile: resolveHookFile,
   getModels: (provider) => providerModelsService.getProviderModels(provider),
   resolveCommand: resolveCliCommand,
@@ -73,9 +79,7 @@ const autoLearnService = createAutoLearnService({
 
 const autoLearnProposalsService = createAutoLearnProposalsService({
   dataDirectory,
-  userInstructionFile: (provider) => (
-    path.join(resolveUserConfigDirectory(provider), provider === 'claude' ? 'CLAUDE.md' : 'AGENTS.md')
-  ),
+  userInstructionFile: resolveUserInstructionFile,
   userSkillsDirectory: (provider) => path.join(resolveUserConfigDirectory(provider), 'skills'),
 });
 

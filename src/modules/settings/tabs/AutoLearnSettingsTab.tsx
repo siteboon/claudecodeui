@@ -6,7 +6,7 @@ import SettingsSection from '@/modules/settings/SettingsSection';
 import SettingsToggle from '@/modules/settings/SettingsToggle';
 import { useAutoLearnProposals } from '@/modules/settings/hooks/useAutoLearnProposals';
 import { useAutoLearnSettings } from '@/modules/settings/hooks/useAutoLearnSettings';
-import type { AutoLearnProposal, AutoLearnProviderStatus } from '@/shared/types';
+import type { AutoLearnLearner, AutoLearnProposal, AutoLearnProvider, AutoLearnProviderStatus } from '@/shared/types';
 import { Badge, Button } from '@/shared/ui';
 
 type ProposalCardProps = {
@@ -62,11 +62,28 @@ function ProposalCard({ proposal, isDeciding, isDisabled, onApprove, onDismiss }
   );
 }
 
-/** Rendered by Settings for the "autoLearn" tab: the on/off switch of the session hooks, the proposals that wait for a decision, the learner model of each CLI, and the approval Codex asks for its hook. */
+/** A learner as the value of one picker option: the CLI, a space, then the model. A model id holds dots and colons, and never a space. */
+const learnerValue = ({ provider, model }: AutoLearnLearner): string => `${provider} ${model}`;
+
+const readLearnerValue = (value: string): AutoLearnLearner => {
+  const separator = value.indexOf(' ');
+  return { provider: value.slice(0, separator) as AutoLearnProvider, model: value.slice(separator + 1) };
+};
+
+/** Rendered by Settings for the "autoLearn" tab: the on/off switch of the session hooks, the proposals that wait for a decision, the one learner model picked among the models of every CLI that is set up, and each CLI's hook with the approval Codex asks for its own. */
 export default function AutoLearnSettingsTab() {
   const { t } = useTranslation('settings');
-  const { status, modelOptions, isSaving, error, setEnabled, setModel, approveCodexHook } = useAutoLearnSettings();
+  const { status, modelOptions, isSaving, error, setEnabled, setLearner, approveCodexHook } = useAutoLearnSettings();
   const { proposals, pendingId, error: proposalsError, approve, dismiss } = useAutoLearnProposals();
+
+  // One group of the learner picker per CLI that is set up and whose catalog has loaded.
+  const learnerGroups = (status?.providers ?? []).flatMap(({ provider, available }) => {
+    const options = modelOptions[provider];
+    return available && options?.length ? [{ provider, options }] : [];
+  });
+  const isLearnerListed = learnerGroups.some(({ provider, options }) => (
+    provider === status?.learner.provider && options.some((option) => option.value === status.learner.model)
+  ));
 
   const describeHook = (provider: AutoLearnProviderStatus): string => {
     if (provider.error) {
@@ -131,49 +148,60 @@ export default function AutoLearnSettingsTab() {
 
       {status && (
         <SettingsSection title={t('autoLearn.modelsTitle')} description={t('autoLearn.modelsDescription')}>
-          <SettingsCard divided>
-            {status.providers.map((provider) => {
-              const options = modelOptions[provider.provider] ?? [];
-              const label = t(`autoLearn.providers.${provider.provider}`);
-              return (
-                <div key={provider.provider}>
-                  <SettingsRow label={label} description={describeHook(provider)}>
-                    <select
-                      value={provider.model}
-                      onChange={(event) => void setModel(provider.provider, event.target.value)}
-                      aria-label={t('autoLearn.modelLabel', { provider: label })}
-                      disabled={isSaving || options.length === 0}
-                      className="w-full touch-manipulation rounded-lg border border-input bg-card p-2.5 text-sm text-foreground focus:border-primary focus:ring-1 focus:ring-primary sm:w-56"
-                    >
-                      {/* The stored model stays selectable while the catalog loads, or after it left the catalog. */}
-                      {!options.some((option) => option.value === provider.model) && (
-                        <option value={provider.model}>{provider.model}</option>
-                      )}
-                      {options.map((option) => (
-                        <option key={option.value} value={option.value}>{option.label}</option>
-                      ))}
-                    </select>
-                  </SettingsRow>
+          <SettingsCard>
+            <SettingsRow
+              label={t('autoLearn.model')}
+              description={t('autoLearn.runsThrough', { provider: t(`autoLearn.providers.${status.learner.provider}`) })}
+            >
+              <select
+                value={learnerValue(status.learner)}
+                onChange={(event) => void setLearner(readLearnerValue(event.target.value))}
+                aria-label={t('autoLearn.modelLabel')}
+                disabled={isSaving || learnerGroups.length === 0}
+                className="w-full touch-manipulation rounded-lg border border-input bg-card p-2.5 text-sm text-foreground focus:border-primary focus:ring-1 focus:ring-primary sm:w-56"
+              >
+                {/* The stored learner stays selectable while its catalog loads, or after its model left the catalog. */}
+                {!isLearnerListed && (
+                  <option value={learnerValue(status.learner)}>{status.learner.model}</option>
+                )}
+                {learnerGroups.map(({ provider, options }) => (
+                  <optgroup key={provider} label={t(`autoLearn.providers.${provider}`)}>
+                    {options.map((option) => (
+                      <option key={option.value} value={learnerValue({ provider, model: option.value })}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </SettingsRow>
+          </SettingsCard>
+        </SettingsSection>
+      )}
 
-                  {/* The user sees the exact command before approving it: the review Codex asks for. */}
+      {status && (
+        <SettingsSection title={t('autoLearn.hooksTitle')} description={t('autoLearn.hooksDescription')}>
+          <SettingsCard divided>
+            {status.providers.map((provider) => (
+              <div key={provider.provider}>
+                <SettingsRow label={t(`autoLearn.providers.${provider.provider}`)} description={describeHook(provider)}>
                   {provider.approval === 'needed' && (
-                    <div className="flex flex-col gap-3 px-4 pb-4 sm:flex-row sm:items-center sm:justify-between">
-                      <code className="min-w-0 break-all rounded-md bg-muted px-2 py-1.5 text-xs text-foreground">
-                        {provider.hookCommand}
-                      </code>
-                      <Button
-                        size="sm"
-                        className="flex-shrink-0"
-                        disabled={isSaving}
-                        onClick={() => void approveCodexHook()}
-                      >
-                        {t('autoLearn.approve')}
-                      </Button>
-                    </div>
+                    <Button size="sm" disabled={isSaving} onClick={() => void approveCodexHook()}>
+                      {t('autoLearn.approve')}
+                    </Button>
                   )}
-                </div>
-              );
-            })}
+                </SettingsRow>
+
+                {/* The user sees the exact command before approving it: the review Codex asks for. */}
+                {provider.approval === 'needed' && (
+                  <div className="px-4 pb-4">
+                    <code className="block break-all rounded-md bg-muted px-2 py-1.5 text-xs text-foreground">
+                      {provider.hookCommand}
+                    </code>
+                  </div>
+                )}
+              </div>
+            ))}
           </SettingsCard>
         </SettingsSection>
       )}

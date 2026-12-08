@@ -43,8 +43,13 @@ async function setup(options: {
   const catalogs = { claude: BUILT_IN_CLAUDE, codex: BUILT_IN_CODEX, ...options.catalogs };
   const catalogRequests: AutoLearnProvider[] = [];
   const approvals: { key: string; currentHash: string }[] = [];
+  const instructionFiles: Record<AutoLearnProvider, string> = {
+    claude: path.join(home, '.claude', 'CLAUDE.md'),
+    codex: path.join(home, '.codex', 'AGENTS.md'),
+  };
   const service = createAutoLearnService({
     dataDirectory,
+    userInstructionFile: (provider) => instructionFiles[provider],
     hookFile: (provider) => hookFiles[provider],
     getModels: async (provider) => {
       catalogRequests.push(provider);
@@ -80,6 +85,7 @@ async function setup(options: {
   return {
     service,
     hookFiles,
+    instructionFiles,
     dataDirectory,
     catalogRequests,
     approvals,
@@ -88,16 +94,17 @@ async function setup(options: {
   };
 }
 
-test('status is off with default models before anything is written', async () => {
+test('status is off with a default learner before anything is written', async () => {
   const { service, dataDirectory, cleanup } = await setup();
   try {
     const status = await service.getStatus();
     assert.equal(status.enabled, false);
+    assert.deepEqual(status.learner, { provider: 'claude', model: 'haiku' });
     assert.deepEqual(
-      status.providers.map(({ provider, available, hookInstalled, model }) => ({ provider, available, hookInstalled, model })),
+      status.providers.map(({ provider, available, hookInstalled }) => ({ provider, available, hookInstalled })),
       [
-        { provider: 'claude', available: true, hookInstalled: false, model: 'haiku' },
-        { provider: 'codex', available: true, hookInstalled: false, model: 'gpt-6-luna' },
+        { provider: 'claude', available: true, hookInstalled: false },
+        { provider: 'codex', available: true, hookInstalled: false },
       ],
     );
     await assert.rejects(readFile(path.join(dataDirectory, 'config.json')), { code: 'ENOENT' });
@@ -109,27 +116,38 @@ test('status is off with default models before anything is written', async () =>
 test('the Claude default is the newest Haiku a cloud platform lists, ahead of the alias', async () => {
   const { service, cleanup } = await setup({ catalogs: { claude: BEDROCK_CLAUDE } });
   try {
-    const { providers } = await service.getStatus();
-    assert.equal(providers[0].model, 'global.anthropic.claude-haiku-5-5');
+    const { learner } = await service.getStatus();
+    assert.deepEqual(learner, { provider: 'claude', model: 'global.anthropic.claude-haiku-5-5' });
+  } finally {
+    await cleanup();
+  }
+});
+
+test('the default learner is the small model of the first CLI that is set up', async () => {
+  const { service, cleanup } = await setup({ clis: ['codex'] });
+  try {
+    const { learner } = await service.getStatus();
+    assert.deepEqual(learner, { provider: 'codex', model: 'gpt-6-luna' });
   } finally {
     await cleanup();
   }
 });
 
 test('a catalog without a small model falls back to its default', async () => {
-  const { service, cleanup } = await setup({
-    catalogs: { claude: catalog(['my-model', 'other']), codex: catalog(['openai.gpt-6-astra', 'openai.gpt-6.1-sol']) },
-  });
+  const catalogs = { claude: catalog(['my-model', 'other']), codex: catalog(['openai.gpt-6-astra', 'openai.gpt-6.1-sol']) };
+  const both = await setup({ catalogs });
+  const codexOnly = await setup({ clis: ['codex'], catalogs });
   try {
-    const { providers } = await service.getStatus();
-    assert.deepEqual(providers.map((provider) => provider.model), ['my-model', 'openai.gpt-6-astra']);
+    assert.deepEqual((await both.service.getStatus()).learner, { provider: 'claude', model: 'my-model' });
+    assert.deepEqual((await codexOnly.service.getStatus()).learner, { provider: 'codex', model: 'openai.gpt-6-astra' });
   } finally {
-    await cleanup();
+    await both.cleanup();
+    await codexOnly.cleanup();
   }
 });
 
 test('turning it on installs the hook for each CLI and writes the script and its config', async () => {
-  const { service, hookFiles, dataDirectory, readJson, cleanup } = await setup();
+  const { service, hookFiles, instructionFiles, dataDirectory, readJson, cleanup } = await setup();
   try {
     const status = await service.update({ enabled: true });
     assert.equal(status.enabled, true);
@@ -146,8 +164,9 @@ test('turning it on installs the hook for each CLI and writes the script and its
     // The review file quotes sessions, and its directory is the owner's alone.
     assert.equal((await stat(dataDirectory)).mode & 0o777, 0o700);
     assert.deepEqual(await readJson(path.join(dataDirectory, 'config.json')), {
-      models: { claude: 'haiku', codex: 'gpt-6-luna' },
+      learner: { provider: 'claude', model: 'haiku' },
       commands: { claude: ['/opt/claude'] },
+      instructionFiles,
       quietPeriodMs: 300_000,
     });
   } finally {
@@ -155,17 +174,17 @@ test('turning it on installs the hook for each CLI and writes the script and its
   }
 });
 
-test('turning it off removes the hooks and keeps the chosen models', async () => {
+test('turning it off removes the hooks and keeps the chosen learner', async () => {
   const { service, hookFiles, dataDirectory, readJson, cleanup } = await setup();
   try {
-    await service.update({ enabled: true, models: { claude: 'sonnet' } });
+    await service.update({ enabled: true, learner: { provider: 'codex', model: 'gpt-6.1-sol' } });
     const status = await service.update({ enabled: false });
 
     assert.equal(status.enabled, false);
-    assert.equal(status.providers[0].model, 'sonnet');
+    assert.deepEqual(status.learner, { provider: 'codex', model: 'gpt-6.1-sol' });
     assert.deepEqual(await readJson(hookFiles.claude.filePath), {});
     assert.deepEqual(await readJson(hookFiles.codex.filePath), {});
-    assert.equal((await readJson(path.join(dataDirectory, 'config.json'))).models.claude, 'sonnet');
+    assert.deepEqual((await readJson(path.join(dataDirectory, 'config.json'))).learner, { provider: 'codex', model: 'gpt-6.1-sol' });
   } finally {
     await cleanup();
   }
@@ -211,20 +230,33 @@ test('a broken hooks file of one CLI is reported and does not hold back the othe
   }
 });
 
-test('a model change is checked against the catalog and leaves the hooks file alone', async () => {
+test('a learner change is checked against its CLI\'s catalog and leaves the hooks file alone', async () => {
   const { service, hookFiles, cleanup } = await setup();
   try {
     await service.update({ enabled: true });
     const before = await readFile(hookFiles.claude.filePath, 'utf8');
 
-    await assert.rejects(service.update({ models: { claude: 'gpt-6-luna' } }), {
+    await assert.rejects(service.update({ learner: { provider: 'claude', model: 'gpt-6-luna' } }), {
       code: 'AUTO_LEARN_MODEL_UNKNOWN',
       statusCode: 400,
     });
-    const status = await service.update({ models: { codex: 'gpt-6-astra' } });
+    const status = await service.update({ learner: { provider: 'codex', model: 'gpt-6-astra' } });
 
-    assert.deepEqual(status.providers.map((provider) => provider.model), ['haiku', 'gpt-6-astra']);
+    assert.deepEqual(status.learner, { provider: 'codex', model: 'gpt-6-astra' });
     assert.equal(await readFile(hookFiles.claude.filePath, 'utf8'), before);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a learner of a CLI that is not set up is refused', async () => {
+  const { service, cleanup } = await setup({ clis: ['claude'] });
+  try {
+    await assert.rejects(service.update({ learner: { provider: 'codex', model: 'gpt-6-luna' } }), {
+      code: 'AUTO_LEARN_LEARNER_UNAVAILABLE',
+      statusCode: 400,
+    });
+    assert.deepEqual((await service.getStatus()).learner, { provider: 'claude', model: 'haiku' });
   } finally {
     await cleanup();
   }

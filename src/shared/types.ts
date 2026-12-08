@@ -1511,7 +1511,7 @@ export type SettingsMainTab = 'agents' | 'appearance' | 'git' | 'api' | 'autoLea
 /** A CLI that Auto learn can hook; use it to key the Auto learn settings rows and the learner model each CLI's sessions are analysed with. */
 export type AutoLearnProvider = Extract<LLMProvider, 'claude' | 'codex'>;
 
-/** One CLI's row of the Auto learn settings as `GET /api/auto-learn` returns it: whether the CLI is set up, whether its session hook is installed, in which file and with which command, and the model that analyses its sessions. `approval` is set on the Codex row while its hook is installed: Codex skips a user hook until the user has approved it (`needed`), and `unknown` means Codex could not be asked. `error` says why the hooks file could not be read. */
+/** One CLI's row of the Auto learn settings as `GET /api/auto-learn` returns it: whether the CLI is set up, and whether its session hook is installed, in which file and with which command. `approval` is set on the Codex row while its hook is installed: Codex skips a user hook until the user has approved it (`needed`), and `unknown` means Codex could not be asked. `error` says why the hooks file could not be read. */
 export type AutoLearnProviderStatus = {
   provider: AutoLearnProvider;
   available: boolean;
@@ -1519,13 +1519,19 @@ export type AutoLearnProviderStatus = {
   hookFilePath: string;
   hookCommand?: string;
   approval?: 'approved' | 'needed' | 'unknown';
-  model: string;
   error?: string;
 };
 
-/** The Auto learn settings state returned by `GET` and `PUT /api/auto-learn`; `enabled` is true while at least one CLI has the session hook installed. */
+/** The model that analyses the sessions of every CLI, and the CLI that runs it; `model` is an id of that CLI's own model catalog. Send it in a `PUT /api/auto-learn` to change the learner. */
+export type AutoLearnLearner = {
+  provider: AutoLearnProvider;
+  model: string;
+};
+
+/** The Auto learn settings state returned by `GET` and `PUT /api/auto-learn`; `enabled` is true while at least one CLI has the session hook installed, and `learner` is the one model that analyses every session. */
 export type AutoLearnStatus = {
   enabled: boolean;
+  learner: AutoLearnLearner;
   providers: AutoLearnProviderStatus[];
 };
 

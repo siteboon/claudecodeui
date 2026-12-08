@@ -11,32 +11,27 @@ const invalidInput = (message: string): AppError => new AppError(message, {
   statusCode: 400,
 });
 
-/** Reads a settings change: an optional on/off flag, and optional learner models keyed by CLI. */
+/** Reads a settings change: an optional on/off flag, and an optional learner, the CLI that runs it with one of its models. */
 function readUpdate(body: unknown) {
   const input = readObjectRecord(body) ?? {};
   if (input.enabled !== undefined && typeof input.enabled !== 'boolean') {
     throw invalidInput('enabled must be a boolean');
   }
-  if (input.models === undefined) {
+  if (input.learner === undefined) {
     return { enabled: input.enabled as boolean | undefined };
   }
 
-  const requestedModels = readObjectRecord(input.models);
-  if (!requestedModels) {
-    throw invalidInput('models must be an object');
+  const learner = readObjectRecord(input.learner);
+  if (learner?.provider !== 'claude' && learner?.provider !== 'codex') {
+    throw invalidInput('learner.provider must be claude or codex');
   }
-  const models: Partial<Record<AutoLearnProvider, string>> = {};
-  for (const provider of ['claude', 'codex'] as const) {
-    const model = requestedModels[provider];
-    if (model === undefined) {
-      continue;
-    }
-    if (typeof model !== 'string' || !model.trim()) {
-      throw invalidInput(`models.${provider} must be a model id`);
-    }
-    models[provider] = model.trim();
+  if (typeof learner.model !== 'string' || !learner.model.trim()) {
+    throw invalidInput('learner.model must be a model id');
   }
-  return { enabled: input.enabled as boolean | undefined, models };
+  return {
+    enabled: input.enabled as boolean | undefined,
+    learner: { provider: learner.provider as AutoLearnProvider, model: learner.model.trim() },
+  };
 }
 
 /** Creates thin Auto learn transport handlers around the application services. */

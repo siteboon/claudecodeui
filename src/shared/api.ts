@@ -3,7 +3,7 @@ import {
   getStoredAuthToken,
   storeAuthToken,
 } from '@/shared/authToken';
-import type { AutoLearnProvider } from '@/shared/types';
+import type { AutoLearnLearner } from '@/shared/types';
 import { IS_PLATFORM } from '@/shared/utils';
 import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
 
@@ -609,11 +609,10 @@ export const api = {
     },
   },
 
-  // Auto learn: the session hooks in each CLI's config and the learner models.
+  // Auto learn: the session hooks in each CLI's config and the one learner model.
   autoLearn: {
     status: () => get('/api/auto-learn'),
-    update: (change: { enabled?: boolean; models?: Partial<Record<AutoLearnProvider, string>> }) =>
-      put('/api/auto-learn', change),
+    update: (change: { enabled?: boolean; learner?: AutoLearnLearner }) => put('/api/auto-learn', change),
     // Records in Codex the approval the user gives for the installed session hook.
     approveCodexHook: () => post('/api/auto-learn/codex-approval'),
     // What the learner proposed and the user has not decided on yet. Approving
