@@ -559,6 +559,24 @@ test('Antigravity token usage prefers latest PLANNER_RESPONSE current-turn conte
       cacheTokens: 38_749,
       breakdown: { input: 42_000, output: 659 },
     });
+
+    // When the brain log disappears or is unreadable mid-request, fall back cleanly to the JSONL transcript.
+    const fallbackService = createProviderTokenUsageService({
+      getSessionById: () => createSessionRow({
+        provider: 'antigravity',
+        jsonl_path: sessionFilePath,
+      }),
+      getAntigravityBrainTranscriptPath: () => brainLogPath,
+      readTextFileTail: async (filePath, maxBytes) => {
+        if (filePath === brainLogPath) {
+          throw new Error('EACCES: unreadable brain log');
+        }
+        return { content: await (await import('node:fs/promises')).readFile(filePath, 'utf8'), isComplete: maxBytes > 0 };
+      },
+    });
+
+    const fallbackUsage = await fallbackService.getSessionTokenUsage('app-session');
+    assert.equal(fallbackUsage.used, 4_102_388);
   } finally {
     await rm(tempDirectory, { recursive: true, force: true });
   }

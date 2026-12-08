@@ -156,9 +156,6 @@ export function useChatRealtimeHandlers({
         if (entry) {
           if (entry.timer !== null) {
             clearTimeout(entry.timer);
-            if (streamTimerRef.current === entry.timer) {
-              streamTimerRef.current = null;
-            }
             entry.timer = null;
           }
           streamBuffersRef.current.delete(targetSessionId);
@@ -179,9 +176,6 @@ export function useChatRealtimeHandlers({
         if (entry) {
           if (entry.timer !== null) {
             clearTimeout(entry.timer);
-            if (streamTimerRef.current === entry.timer) {
-              streamTimerRef.current = null;
-            }
           }
           streamBuffersRef.current.delete(targetSessionId);
         }
@@ -353,17 +347,11 @@ export function useChatRealtimeHandlers({
             const current = streamBuffersRef.current.get(targetSessionId);
             if (!current) return;
             current.timer = null;
-            if (targetSessionId === activeViewSessionIdRef.current && streamTimerRef.current === timerId) {
-              streamTimerRef.current = null;
-            }
             if (current.text) {
               sessionStore.updateStreaming(targetSessionId, current.text, current.provider);
             }
           }, 100);
           entry.timer = timerId;
-          if (sid === activeViewSessionId) {
-            streamTimerRef.current = timerId;
-          }
         }
         return;
       }

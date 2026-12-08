@@ -131,10 +131,18 @@ export class AntigravityMcpProvider extends McpProvider {
   private async addCliServer(name: string, config: Record<string, unknown>): Promise<void> {
     const transport = String(config.transport) === 'http' ? 'http' : 'stdio';
     const target = transport === 'http'
-      ? String(config.url ?? '')
-      : String(config.command ?? '');
+      ? String(config.url ?? '').trim()
+      : String(config.command ?? '').trim();
     if (!target) {
-      return;
+      throw new AppError(
+        transport === 'http'
+          ? `MCP server "${name}" requires a non-empty URL.`
+          : `MCP server "${name}" requires a non-empty command.`,
+        {
+          code: 'INVALID_MCP_SERVER',
+          statusCode: 400,
+        },
+      );
     }
     const args = ['mcp', 'add', '--type', transport];
     for (const [key, value] of Object.entries((config.env ?? {}) as Record<string, string>)) {

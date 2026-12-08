@@ -513,6 +513,11 @@ const rebuildProviderModelsTableWithFiveProviderCheck = (db: Database): void => 
   db.exec('PRAGMA foreign_keys = OFF');
   try {
     db.exec('BEGIN IMMEDIATE');
+    const sequenceRow = tableExists(db, 'sqlite_sequence')
+      ? (db
+          .prepare("SELECT seq FROM sqlite_sequence WHERE name = 'provider_models'")
+          .get() as { seq?: number } | undefined)
+      : undefined;
     db.exec(`
       CREATE TABLE provider_models__new (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -553,6 +558,14 @@ const rebuildProviderModelsTableWithFiveProviderCheck = (db: Database): void => 
       CREATE INDEX IF NOT EXISTS idx_provider_models_provider_order
       ON provider_models(provider, sort_order, id);
     `);
+    if (typeof sequenceRow?.seq === 'number' && Number.isFinite(sequenceRow.seq)) {
+      const updated = db
+        .prepare("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'provider_models'")
+        .run(sequenceRow.seq);
+      if (updated.changes === 0) {
+        db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('provider_models', ?)").run(sequenceRow.seq);
+      }
+    }
     db.exec('COMMIT');
   } catch (migrationError) {
     db.exec('ROLLBACK');

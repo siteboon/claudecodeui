@@ -75,16 +75,23 @@ const readNumber = (value: unknown): number => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
+let inFlightPlanUsage: Promise<AntigravityPlanUsage> | null = null;
+
 /**
  * Reads the plan limits agy reports for the signed-in account.
  *
  * The command runs in print mode with the slash command agy expands itself;
  * `--output-format json` wraps the answer in `{ command: { data: … } }`. Errors
  * are returned as data — the panel shows them inline rather than failing the
- * request, because a logged-out CLI is an expected state.
+ * request, because a logged-out CLI is an expected state. Overlapping requests
+ * share one in-flight CLI probe rather than spawning duplicate processes.
  */
 export function readAntigravityPlanUsage(): Promise<AntigravityPlanUsage> {
-  return new Promise((resolve) => {
+  if (inFlightPlanUsage) {
+    return inFlightPlanUsage;
+  }
+
+  inFlightPlanUsage = new Promise<AntigravityPlanUsage>((resolve) => {
     let settled = false;
     let child: ReturnType<typeof crossSpawn> | undefined;
     let stdout = '';
@@ -148,7 +155,11 @@ export function readAntigravityPlanUsage(): Promise<AntigravityPlanUsage> {
         error: (stderr || stdout).trim().slice(-400) || 'agy /usage returned no quota data',
       });
     });
+  }).finally(() => {
+    inFlightPlanUsage = null;
   });
+
+  return inFlightPlanUsage;
 }
 
 const normalizePlanGroup = (raw: unknown): AntigravityPlanGroup | null => {

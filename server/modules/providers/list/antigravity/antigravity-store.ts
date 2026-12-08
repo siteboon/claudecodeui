@@ -96,18 +96,19 @@ export async function ensureTranscriptsRoot(): Promise<void> {
   await fsp.mkdir(getAntigravityTranscriptsRoot(), { recursive: true });
 }
 
-/** Writes the meta header once; later turns keep the first header. */
+/** Writes the meta header atomically once; existing transcripts are never truncated. */
 export async function writeTranscriptMeta(meta: AntigravityTranscriptMeta): Promise<void> {
   await ensureTranscriptsRoot();
   const target = transcriptPathFor(meta.sessionId);
-  try {
-    await fsp.access(target);
-    return;
-  } catch {
-    // First turn of this conversation: fall through and create the header.
-  }
   const record: TranscriptRecord = { type: 'meta', ...meta };
-  await fsp.writeFile(target, `${JSON.stringify(record)}\n`, { encoding: 'utf8' });
+  try {
+    await fsp.writeFile(target, `${JSON.stringify(record)}\n`, { encoding: 'utf8', flag: 'wx' });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      return;
+    }
+    throw error;
+  }
 }
 
 /** Appends normalized messages so a reload can replay the conversation. */

@@ -75,6 +75,18 @@ test('AntigravityForkProvider clones the native SQLite conversation, rewrites tr
           timestamp: '2026-12-07T04:00:01.000Z',
         },
       }),
+      JSON.stringify({
+        type: 'usage',
+        usage: {
+          inputTokens: 900,
+          outputTokens: 100,
+          thinkingTokens: 0,
+          cacheReadTokens: 0,
+          totalTokens: 1_000,
+        },
+        model: 'gemini-4-neon-high',
+        timestamp: '2026-12-07T04:00:02.000Z',
+      }),
     ].join('\n') + '\n');
 
     await fs.writeFile(sourceBrainLogPath, JSON.stringify({
@@ -130,14 +142,30 @@ test('AntigravityForkProvider clones the native SQLite conversation, rewrites tr
     }
 
     // Verify CloudCLI transcript & brain context token usage are immediately available on the fork
+    // without duplicating parent cumulative usage records into Usage totals.
     const forkedTranscript = await readTranscript(forked.providerSessionId);
     assert.equal(forkedTranscript.meta?.sessionId, forked.providerSessionId);
     assert.equal(forkedTranscript.meta?.title, 'Original title (fork)');
     assert.equal(forkedTranscript.messages.length, 1);
     assert.equal(forkedTranscript.messages[0]?.content, 'Hello');
+    assert.equal(forkedTranscript.usage.length, 0);
 
     const forkedContextUsage = await readAntigravityContextTokenUsage(forked.providerSessionId);
     assert.equal(forkedContextUsage?.used, 10_300);
+
+    // Reject fork and roll back when source JSONL transcript is missing
+    await fs.unlink(sourceJsonlPath);
+    const dbFilesBefore = await fs.readdir(path.dirname(sourceDbPath));
+    await assert.rejects(
+      () => forkProvider.forkSession({
+        providerSessionId: sourceId,
+        jsonlPath: sourceJsonlPath,
+        projectPath: '/workspace/demo',
+      }),
+      (error: unknown) => error instanceof AppError && error.code === 'FORK_SOURCE_NOT_READY',
+    );
+    const dbFilesAfter = await fs.readdir(path.dirname(sourceDbPath));
+    assert.deepEqual(dbFilesAfter, dbFilesBefore, 'failed fork must roll back the copied SQLite DB');
 
     // Reject message-level anchor forks explicitly
     await assert.rejects(

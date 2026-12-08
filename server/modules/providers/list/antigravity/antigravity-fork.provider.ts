@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import Database from 'better-sqlite3';
 
+import { isAntigravityConversationActive } from '@/modules/providers/list/antigravity/antigravity-runtime.provider.js';
 import {
   antigravityBrainTranscriptPathFor,
   antigravityConversationDbPathFor,
@@ -29,11 +30,14 @@ async function copyCloudcliTranscript(
   title?: string,
 ): Promise<void> {
   await ensureTranscriptsRoot();
-  let raw = '';
+  let raw: string;
   try {
     raw = await fsp.readFile(sourceJsonlPath, 'utf8');
   } catch {
-    return;
+    throw new AppError('Source transcript for this Antigravity session could not be read.', {
+      code: 'FORK_SOURCE_NOT_READY',
+      statusCode: 409,
+    });
   }
 
   let updatedMeta = false;
@@ -43,22 +47,26 @@ async function copyCloudcliTranscript(
     if (!trimmed) {
       continue;
     }
-    if (!updatedMeta) {
-      try {
-        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-        if (parsed.type === 'meta') {
-          updatedMeta = true;
-          outputLines.push(JSON.stringify({
-            ...parsed,
-            sessionId: forkProviderSessionId,
-            title: title?.trim() || parsed.title || null,
-            createdAt: new Date().toISOString(),
-          }));
-          continue;
-        }
-      } catch {
-        // Keep malformed line untouched.
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      // Exclude inherited cumulative usage records so the Usage dashboard does
+      // not double-count parent turns on the forked session. Current-turn
+      // context size comes from the copied native brain transcript log.
+      if (parsed.type === 'usage') {
+        continue;
       }
+      if (!updatedMeta && parsed.type === 'meta') {
+        updatedMeta = true;
+        outputLines.push(JSON.stringify({
+          ...parsed,
+          sessionId: forkProviderSessionId,
+          title: title?.trim() || parsed.title || null,
+          createdAt: new Date().toISOString(),
+        }));
+        continue;
+      }
+    } catch {
+      // Keep malformed line untouched.
     }
     outputLines.push(trimmed);
   }
@@ -100,6 +108,13 @@ export class AntigravityForkProvider implements IProviderFork {
           statusCode: 400,
         },
       );
+    }
+
+    if (isAntigravityConversationActive(input.providerSessionId)) {
+      throw new AppError('Cannot fork an Antigravity session while a turn is still running.', {
+        code: 'FORK_SOURCE_BUSY',
+        statusCode: 409,
+      });
     }
 
     const sourceDbPath = antigravityConversationDbPathFor(input.providerSessionId);

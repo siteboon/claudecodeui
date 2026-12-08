@@ -60,6 +60,32 @@ type ActiveRun = {
 };
 
 const activeRuns = new Map<string, Set<ActiveRun>>();
+const activeConversationCounts = new Map<string, number>();
+
+function trackActiveConversation(id: string | null | undefined, tracked: Set<string>): void {
+  if (!id || tracked.has(id)) {
+    return;
+  }
+  tracked.add(id);
+  activeConversationCounts.set(id, (activeConversationCounts.get(id) ?? 0) + 1);
+}
+
+function releaseActiveConversations(tracked: Set<string>): void {
+  for (const id of tracked) {
+    const remaining = (activeConversationCounts.get(id) ?? 1) - 1;
+    if (remaining <= 0) {
+      activeConversationCounts.delete(id);
+    } else {
+      activeConversationCounts.set(id, remaining);
+    }
+  }
+  tracked.clear();
+}
+
+/** Reports whether an Antigravity turn is currently in flight (or still persisting) for a provider conversation id. */
+export function isAntigravityConversationActive(providerSessionId: string): boolean {
+  return (activeConversationCounts.get(providerSessionId) ?? 0) > 0;
+}
 
 export function resolveAgyBinary(): string {
   return process.env.AGY_CLI_PATH?.trim()
@@ -160,7 +186,9 @@ export const antigravityRuntime: IProviderRuntime = {
     }
     sessionRuns.add(run);
 
+    const trackedConversations = new Set<string>();
     let conversationId = providerSessionId;
+    trackActiveConversation(conversationId, trackedConversations);
     let resultStatus: string | null = null;
     let exitCode: number | null = null;
     let exitSignal: NodeJS.Signals | null = null;
@@ -183,6 +211,8 @@ export const antigravityRuntime: IProviderRuntime = {
       kind: 'text',
       role: 'user',
       content: command,
+      ...(images.length > 0 ? { images } : {}),
+      ...(files.length > 0 ? { files } : {}),
       sessionId: appSessionId,
       provider: PROVIDER,
     });
@@ -221,6 +251,7 @@ export const antigravityRuntime: IProviderRuntime = {
         return;
       }
       conversationId = id;
+      trackActiveConversation(id, trackedConversations);
       if (id !== providerSessionId) {
         writer.setSessionId?.(id);
         emit(createNormalizedMessage({
@@ -333,6 +364,7 @@ export const antigravityRuntime: IProviderRuntime = {
         resultStatus = typeof result.status === 'string' ? result.status : null;
         if (typeof result.conversation_id === 'string' && result.conversation_id) {
           conversationId = result.conversation_id;
+          trackActiveConversation(result.conversation_id, trackedConversations);
         }
         if (result.usage && typeof result.usage === 'object') {
           turnState.usage = result.usage as Record<string, unknown>;
@@ -401,7 +433,7 @@ export const antigravityRuntime: IProviderRuntime = {
       flushTextSegment();
 
       const processFailed = !run.aborted && ((exitCode !== null && exitCode !== 0) || exitSignal !== null);
-      const failed = sawError || (resultStatus !== null && resultStatus !== 'SUCCESS') || (processFailed && resultStatus !== 'SUCCESS');
+      const failed = sawError || processFailed || (resultStatus !== null && resultStatus !== 'SUCCESS');
       if (failed && stderr.trim()) {
         emit(createNormalizedMessage({
           kind: 'error',
@@ -501,11 +533,13 @@ export const antigravityRuntime: IProviderRuntime = {
         }
       }
 
+      releaseActiveConversations(trackedConversations);
+
       emit(createCompleteMessage({
         provider: PROVIDER,
         sessionId: appSessionId,
         actualSessionId: finalId,
-        exitCode: failed ? (exitCode ?? 1) : 0,
+        exitCode: failed ? (exitCode && exitCode !== 0 ? exitCode : 1) : 0,
         aborted: run.aborted,
       }));
     }

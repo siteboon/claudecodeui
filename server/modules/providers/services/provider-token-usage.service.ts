@@ -630,19 +630,25 @@ export function createProviderTokenUsageService(
 
       if (session.provider === 'antigravity') {
         const brainTranscriptPath = dependencies.getAntigravityBrainTranscriptPath(providerSessionId);
+        let brainLogReadable = false;
         if (dependencies.fileExists(brainTranscriptPath)) {
-          const brainTail = await dependencies.readTextFileTail(brainTranscriptPath, TOKEN_USAGE_TAIL_BYTES);
-          const brainTailUsage = findAntigravityContextTokenUsage(brainTail.content);
-          if (brainTailUsage) {
-            return brainTailUsage;
-          }
-          if (!brainTail.isComplete) {
-            const brainFullUsage = findAntigravityContextTokenUsage(
-              await dependencies.readTextFile(brainTranscriptPath),
-            );
-            if (brainFullUsage) {
-              return brainFullUsage;
+          try {
+            const brainTail = await dependencies.readTextFileTail(brainTranscriptPath, TOKEN_USAGE_TAIL_BYTES);
+            brainLogReadable = true;
+            const brainTailUsage = findAntigravityContextTokenUsage(brainTail.content);
+            if (brainTailUsage) {
+              return brainTailUsage;
             }
+            if (!brainTail.isComplete) {
+              const brainFullUsage = findAntigravityContextTokenUsage(
+                await dependencies.readTextFile(brainTranscriptPath),
+              );
+              if (brainFullUsage) {
+                return brainFullUsage;
+              }
+            }
+          } catch {
+            // Native log disappeared or became unreadable; fall back to the CloudCLI transcript.
           }
         }
 
@@ -654,7 +660,7 @@ export function createProviderTokenUsageService(
           ?? (dependencies.fileExists(defaultTranscriptPath) ? defaultTranscriptPath : null);
 
         if (!sessionFilePath) {
-          if (dependencies.fileExists(brainTranscriptPath)) {
+          if (brainLogReadable) {
             return emptyAntigravityTokenUsage();
           }
           throw new AppError(`Antigravity session file for "${sessionId}" was not found.`, {

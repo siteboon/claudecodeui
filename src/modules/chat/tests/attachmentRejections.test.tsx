@@ -7,7 +7,10 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 import '@/modules/i18n';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
 import AttachmentRejectionNotice from '@/modules/chat/composer/AttachmentRejectionNotice';
-import { MAX_CHAT_ATTACHMENT_COUNT } from '@/shared/constants';
+import {
+  MAX_CHAT_ATTACHMENT_COUNT,
+  MAX_CHAT_ATTACHMENT_SIZE_BYTES,
+} from '@/shared/constants';
 import type { PermissionMode, Project } from '@/shared/types';
 
 /**
@@ -87,7 +90,7 @@ test('a file over the size limit in a multi-file pick is reported, and the rest 
   await pick([
     fileOfSize('notes.docx', 40 * 1024, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
     fileOfSize('medium.pdf', 5.5 * MB),
-    fileOfSize('large.pdf', 12 * MB),
+    fileOfSize('large.pdf', MAX_CHAT_ATTACHMENT_SIZE_BYTES + 2 * MB),
   ]);
 
   await waitFor(() => assert.equal(latest.attachedFiles.length, 2));
@@ -117,14 +120,14 @@ test('a later pick that overfills the composer names the files left out', async 
 
 test('a clean pick clears the previous notice, and dismissing clears it too', async () => {
   render(<ComposerHarness />);
-  await pick([fileOfSize('large.pdf', 12 * MB)]);
+  await pick([fileOfSize('large.pdf', MAX_CHAT_ATTACHMENT_SIZE_BYTES + 2 * MB)]);
   await waitFor(() => assert.equal(latest.attachmentRejections.length, 1));
 
   await pick([fileOfSize('small.pdf', MB)]);
   await waitFor(() => assert.equal(latest.attachedFiles.length, 1));
   assert.deepEqual(latest.attachmentRejections, []);
 
-  await pick([fileOfSize('large.pdf', 12 * MB)]);
+  await pick([fileOfSize('large.pdf', MAX_CHAT_ATTACHMENT_SIZE_BYTES + 2 * MB)]);
   await waitFor(() => assert.equal(latest.attachmentRejections.length, 1));
   act(() => latest.dismissAttachmentRejections());
   assert.deepEqual(latest.attachmentRejections, []);
@@ -132,7 +135,7 @@ test('a clean pick clears the previous notice, and dismissing clears it too', as
 
 test('an oversized pasted image is reported rather than ignored', async () => {
   render(<ComposerHarness />);
-  const image = fileOfSize('screenshot.png', 11 * MB, 'image/png');
+  const image = fileOfSize('screenshot.png', MAX_CHAT_ATTACHMENT_SIZE_BYTES + MB, 'image/png');
   act(() => {
     latest.handlePaste({
       clipboardData: {
