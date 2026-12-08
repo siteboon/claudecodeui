@@ -76,7 +76,7 @@ async function readHookFile(filePath: string): Promise<HookFile> {
 }
 
 /**
- * Writes the document through a temporary file and a rename, so a reader never
+ * Writes the document through a temporary file and a rename. A reader never
  * sees half a file. A symlinked hooks file keeps its link: the rename lands on
  * the link's target.
  */
@@ -146,8 +146,8 @@ export const sessionHookConfig = {
 
   /**
    * Adds the command hook as a matcher group of its own. A hook of ours that
-   * is already there has its command replaced, so a moved Node binary or
-   * script is picked up without a second entry.
+   * is already there has its command replaced: a moved Node binary or script
+   * gives one entry with the new command.
    */
   async install(target: SessionHookTarget): Promise<void> {
     const file = await readHookFile(target.filePath);

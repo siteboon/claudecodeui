@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { AutoLearnProposal, AutoLearnProvider } from '@/shared/types.js';
 import { AppError, readObjectRecord } from '@/shared/utils.js';
 
-import { AUTO_LEARN_FILES } from './auto-learn-hook.js';
+import { AUTO_LEARN_FILES, findRepositoryRoot, listProjectInstructionFiles } from './auto-learn-hook.js';
 
 type AutoLearnProposalsDependencies = {
   /** The Auto learn data directory, where the worker stores proposals. */
@@ -18,7 +18,7 @@ type AutoLearnProposalsDependencies = {
 /** A proposal as Settings shows it: with the file an approval would change or create. */
 type AutoLearnProposalCard = AutoLearnProposal & { targetPath: string };
 
-/** The instruction file each CLI loads from a project. */
+/** The instruction file a project gets when it holds none the CLI loads. */
 const PROJECT_INSTRUCTION_FILE: Record<AutoLearnProvider, string> = { claude: 'CLAUDE.md', codex: 'AGENTS.md' };
 
 /** Where each CLI loads a project's skills from, under the project directory. */
@@ -49,30 +49,22 @@ function readStoredProposal(value: unknown): AutoLearnProposal | null {
 }
 
 /**
- * The instruction file a project proposal goes to: the nearest one from the
- * session's directory up to the root of its repository, the files the CLI
- * loads for that directory. A project with none gets one where the session
- * ran.
+ * The instruction file a project proposal goes to: the nearest file the CLI
+ * loads for the session's directory, inside the session's repository. For a
+ * Claude Code session in a project that holds an `AGENTS.md` and no
+ * `CLAUDE.md`, that is the `AGENTS.md`. A new `CLAUDE.md` there would stop
+ * Claude Code from reading the `AGENTS.md`. A project with no such file gets
+ * one where the session ran.
  */
-async function resolveProjectInstructionFile(cwd: string, fileName: string): Promise<string> {
-  const directories = [cwd];
-  // Parents count only inside a repository. Outside one, a parent's file belongs to other projects too.
-  for (let directory = cwd; !await pathExists(path.join(directory, '.git'));) {
-    const parent = path.dirname(directory);
-    if (parent === directory) {
-      directories.length = 1;
-      break;
-    }
-    directories.push(parent);
-    directory = parent;
-  }
-  for (const directory of directories) {
-    const candidate = path.join(directory, fileName);
-    if (await pathExists(candidate)) {
-      return candidate;
-    }
-  }
-  return path.join(cwd, fileName);
+function resolveProjectInstructionFile(provider: AutoLearnProvider, cwd: string, userFile: string): string {
+  const repositoryRoot = findRepositoryRoot(cwd);
+  const nearest = listProjectInstructionFiles(provider, cwd, userFile)
+    // A parent's file outside the repository belongs to other projects too, and a local file holds the user's own notes.
+    .filter((filePath) => (
+      !path.relative(repositoryRoot, filePath).startsWith('..') && path.basename(filePath) !== 'CLAUDE.local.md'
+    ))
+    .at(-1);
+  return nearest ?? path.join(cwd, PROJECT_INSTRUCTION_FILE[provider]);
 }
 
 /**
@@ -118,9 +110,10 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
         : dependencies.userSkillsDirectory(proposal.provider);
       return path.join(skillsDirectory, proposal.name as string, 'SKILL.md');
     }
+    const userFile = dependencies.userInstructionFile(proposal.provider);
     return proposal.scope === 'project'
-      ? resolveProjectInstructionFile(proposal.cwd, PROJECT_INSTRUCTION_FILE[proposal.provider])
-      : dependencies.userInstructionFile(proposal.provider);
+      ? resolveProjectInstructionFile(proposal.provider, proposal.cwd, userFile)
+      : userFile;
   };
 
   const list = async (): Promise<{ proposals: AutoLearnProposalCard[] }> => {

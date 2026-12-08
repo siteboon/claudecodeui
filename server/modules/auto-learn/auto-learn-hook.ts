@@ -99,9 +99,23 @@ const MAX_PROPOSALS_PER_RUN = 8;
 const MAX_INSTRUCTION_CHARS = 2_000;
 const MAX_SKILL_BODY_CHARS = 20_000;
 const MAX_LINE_CHARS = 500;
-// How much instruction text a learner of another CLI is given, and how far imports are followed.
-const MAX_INSTRUCTIONS_CHARS = 100_000;
-const MAX_IMPORT_DEPTH = 3;
+// How much instruction text a learner of another CLI is given.
+const MAX_INSTRUCTIONS_CHARS = 200_000;
+// Claude Code follows an import inside an imported file this many files deep.
+const MAX_IMPORT_HOPS = 4;
+
+/**
+ * The instruction files each CLI looks for in a directory of a project, in
+ * the order it reads them. Claude Code reads every one that exists. Codex
+ * reads the first that exists and holds text.
+ */
+const PROJECT_INSTRUCTION_FILES: Record<AutoLearnProvider, string[]> = {
+  claude: ['CLAUDE.md', path.join('.claude', 'CLAUDE.md'), 'CLAUDE.local.md'],
+  codex: ['AGENTS.override.md', 'AGENTS.md'],
+};
+
+/** What Claude Code reads in a project where none of its own files exists. */
+const CLAUDE_FALLBACK_INSTRUCTION_FILES = ['AGENTS.md', path.join('.claude', 'AGENTS.md')];
 
 /** What the learner is told about each CLI: its name and the instruction files it loads. */
 const PROVIDER_FACTS: Record<AutoLearnProvider, { name: string; projectFile: string; userFile: string }> = {
@@ -361,69 +375,150 @@ function readTranscriptLines(transcriptPath: string, offset: number, size: numbe
 // Learner: one headless run of the CLI the learner belongs to
 // ---------------------------------------------------------------------------
 
+/** True for a regular file of at least `minimumSize` bytes. A link counts as the file it points at. */
+function isFile(filePath: string, minimumSize = 0): boolean {
+  try {
+    const stats = fs.statSync(filePath);
+    return stats.isFile() && stats.size >= minimumSize;
+  } catch {
+    return false;
+  }
+}
+
+function resolveRealPath(filePath: string): string {
+  try {
+    return fs.realpathSync(filePath);
+  } catch {
+    return filePath;
+  }
+}
+
 /**
- * Adds an instruction file to `parts`, then the files it imports. Claude Code
- * imports with `@path`, relative to the importing file or from `~`. A file
- * is read once, and a path that names no file is taken for a mention.
+ * Used by the worker, and by the Auto learn proposals service to keep a
+ * project proposal inside its project: the root of the repository that holds
+ * `cwd`, or `cwd` itself outside a repository.
  */
-function collectInstructionFile(filePath: string, depth: number, seen: Set<string>, parts: string[]): void {
-  let resolvedPath: string;
+export function findRepositoryRoot(cwd: string): string {
+  let directory = cwd;
+  while (!fs.existsSync(path.join(directory, '.git'))) {
+    const parent = path.dirname(directory);
+    if (parent === directory) {
+      return cwd;
+    }
+    directory = parent;
+  }
+  return directory;
+}
+
+/** `last` and the directories above it up to `first`, outermost first. */
+function listDirectories(first: string, last: string): string[] {
+  const directories = [last];
+  while (directories[0] !== first) {
+    const parent = path.dirname(directories[0]);
+    if (parent === directories[0]) {
+      break;
+    }
+    directories.unshift(parent);
+  }
+  return directories;
+}
+
+/**
+ * Used by the worker, and by the Auto learn proposals service to find the
+ * file a project proposal goes to: the instruction files a CLI loads from the
+ * directories of a session that runs in `cwd`, outermost directory first.
+ *
+ * Claude Code reads `CLAUDE.md`, `.claude/CLAUDE.md` and `CLAUDE.local.md` in
+ * `cwd` and in every directory above it. Where none of them exists, it reads
+ * `AGENTS.md` and `.claude/AGENTS.md` in those directories. Codex reads one
+ * file per directory from the root of the repository down to `cwd`:
+ * `AGENTS.override.md`, or `AGENTS.md` without it.
+ *
+ * `userFile` is the CLI's user-level instruction file. For a session under
+ * the home directory it sits in a directory above `cwd`, and it is no project
+ * file.
+ */
+export function listProjectInstructionFiles(provider: AutoLearnProvider, cwd: string, userFile?: string): string[] {
+  if (!path.isAbsolute(cwd)) {
+    return [];
+  }
+  const userFilePath = userFile ? resolveRealPath(userFile) : '';
+  const listExisting = (directory: string, names: string[], minimumSize = 0): string[] => names
+    .map((name) => path.join(directory, name))
+    .filter((filePath) => isFile(filePath, minimumSize) && resolveRealPath(filePath) !== userFilePath);
+
+  if (provider === 'codex') {
+    return listDirectories(findRepositoryRoot(cwd), cwd)
+      .flatMap((directory) => listExisting(directory, PROJECT_INSTRUCTION_FILES.codex, 1).slice(0, 1));
+  }
+  const directories = listDirectories(path.parse(cwd).root, cwd);
+  const ownFiles = directories.flatMap((directory) => listExisting(directory, PROJECT_INSTRUCTION_FILES.claude));
+  return ownFiles.length > 0
+    ? ownFiles
+    : directories.flatMap((directory) => listExisting(directory, CLAUDE_FALLBACK_INSTRUCTION_FILES));
+}
+
+/**
+ * Adds an instruction file to `parts`, then the files it imports, `hops`
+ * files deep. Claude Code imports with `@path`, relative to the importing
+ * file or from `~`, and leaves an `@path` inside a code span or a fenced
+ * block alone. A file is read once, and a path that names no file is taken
+ * for a mention.
+ */
+function collectInstructionFile(filePath: string, hops: number, seen: Set<string>, parts: string[]): void {
+  const resolvedPath = resolveRealPath(filePath);
+  if (seen.has(resolvedPath) || !isFile(resolvedPath)) {
+    return;
+  }
   let text: string;
   try {
-    resolvedPath = fs.realpathSync(filePath);
-    if (seen.has(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
-      return;
-    }
     text = fs.readFileSync(resolvedPath, 'utf8');
   } catch {
     return;
   }
   seen.add(resolvedPath);
   parts.push(`--- ${filePath} ---\n${text.trim()}`);
-  if (depth >= MAX_IMPORT_DEPTH) {
+  if (hops <= 0) {
     return;
   }
-  for (const [, importPath] of text.matchAll(/(?:^|\s)@((?:~\/|\.{1,2}\/|\/)?[\w.-][\w./-]*)/g)) {
+  const prose = text.replace(/^\s*(```|~~~)[\s\S]*?^\s*\1/gm, '').replace(/`[^`\n]*`/g, '');
+  for (const [, importPath] of prose.matchAll(/(?:^|\s)@((?:~\/|\.{1,2}\/|\/)?[\w.-][\w./-]*)/g)) {
     const target = importPath.startsWith('~/')
       ? path.join(os.homedir(), importPath.slice(2))
       : path.resolve(path.dirname(resolvedPath), importPath);
-    collectInstructionFile(target, depth + 1, seen, parts);
+    collectInstructionFile(target, hops - 1, seen, parts);
   }
 }
 
 /**
  * Used by the worker, and by the module's tests: the instructions the
- * session's CLI loads, as text for a learner of another CLI. The user-level
- * file comes first, then the project's files from the root of its repository
- * down to the session's directory.
+ * session's CLI loads, as text for a learner of another CLI. The project's
+ * files stand first, then the user-level file. A text over the limit loses
+ * its end.
  */
 export function readSessionInstructions(session: QueuedSession, config: AutoLearnConfig): string {
-  const parts: string[] = [];
-  const seen = new Set<string>();
   const userFile = config.instructionFiles[session.provider];
-  if (userFile) {
-    collectInstructionFile(userFile, 0, seen, parts);
-  }
+  // Codex has no imports, and reads an override file in its home in place of the usual one.
+  const hops = session.provider === 'claude' ? MAX_IMPORT_HOPS : 0;
+  const userFiles = userFile && session.provider === 'codex'
+    ? [path.join(path.dirname(userFile), PROJECT_INSTRUCTION_FILES.codex[0]), userFile]
+      .filter((filePath) => isFile(filePath, 1))
+      .slice(0, 1)
+    : [userFile ?? ''];
 
-  // Parents count only inside a repository. Outside one, a parent's file belongs to other projects too.
-  const directories = [session.cwd];
-  for (let directory = session.cwd; directory && !fs.existsSync(path.join(directory, '.git'));) {
-    const parent = path.dirname(directory);
-    if (parent === directory) {
-      directories.length = 1;
-      break;
-    }
-    directories.push(parent);
-    directory = parent;
+  // The user's files are claimed first: one a project file imports as well stays with the user's.
+  const seen = new Set<string>();
+  const userParts: string[] = [];
+  for (const filePath of userFiles) {
+    collectInstructionFile(filePath, hops, seen, userParts);
   }
-  for (const directory of directories.reverse()) {
-    if (directory) {
-      collectInstructionFile(path.join(directory, PROVIDER_FACTS[session.provider].projectFile), 0, seen, parts);
-    }
+  const projectParts: string[] = [];
+  for (const filePath of listProjectInstructionFiles(session.provider, session.cwd, userFile)) {
+    collectInstructionFile(filePath, hops, seen, projectParts);
   }
 
   // A closing tag inside a file must not end the instructions block early.
-  const text = parts.join('\n\n').replace(/<\/instructions/gi, '<\\/instructions');
+  const text = [...projectParts, ...userParts].join('\n\n').replace(/<\/instructions/gi, '<\\/instructions');
   return text.length > MAX_INSTRUCTIONS_CHARS ? `${text.slice(0, MAX_INSTRUCTIONS_CHARS)}\n[cut]` : text;
 }
 

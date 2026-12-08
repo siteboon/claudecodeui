@@ -95,6 +95,42 @@ test('the list names the file each proposal would change, oldest first', async (
   }
 });
 
+test('a project instruction goes to the nearest file its CLI reads, and never hides an AGENTS.md from Claude Code', async () => {
+  const { home, repository, project, service, store, cleanup } = await setup();
+  try {
+    const claudeProposal = await store({});
+    const codexProposal = await store({ provider: 'codex' });
+    const targets = async (): Promise<string[]> => (await service.list()).proposals.map((proposal) => proposal.targetPath);
+
+    // A project with an AGENTS.md alone: both CLIs read it. A new CLAUDE.md would stop Claude Code from reading it.
+    await writeFile(path.join(repository, 'AGENTS.md'), 'Run make check.\n');
+    // A file above the repository belongs to other projects too.
+    await writeFile(path.join(home, 'work', 'AGENTS.md'), 'For every project.\n');
+    assert.deepEqual(await targets(), [path.join(repository, 'AGENTS.md'), path.join(repository, 'AGENTS.md')]);
+    const afterApproval = await service.approve(claudeProposal);
+    assert.equal(await readFile(path.join(repository, 'AGENTS.md'), 'utf8'), 'Run make check.\n\nUse pnpm in this project, never npm.\n');
+    assert.deepEqual(afterApproval.proposals.map((proposal) => proposal.id), [codexProposal]);
+
+    // Codex reads an override file in place of the AGENTS.md next to it.
+    await writeFile(path.join(project, 'AGENTS.override.md'), 'Skip the slow suite.\n');
+    await store({});
+    assert.deepEqual(await targets(), [path.join(project, 'AGENTS.override.md'), path.join(repository, 'AGENTS.md')]);
+
+    // The user's local file makes Claude Code skip AGENTS.md, and takes no proposal itself.
+    await writeFile(path.join(project, 'CLAUDE.local.md'), 'My sandbox URL.\n');
+    assert.equal((await targets())[1], path.join(project, 'CLAUDE.md'));
+
+    // A CLAUDE.md counts in either of its two places, and the nearest one is taken.
+    await mkdir(path.join(repository, '.claude'));
+    await writeFile(path.join(repository, '.claude', 'CLAUDE.md'), 'Use pnpm.\n');
+    assert.equal((await targets())[1], path.join(repository, '.claude', 'CLAUDE.md'));
+    await writeFile(path.join(project, 'CLAUDE.md'), 'App rules.\n');
+    assert.equal((await targets())[1], path.join(project, 'CLAUDE.md'));
+  } finally {
+    await cleanup();
+  }
+});
+
 test('approving an instruction appends its text to the file and drops the proposal', async () => {
   const { home, repository, project, proposalsDirectory, service, store, cleanup } = await setup();
   try {
