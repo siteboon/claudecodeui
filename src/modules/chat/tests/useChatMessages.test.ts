@@ -92,6 +92,53 @@ test('rebuilds a tool-use UI message when its separately received result changes
   assert.equal(afterResultChange[0]?.toolResult?.content, 'updated file contents');
 });
 
+const question = 'How should the report be exported?';
+const questionToolInput = {
+  questions: [{ question, header: 'Export format', options: [{ label: 'Markdown' }, { label: 'Text' }] }],
+};
+const questionCall = message('question-call', {
+  kind: 'tool_use',
+  toolId: 'question-1',
+  toolName: 'AskUserQuestion',
+  toolInput: JSON.stringify(questionToolInput),
+});
+const questionReply = message('question-reply', {
+  kind: 'tool_result',
+  toolId: 'question-1',
+  content: `Your questions have been answered: "${question}"="Markdown". You can now continue with these answers in mind.`,
+});
+
+for (const { label, result, answers } of [
+  { label: 'plain acknowledgement', result: questionReply, answers: { [question]: 'Markdown' } },
+  {
+    label: 'structured answer over acknowledgement',
+    result: { ...questionReply, toolUseResult: { answers: { [question]: 'Text' } } },
+    answers: { [question]: 'Text' },
+  },
+  { label: 'skipped question', result: { ...questionReply, content: 'The user did not answer the questions.' } },
+  { label: 'failed tool result', result: { ...questionReply, isError: true } },
+]) {
+  test(`updates the original live question card for a ${label}`, () => {
+    const [pending] = normalizedToChatMessages([questionCall]);
+    const rows = normalizedToChatMessages([questionCall, result]);
+
+    assert.equal(rows.length, 1);
+    assert.notStrictEqual(rows[0], pending);
+    assert.deepEqual(JSON.parse(String(rows[0]?.toolInput)), {
+      ...questionToolInput,
+      ...(answers && { answers }),
+    });
+    assert.equal(pending?.toolInput, questionCall.toolInput);
+  });
+}
+
+test('preserves the canonical answers already attached to a history row', () => {
+  const toolInput = { ...questionToolInput, answers: { [question]: 'Text' } };
+  const historyCall = { ...questionCall, toolInput, toolResult: { content: questionReply.content!, isError: false } };
+  const [row] = normalizedToChatMessages([historyCall]);
+  assert.deepEqual(JSON.parse(String(row?.toolInput)), toolInput);
+});
+
 test('preserves existing UI objects when an older message is prepended', () => {
   const first = message('first', { content: 'First loaded message' });
   const second = message('second', { content: 'Second loaded message' });
