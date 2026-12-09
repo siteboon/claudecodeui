@@ -1292,6 +1292,8 @@ async function queryClaudeSDK(
   const launchedAllowedTools: string[] = [...(options.toolsSettings?.allowedTools ?? [])];
   // The array `canUseTool` reads, once the SDK options exist.
   let liveAllowedTools: string[] = [];
+  // The entries of `liveAllowedTools` a takeover added, so a later one can take them back.
+  const takeoverAllowedTools = new Set<string>();
   // Settles the call that handed a later turn to this process.
   let finishAdoptedTurn: () => void = () => {};
 
@@ -1414,9 +1416,23 @@ async function queryClaudeSDK(
 
     // Until the CLI has read it, a `result` belongs to an earlier turn.
     pendingSteerIds.add(uuid);
-    for (const tool of nextOptions.toolsSettings?.allowedTools ?? []) {
+    // Permissions granted by an earlier takeover end when this turn no longer
+    // lists them; the ones the process was launched with cannot be withdrawn
+    // (the guard above refuses the takeover then).
+    const nextAllowedTools: string[] = nextOptions.toolsSettings?.allowedTools ?? [];
+    for (const tool of [...takeoverAllowedTools]) {
+      if (!nextAllowedTools.includes(tool)) {
+        takeoverAllowedTools.delete(tool);
+        const index = liveAllowedTools.indexOf(tool);
+        if (index !== -1) {
+          liveAllowedTools.splice(index, 1);
+        }
+      }
+    }
+    for (const tool of nextAllowedTools) {
       if (!liveAllowedTools.includes(tool)) {
         liveAllowedTools.push(tool);
+        takeoverAllowedTools.add(tool);
       }
     }
     ws = nextWriter;

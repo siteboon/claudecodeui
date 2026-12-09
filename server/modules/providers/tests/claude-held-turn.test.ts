@@ -31,11 +31,13 @@ type Process = {
   /** stdin length at each `backgroundTasks()` call. */
   backgrounded: number[];
   backgroundFails: boolean;
+  /** The options the process was started with; `canUseTool` is the live permission check. */
+  options: AnyRecord;
 };
 
 function createProcesses() {
   const processes: Process[] = [];
-  const createQuery: NonNullable<ProviderRuntimeContext['createQuery']> = ({ prompt }) => {
+  const createQuery: NonNullable<ProviderRuntimeContext['createQuery']> = ({ prompt, options }) => {
     const queue: Array<Record<string, unknown> | null> = [];
     let wake: (() => void) | null = null;
     let released = false;
@@ -47,6 +49,7 @@ function createProcesses() {
       stopped: [],
       backgrounded: [],
       backgroundFails: false,
+      options,
     };
     processes.push(proc);
     void (async () => {
@@ -281,5 +284,42 @@ test('a tool permission added meanwhile does not cost the running agent', async 
     await waitFor(() => proc.stdin.length === 2);
     assert.equal(processes.length, 1);
     assert.deepEqual(proc.stopped, []);
+  });
+});
+
+/** What the running process does with a tool call: `allow`, or `ask` when the user would be prompted. */
+async function permissionFor(proc: Process, toolName: string, input: AnyRecord): Promise<string> {
+  const abort = new AbortController();
+  const decision = (proc.options.canUseTool as (name: string, input: AnyRecord, ctx: AnyRecord) => Promise<AnyRecord>)(
+    toolName, input, { signal: abort.signal },
+  );
+  const outcome = await Promise.race([decision, settle().then(() => null)]);
+  if (outcome) return String(outcome.behavior);
+  abort.abort();
+  await decision;
+  return 'ask';
+}
+
+test('a tool permission added on takeover and withdrawn later is revoked on the running process', async () => {
+  await withSession(async ({ processes, send }) => {
+    const { proc } = await holdWithAgent(send, processes, BASE_OPTIONS);
+    assert.equal(await permissionFor(proc, 'Bash', { command: 'ls -la' }), 'ask', 'not allowed at launch');
+
+    // Taken over with Bash allowed: the running process honours it.
+    const second = send('next', { ...BASE_OPTIONS, toolsSettings: { allowedTools: ['Read', 'Bash(ls:*)'] } });
+    await waitFor(() => proc.stdin.length === 2);
+    proc.emit(init());
+    proc.emit(echo(proc.stdin[1]));
+    proc.emit(result());
+    await waitFor(() => second.resolved());
+    assert.equal(await permissionFor(proc, 'Bash', { command: 'ls -la' }), 'allow');
+
+    // The next turn withdraws it. The process still takes the turn, and the permission is gone.
+    const third = send('again', BASE_OPTIONS);
+    await waitFor(() => proc.stdin.length === 3);
+    assert.equal(processes.length, 1, 'the process is still reused');
+    assert.equal(await permissionFor(proc, 'Bash', { command: 'ls -la' }), 'ask', 'the withdrawn permission no longer applies');
+    assert.equal(await permissionFor(proc, 'Read', { file_path: '/x' }), 'allow', 'what was always allowed stays');
+    void third;
   });
 });
