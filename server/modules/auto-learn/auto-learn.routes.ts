@@ -1,7 +1,7 @@
 import express from 'express';
 
 import type { AutoLearnProvider } from '@/shared/types.js';
-import { AppError, readObjectRecord } from '@/shared/utils.js';
+import { AppError, readObjectRecord, readStringArray } from '@/shared/utils.js';
 
 import type { createAutoLearnProposalsService } from './auto-learn-proposals.service.js';
 import type { createAutoLearnService } from './auto-learn.service.js';
@@ -34,6 +34,22 @@ function readUpdate(body: unknown) {
   };
 }
 
+/**
+ * Reads what the user's card showed for a proposal: the file an approval
+ * goes to, and the import lines of a file it creates.
+ */
+function readReviewedTarget(body: unknown) {
+  const input = readObjectRecord(body) ?? {};
+  if (typeof input.targetPath !== 'string' || !input.targetPath) {
+    throw invalidInput('targetPath must be the file the proposal\'s card names');
+  }
+  const targetImports = input.targetImports === undefined ? undefined : readStringArray(input.targetImports);
+  if (input.targetImports !== undefined && targetImports?.length !== (input.targetImports as unknown[]).length) {
+    throw invalidInput('targetImports must be the import lines the proposal\'s card shows');
+  }
+  return { targetPath: input.targetPath, targetImports };
+}
+
 /** Creates thin Auto learn transport handlers around the application services. */
 export function createAutoLearnRouter(
   service: ReturnType<typeof createAutoLearnService>,
@@ -51,7 +67,9 @@ export function createAutoLearnRouter(
 
   router.get('/proposals', respond(() => proposals.list()));
   router.get('/proposals/count', respond(() => proposals.count()));
-  router.post('/proposals/:proposalId/approve', respond((req) => proposals.approve(String(req.params.proposalId))));
+  router.post('/proposals/:proposalId/approve', respond((req) => (
+    proposals.approve(String(req.params.proposalId), readReviewedTarget(req.body))
+  )));
   router.delete('/proposals/:proposalId', respond((req) => proposals.dismiss(String(req.params.proposalId))));
   return router;
 }

@@ -63,8 +63,9 @@ function readStoredProposal(value: unknown): AutoLearnProposal | null {
  * Code reads there, and Claude Code keeps reading them through it. Claude Code
  * skips an import that leaves the session's directory in a run without a
  * terminal. Where an `AGENTS.md` it reads sits above the session's directory,
- * the proposal is appended to the nearest `AGENTS.md`, and no `CLAUDE.md` is
- * created.
+ * no `CLAUDE.md` is created: the proposal goes to the nearest `AGENTS.md`
+ * inside the repository, or to a new one where the session ran. Claude Code
+ * reads that file next to the ones above it.
  */
 function resolveProjectInstructionTarget(
   provider: AutoLearnProvider,
@@ -92,7 +93,9 @@ function resolveProjectInstructionTarget(
       !path.relative(repositoryRoot, filePath).startsWith('..') && path.basename(filePath) !== 'CLAUDE.local.md'
     ))
     .at(-1);
-  return { targetPath: nearest ?? path.join(cwd, PROJECT_INSTRUCTION_FILE[provider]) };
+  // A new CLAUDE.md here would stop Claude Code from reading the AGENTS.md files above it.
+  const newFileName = readsAgentsFiles ? 'AGENTS.md' : PROJECT_INSTRUCTION_FILE[provider];
+  return { targetPath: nearest ?? path.join(cwd, newFileName) };
 }
 
 /**
@@ -182,10 +185,39 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
         statusCode: 409,
       });
     }
-    await mkdir(path.dirname(targetPath), { recursive: true });
+    // The outermost folder this call had to create, for the case the write below fails.
+    const createdDirectory = await mkdir(path.dirname(targetPath), { recursive: true });
     // A JSON string is a YAML double-quoted scalar: the description holds whatever characters it likes.
     const frontMatter = `---\nname: ${proposal.name}\ndescription: ${JSON.stringify(proposal.description ?? '')}\n---\n`;
-    await writeFile(targetPath, `${frontMatter}\n${proposal.text.trim()}\n`, { flag: 'wx' });
+    try {
+      await writeFile(targetPath, `${frontMatter}\n${proposal.text.trim()}\n`, { flag: 'wx' });
+    } catch (error) {
+      // An empty skill folder left behind would refuse every later approval as a skill that exists.
+      if (createdDirectory) {
+        await rm(createdDirectory, { recursive: true, force: true });
+      }
+      throw error;
+    }
+  };
+
+  // The proposals a decision is running for. A second request for one of them is refused, and
+  // an instruction is never appended twice.
+  const decidingIds = new Set<string>();
+
+  /** Runs one decision on a proposal, and no other on the same proposal until it has ended. */
+  const decide = async <Result>(id: string, operation: () => Promise<Result>): Promise<Result> => {
+    if (decidingIds.has(id)) {
+      throw new AppError('Another request is deciding this proposal.', {
+        code: 'AUTO_LEARN_PROPOSAL_BUSY',
+        statusCode: 409,
+      });
+    }
+    decidingIds.add(id);
+    try {
+      return await operation();
+    } finally {
+      decidingIds.delete(id);
+    }
   };
 
   return {
@@ -196,30 +228,48 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
       return { count: (await readProposalFiles()).length };
     },
 
-    /** Applies a proposal the user approved, drops it, and returns the proposals still waiting. */
-    async approve(id: string) {
-      const proposal = await readProposal(id);
-      if (proposal.scope === 'project' && !await pathExists(proposal.cwd)) {
-        throw new AppError(`The project directory ${proposal.cwd} no longer exists.`, {
-          code: 'AUTO_LEARN_PROJECT_MISSING',
-          statusCode: 409,
-        });
-      }
-      const { targetPath, targetImports } = resolveTarget(proposal);
-      if (proposal.kind === 'skill') {
-        await createSkill(targetPath, proposal);
-      } else {
-        await appendInstruction(targetPath, proposal.text, targetImports);
-      }
-      await rm(path.join(proposalsDirectory, `${id}.json`), { force: true });
-      return list();
+    /**
+     * Applies a proposal the user approved, drops it, and returns the
+     * proposals still waiting. `reviewed` is what the user's card showed. The
+     * project's files may have changed since, and with them the file the
+     * proposal goes to: such an approval is refused, and the card is to be
+     * read again.
+     */
+    approve(id: string, reviewed: Pick<AutoLearnProposalCard, 'targetPath' | 'targetImports'>) {
+      return decide(id, async () => {
+        const proposal = await readProposal(id);
+        if (proposal.scope === 'project' && !await pathExists(proposal.cwd)) {
+          throw new AppError(`The project directory ${proposal.cwd} no longer exists.`, {
+            code: 'AUTO_LEARN_PROJECT_MISSING',
+            statusCode: 409,
+          });
+        }
+        const { targetPath, targetImports } = resolveTarget(proposal);
+        const hasSameTarget = targetPath === reviewed.targetPath
+          && (targetImports ?? []).join('\n') === (reviewed.targetImports ?? []).join('\n');
+        if (!hasSameTarget) {
+          throw new AppError(`This proposal now goes to ${targetPath}. Read its card again before approving it.`, {
+            code: 'AUTO_LEARN_TARGET_CHANGED',
+            statusCode: 409,
+          });
+        }
+        if (proposal.kind === 'skill') {
+          await createSkill(targetPath, proposal);
+        } else {
+          await appendInstruction(targetPath, proposal.text, targetImports);
+        }
+        await rm(path.join(proposalsDirectory, `${id}.json`), { force: true });
+        return list();
+      });
     },
 
     /** Drops a proposal the user dismissed and returns the proposals still waiting. Nothing else is written. */
-    async dismiss(id: string) {
-      await readProposal(id);
-      await rm(path.join(proposalsDirectory, `${id}.json`), { force: true });
-      return list();
+    dismiss(id: string) {
+      return decide(id, async () => {
+        await readProposal(id);
+        await rm(path.join(proposalsDirectory, `${id}.json`), { force: true });
+        return list();
+      });
     },
   };
 }

@@ -84,7 +84,8 @@ function stubApi({ loaded = status(), proposals = [], answerUpdate, answerDecisi
     }
     const decision = url.match(/\/api\/auto-learn\/proposals\/([^/]+)(\/approve)?$/);
     if (decision && (method === 'POST' || method === 'DELETE')) {
-      const sent = `${method === 'POST' ? 'approve' : 'dismiss'} ${decision[1]}`;
+      // An approval is recorded with its body: the file and the imports the card showed.
+      const sent = method === 'POST' ? `approve ${decision[1]} ${String(init?.body)}` : `dismiss ${decision[1]}`;
       changes.push(sent);
       return (answerDecision ?? (() => json({ proposals: [] })))(sent);
     }
@@ -287,7 +288,7 @@ test('a proposal card shows the text, the file it goes to, and why', async () =>
 });
 
 test('a card for a CLAUDE.md that will be created next to an AGENTS.md says so, with the import it starts with', async () => {
-  stubApi({ proposals: [{ ...INSTRUCTION, targetImports: ['@AGENTS.md'] }] });
+  const changes = stubApi({ proposals: [{ ...INSTRUCTION, targetImports: ['@AGENTS.md'] }] });
   render(<AutoLearnSettingsTab />);
 
   await screen.findByText(INSTRUCTION.text);
@@ -296,12 +297,16 @@ test('a card for a CLAUDE.md that will be created next to an AGENTS.md says so, 
   assert.equal(card.queryByText(/Appends to/) === null, true);
   assert.ok(card.getByText('/work/app/CLAUDE.md'));
   assert.ok(card.getByText('The new file starts with @AGENTS.md, and Claude Code keeps reading AGENTS.md through it.'));
+
+  // The approval names the file and the import the card shows.
+  fireEvent.click(card.getByRole('button', { name: 'Approve' }));
+  await waitFor(() => assert.deepEqual(changes, ['approve p-1 {"targetPath":"/work/app/CLAUDE.md","targetImports":["@AGENTS.md"]}']));
 });
 
 test('approving and dismissing send the proposal\'s id, take the cards the server leaves, and tell the sidebar', async () => {
   const changes = stubApi({
     proposals: [INSTRUCTION, SKILL],
-    answerDecision: (decision) => json({ proposals: decision === 'approve p-1' ? [SKILL] : [] }),
+    answerDecision: (decision) => json({ proposals: decision.startsWith('approve p-1 ') ? [SKILL] : [] }),
   });
   const changed = vi.fn();
   window.addEventListener(AUTO_LEARN_PROPOSALS_CHANGED_EVENT, changed);
@@ -317,7 +322,7 @@ test('approving and dismissing send the proposal\'s id, take the cards the serve
     fireEvent.click(within(cardOf(SKILL_TEXT)).getByRole('button', { name: 'Dismiss' }));
     assert.ok(await screen.findByText('No proposals are waiting.'));
 
-    assert.deepEqual(changes, ['approve p-1', 'dismiss p-2']);
+    assert.deepEqual(changes, ['approve p-1 {"targetPath":"/work/app/CLAUDE.md"}', 'dismiss p-2']);
     assert.equal(changed.mock.calls.length, 2);
   } finally {
     window.removeEventListener(AUTO_LEARN_PROPOSALS_CHANGED_EVENT, changed);

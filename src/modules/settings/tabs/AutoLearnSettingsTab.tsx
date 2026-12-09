@@ -146,7 +146,7 @@ export default function AutoLearnSettingsTab() {
             proposal={proposal}
             isDeciding={pendingId === proposal.id}
             isDisabled={pendingId !== null}
-            onApprove={() => void approve(proposal.id)}
+            onApprove={() => void approve(proposal)}
             onDismiss={() => void dismiss(proposal.id)}
           />
         ))}

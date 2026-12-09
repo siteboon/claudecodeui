@@ -3,7 +3,7 @@ import {
   getStoredAuthToken,
   storeAuthToken,
 } from '@/shared/authToken';
-import type { AutoLearnLearner } from '@/shared/types';
+import type { AutoLearnLearner, AutoLearnProposal } from '@/shared/types';
 import { IS_PLATFORM } from '@/shared/utils';
 import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
 
@@ -619,8 +619,10 @@ export const api = {
     // writes the proposal's change; both answers return the proposals still waiting.
     proposals: () => get('/api/auto-learn/proposals'),
     proposalCount: () => get('/api/auto-learn/proposals/count'),
-    approveProposal: (proposalId: string) =>
-      post(`/api/auto-learn/proposals/${encodeURIComponent(proposalId)}/approve`),
+    // `reviewed` is the file and the imports the proposal's card showed. The server
+    // answers 409 when the proposal goes elsewhere by now.
+    approveProposal: (proposalId: string, reviewed: Pick<AutoLearnProposal, 'targetPath' | 'targetImports'>) =>
+      post(`/api/auto-learn/proposals/${encodeURIComponent(proposalId)}/approve`, reviewed),
     dismissProposal: (proposalId: string) => del(`/api/auto-learn/proposals/${encodeURIComponent(proposalId)}`),
   },
 

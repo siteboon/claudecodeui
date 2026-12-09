@@ -32,8 +32,8 @@ async function withAutoLearnApi(runTest: (call: Call, updates: unknown[]) => Pro
   const proposals = {
     list: async () => WAITING,
     count: async () => ({ count: 1 }),
-    approve: async (id: string) => {
-      updates.push(`approve ${id}`);
+    approve: async (id: string, reviewed: unknown) => {
+      updates.push(`approve ${id} ${JSON.stringify(reviewed)}`);
       return { proposals: [] };
     },
     dismiss: async (id: string) => {
@@ -100,9 +100,34 @@ test('the proposal routes list, count, approve and dismiss by id', async () => {
     assert.deepEqual(await call('GET', undefined, '/proposals'), { status: 200, json: WAITING });
     assert.deepEqual(await call('GET', undefined, '/proposals/count'), { status: 200, json: { count: 1 } });
 
-    assert.deepEqual(await call('POST', undefined, '/proposals/p-1/approve'), { status: 200, json: { proposals: [] } });
+    // An approval names what the card showed: the file, and the imports of a file it creates.
+    const reviewed = { targetPath: '/work/app/CLAUDE.md', targetImports: ['@AGENTS.md'] };
+    assert.deepEqual(await call('POST', { ...reviewed, extra: 1 }, '/proposals/p-1/approve'), { status: 200, json: { proposals: [] } });
+    assert.deepEqual(await call('POST', { targetPath: '/work/app/CLAUDE.md' }, '/proposals/p-3/approve'), { status: 200, json: { proposals: [] } });
     assert.deepEqual(await call('DELETE', undefined, '/proposals/p-2'), { status: 200, json: { proposals: [] } });
-    assert.deepEqual(updates, ['approve p-1', 'dismiss p-2']);
+    assert.deepEqual(updates, [
+      `approve p-1 ${JSON.stringify(reviewed)}`,
+      'approve p-3 {"targetPath":"/work/app/CLAUDE.md"}',
+      'dismiss p-2',
+    ]);
+  });
+});
+
+test('an approval that does not name what its card showed is refused before the service sees it', async () => {
+  await withAutoLearnApi(async (call, updates) => {
+    for (const body of [
+      undefined,
+      {},
+      { targetPath: '' },
+      { targetPath: 5 },
+      { targetPath: '/work/app/CLAUDE.md', targetImports: '@AGENTS.md' },
+      { targetPath: '/work/app/CLAUDE.md', targetImports: ['@AGENTS.md', 5] },
+    ]) {
+      const refused = await call('POST', body, '/proposals/p-1/approve');
+      assert.equal(refused.status, 400);
+      assert.equal(refused.json.error.code, 'AUTO_LEARN_INVALID_INPUT');
+    }
+    assert.deepEqual(updates, []);
   });
 });
 

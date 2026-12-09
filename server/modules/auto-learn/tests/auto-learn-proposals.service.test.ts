@@ -8,6 +8,14 @@ import type { AutoLearnProposal } from '@/shared/types.js';
 
 import { createAutoLearnProposalsService } from '../auto-learn-proposals.service.js';
 
+type ProposalsService = ReturnType<typeof createAutoLearnProposalsService>;
+
+/** Approves a proposal the way Settings does: with the file and the imports its card shows at that moment. */
+const approveAsReviewed = (service: ProposalsService) => async (id: string) => {
+  const card = (await service.list()).proposals.find((proposal) => proposal.id === id);
+  return service.approve(id, { targetPath: card?.targetPath ?? '', targetImports: card?.targetImports });
+};
+
 /** A home with a repository in it, and a proposals service over that home. */
 async function setup() {
   const home = await mkdtemp(path.join(os.tmpdir(), 'auto-learn-proposals-'));
@@ -114,7 +122,7 @@ test('a Claude Code proposal for a project with an AGENTS.md alone creates a CLA
     ]);
 
     // The new file starts with the imports: Claude Code keeps reading the AGENTS.md files through them.
-    const afterFirst = await service.approve(first);
+    const afterFirst = await approveAsReviewed(service)(first);
     assert.equal(
       await readFile(path.join(project, 'CLAUDE.md'), 'utf8'),
       '@AGENTS.md\n@.claude/AGENTS.md\n\nUse pnpm in this project, never npm.\n',
@@ -126,7 +134,7 @@ test('a Claude Code proposal for a project with an AGENTS.md alone creates a CLA
       { targetPath: afterFirst.proposals[0].targetPath, targetImports: afterFirst.proposals[0].targetImports },
       { targetPath: path.join(project, 'CLAUDE.md'), targetImports: undefined },
     );
-    await service.approve(afterFirst.proposals[0].id);
+    await approveAsReviewed(service)(afterFirst.proposals[0].id);
     assert.equal(
       await readFile(path.join(project, 'CLAUDE.md'), 'utf8'),
       '@AGENTS.md\n@.claude/AGENTS.md\n\nUse pnpm in this project, never npm.\n\nRun the linter before a commit.\n',
@@ -143,13 +151,17 @@ test('a project instruction goes to the nearest file its CLI reads, and never hi
     const codexProposal = await store({ provider: 'codex' });
     const targets = async (): Promise<string[]> => (await service.list()).proposals.map((proposal) => proposal.targetPath);
 
+    // An AGENTS.md above the repository belongs to other projects too, and takes no proposal. Claude Code
+    // reads it for this session, and a new CLAUDE.md would stop that: a new AGENTS.md takes the proposal.
+    await writeFile(path.join(home, 'work', 'AGENTS.md'), 'For every project.\n');
+    assert.deepEqual(await targets(), [path.join(project, 'AGENTS.md'), path.join(project, 'AGENTS.md')]);
+    assert.deepEqual((await service.list()).proposals.map((proposal) => proposal.targetImports), [undefined, undefined]);
+
     // The AGENTS.md sits above the session's directory. Claude Code skips an import that leaves that
     // directory, and a new CLAUDE.md would stop it from reading the AGENTS.md: the AGENTS.md takes the proposal.
     await writeFile(path.join(repository, 'AGENTS.md'), 'Run make check.\n');
-    // A file above the repository belongs to other projects too.
-    await writeFile(path.join(home, 'work', 'AGENTS.md'), 'For every project.\n');
     assert.deepEqual(await targets(), [path.join(repository, 'AGENTS.md'), path.join(repository, 'AGENTS.md')]);
-    const afterApproval = await service.approve(claudeProposal);
+    const afterApproval = await approveAsReviewed(service)(claudeProposal);
     assert.equal(await readFile(path.join(repository, 'AGENTS.md'), 'utf8'), 'Run make check.\n\nUse pnpm in this project, never npm.\n');
     assert.deepEqual(afterApproval.proposals.map((proposal) => proposal.id), [codexProposal]);
     assert.equal(afterApproval.proposals[0].targetImports, undefined);
@@ -182,17 +194,17 @@ test('approving an instruction appends its text to the file and drops the propos
     const userProposal = await store({ scope: 'user', text: '  Answer briefly.  ' });
     const newFileProposal = await store({ provider: 'codex', text: '- Run make check before a commit.' });
 
-    const afterFirst = await service.approve(projectProposal);
+    const afterFirst = await approveAsReviewed(service)(projectProposal);
     assert.equal(
       await readFile(path.join(repository, 'CLAUDE.md'), 'utf8'),
       '# Repo\n\n- Existing rule.\n\nUse pnpm in this project, never npm.\n',
     );
     assert.deepEqual(afterFirst.proposals.map((proposal) => proposal.id), [userProposal, newFileProposal]);
 
-    await service.approve(userProposal);
+    await approveAsReviewed(service)(userProposal);
     assert.equal(await readFile(path.join(home, '.claude', 'CLAUDE.md'), 'utf8'), 'Answer briefly.\n');
 
-    await service.approve(newFileProposal);
+    await approveAsReviewed(service)(newFileProposal);
     assert.equal(await readFile(path.join(project, 'AGENTS.md'), 'utf8'), '- Run make check before a commit.\n');
     assert.deepEqual(await readdir(proposalsDirectory), []);
   } finally {
@@ -207,7 +219,7 @@ test('an instruction approved for a linked file lands in the file the link point
     await writeFile(steeringFile, '# Steering\n');
     await symlink(steeringFile, path.join(home, '.claude', 'CLAUDE.md'));
 
-    await service.approve(await store({ scope: 'user', text: 'Answer briefly.' }));
+    await approveAsReviewed(service)(await store({ scope: 'user', text: 'Answer briefly.' }));
 
     assert.equal(await readFile(steeringFile, 'utf8'), '# Steering\n\nAnswer briefly.\n');
     assert.equal((await lstat(path.join(home, '.claude', 'CLAUDE.md'))).isSymbolicLink(), true);
@@ -223,7 +235,7 @@ test('approving a skill creates it, and one of the same name is never overwritte
     const projectSkill = await store({ ...skill });
     const userSkill = await store({ ...skill, provider: 'codex', scope: 'user' });
 
-    await service.approve(projectSkill);
+    await approveAsReviewed(service)(projectSkill);
     assert.equal(
       await readFile(path.join(project, '.claude', 'skills', 'release-notes', 'SKILL.md'), 'utf8'),
       '---\nname: release-notes\ndescription: "Writes release notes: \\"what changed\\", when a release is cut."\n---\n\n1. Read the log.\n2. Group the changes.\n',
@@ -233,10 +245,86 @@ test('approving a skill creates it, and one of the same name is never overwritte
     const existing = path.join(home, '.codex', 'skills', 'release-notes', 'SKILL.md');
     await mkdir(path.dirname(existing), { recursive: true });
     await writeFile(existing, 'mine\n');
-    await assert.rejects(service.approve(userSkill), { code: 'AUTO_LEARN_SKILL_EXISTS', statusCode: 409 });
+    await assert.rejects(approveAsReviewed(service)(userSkill), { code: 'AUTO_LEARN_SKILL_EXISTS', statusCode: 409 });
     assert.equal(await readFile(existing, 'utf8'), 'mine\n');
     // The refused proposal still waits.
     assert.deepEqual(await readdir(proposalsDirectory), [`${userSkill}.json`]);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a skill whose file cannot be written leaves no folder behind, and the approval can be repeated', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'needs POSIX permissions and a user other than root' : false,
+}, async () => {
+  const { home, service, store, cleanup } = await setup();
+  const skillsDirectory = path.join(home, '.claude', 'skills');
+  try {
+    const skill = await store({ kind: 'skill', scope: 'user', name: 'release-notes', description: 'Writes release notes.', text: '1. Read the log.' });
+    await mkdir(skillsDirectory);
+
+    // New folders get no permissions at all: the skill's folder is created, and the file in it is refused.
+    const previousMask = process.umask(0o777);
+    try {
+      await assert.rejects(approveAsReviewed(service)(skill), { code: 'EACCES' });
+    } finally {
+      process.umask(previousMask);
+    }
+    assert.deepEqual(await readdir(skillsDirectory), []);
+
+    await approveAsReviewed(service)(skill);
+    assert.match(await readFile(path.join(skillsDirectory, 'release-notes', 'SKILL.md'), 'utf8'), /^---\nname: release-notes\n/);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('an approval is refused when the proposal goes to another file than its card showed', async () => {
+  const { repository, project, proposalsDirectory, service, store, cleanup } = await setup();
+  try {
+    await writeFile(path.join(repository, 'CLAUDE.md'), '# Repo\n');
+    const proposal = await store({});
+    const [card] = (await service.list()).proposals;
+    assert.equal(card.targetPath, path.join(repository, 'CLAUDE.md'));
+
+    // A nearer CLAUDE.md appears after the card was shown.
+    await writeFile(path.join(project, 'CLAUDE.md'), '# App\n');
+    await assert.rejects(service.approve(proposal, { targetPath: card.targetPath }), {
+      code: 'AUTO_LEARN_TARGET_CHANGED',
+      statusCode: 409,
+      message: `This proposal now goes to ${path.join(project, 'CLAUDE.md')}. Read its card again before approving it.`,
+    });
+    assert.equal(await readFile(path.join(repository, 'CLAUDE.md'), 'utf8'), '# Repo\n');
+    assert.equal(await readFile(path.join(project, 'CLAUDE.md'), 'utf8'), '# App\n');
+    assert.deepEqual(await readdir(proposalsDirectory), [`${proposal}.json`]);
+
+    // The imports of a file the approval creates are part of what the card showed.
+    await rm(path.join(repository, 'CLAUDE.md'));
+    await rm(path.join(project, 'CLAUDE.md'));
+    await writeFile(path.join(project, 'AGENTS.md'), 'Run make check.\n');
+    await assert.rejects(service.approve(proposal, { targetPath: path.join(project, 'CLAUDE.md') }), { code: 'AUTO_LEARN_TARGET_CHANGED' });
+    await service.approve(proposal, { targetPath: path.join(project, 'CLAUDE.md'), targetImports: ['@AGENTS.md'] });
+    assert.equal(await readFile(path.join(project, 'CLAUDE.md'), 'utf8'), '@AGENTS.md\n\nUse pnpm in this project, never npm.\n');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('two requests for one proposal apply it once', async () => {
+  const { repository, service, store, cleanup } = await setup();
+  try {
+    await writeFile(path.join(repository, 'CLAUDE.md'), '# Repo\n');
+    const proposal = await store({});
+    const reviewed = { targetPath: path.join(repository, 'CLAUDE.md') };
+
+    const [first, second] = await Promise.allSettled([service.approve(proposal, reviewed), service.approve(proposal, reviewed)]);
+    assert.equal(first.status, 'fulfilled');
+    assert.equal(second.status, 'rejected');
+    assert.equal((second as PromiseRejectedResult).reason.code, 'AUTO_LEARN_PROPOSAL_BUSY');
+    assert.equal(await readFile(path.join(repository, 'CLAUDE.md'), 'utf8'), '# Repo\n\nUse pnpm in this project, never npm.\n');
+
+    // The decision has ended: the proposal is gone, and a late request finds none.
+    await assert.rejects(service.approve(proposal, reviewed), { code: 'AUTO_LEARN_PROPOSAL_NOT_FOUND' });
   } finally {
     await cleanup();
   }
@@ -265,14 +353,14 @@ test('a proposal that is gone, or an id that is no file name, is refused', async
     await writeFile(outside, JSON.stringify({ id: 'outside', provider: 'claude', kind: 'instruction', scope: 'user', cwd: home, text: 'x' }));
 
     for (const id of ['missing', '../../outside', '..%2F..%2Foutside', '']) {
-      await assert.rejects(service.approve(id), { code: 'AUTO_LEARN_PROPOSAL_NOT_FOUND', statusCode: 404 });
+      await assert.rejects(approveAsReviewed(service)(id), { code: 'AUTO_LEARN_PROPOSAL_NOT_FOUND', statusCode: 404 });
       await assert.rejects(service.dismiss(id), { code: 'AUTO_LEARN_PROPOSAL_NOT_FOUND' });
     }
     assert.equal(JSON.parse(await readFile(outside, 'utf8')).id, 'outside');
 
     // A project that was deleted since: nothing to append to, and the proposal stays for a dismissal.
     const orphan = await store({ cwd: path.join(home, 'deleted-project') });
-    await assert.rejects(service.approve(orphan), { code: 'AUTO_LEARN_PROJECT_MISSING', statusCode: 409 });
+    await assert.rejects(approveAsReviewed(service)(orphan), { code: 'AUTO_LEARN_PROJECT_MISSING', statusCode: 409 });
     assert.deepEqual(await readdir(proposalsDirectory), [`${orphan}.json`]);
   } finally {
     await cleanup();

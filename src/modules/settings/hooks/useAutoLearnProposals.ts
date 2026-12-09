@@ -61,7 +61,10 @@ export function useAutoLearnProposals() {
     proposals,
     pendingId,
     error,
-    approve: (proposalId: string) => decide(proposalId, api.autoLearn.approveProposal),
+    // An approval names the file and the imports its card shows. The server refuses it when they have changed since.
+    approve: ({ id, targetPath, targetImports }: AutoLearnProposal) => (
+      decide(id, (proposalId) => api.autoLearn.approveProposal(proposalId, { targetPath, targetImports }))
+    ),
     dismiss: (proposalId: string) => decide(proposalId, api.autoLearn.dismissProposal),
   };
 }
