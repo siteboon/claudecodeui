@@ -179,23 +179,29 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
 
   /** Creates the skill. One of the same name is left as it is, and the approval is refused. */
   const createSkill = async (targetPath: string, proposal: AutoLearnProposal): Promise<void> => {
-    if (await pathExists(path.dirname(targetPath))) {
-      throw new AppError(`A skill named "${proposal.name}" already exists at ${path.dirname(targetPath)}.`, {
+    const skillDirectory = path.dirname(targetPath);
+    // The folders above the skill's own are shared with other skills, and stay whatever happens below.
+    await mkdir(path.dirname(skillDirectory), { recursive: true });
+    try {
+      // The skill's own folder is created here or not at all: one that exists is a skill of that name.
+      await mkdir(skillDirectory);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        throw error;
+      }
+      throw new AppError(`A skill named "${proposal.name}" already exists at ${skillDirectory}.`, {
         code: 'AUTO_LEARN_SKILL_EXISTS',
         statusCode: 409,
       });
     }
-    // The outermost folder this call had to create, for the case the write below fails.
-    const createdDirectory = await mkdir(path.dirname(targetPath), { recursive: true });
     // A JSON string is a YAML double-quoted scalar: the description holds whatever characters it likes.
     const frontMatter = `---\nname: ${proposal.name}\ndescription: ${JSON.stringify(proposal.description ?? '')}\n---\n`;
     try {
       await writeFile(targetPath, `${frontMatter}\n${proposal.text.trim()}\n`, { flag: 'wx' });
     } catch (error) {
       // An empty skill folder left behind would refuse every later approval as a skill that exists.
-      if (createdDirectory) {
-        await rm(createdDirectory, { recursive: true, force: true });
-      }
+      // It is this approval's own folder, and the only one removed.
+      await rm(skillDirectory, { recursive: true, force: true });
       throw error;
     }
   };

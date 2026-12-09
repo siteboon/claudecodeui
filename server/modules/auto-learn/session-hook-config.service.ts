@@ -1,4 +1,5 @@
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { readFile, readlink, realpath, stat } from 'node:fs/promises';
+import path from 'node:path';
 
 import { AppError, decodeSettingsFile, readObjectRecord, writeFileAtomically } from '@/shared/utils.js';
 
@@ -33,6 +34,11 @@ type HookFile = {
   mode: number | null;
   /** The byte order mark the file starts with. The file is written back in the encoding it names. */
   byteOrderMark: 'none' | 'utf8' | 'utf16le';
+  /**
+   * Where the document is written: the file itself, or the file a link
+   * points at. A link stays a link, also one whose file does not exist yet.
+   */
+  writePath: string;
 };
 
 const BYTE_ORDER_MARKS = {
@@ -55,21 +61,32 @@ const invalidFile = (filePath: string, reason: string): AppError => new AppError
 async function readHookFile(filePath: string): Promise<HookFile> {
   let bytes: Buffer;
   let mode: number;
+  let writePath: string;
   try {
     bytes = await readFile(filePath);
     mode = (await stat(filePath)).mode & 0o777;
+    writePath = await realpath(filePath);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { document: {}, indent: '  ', trailingNewline: true, mode: null, byteOrderMark: 'none' };
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw error;
     }
-    throw error;
+    // No file. A link whose file is gone names the place the new file goes to.
+    const linkedPath = await readlink(filePath).then((target) => path.resolve(path.dirname(filePath), target), () => null);
+    return {
+      document: {},
+      indent: '  ',
+      trailingNewline: true,
+      mode: null,
+      byteOrderMark: 'none',
+      writePath: linkedPath ?? filePath,
+    };
   }
 
   const byteOrderMark = (['utf16le', 'utf8'] as const)
     .find((name) => bytes.subarray(0, BYTE_ORDER_MARKS[name].length).equals(BYTE_ORDER_MARKS[name])) ?? 'none';
   const text = decodeSettingsFile(bytes);
   if (!text.trim()) {
-    return { document: {}, indent: '  ', trailingNewline: true, mode, byteOrderMark };
+    return { document: {}, indent: '  ', trailingNewline: true, mode, byteOrderMark, writePath };
   }
 
   let parsed: unknown;
@@ -89,6 +106,7 @@ async function readHookFile(filePath: string): Promise<HookFile> {
     trailingNewline: text.endsWith('\n'),
     mode,
     byteOrderMark,
+    writePath,
   };
 }
 
@@ -97,13 +115,12 @@ async function readHookFile(filePath: string): Promise<HookFile> {
  * A symlinked hooks file keeps its link: the new file lands on the link's
  * target.
  */
-async function writeHookFile(filePath: string, file: HookFile, document: JsonRecord): Promise<void> {
-  const targetPath = file.mode === null ? filePath : await realpath(filePath);
+async function writeHookFile(file: HookFile, document: JsonRecord): Promise<void> {
   const text = JSON.stringify(document, null, file.indent) + (file.trailingNewline ? '\n' : '');
   const bytes = file.byteOrderMark === 'none'
     ? Buffer.from(text, 'utf8')
     : Buffer.concat([BYTE_ORDER_MARKS[file.byteOrderMark], Buffer.from(text, file.byteOrderMark)]);
-  await writeFileAtomically(targetPath, bytes, file.mode ?? 0o600);
+  await writeFileAtomically(file.writePath, bytes, file.mode ?? 0o600);
 }
 
 /** The matcher groups registered for an event; refuses a shape the CLI itself would not load. */
@@ -183,7 +200,7 @@ export const sessionHookConfig = {
       hooks[target.event] = [...groups, { hooks: [{ type: 'command', command: target.command }] }];
       document.hooks = hooks;
     }
-    await writeHookFile(target.filePath, file, document);
+    await writeHookFile(file, document);
   },
 
   /**
@@ -216,6 +233,6 @@ export const sessionHookConfig = {
         delete document.hooks;
       }
     }
-    await writeHookFile(target.filePath, file, document);
+    await writeHookFile(file, document);
   },
 };

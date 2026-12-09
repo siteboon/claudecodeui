@@ -172,6 +172,32 @@ test('a file that is not a JSON object is refused and left untouched', async () 
   }
 });
 
+test('a link to a hooks file that does not exist stays a link, and the file is created where it points', async (t) => {
+  const { filePath, target, cleanup } = await hooksFile();
+  const realPath = path.join(path.dirname(filePath), 'real-settings.json');
+  try {
+    try {
+      // A relative link, the way a synced config folder holds one.
+      await symlink('real-settings.json', filePath, 'file');
+    } catch (error) {
+      // Windows links a file only in Developer Mode or for an administrator.
+      if (!SYMLINK_UNSUPPORTED_CODES.has((error as NodeJS.ErrnoException).code ?? '')) {
+        throw error;
+      }
+      t.skip('File links cannot be created in this environment');
+      return;
+    }
+    assert.equal(await sessionHookConfig.isInstalled(target), false);
+
+    await sessionHookConfig.install(target);
+    assert.equal((await lstat(filePath)).isSymbolicLink(), true);
+    assert.equal(JSON.parse(await readFile(realPath, 'utf8')).hooks.SessionEnd.length, 1);
+    assert.equal(await sessionHookConfig.isInstalled(target), true);
+  } finally {
+    await cleanup();
+  }
+});
+
 test('a symlinked hooks file stays a link and its target takes the change', async (t) => {
   const { filePath, target, cleanup } = await hooksFile();
   const realPath = path.join(path.dirname(filePath), 'real-settings.json');

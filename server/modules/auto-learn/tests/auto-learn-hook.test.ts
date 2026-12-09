@@ -514,8 +514,9 @@ test('a learner of another CLI is given the session\'s instruction files, and ru
     await writeFile(path.join(project, 'AGENTS.md'), 'Written for Codex.\n');
     await writeFile(transcriptPath, `${line({ type: 'user', message: { role: 'user', content: 'Run the linter before a commit.' } })}\n`);
 
-    // `~` in an import is the home of the user the hook runs as.
-    await fireHook('claude', { session_id: 'abc-123', transcript_path: transcriptPath, cwd: project }, { HOME: path.join(root, 'home') });
+    // `~` in an import is the home of the user the hook runs as: `HOME` on POSIX, `USERPROFILE` on Windows.
+    const home = path.join(root, 'home');
+    await fireHook('claude', { session_id: 'abc-123', transcript_path: transcriptPath, cwd: project }, { HOME: home, USERPROFILE: home });
     await waitForWorker();
 
     const calls = await readCalls();

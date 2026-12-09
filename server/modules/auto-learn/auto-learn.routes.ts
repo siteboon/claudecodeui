@@ -43,8 +43,12 @@ function readReviewedTarget(body: unknown) {
   if (typeof input.targetPath !== 'string' || !input.targetPath) {
     throw invalidInput('targetPath must be the file the proposal\'s card names');
   }
-  const targetImports = input.targetImports === undefined ? undefined : readStringArray(input.targetImports);
-  if (input.targetImports !== undefined && targetImports?.length !== (input.targetImports as unknown[]).length) {
+  if (input.targetImports === undefined) {
+    return { targetPath: input.targetPath };
+  }
+  // Every entry has to be a string: the reader below drops the ones that are not.
+  const targetImports = readStringArray(input.targetImports);
+  if (!Array.isArray(input.targetImports) || targetImports?.length !== input.targetImports.length) {
     throw invalidInput('targetImports must be the import lines the proposal\'s card shows');
   }
   return { targetPath: input.targetPath, targetImports };

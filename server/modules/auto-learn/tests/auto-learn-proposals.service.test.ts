@@ -273,7 +273,9 @@ test('a skill whose file cannot be written leaves no folder behind, and the appr
   const skillsDirectory = path.join(home, '.claude', 'skills');
   try {
     const skill = await store({ kind: 'skill', scope: 'user', name: 'release-notes', description: 'Writes release notes.', text: '1. Read the log.' });
-    await mkdir(skillsDirectory);
+    // The skills folder is shared: another skill lives in it.
+    await mkdir(path.join(skillsDirectory, 'changelog'), { recursive: true });
+    await writeFile(path.join(skillsDirectory, 'changelog', 'SKILL.md'), 'mine\n');
 
     // New folders get no permissions at all: the skill's folder is created, and the file in it is refused.
     const previousMask = process.umask(0o777);
@@ -282,7 +284,9 @@ test('a skill whose file cannot be written leaves no folder behind, and the appr
     } finally {
       process.umask(previousMask);
     }
-    assert.deepEqual(await readdir(skillsDirectory), []);
+    // The failed skill's own folder is gone, and nothing else.
+    assert.deepEqual(await readdir(skillsDirectory), ['changelog']);
+    assert.equal(await readFile(path.join(skillsDirectory, 'changelog', 'SKILL.md'), 'utf8'), 'mine\n');
 
     await approveAsReviewed(service)(skill);
     assert.match(await readFile(path.join(skillsDirectory, 'release-notes', 'SKILL.md'), 'utf8'), /^---\nname: release-notes\n/);

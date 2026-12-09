@@ -122,6 +122,10 @@ test('an approval that does not name what its card showed is refused before the 
       { targetPath: 5 },
       { targetPath: '/work/app/CLAUDE.md', targetImports: '@AGENTS.md' },
       { targetPath: '/work/app/CLAUDE.md', targetImports: ['@AGENTS.md', 5] },
+      { targetPath: '/work/app/CLAUDE.md', targetImports: null },
+      { targetPath: '/work/app/CLAUDE.md', targetImports: {} },
+      { targetPath: '/work/app/CLAUDE.md', targetImports: 5 },
+      { targetPath: '/work/app/CLAUDE.md', targetImports: false },
     ]) {
       const refused = await call('POST', body, '/proposals/p-1/approve');
       assert.equal(refused.status, 400);
