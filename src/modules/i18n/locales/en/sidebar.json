@@ -185,7 +185,7 @@
     "moreHistoryDependents_one": "And {{count}} more.",
     "moreHistoryDependents_other": "And {{count}} more.",
     "removalBusy": "Wait for the affected sessions to finish before continuing.",
-    "removalCleanupFailed": "Sessions were removed, but some transcript files could not be erased.",
+    "removalCleanupFailed": "Sessions were removed. Some transcript files are still pending erasure.",
     "deleteProject": "Remove Project",
     "deleteSession": "Delete Session",
     "confirmDelete": "What would you like to do with",

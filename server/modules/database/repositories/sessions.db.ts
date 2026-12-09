@@ -1,7 +1,7 @@
 import { getConnection } from '@/modules/database/connection.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { normalizeProjectPath } from '@/shared/index.js';
-import type { ClearedContextSegment, SessionForkAncestor } from '@/shared/index.js';
+import type { ClearedContextSegment, PendingTranscriptErasure, SessionForkAncestor } from '@/shared/index.js';
 
 type SessionRow = {
   session_id: string;
@@ -479,15 +479,15 @@ export const sessionsDb = {
    * the session row only ever points at the newest.
    */
   getSupersededTranscriptPaths(sessionId: string): string[] {
-    const db = getConnection();
-    const rows = db
-      .prepare(
-        `SELECT jsonl_path FROM superseded_provider_sessions
-         WHERE session_id = ? AND jsonl_path IS NOT NULL`
-      )
-      .all(sessionId) as Array<{ jsonl_path: string }>;
+    return sessionsDb.getSupersededTranscripts(sessionId).map((row) => row.jsonl_path);
+  },
 
-    return rows.map((row) => row.jsonl_path);
+  /** Lists superseded native IDs and paths before the providers module deletes their app session. */
+  getSupersededTranscripts(sessionId: string): Array<{ provider_session_id: string; jsonl_path: string }> {
+    return getConnection().prepare(
+      `SELECT provider_session_id, jsonl_path FROM superseded_provider_sessions
+       WHERE session_id = ? AND jsonl_path IS NOT NULL ORDER BY provider_session_id`
+    ).all(sessionId) as ReturnType<typeof sessionsDb.getSupersededTranscripts>;
   },
 
   /**
@@ -651,14 +651,51 @@ export const sessionsDb = {
     })();
   },
 
-  /** Removes a prevalidated branch and its superseded mappings for the providers module. */
-  deleteSessions(sessionIds: readonly string[]): void {
-    getConnection().transaction(() => {
+  /** Commits session removal and the providers module's pending file erasures together. */
+  deleteSessions(sessionIds: readonly string[], erasures: readonly PendingTranscriptErasure[] = []): void {
+    const db = getConnection();
+    db.transaction(() => {
+      const enqueue = db.prepare(
+        `INSERT INTO pending_transcript_erasures (path, batch_id, provider, provider_session_id, file_version, directory_identity)
+         VALUES (@path, @batchId, @provider, @providerSessionId, @fileVersion, @directoryIdentity)`
+      );
+      for (const erasure of erasures) enqueue.run(erasure);
       for (const sessionId of sessionIds) {
         sessionsDb.clearSupersededProviderSessions(sessionId);
         sessionsDb.deleteSessionById(sessionId);
       }
     })();
+  },
+
+  /** Reads durable file erasures for the providers module's foreground and restart cleanup. */
+  getPendingTranscriptErasures(): PendingTranscriptErasure[] {
+    return getConnection().prepare(
+      `SELECT path, batch_id AS batchId, provider, provider_session_id AS providerSessionId,
+              file_version AS fileVersion, directory_identity AS directoryIdentity
+       FROM pending_transcript_erasures ORDER BY rowid`
+    ).all() as PendingTranscriptErasure[];
+  },
+
+  /** Keeps provider indexing from reimporting a session while its transcript still exists. */
+  isTranscriptErasurePending(filePath: string, provider: string, providerSessionId: string): boolean {
+    return Boolean(getConnection().prepare(
+      `SELECT 1 FROM pending_transcript_erasures WHERE path = ?
+         OR (provider = ? AND provider_session_id = ?) LIMIT 1`
+    ).get(filePath, provider, providerSessionId));
+  },
+
+  /** Lets Codex resolve a still-present history source while physical erasure is pending. */
+  getPendingTranscriptSource(provider: string, providerSessionId: string): string | null {
+    const row = getConnection().prepare(
+      'SELECT path FROM pending_transcript_erasures WHERE provider = ? AND provider_session_id = ? LIMIT 1'
+    ).get(provider, providerSessionId) as { path: string } | undefined;
+    return row?.path ?? null;
+  },
+
+  /** Removes only the providers module's confirmed erasure from its durable queue. */
+  completeTranscriptErasure(filePath: string, batchId: string): void {
+    getConnection().prepare('DELETE FROM pending_transcript_erasures WHERE path = ? AND batch_id = ?')
+      .run(filePath, batchId);
   },
 
   /**

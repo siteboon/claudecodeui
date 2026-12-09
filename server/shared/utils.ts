@@ -1335,7 +1335,8 @@ export async function buildLookupMap(
  */
 export async function extractFirstValidJsonlData<T>(
   filePath: string,
-  extractor: (parsedJson: unknown) => T | null | undefined
+  extractor: (parsedJson: unknown) => T | null | undefined,
+  onReadError?: (error: unknown) => void,
 ): Promise<T | null> {
   const fileStream = fs.createReadStream(filePath);
   const lineReader = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
@@ -1361,8 +1362,9 @@ export async function extractFirstValidJsonlData<T>(
         return extracted;
       }
     }
-  } catch {
-    // Ignore malformed or missing artifacts so full scans keep progressing.
+  } catch (error) {
+    // Discovery tolerates unavailable artifacts. Erasure checks can fail closed.
+    onReadError?.(error);
   } finally {
     // Close on every exit (match, no match, or stream error) so a malformed
     // artifact cannot leak the file descriptor across repeated watcher scans.

@@ -160,29 +160,43 @@ async function readCodexLiveTurnIds(filePath: string): Promise<string[]> {
 /** Resolve reference-backed history without requiring the source to remain indexed. */
 async function findCodexHistorySource(filePath: string, threadId: string): Promise<string | null> {
   const indexed = sessionsDb.getSessionByProviderSessionId(threadId);
-  if (indexed?.provider === PROVIDER && indexed.jsonl_path) {
+  const recordedPath = (indexed?.provider === PROVIDER ? indexed.jsonl_path : null)
+    ?? sessionsDb.getPendingTranscriptSource(PROVIDER, threadId);
+  if (recordedPath) {
     try {
-      if ((await fsp.stat(indexed.jsonl_path)).isFile()) {
-        return indexed.jsonl_path;
-      }
+      if ((await fsp.stat(recordedPath)).isFile()) return recordedPath;
     } catch {
       // The native CLI can archive a rollout without updating the app row.
     }
   }
 
-  let directory = path.dirname(filePath);
-  while (path.dirname(directory) !== directory) {
-    if (path.basename(directory) === 'sessions' || path.basename(directory) === 'archived_sessions') {
-      const home = path.dirname(directory);
-      for (const storage of ['sessions', 'archived_sessions']) {
-        const found = await findFileWithSuffix(path.join(home, storage), `-${threadId}.jsonl`, 3);
-        if (found) return found;
-      }
-      break;
+  const home = nativeStorageHome(filePath);
+  if (home) {
+    for (const storage of ['sessions', 'archived_sessions']) {
+      const found = await findFileWithSuffix(path.join(home, storage), `-${threadId}.jsonl`, 3);
+      if (found) return found;
     }
-    directory = path.dirname(directory);
   }
   return null;
+}
+
+function nativeStorageHome(filePath: string): string | null {
+  for (let directory = path.dirname(filePath); path.dirname(directory) !== directory; directory = path.dirname(directory)) {
+    if (['sessions', 'archived_sessions'].includes(path.basename(directory))) return path.dirname(directory);
+  }
+  return null;
+}
+
+async function collectNativeRollouts(directory: string, depth: number, paths: string[]): Promise<void> {
+  try {
+    for (const entry of await fsp.readdir(directory, { withFileTypes: true })) {
+      const entryPath = path.join(directory, entry.name);
+      if (entry.isDirectory() && depth > 0) await collectNativeRollouts(entryPath, depth - 1, paths);
+      if (entry.isFile() && entry.name.endsWith('.jsonl')) paths.push(entryPath);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
 }
 
 /**
@@ -194,6 +208,7 @@ async function findCodexHistorySource(filePath: string, threadId: string): Promi
 export async function findCodexHistoryDependents(
   transcriptPaths: ReadonlySet<string>,
   excludedSessionIds: ReadonlySet<string>,
+  options: { includeNative?: boolean } = {},
 ): Promise<Map<string, Set<string>>> {
   const dependents = new Map<string, Set<string>>();
   if (transcriptPaths.size === 0) return dependents;
@@ -207,7 +222,9 @@ export async function findCodexHistoryDependents(
       if (row?.type !== 'session_meta') return null;
       const base = readObjectRecord(readObjectRecord(row.payload)?.history_base);
       return { threadId: readNonEmptyString(base?.thread_id), offset: base?.end_byte_offset };
-    }).then((meta) => meta?.threadId && /^[a-zA-Z0-9-]+$/.test(meta.threadId) &&
+    }, options.includeNative ? (error) => {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    } : undefined).then((meta) => meta?.threadId && /^[a-zA-Z0-9-]+$/.test(meta.threadId) &&
       typeof meta.offset === 'number' && Number.isSafeInteger(meta.offset) && meta.offset >= 0
       ? findCodexHistorySource(filePath, meta.threadId)
       : null);
@@ -215,10 +232,24 @@ export async function findCodexHistoryDependents(
     return source;
   }
 
-  const rows = sessionsDb.getHistoryTranscriptPaths(PROVIDER)
-    .filter((row) => !excludedSessionIds.has(row.session_id));
-  // Bound concurrent file reads without walking the native session directory
-  // for every row. Only reference-backed files need their source resolved.
+  const indexed = sessionsDb.getHistoryTranscriptPaths(PROVIDER);
+  const rows = indexed.filter((row) => !excludedSessionIds.has(row.session_id));
+  if (options.includeNative) {
+    const pendingPaths = sessionsDb.getPendingTranscriptErasures()
+      .filter((record) => record.provider === PROVIDER).map((record) => record.path);
+    const checkedPaths = new Set([...transcriptPaths, ...indexed.map((row) => path.resolve(row.jsonl_path))]);
+    const homes = new Set([...checkedPaths].map(nativeStorageHome).filter((home) => home !== null));
+    const nativePaths = [...pendingPaths];
+    for (const home of homes) {
+      for (const storage of ['sessions', 'archived_sessions']) {
+        await collectNativeRollouts(path.join(home, storage), 3, nativePaths);
+      }
+    }
+    for (const filePath of new Set(nativePaths)) {
+      if (!checkedPaths.has(filePath)) rows.push({ session_id: path.basename(filePath, '.jsonl'), jsonl_path: filePath });
+    }
+  }
+  // Only reference-backed files need their source resolved. Bound concurrent reads.
   for (let offset = 0; offset < rows.length; offset += 12) {
     await Promise.all(rows.slice(offset, offset + 12).map(async (row) => {
       let filePath = path.resolve(row.jsonl_path);

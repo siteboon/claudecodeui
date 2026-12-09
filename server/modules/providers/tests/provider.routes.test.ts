@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import fs from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -8,10 +9,12 @@ import test from 'node:test';
 
 import express, { type NextFunction, type Request, type Response } from 'express';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, getConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import providerRouter from '@/modules/providers/provider.routes.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import type { sessionsService } from '@/modules/providers/services/sessions.service.js';
+import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
+import { retryPendingTranscriptErasures } from '@/modules/providers/services/transcript-erasure.service.js';
 import type { createApiSuccessResponse } from '@/shared/index.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type { BackgroundTaskSummary, WorkflowAgentActivity } from '@/shared/types.js';
@@ -799,7 +802,7 @@ test('deleting Codex history blocks retained references and permits deleting the
   });
 });
 
-test('a branch with an invalid transcript rolls back previously staged files', async () => {
+test('a branch with an invalid transcript is rejected before removing sessions or files', async () => {
   await withProviderServer(async (baseUrl, workspacePath) => {
     const endpoint = `${baseUrl}/api/providers/sessions/root`;
     await mkdir(workspacePath);
@@ -821,5 +824,102 @@ test('a branch with an invalid transcript rolls back previously staged files', a
     assert.equal(await readFile(rootFile, 'utf8'), 'root transcript');
     assert.ok(sessionsDb.getSessionById('root'));
     assert.ok(sessionsDb.getSessionById('child'));
+  });
+});
+
+test('a failed DB deletion leaves the original transcript and rolls back its erasure request', async () => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    await mkdir(workspacePath);
+    const file = path.join(workspacePath, 'session.jsonl');
+    await writeFile(file, 'original transcript');
+    sessionsDb.createSession('session', 'claude', workspacePath, 'Session', undefined, undefined, file);
+    getConnection().exec(`
+      CREATE TRIGGER reject_session_delete BEFORE DELETE ON sessions
+      BEGIN SELECT RAISE(ABORT, 'test deletion failure'); END;
+    `);
+
+    const response = await fetch(`${baseUrl}/api/providers/sessions/session?force=true`, { method: 'DELETE' });
+    assert.equal(response.status, 500);
+    assert.ok(sessionsDb.getSessionById('session'));
+    assert.deepEqual(sessionsDb.getPendingTranscriptErasures(), []);
+    assert.equal(await readFile(file, 'utf8'), 'original transcript');
+  });
+});
+
+test('an erasure survives a restart, suppresses reimport, and waits for native history references', async (t) => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    const nativeSessions = path.join(workspacePath, 'sessions');
+    await mkdir(nativeSessions, { recursive: true });
+    const file = path.join(nativeSessions, 'rollout-source.jsonl');
+    const contents = JSON.stringify({ type: 'session_meta', payload: { id: 'source', cwd: workspacePath } }) + '\n';
+    await writeFile(file, contents);
+    sessionsDb.createSession('source', 'codex', workspacePath, 'Source', undefined, undefined, file);
+    const unlink = fs.unlinkSync;
+    const failure = t.mock.method(fs, 'unlinkSync', (target: Parameters<typeof unlink>[0]) => {
+      if (target !== file) return unlink(target);
+      assert.equal(sessionsDb.getSessionById('source'), null);
+      assert.equal(sessionsDb.getPendingTranscriptErasures()[0]?.path, file);
+      throw Object.assign(new Error('temporary erasure failure'), { code: 'EACCES' });
+    });
+    try {
+      const response = await fetch(`${baseUrl}/api/providers/sessions/source?force=true`, { method: 'DELETE' });
+      assert.equal(response.status, 500);
+      assert.equal((await response.json() as SessionRemovalErrorResponse).error.code, 'SESSION_REMOVAL_CLEANUP_FAILED');
+      assert.equal(failure.mock.callCount(), 1);
+      assert.equal(await readFile(file, 'utf8'), contents);
+    } finally {
+      failure.mock.restore();
+    }
+
+    closeConnection();
+    await initializeDatabase();
+    assert.equal(sessionsDb.getSessionById('source'), null);
+    assert.equal(sessionsDb.getPendingTranscriptErasures()[0]?.path, file);
+    assert.equal((await sessionSynchronizerService.synchronizeProviderFile('codex', file)).indexed, false);
+    assert.equal(sessionsDb.getSessionById('source'), null);
+
+    const childFile = path.join(nativeSessions, 'rollout-child.jsonl');
+    await writeFile(childFile, JSON.stringify({
+      type: 'session_meta',
+      payload: {
+        id: 'child', cwd: workspacePath,
+        history_base: { thread_id: 'source', end_byte_offset: Buffer.byteLength(contents) },
+      },
+    }) + '\n');
+    assert.equal(await retryPendingTranscriptErasures(), false);
+    assert.equal(await readFile(file, 'utf8'), contents);
+    assert.equal(sessionsDb.getSessionById('child'), null);
+
+    await rm(childFile);
+    assert.equal(await retryPendingTranscriptErasures(), true);
+    assert.deepEqual(sessionsDb.getPendingTranscriptErasures(), []);
+    await assert.rejects(readFile(file), { code: 'ENOENT' });
+    assert.equal(await retryPendingTranscriptErasures(), true);
+  });
+});
+
+test('a pending erasure leaves a replacement transcript at the original path intact', async (t) => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    await mkdir(workspacePath);
+    const file = path.join(workspacePath, 'session.jsonl');
+    await writeFile(file, 'original transcript');
+    sessionsDb.createSession('session', 'claude', workspacePath, 'Session', undefined, undefined, file);
+    const unlink = fs.unlinkSync;
+    const failure = t.mock.method(fs, 'unlinkSync', (target: Parameters<typeof unlink>[0]) => {
+      if (target !== file) return unlink(target);
+      throw Object.assign(new Error('temporary erasure failure'), { code: 'EACCES' });
+    });
+    try {
+      const response = await fetch(`${baseUrl}/api/providers/sessions/session?force=true`, { method: 'DELETE' });
+      assert.equal((await response.json() as SessionRemovalErrorResponse).error.code, 'SESSION_REMOVAL_CLEANUP_FAILED');
+    } finally {
+      failure.mock.restore();
+    }
+
+    await rm(file);
+    await writeFile(file, 'replacement transcript');
+    assert.equal(await retryPendingTranscriptErasures(), false);
+    assert.equal(await readFile(file, 'utf8'), 'replacement transcript');
+    assert.equal(sessionsDb.getPendingTranscriptErasures()[0]?.path, file);
   });
 });

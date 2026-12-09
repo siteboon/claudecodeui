@@ -4,13 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
-import { sessionsDb } from '@/modules/database/index.js';
 import {
   extractFirstValidJsonlData,
   findFilesRecursivelyCreatedAfter,
   normalizeSessionName,
   readFileTimestamps,
 } from '@/shared/utils.js';
+import { indexSessionTranscript } from '@/modules/providers/services/transcript-erasure.service.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
 
 type ParsedSession = {
@@ -56,7 +56,7 @@ export class CursorSessionSynchronizer implements IProviderSessionSynchronizer {
       }
 
       const timestamps = await readFileTimestamps(filePath);
-      sessionsDb.createSession(
+      const indexed = indexSessionTranscript(
         parsed.sessionId,
         this.provider,
         parsed.projectPath,
@@ -65,7 +65,7 @@ export class CursorSessionSynchronizer implements IProviderSessionSynchronizer {
         timestamps.updatedAt,
         filePath
       );
-      processed += 1;
+      if (indexed) processed += 1;
     }
 
     return processed;
@@ -85,7 +85,7 @@ export class CursorSessionSynchronizer implements IProviderSessionSynchronizer {
     }
 
     const timestamps = await readFileTimestamps(filePath);
-    return sessionsDb.createSession(
+    return indexSessionTranscript(
       parsed.sessionId,
       this.provider,
       parsed.projectPath,

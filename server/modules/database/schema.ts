@@ -279,6 +279,22 @@ CREATE TABLE IF NOT EXISTS session_pins (
 CREATE INDEX IF NOT EXISTS idx_session_pins_user_order ON session_pins(user_id, pin_id DESC);
 `;
 
+// Kept independently of session rows so a restart can finish an accepted erasure.
+const PENDING_TRANSCRIPT_ERASURES_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS pending_transcript_erasures (
+    path TEXT PRIMARY KEY NOT NULL,
+    batch_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    provider_session_id TEXT,
+    file_version TEXT NOT NULL,
+    directory_identity TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pending_transcript_erasures_batch
+ON pending_transcript_erasures(batch_id);
+CREATE INDEX IF NOT EXISTS idx_pending_transcript_erasures_provider_session
+ON pending_transcript_erasures(provider, provider_session_id);
+`;
+
 export const INIT_SCHEMA_SQL = `
 -- Initialize authentication database
 PRAGMA foreign_keys = ON;
@@ -332,4 +348,6 @@ ${USER_PREFERENCES_TABLE_SCHEMA_SQL}
 ${SESSION_DRAFTS_TABLE_SCHEMA_SQL}
 
 ${SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL}
+
+${PENDING_TRANSCRIPT_ERASURES_SCHEMA_SQL}
 `;
