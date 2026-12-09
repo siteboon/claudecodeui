@@ -1,6 +1,6 @@
 import { readFile, stat } from 'node:fs/promises';
 
-import { claudeUserSettingsPath, readObjectRecord, readStringArray } from '@/shared/utils.js';
+import { readObjectRecord, readStringArray, resolveClaudeUserSettingsPath } from '@/shared/utils.js';
 
 /**
  * The permission rules one Claude settings file contributes.
@@ -105,7 +105,7 @@ export const claudeSettingsPermissionsService = {
   /** `managedPath` is only overridden by tests, which cannot write to the system path. */
   async listRuleSources(managedPath: string = managedSettingsPath()): Promise<ClaudeSettingsPermissionSource[]> {
     return Promise.all([
-      readPermissionSource('user', claudeUserSettingsPath()),
+      readPermissionSource('user', resolveClaudeUserSettingsPath()),
       readPermissionSource('managed', managedPath),
     ]);
   },

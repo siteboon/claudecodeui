@@ -681,6 +681,16 @@ router.get(
   }),
 );
 
+/** Lists the provider's models again where they come from Amazon Bedrock, and returns the catalog. */
+router.post(
+  '/:provider/models/refresh',
+  asyncHandler(async (req: Request, res: Response) => {
+    const provider = parseProvider(req.params.provider);
+    const models = await providerModelsService.refreshProviderModels(provider);
+    res.json(createApiSuccessResponse({ provider, models }));
+  }),
+);
+
 /** Turns "use only my models" on or off for one provider and returns its new catalog. */
 router.put(
   '/:provider/models/custom-only',

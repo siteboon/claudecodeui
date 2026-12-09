@@ -134,6 +134,7 @@ const mergeProviderModels = (
     // Copied so no caller can mutate the shared capability matrix.
     EFFORT_LEVELS: [...readCustomModelEffortLevels(provider)],
     CUSTOM_MODELS_ONLY: customModelsOnly,
+    ...(predefined.BEDROCK ? { BEDROCK: predefined.BEDROCK } : {}),
   };
 };
 
@@ -212,6 +213,17 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
 
   const getProviderModels = async (provider: LLMProvider): Promise<ProviderModelsDefinition> => {
     const predefined = await resolveProvider(provider).models.getSupportedModels();
+    return readMergedCatalog(provider, predefined);
+  };
+
+  /**
+   * Has the adapter list its models again where it lists them from outside
+   * the source tree (Claude and Codex on Amazon Bedrock), and returns the
+   * merged catalog. For every other adapter this reads the catalog as usual.
+   */
+  const refreshProviderModels = async (provider: LLMProvider): Promise<ProviderModelsDefinition> => {
+    const models = resolveProvider(provider).models;
+    const predefined = await (models.refreshSupportedModels?.() ?? models.getSupportedModels());
     return readMergedCatalog(provider, predefined);
   };
 
@@ -612,6 +624,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
 
   return {
     getProviderModels,
+    refreshProviderModels,
     setCustomModelsOnly,
     createCustomModel,
     updateCustomModel,
