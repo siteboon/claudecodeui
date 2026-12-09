@@ -57,12 +57,15 @@ type LearnerCommand = {
 };
 
 /**
- * Used by the Auto learn service to place the script's copy and its config,
- * and by the Auto learn proposals service to read the proposals the worker
- * stored. The script finds the same files next to itself.
+ * Used by the Auto learn service to place the script's copy, its launcher and
+ * its config, and by the Auto learn proposals service to read the proposals
+ * the worker stored. The script finds the same files next to itself. The
+ * launcher exists in the desktop app on Windows alone, and starts the script
+ * there.
  */
 export const AUTO_LEARN_FILES = {
   script: 'session-hook.mjs',
+  launcher: 'session-hook.cmd',
   config: 'config.json',
   proposals: 'proposals',
   log: 'hook.log',

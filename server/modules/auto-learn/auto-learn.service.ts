@@ -26,8 +26,14 @@ type AutoLearnDependencies = {
   getModels(provider: AutoLearnProvider): Promise<ProviderModelsDefinition>;
   /** Program and leading arguments that start a provider's CLI; null when the server finds none. */
   resolveCommand(provider: AutoLearnProvider): string[] | null;
-  /** Shell text that runs a script under Node, ahead of the script's path. */
-  nodeCommand: string;
+  /**
+   * How a hook starts the script. `nodeCommand` is shell text that runs a
+   * script under Node, ahead of the script's path. `windowsDesktopRuntime` is
+   * the desktop app's own program on Windows. It acts as Node only with a
+   * variable set, which no hook entry can do there: a launcher file next to
+   * the script sets it.
+   */
+  hookRuntime: { nodeCommand: string } | { windowsDesktopRuntime: string };
   /** The hook script as JavaScript. */
   readHookScript(): Promise<string>;
   /** The hooks Codex itself lists for a directory. Rejects when Codex cannot be asked. */
@@ -117,6 +123,19 @@ function pickDefaultModel(provider: AutoLearnProvider, catalog: ProviderModelsDe
 }
 
 /**
+ * The launcher of the desktop app on Windows: a batch file that makes the
+ * app's own program act as Node, then starts the hook script next to it with
+ * the arguments and the input of the hook. A percent sign in the program's
+ * path is doubled, the way a batch file spells one.
+ */
+const buildWindowsLauncher = (runtimePath: string): string => [
+  '@echo off',
+  'set ELECTRON_RUN_AS_NODE=1',
+  `"${runtimePath.replaceAll('%', '%%')}" "%~dp0${AUTO_LEARN_FILES.script}" %*`,
+  '',
+].join('\r\n');
+
+/**
  * Creates the Auto learn workflows: reading the state Settings shows, turning
  * the session hooks on and off, and choosing the learner.
  *
@@ -125,14 +144,26 @@ function pickDefaultModel(provider: AutoLearnProvider, catalog: ProviderModelsDe
  */
 export function createAutoLearnService(dependencies: AutoLearnDependencies) {
   const scriptPath = path.join(dependencies.dataDirectory, AUTO_LEARN_FILES.script);
+  const launcherPath = path.join(dependencies.dataDirectory, AUTO_LEARN_FILES.launcher);
   const configPath = path.join(dependencies.dataDirectory, AUTO_LEARN_FILES.config);
+  // The script's path without its extension. The script and the launcher both start with it:
+  // an entry is found by it, whichever of the two it names.
+  const hookMarker = path.join(dependencies.dataDirectory, path.parse(AUTO_LEARN_FILES.script).name);
 
-  /** The hook as its CLI's hooks file holds it. The script's path identifies the entry. */
-  const hookTarget = (provider: AutoLearnProvider) => ({
-    ...dependencies.hookFile(provider),
-    command: `${dependencies.nodeCommand} "${scriptPath}" hook ${provider}`,
-    marker: scriptPath,
-  });
+  /** The hook as its CLI's hooks file holds it. */
+  const hookTarget = (provider: AutoLearnProvider) => {
+    const hookFile = dependencies.hookFile(provider);
+    const runtime = dependencies.hookRuntime;
+    if ('nodeCommand' in runtime) {
+      return { ...hookFile, command: `${runtime.nodeCommand} "${scriptPath}" hook ${provider}`, marker: hookMarker };
+    }
+    // The desktop app on Windows. Codex hands a hook command to cmd.exe, which runs a launcher by its
+    // path. Claude Code hands one to Git Bash, or to PowerShell where Git Bash is missing, and no
+    // spelling runs in both: it is given cmd.exe as the program to start, with no shell between.
+    return provider === 'codex'
+      ? { ...hookFile, command: `"${launcherPath}" hook codex`, marker: hookMarker }
+      : { ...hookFile, command: 'cmd.exe', args: ['/d', '/c', launcherPath, 'hook', 'claude'], marker: hookMarker };
+  };
 
   const readConfig = async (): Promise<AutoLearnConfig> => {
     let stored: Record<string, unknown> | null = null;
@@ -210,6 +241,9 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
     await writeConfig(config);
     // The installed hooks name this file, and a CLI may start it at any moment.
     await writeFileAtomically(scriptPath, await dependencies.readHookScript());
+    if ('windowsDesktopRuntime' in dependencies.hookRuntime) {
+      await writeFileAtomically(launcherPath, buildWindowsLauncher(dependencies.hookRuntime.windowsDesktopRuntime));
+    }
   };
 
   /**

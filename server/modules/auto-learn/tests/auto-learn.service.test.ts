@@ -32,6 +32,8 @@ async function setup(options: {
   codexUnavailable?: boolean;
   /** How long reading the hook script takes: the time a refresh spends between looking and writing. */
   scriptDelayMs?: number;
+  /** The desktop app's program on Windows: hooks then start the script through a launcher file. */
+  windowsDesktopRuntime?: string;
 } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'auto-learn-service-'));
   const hookFiles: Record<AutoLearnProvider, { filePath: string; event: string }> = {
@@ -58,7 +60,9 @@ async function setup(options: {
       return catalogs[provider];
     },
     resolveCommand: (provider) => (provider === 'claude' ? ['/opt/claude'] : null),
-    nodeCommand: '"/usr/bin/node"',
+    hookRuntime: options.windowsDesktopRuntime
+      ? { windowsDesktopRuntime: options.windowsDesktopRuntime }
+      : { nodeCommand: '"/usr/bin/node"' },
     readHookScript: async () => {
       await new Promise((resolve) => setTimeout(resolve, options.scriptDelayMs ?? 0));
       return '// hook script\n';
@@ -178,6 +182,68 @@ test('turning it on installs the hook for each CLI and writes the script and its
     });
     // Both files were replaced through a temporary file, and none is left.
     assert.deepEqual((await readdir(dataDirectory)).sort(), ['config.json', 'session-hook.mjs']);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('the desktop app on Windows starts the script through a launcher that makes its own program act as Node', async () => {
+  const { service, hookFiles, dataDirectory, readJson, cleanup } = await setup({
+    windowsDesktopRuntime: 'C:\\Users\\Jo 100%\\AppData\\Local\\Programs\\CloudCLI\\CloudCLI.exe',
+  });
+  const launcherPath = path.join(dataDirectory, 'session-hook.cmd');
+  try {
+    const status = await service.update({ enabled: true });
+    assert.deepEqual(status.providers.map((provider) => provider.hookInstalled), [true, true]);
+
+    // A batch file: the variable, then the app's program with the script next to the launcher and the hook's arguments.
+    assert.equal(await readFile(launcherPath, 'utf8'), [
+      '@echo off',
+      'set ELECTRON_RUN_AS_NODE=1',
+      '"C:\\Users\\Jo 100%%\\AppData\\Local\\Programs\\CloudCLI\\CloudCLI.exe" "%~dp0session-hook.mjs" %*',
+      '',
+    ].join('\r\n'));
+
+    // Claude Code starts cmd.exe itself, with no shell between. Codex hands its command to cmd.exe.
+    assert.deepEqual((await readJson(hookFiles.claude.filePath)).hooks.SessionEnd, [
+      { hooks: [{ type: 'command', command: 'cmd.exe', args: ['/d', '/c', launcherPath, 'hook', 'claude'] }] },
+    ]);
+    assert.deepEqual((await readJson(hookFiles.codex.filePath)).hooks.Stop, [
+      { hooks: [{ type: 'command', command: `"${launcherPath}" hook codex` }] },
+    ]);
+    assert.equal(status.providers[1].hookCommand, `"${launcherPath}" hook codex`);
+    assert.equal(status.providers[1].approval, 'needed');
+
+    const disabled = await service.update({ enabled: false });
+    assert.equal(disabled.enabled, false);
+    assert.deepEqual(await readJson(hookFiles.claude.filePath), {});
+    assert.deepEqual(await readJson(hookFiles.codex.filePath), {});
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a hook another install of the app wrote is found and replaced, whichever file it names', async () => {
+  const { service, hookFiles, dataDirectory, readJson, cleanup } = await setup();
+  const launcherPath = path.join(dataDirectory, 'session-hook.cmd');
+  try {
+    // The desktop app wrote both entries. This server starts the script with Node.
+    await writeFile(hookFiles.claude.filePath, JSON.stringify({
+      hooks: { SessionEnd: [{ hooks: [{ type: 'command', command: 'cmd.exe', args: ['/d', '/c', launcherPath, 'hook', 'claude'] }] }] },
+    }));
+    await writeFile(hookFiles.codex.filePath, JSON.stringify({
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: `"${launcherPath}" hook codex` }] }] },
+    }));
+    assert.equal((await service.getStatus()).enabled, true);
+
+    await service.refreshInstalledHooks();
+    const scriptPath = path.join(dataDirectory, 'session-hook.mjs');
+    assert.deepEqual((await readJson(hookFiles.claude.filePath)).hooks.SessionEnd, [
+      { hooks: [{ type: 'command', command: `"/usr/bin/node" "${scriptPath}" hook claude` }] },
+    ]);
+    assert.deepEqual((await readJson(hookFiles.codex.filePath)).hooks.Stop, [
+      { hooks: [{ type: 'command', command: `"/usr/bin/node" "${scriptPath}" hook codex` }] },
+    ]);
   } finally {
     await cleanup();
   }

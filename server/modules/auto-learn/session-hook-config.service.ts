@@ -8,16 +8,22 @@ type JsonRecord = Record<string, unknown>;
 /**
  * Where one command hook lives: the CLI's JSON hooks file, the event it is
  * registered under, the command line to run, and the text that identifies the
- * command as ours when it is looked up or removed.
+ * hook as ours when it is looked up or removed. With `args`, `command` is a
+ * program the CLI starts with those arguments and no shell: the form Claude
+ * Code calls exec form.
  */
 type SessionHookTarget = {
   filePath: string;
   event: string;
   command: string;
+  args?: string[];
   marker: string;
 };
 
-/** A command hook found in a hooks file: its command line and where it sits under its event. */
+/**
+ * A command hook found in a hooks file: its command line, with the arguments
+ * of an exec form hook after the program, and where it sits under its event.
+ */
 type InstalledSessionHook = {
   command: string;
   groupIndex: number;
@@ -142,10 +148,15 @@ function readEventGroups(document: JsonRecord, target: SessionHookTarget): JsonR
   return groups as JsonRecord[];
 }
 
-const isOwnHook = (hook: unknown, marker: string): boolean => {
-  const command = readObjectRecord(hook)?.command;
-  return typeof command === 'string' && command.includes(marker);
+/** The command of a hook and the arguments of an exec form hook, in the order the CLI runs them. */
+const readCommandParts = (hook: unknown): string[] => {
+  const { command, args } = readObjectRecord(hook) ?? {};
+  return [command, ...(Array.isArray(args) ? args : [])].filter((part): part is string => typeof part === 'string');
 };
+
+const isOwnHook = (hook: unknown, marker: string): boolean => (
+  readCommandParts(hook).some((part) => part.includes(marker))
+);
 
 const groupHooks = (group: JsonRecord): unknown[] => (Array.isArray(group.hooks) ? group.hooks : []);
 
@@ -168,7 +179,7 @@ export const sessionHookConfig = {
       const hooks = groupHooks(group);
       const handlerIndex = hooks.findIndex((hook) => isOwnHook(hook, target.marker));
       if (handlerIndex >= 0) {
-        return { command: (hooks[handlerIndex] as JsonRecord).command as string, groupIndex, handlerIndex };
+        return { command: readCommandParts(hooks[handlerIndex]).join(' '), groupIndex, handlerIndex };
       }
     }
     return null;
@@ -181,23 +192,26 @@ export const sessionHookConfig = {
 
   /**
    * Adds the command hook as a matcher group of its own. A hook of ours that
-   * is already there has its command replaced: a moved Node binary or script
-   * gives one entry with the new command.
+   * is already there has its command and its arguments replaced: a moved Node
+   * binary or script gives one entry with the new command.
    */
   async install(target: SessionHookTarget): Promise<void> {
     const file = await readHookFile(target.filePath);
     const document = structuredClone(file.document);
     const groups = readEventGroups(document, target);
+    const wanted = { command: target.command, ...(target.args ? { args: target.args } : {}) };
 
-    const existing = groups.flatMap(groupHooks).find((hook) => isOwnHook(hook, target.marker));
+    const existing = groups.flatMap(groupHooks).find((hook) => isOwnHook(hook, target.marker)) as JsonRecord | undefined;
     if (existing) {
-      if ((existing as JsonRecord).command === target.command) {
+      const hasSameArgs = JSON.stringify(existing.args) === JSON.stringify(wanted.args);
+      if (existing.command === wanted.command && hasSameArgs) {
         return;
       }
-      (existing as JsonRecord).command = target.command;
+      delete existing.args;
+      Object.assign(existing, wanted);
     } else {
       const hooks = readObjectRecord(document.hooks) ?? {};
-      hooks[target.event] = [...groups, { hooks: [{ type: 'command', command: target.command }] }];
+      hooks[target.event] = [...groups, { hooks: [{ type: 'command', ...wanted }] }];
       document.hooks = hooks;
     }
     await writeHookFile(file, document);

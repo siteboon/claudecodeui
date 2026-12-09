@@ -92,6 +92,37 @@ test('install twice keeps one entry and follows a changed command', async () => 
   }
 });
 
+test('a hook with arguments is written in exec form, found by its arguments, and follows a change of form', async () => {
+  const { filePath, target, cleanup } = await hooksFile('{}\n');
+  const launcher = '/data/auto-learn/session-hook.cmd';
+  const execTarget = { ...target, command: 'cmd.exe', args: ['/d', '/c', launcher, 'hook', 'claude'], marker: '/data/auto-learn/session-hook' };
+  const readHooks = async () => JSON.parse(await readFile(filePath, 'utf8')).hooks.SessionEnd;
+  try {
+    await sessionHookConfig.install(execTarget);
+    assert.deepEqual(await readHooks(), [{ hooks: [{ type: 'command', command: 'cmd.exe', args: execTarget.args }] }]);
+    // The program names nothing of ours. The launcher among the arguments does.
+    assert.deepEqual(await sessionHookConfig.locate(execTarget), {
+      command: `cmd.exe /d /c ${launcher} hook claude`,
+      groupIndex: 0,
+      handlerIndex: 0,
+    });
+
+    // The same hook in shell form: one entry, and the arguments are gone.
+    const shellTarget = { ...target, marker: execTarget.marker };
+    await sessionHookConfig.install(shellTarget);
+    assert.deepEqual(await readHooks(), [{ hooks: [{ type: 'command', command: COMMAND }] }]);
+
+    // And back, with other arguments.
+    await sessionHookConfig.install({ ...execTarget, args: ['/c', launcher, 'hook', 'claude'] });
+    assert.deepEqual(await readHooks(), [{ hooks: [{ type: 'command', command: 'cmd.exe', args: ['/c', launcher, 'hook', 'claude'] }] }]);
+
+    await sessionHookConfig.remove(execTarget);
+    assert.equal(await readFile(filePath, 'utf8'), '{}\n');
+  } finally {
+    await cleanup();
+  }
+});
+
 test('remove takes its hook out of a group it shares and keeps the group', async () => {
   const shared = { hooks: { SessionEnd: [{ hooks: [{ type: 'command', command: 'say done' }, { type: 'command', command: COMMAND }] }] } };
   const { filePath, target, cleanup } = await hooksFile(JSON.stringify(shared, null, 2));

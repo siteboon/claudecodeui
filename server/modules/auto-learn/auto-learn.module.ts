@@ -18,16 +18,19 @@ import { createAutoLearnService, readHookScript } from './auto-learn.service.js'
 const CODEX_HOOKS_TIMEOUT_MS = 10_000;
 
 /**
- * Shell text that runs a script under the Node this server runs on. The
+ * How a hook starts a script under the runtime this server runs on. The
  * desktop app's runtime is Electron, which acts as Node only while
- * `ELECTRON_RUN_AS_NODE` is set. Windows has no inline form for that, and
- * falls back to the `node` on PATH there.
+ * `ELECTRON_RUN_AS_NODE` is set. A POSIX shell sets it in front of the
+ * command. On Windows the service writes a launcher file that sets it, and
+ * needs the program's path for that.
  */
-function resolveNodeCommand(): string {
+function resolveHookRuntime(): { nodeCommand: string } | { windowsDesktopRuntime: string } {
   if (!process.versions.electron) {
-    return `"${process.execPath}"`;
+    return { nodeCommand: `"${process.execPath}"` };
   }
-  return process.platform === 'win32' ? 'node' : `ELECTRON_RUN_AS_NODE=1 "${process.execPath}"`;
+  return process.platform === 'win32'
+    ? { windowsDesktopRuntime: process.execPath }
+    : { nodeCommand: `ELECTRON_RUN_AS_NODE=1 "${process.execPath}"` };
 }
 
 /**
@@ -70,7 +73,7 @@ const autoLearnService = createAutoLearnService({
   hookFile: resolveHookFile,
   getModels: (provider) => providerModelsService.getProviderModels(provider),
   resolveCommand: resolveCliCommand,
-  nodeCommand: resolveNodeCommand(),
+  hookRuntime: resolveHookRuntime(),
   readHookScript,
   // Settings waits on this answer. A Codex that hangs is given up on, and the row falls back.
   listCodexHooks: (cwd) => listCodexHooks(cwd, AbortSignal.timeout(CODEX_HOOKS_TIMEOUT_MS)),
