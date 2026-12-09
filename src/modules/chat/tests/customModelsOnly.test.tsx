@@ -102,6 +102,7 @@ const createActions = (setCustomModelsOnly: ProviderModelActions['setCustomModel
   update: async () => {},
   remove: async () => {},
   setCustomModelsOnly,
+  refresh: async () => {},
 }) satisfies ProviderModelActions;
 
 beforeEach(() => {
