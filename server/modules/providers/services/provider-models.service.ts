@@ -122,13 +122,26 @@ const mergeProviderModels = (
 ): ProviderModelsDefinition => {
   const customOptions = custom.map(toCustomProviderModelOption);
   const listOnlyCustomModels = customModelsOnly && customOptions.length > 0;
-  const builtInIds = new Set(predefined.OPTIONS.map((option) => option.value));
+  const customById = new Map(customOptions.map((option) => [option.value, option]));
+  const emittedIds = new Set<string>();
+  const mergedPredefined = listOnlyCustomModels
+    ? []
+    : predefined.OPTIONS.map((option) => {
+      emittedIds.add(option.value);
+      if (option.isDiscovered) {
+        const savedOverride = customById.get(option.value);
+        if (savedOverride) {
+          return savedOverride;
+        }
+      }
+      return { ...option, isCustom: false };
+    });
   return {
     OPTIONS: listOnlyCustomModels
       ? customOptions
       : [
-        ...predefined.OPTIONS.map((option) => ({ ...option, isCustom: false })),
-        ...customOptions.filter((option) => !builtInIds.has(option.value)),
+        ...mergedPredefined,
+        ...customOptions.filter((option) => !emittedIds.has(option.value)),
       ],
     DEFAULT: listOnlyCustomModels ? customOptions[0].value : predefined.DEFAULT,
     // Copied so no caller can mutate the shared capability matrix.
@@ -263,7 +276,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
       return;
     }
 
-    if (customOwner || predefined.OPTIONS.some((option) => option.value === modelId)) {
+    if (customOwner || predefined.OPTIONS.some((option) => !option.isDiscovered && option.value === modelId)) {
       throw new AppError(`A ${provider} model with this ID already exists.`, {
         code: 'MODEL_ID_ALREADY_EXISTS',
         statusCode: 409,

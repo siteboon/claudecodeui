@@ -79,6 +79,8 @@ export type ProviderModelOption = {
   recordId?: number;
   /** True for user-created rows; false for immutable CloudCLI defaults. */
   isCustom?: boolean;
+  /** True for options discovered from user settings rather than curated built-ins. */
+  isDiscovered?: boolean;
   effort?: {
     default?: string;
     values: {
