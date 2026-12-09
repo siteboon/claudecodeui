@@ -74,6 +74,27 @@ test('with nothing waiting the footer has no proposals row', async () => {
   assert.equal(container.textContent?.includes('Auto learn'), false);
 });
 
+test('a count answer from before a decision does not replace the newer one', async () => {
+  // The first check is answered late: after the check a decision caused.
+  let answerFirstCheck = (_response: Response) => undefined as void;
+  let checks = 0;
+  vi.stubGlobal('fetch', vi.fn(() => {
+    checks += 1;
+    return checks === 1
+      ? new Promise<Response>((resolve) => { answerFirstCheck = resolve; })
+      : Promise.resolve(new Response(JSON.stringify({ count: 0 })));
+  }));
+  renderFooter(() => undefined);
+  await waitFor(() => assert.equal(checks, 1));
+
+  window.dispatchEvent(new Event(AUTO_LEARN_PROPOSALS_CHANGED_EVENT));
+  await waitFor(() => assert.equal(checks, 2));
+  answerFirstCheck(new Response(JSON.stringify({ count: 1 })));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(screen.queryAllByText(/to review/).length, 0);
+});
+
 test('the collapsed sidebar shows the cue as an icon that opens Settings on Auto learn', async () => {
   stubProposalCount({ count: 2 });
   const onShowSettings = vi.fn();

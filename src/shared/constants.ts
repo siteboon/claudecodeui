@@ -280,7 +280,14 @@ export const PLUGIN_TRANSLATION_KEYS = {
 
 /**
  * Window event fired after an Auto learn proposal was approved or dismissed in Settings.
- * Dispatch it whenever the number of waiting proposals changes on this page, so the
- * sidebar's count follows at once and does not wait for its next check.
+ * Dispatch it whenever the number of waiting proposals changes on this page: the sidebar
+ * reads its count again at once.
  */
 export const AUTO_LEARN_PROPOSALS_CHANGED_EVENT = 'auto-learn:proposals-changed';
+
+/**
+ * How often the page asks the server for the Auto learn proposals that wait, in milliseconds.
+ * Proposals arrive minutes after a session went quiet, with nothing pushed to the page. Use it
+ * for the count of the sidebar cue and for the card list in Settings.
+ */
+export const AUTO_LEARN_PROPOSALS_CHECK_INTERVAL_MS = 2 * 60_000;

@@ -1,10 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { api } from '@/shared/api';
-import { AUTO_LEARN_PROPOSALS_CHANGED_EVENT } from '@/shared/constants';
-
-// Proposals arrive minutes after a session went quiet, with nothing pushed to the page.
-const CHECK_INTERVAL_MS = 2 * 60_000;
+import { AUTO_LEARN_PROPOSALS_CHANGED_EVENT, AUTO_LEARN_PROPOSALS_CHECK_INTERVAL_MS } from '@/shared/constants';
 
 /**
  * Used by the sidebar module for its "proposals to review" cue and by the settings module for the
@@ -18,11 +15,16 @@ export function useAutoLearnProposalCount(): number {
 
   useEffect(() => {
     let isCurrent = true;
+    // The number of the newest check. An answer to an older one is dropped: a slow answer
+    // from before a decision must not put back the count the decision changed.
+    let latestCheck = 0;
     const check = () => {
+      latestCheck += 1;
+      const thisCheck = latestCheck;
       api.autoLearn.proposalCount()
         .then((response) => (response.ok ? response.json() : { count: 0 }) as Promise<{ count?: unknown }>)
         .then((body) => {
-          if (isCurrent) {
+          if (isCurrent && thisCheck === latestCheck) {
             setCount(typeof body.count === 'number' ? body.count : 0);
           }
         })
@@ -32,7 +34,7 @@ export function useAutoLearnProposalCount(): number {
     };
 
     check();
-    const timer = window.setInterval(check, CHECK_INTERVAL_MS);
+    const timer = window.setInterval(check, AUTO_LEARN_PROPOSALS_CHECK_INTERVAL_MS);
     window.addEventListener('focus', check);
     window.addEventListener(AUTO_LEARN_PROPOSALS_CHANGED_EVENT, check);
     return () => {

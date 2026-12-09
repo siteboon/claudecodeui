@@ -69,10 +69,12 @@ type Stub = {
   answerUpdate?: (change: unknown) => Response;
   /** Answers a decision on a proposal. */
   answerDecision?: (decision: string) => Response;
+  /** Holds back the answer to a list request, which names the proposals of the moment it was sent. */
+  delayList?: () => Promise<void>;
 };
 
 /** Answers the tab's requests, and records every change and decision it sends. */
-function stubApi({ loaded = status(), proposals = [], answerUpdate, answerDecision }: Stub = {}) {
+function stubApi({ loaded = status(), proposals = [], answerUpdate, answerDecision, delayList }: Stub = {}) {
   const changes: unknown[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -90,7 +92,9 @@ function stubApi({ loaded = status(), proposals = [], answerUpdate, answerDecisi
       return (answerDecision ?? (() => json({ proposals: [] })))(sent);
     }
     if (url.endsWith('/api/auto-learn/proposals')) {
-      return json({ proposals });
+      const waiting = [...proposals];
+      await delayList?.();
+      return json({ proposals: waiting });
     }
     if (url.endsWith('/api/auto-learn/codex-approval') && method === 'POST') {
       changes.push('codex-approval');
@@ -327,6 +331,68 @@ test('approving and dismissing send the proposal\'s id, take the cards the serve
   } finally {
     window.removeEventListener(AUTO_LEARN_PROPOSALS_CHANGED_EVENT, changed);
   }
+});
+
+test('a proposal stored while the tab is open shows when the window gets the focus back', async () => {
+  const waiting: AutoLearnProposal[] = [];
+  stubApi({ proposals: waiting });
+  render(<AutoLearnSettingsTab />);
+  assert.ok(await screen.findByText('No proposals are waiting.'));
+
+  waiting.push(INSTRUCTION);
+  fireEvent(window, new Event('focus'));
+
+  assert.ok(await screen.findByText(INSTRUCTION.text));
+  assert.equal(screen.queryByText('No proposals are waiting.') === null, true);
+});
+
+test('a list answer from before a decision does not bring the decided card back', async () => {
+  let releaseList = () => undefined as void;
+  let isListHeld = false;
+  stubApi({
+    proposals: [INSTRUCTION],
+    delayList: () => (isListHeld ? new Promise<void>((resolve) => { releaseList = resolve; }) : Promise.resolve()),
+  });
+  render(<AutoLearnSettingsTab />);
+  await screen.findByText(INSTRUCTION.text);
+
+  // A refresh is on its way, and names the card that is about to be dismissed.
+  isListHeld = true;
+  fireEvent(window, new Event('focus'));
+  fireEvent.click(within(cardOf(INSTRUCTION.text)).getByRole('button', { name: 'Dismiss' }));
+  assert.ok(await screen.findByText('No proposals are waiting.'));
+
+  releaseList();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(screen.queryByText(INSTRUCTION.text) === null, true);
+  assert.ok(screen.getByText('No proposals are waiting.'));
+});
+
+test('a refused approval reloads the cards: the card may be out of date', async () => {
+  const moved: AutoLearnProposal = { ...INSTRUCTION, targetPath: '/work/CLAUDE.md' };
+  const waiting = [INSTRUCTION];
+  stubApi({
+    proposals: waiting,
+    answerDecision: () => {
+      // The server has the proposal going to another file by now.
+      waiting[0] = moved;
+      return json(
+        { success: false, error: { code: 'AUTO_LEARN_TARGET_CHANGED', message: 'This proposal now goes to /work/CLAUDE.md. Read its card again before approving it.' } },
+        { status: 409 },
+      );
+    },
+  });
+  render(<AutoLearnSettingsTab />);
+
+  await screen.findByText(INSTRUCTION.text);
+  fireEvent.click(within(cardOf(INSTRUCTION.text)).getByRole('button', { name: 'Approve' }));
+
+  assert.equal(
+    (await screen.findByRole('alert')).textContent,
+    'This proposal now goes to /work/CLAUDE.md. Read its card again before approving it.',
+  );
+  assert.ok(await screen.findByText('/work/CLAUDE.md'));
+  assert.equal(screen.queryByText('/work/app/CLAUDE.md') === null, true);
 });
 
 test('an approval the server refuses shows its reason and keeps the card', async () => {
