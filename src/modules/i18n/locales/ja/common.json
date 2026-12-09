@@ -24,7 +24,8 @@
     "git": "ソース管理",
     "tasks": "タスク",
     "browser": "Browser",
-    "computer": "Computer"
+    "computer": "Computer",
+    "views": "ワークスペースのビュー"
   },
   "status": {
     "loading": "読み込み中...",
@@ -55,7 +56,9 @@
     "back": "戻る",
     "next": "次へ",
     "previous": "前へ",
-    "logout": "ログアウト"
+    "logout": "ログアウト",
+    "scrollTabsLeft": "タブを左にスクロール",
+    "scrollTabsRight": "タブを右にスクロール"
   },
   "common": {
     "language": "言語",
@@ -70,7 +73,10 @@
     "version": "バージョン",
     "select": "選択",
     "selectAll": "すべて選択",
-    "deselectAll": "すべて解除"
+    "deselectAll": "すべて解除",
+    "cancel": "キャンセル",
+    "done": "完了",
+    "failed": "失敗"
   },
   "time": {
     "justNow": "たった今",
@@ -97,7 +103,9 @@
     "createProjectDesktop": "サイドバーのフォルダアイコンをクリックして新しいプロジェクトを作成できます",
     "newSession": "新しいセッション",
     "untitledSession": "無題のセッション",
-    "projectFiles": "プロジェクトファイル"
+    "projectFiles": "プロジェクトファイル",
+    "renameSessionHint": "{{title}}（ダブルクリックで名前を変更）",
+    "renameSessionLabel": "セッションのタイトル"
   },
   "fileTree": {
     "loading": "ファイルを読み込んでいます...",
@@ -113,6 +121,7 @@
     "permissions": "権限",
     "noFilesFound": "ファイルが見つかりません",
     "checkProjectPath": "プロジェクトのパスがアクセス可能か確認してください",
+    "loadFailed": "ファイルを読み込めません",
     "noMatchesFound": "一致するものが見つかりません",
     "tryDifferentSearch": "別の検索語を試すか、検索をクリアしてください",
     "justNow": "たった今",
@@ -134,7 +143,37 @@
       "refresh": "更新",
       "menuLabel": "ファイルのコンテキストメニュー",
       "loading": "読み込み中..."
-    }
+    },
+    "uploadToFolder": "ファイルを「{{folder}}」にアップロード",
+    "dropToUploadTo": "ファイルをドロップして「{{folder}}」にアップロード",
+    "dropToUpload": "ファイルをドロップしてアップロード",
+    "delete": {
+      "title": "{{type}}を削除",
+      "folderWarning": "このフォルダとその中身はすべて完全に削除されます。",
+      "fileWarning": "このファイルは完全に削除されます。",
+      "confirm": "削除"
+    },
+    "uploadingFiles": "ファイルをアップロード中",
+    "uploadComplete": "アップロードが完了しました",
+    "uploadFailed": "アップロードに失敗しました",
+    "uploadedCount": "{{total}} 件中 {{uploaded}} 件のファイルをアップロードしました",
+    "validation": {
+      "emptyName": "ファイル名を空にはできません",
+      "invalidChars": "ファイル名に使用できない文字が含まれています",
+      "reserved": "このファイル名は予約されています",
+      "dotsOnly": "ファイル名をドットだけにはできません"
+    },
+    "toast": {
+      "renamed": "名前を変更しました",
+      "folderDeleted": "フォルダを削除しました",
+      "fileDeleted": "ファイルを削除しました",
+      "fileCreated": "ファイルを作成しました",
+      "folderCreated": "フォルダを作成しました",
+      "pathCopied": "パスをクリップボードにコピーしました",
+      "copyFailed": "パスをコピーできませんでした",
+      "folderDownloaded": "フォルダを ZIP でダウンロードしました"
+    },
+    "uploadFiles": "ファイルをアップロード（1 ファイルあたり最大 {{size}}）"
   },
   "projectWizard": {
     "title": "新規プロジェクトを作成",
@@ -268,6 +307,129 @@
       "updateAvailable": "アップデートあり",
       "closeSidebar": "サイドバーを閉じる",
       "resizeSidebar": "サイドバーの幅を変更"
-    }
-  }
+    },
+    "startingUpdate": "更新を開始しています...",
+    "updateStartedRestarting": "更新を開始しました。反映のためサーバーを再起動しているようです。",
+    "unexpectedResponse": "更新エンドポイントが想定外の応答（HTTP {{status}}）を返しました。下のコマンドで手動で更新してください。",
+    "connectionInterrupted": "サーバーとの接続が中断されました。更新の反映のため再起動中と思われます。",
+    "unknownError": "不明なエラー",
+    "refreshNow": "ウィンドウを更新しています...",
+    "refreshIn_one": "{{count}} 秒後にウィンドウを更新します。更新が反映されない場合は、環境を再起動してください。",
+    "refreshIn_other": "{{count}} 秒後にウィンドウを更新します。更新が反映されない場合は、環境を再起動してください。"
+  },
+  "commandPalette": {
+    "title": "コマンドパレット",
+    "pages": {
+      "actions": "アクション",
+      "files": "ファイル",
+      "sessions": "セッション",
+      "commits": "コミット",
+      "branches": "ブランチ"
+    },
+    "backToAll": "すべてに戻る",
+    "backspaceHint": "Backspace で戻る",
+    "searchPage": "{{page}}を検索…",
+    "searchAnything": "入力して何でも検索…",
+    "noResults": "結果がありません。",
+    "groupActions": "アクション",
+    "groupNavigate": "移動",
+    "groupGit": "Git",
+    "groupSettings": "設定",
+    "groupSessions": "セッション",
+    "groupFiles": "ファイル",
+    "groupCommits": "コミット",
+    "groupBranches": "ブランチ",
+    "startNewChat": "新しいチャットを開始",
+    "selectProjectFirst": "先にプロジェクトを選択してください",
+    "openSettings": "設定を開く",
+    "toggleTheme": "テーマを切り替え",
+    "navChat": "チャットへ移動",
+    "navFiles": "ファイルへ移動",
+    "navShell": "シェルへ移動",
+    "navGit": "Git へ移動",
+    "navTasks": "タスクへ移動",
+    "gitFetch": "Git：フェッチ",
+    "gitPull": "Git：プル",
+    "gitPush": "Git：プッシュ",
+    "settingsItem": "設定：{{label}}",
+    "browseAllSessions": "すべてのセッションを表示（{{count}}）",
+    "browseAllFiles": "すべてのファイルを表示（{{count}}）",
+    "browseAllCommits": "すべてのコミットを表示（{{count}}）",
+    "browseAllBranches": "すべてのブランチを表示（{{count}}）",
+    "switchTo": "切り替え：{{name}}"
+  },
+  "folderBrowser": {
+    "title": "フォルダを選択",
+    "hideHidden": "隠しフォルダを非表示",
+    "showHidden": "隠しフォルダを表示",
+    "createNew": "新しいフォルダを作成",
+    "newFolderPlaceholder": "新しいフォルダ名",
+    "create": "作成",
+    "loadFailed": "フォルダを読み込めませんでした",
+    "createFailed": "フォルダを作成できませんでした",
+    "noSubfolders": "サブフォルダが見つかりません",
+    "select": "選択",
+    "pathLabel": "パス:",
+    "useThisFolder": "このフォルダを使用"
+  },
+  "misc": {
+    "errorTitle": "問題が発生しました",
+    "errorDescription": "チャット画面の読み込み中にエラーが発生しました。",
+    "errorDetails": "エラーの詳細",
+    "tryAgain": "もう一度試す",
+    "projectFallback": "プロジェクト",
+    "openMenu": "メニューを開く",
+    "noProjectSelected": "プロジェクトが選択されていません",
+    "projectRequiredForShell": "シェルを開くにはプロジェクトが必要です",
+    "completedBadge": "（完了）",
+    "close": "閉じる",
+    "hideToken": "トークンを隠す",
+    "showToken": "トークンを表示",
+    "unknownProvider": "不明",
+    "browseFolders": "フォルダを参照",
+    "closeLoginModal": "ログインのダイアログを閉じる",
+    "pluginLoadFailed": "プラグインを読み込めませんでした：{{error}}"
+  },
+  "workflow": {
+    "title": "ワークフロー",
+    "status": {
+      "running": "実行中",
+      "completed": "完了",
+      "failed": "失敗",
+      "stopped": "結果なし"
+    },
+    "stoppedHint": "このワークフローが結果を報告する前に実行が終了しました",
+    "phases": "フェーズ",
+    "agents": "エージェント",
+    "agentsFinished_one": "{{count}} 個中 {{finished}} 個のエージェントが完了",
+    "agentsFinished_other": "{{count}} 個中 {{finished}} 個のエージェントが完了",
+    "agentsFailed": "{{count}} 件失敗",
+    "agentsProgress_one": "エージェント {{finished}}/{{count}}",
+    "agentsProgress_other": "エージェント {{finished}}/{{count}}",
+    "agentStatus": {
+      "queued": "待機中",
+      "running": "実行中",
+      "completed": "完了",
+      "failed": "失敗",
+      "stopped": "結果なし"
+    },
+    "agentTokens": "{{tokens}} トークン",
+    "agentToolCalls_one": "ツール呼び出し {{count}} 回",
+    "agentToolCalls_other": "ツール呼び出し {{count}} 回",
+    "agentTimelineLoading": "エージェントのステップを読み込んでいます…",
+    "agentTimelineEmpty": "まだ記録がありません",
+    "agentTimelineUnavailable": "ステップを取得できません：{{reason}}",
+    "usage": "ツール使用 {{toolUses}} 回 · {{elapsed}}",
+    "currentAgent": "現在：{{label}}",
+    "result": "結果",
+    "script": "スクリプト",
+    "backgroundTasks": "バックグラウンドタスク",
+    "backgroundAgent": "エージェント",
+    "backgroundCommand": "コマンド",
+    "backgroundMonitor": "モニター",
+    "stopTask": "停止",
+    "taskRowNotLoaded": "この会話の前半で起動されました。クリックして読み込みます",
+    "taskOfAgent": "このセッションのエージェントによって起動されました"
+  },
+  "cancel": "キャンセル"
 }

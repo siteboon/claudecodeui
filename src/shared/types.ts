@@ -29,12 +29,21 @@ export type ProviderModelOption = {
  * library; the server derives it from the provider, not from the options, and it is empty without effort support.
  * `CUSTOM_MODELS_ONLY` is the user's "use only my models" flag: while it is on and a custom model exists, the
  * server lists only custom models and the first is `DEFAULT`. Older servers omit it, which means off.
+ * `BEDROCK` is present while the provider's CLI runs on Amazon Bedrock. It describes the last listing: its
+ * `region`, its time `refreshedAt` (null before the first listing that succeeded), and why it failed in
+ * `error`. It does not say which rows `OPTIONS` holds: a failed listing leaves the built-in fallback there.
+ * The model library shows it next to a Refresh button.
  */
 export type ProviderModelsDefinition = {
   OPTIONS: ProviderModelOption[];
   DEFAULT: string;
   EFFORT_LEVELS?: string[];
   CUSTOM_MODELS_ONLY?: boolean;
+  BEDROCK?: {
+    region: string;
+    refreshedAt: string | null;
+    error?: string;
+  };
 };
 
 /**
@@ -62,6 +71,8 @@ export type ProviderModelActions = {
   remove(provider: LLMProvider, existing: ProviderModelOption): Promise<void>;
   /** Turns the provider's "use only my models" flag on or off. */
   setCustomModelsOnly(provider: LLMProvider, enabled: boolean): Promise<void>;
+  /** Has the server list the provider's models from Amazon Bedrock again. */
+  refresh(provider: LLMProvider): Promise<void>;
 };
 
 // ---------------------------
@@ -482,6 +493,10 @@ export type SessionEstablishedContext = {
   provider: LLMProvider;
   project: Project;
   summary?: string | null;
+  /** The model, effort and permission mode the session was created with. */
+  selection?: { model?: unknown; effort?: unknown; permissionMode?: unknown };
+  /** The New Session trigger the send started under. */
+  newSessionTrigger?: number;
 };
 
 /** The result returned for a tool call, carrying its content, error flag, timestamp and any provider-specific extras that the tool renderers read. */
@@ -1335,6 +1350,8 @@ export type Plugin = {
   entry: string;
   server: string | null;
   permissions: string[];
+  /** Tool names, or prefixes ending in `*`, whose chat rows this plugin renders via its module's `renderTool`. */
+  toolRenderers?: string[];
   enabled: boolean;
   serverRunning: boolean;
   dirName: string;

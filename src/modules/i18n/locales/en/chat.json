@@ -9,7 +9,9 @@
     "copied": "Message copied",
     "selectFormat": "Select copy format",
     "copyAsMarkdown": "Copy as markdown",
-    "copyAsText": "Copy as text"
+    "copyAsText": "Copy as text",
+    "markdownShort": "MD",
+    "textShort": "TXT"
   },
   "messageTypes": {
     "user": "U",
@@ -202,7 +204,8 @@
       "willRead": "{{provider}} reads it at its next tool call",
       "attachments_one": "{{count}} file attached",
       "attachments_other": "{{count}} files attached"
-    }
+    },
+    "routeSessionUnresolved": "This conversation is still loading. Please wait a moment, or reopen it from the sidebar, then send again."
   },
   "composer": {
     "reasoning": "Reasoning",
@@ -217,6 +220,15 @@
       "title": "Replacing an earlier message",
       "filesNotReverted": "files the agent already changed are not reverted",
       "cancel": "Cancel"
+    },
+    "commands": {
+      "help": "Show help documentation for Claude Code",
+      "models": "View available models for the current provider",
+      "clear": "Clear this session's context and keep its history",
+      "cost": "Display token usage information",
+      "memory": "Open CLAUDE.md memory file for editing",
+      "config": "Open settings and configuration",
+      "status": "Show system status and version information"
     }
   },
   "providerSelection": {
@@ -488,6 +500,12 @@
     "customModelsOnly": "Use only my models",
     "customModelsOnlyHint": "Hide the built-in {{provider}} models from every model picker and make your first model the default. Built-in models stay listed until you add a model.",
     "builtInModelsHidden": "Hidden from model pickers while “Use only my models” is on.",
-    "customModelsOnlyFailed": "Unable to change this setting."
+    "customModelsOnlyFailed": "Unable to change this setting.",
+    "bedrockSource": "Amazon Bedrock, {{region}}",
+    "bedrockListedAt": "Listed {{time}}",
+    "bedrockNotListed": "Not listed yet",
+    "bedrockRefresh": "Refresh",
+    "bedrockRefreshFailed": "Unable to refresh the model list.",
+    "bedrockModelsHint": "Listed from Amazon Bedrock and read-only"
   }
 }

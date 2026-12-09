@@ -4,6 +4,7 @@
     "account": "アカウント",
     "permissions": "権限",
     "mcpServers": "MCPサーバー",
+    "skills": "スキル",
     "appearance": "外観"
   },
   "account": {
@@ -49,6 +50,21 @@
     "resetToDefaults": "デフォルトに戻す",
     "cancelChanges": "変更をキャンセル"
   },
+  "voiceSettings": {
+    "title": "音声",
+    "description": "OpenAI 互換のオーディオバックエンドを使った、音声入力と読み上げです。",
+    "enable": "音声を有効にする",
+    "enableDescription": "メッセージにマイクボタンと読み上げボタンを表示します。",
+    "backendTitle": "バックエンド",
+    "backendDescription": "OpenAI、Groq、またはローカルサーバー（LocalAI、Speaches、Kokoro-FastAPI）を指定します。空欄の場合はサーバーのデフォルトを使います。",
+    "baseUrl": "ベース URL",
+    "apiKey": "API キー",
+    "sttModel": "音声認識モデル",
+    "ttsModel": "音声合成モデル",
+    "voice": "音声",
+    "format": "音声フォーマット",
+    "note": "カスタムのベース URL はブラウザから直接呼び出されるため、ブラウザの CORS リクエストを許可する必要があります。空欄にすると、サーバーで設定されたバックエンドを使います。"
+  },
   "quickSettings": {
     "title": "クイック設定",
     "sections": {
@@ -60,6 +76,7 @@
     "showRawParameters": "生パラメータを表示",
     "showThinking": "思考を表示",
     "sendByCtrlEnter": "Ctrl+Enterで送信",
+    "voiceEnabled": "音声（マイク + 読み上げ）",
     "sendByCtrlEnterDescription": "有効にすると、Enterではなく Ctrl+Enter でメッセージを送信します。IMEユーザーの誤送信防止に便利です。",
     "dragHandle": {
       "dragging": "ドラッグ中",
@@ -103,7 +120,8 @@
     "handle": {
       "closePanel": "ショートカットパネルを閉じる",
       "openPanel": "ショートカットパネルを開く"
-    }
+    },
+    "paste": "貼り付け"
   },
   "mainTabs": {
     "label": "設定",
@@ -111,7 +129,9 @@
     "appearance": "外観",
     "git": "Git",
     "apiTokens": "API & トークン",
+    "voice": "音声",
     "tasks": "タスク",
+    "browser": "Browser",
     "notifications": "通知",
     "plugins": "プラグイン",
     "about": "概要"
@@ -128,11 +148,21 @@
       "unsupported": "このブラウザではプッシュ通知がサポートされていません。",
       "denied": "プッシュ通知がブロックされています。ブラウザの設定で許可してください。"
     },
+    "desktop": {
+      "title": "このデスクトップアプリに通知",
+      "enable": "通知を有効にする",
+      "disable": "通知を無効にする",
+      "enabled": "このデスクトップアプリの通知は有効です",
+      "unsupported": "このシステムではデスクトップ通知がサポートされていません。"
+    },
     "sound": {
       "title": "サウンド",
       "description": "チャット実行が完了したときに短い音を再生します。",
       "enabled": "有効",
-      "test": "サウンドをテスト"
+      "test": "サウンドをテスト",
+      "speech": "プロジェクト名とセッション名を読み上げる",
+      "speechHint": "通知音のあと、ブラウザがどのセッションかを読み上げます。多くのセッションを実行していても、確認する場所が分かります。",
+      "speechSample": "my-project、ログインのバグを修正"
     },
     "events": {
       "title": "イベント種別",
@@ -236,6 +266,11 @@
         "label": "フォントサイズ",
         "description": "エディタのフォントサイズ（ピクセル）"
       }
+    },
+    "keepProjectsExpanded": {
+      "section": "サイドバー",
+      "label": "プロジェクトを展開したままにする",
+      "description": "複数のプロジェクトを同時に開き、再読み込み後も保持します。"
     }
   },
   "mcpForm": {
@@ -285,7 +320,24 @@
       "saving": "保存中...",
       "addServer": "サーバーを追加",
       "updateServer": "サーバーを更新"
-    }
+    },
+    "scopes": {
+      "userGlobal": "ユーザー（グローバル）",
+      "userAllProviders": "ユーザー（全プロバイダー）",
+      "local": "Claude ローカル",
+      "project": "プロジェクト",
+      "projectAllProviders": "プロジェクト（全プロバイダー）",
+      "userGlobalDesc": "お使いのマシン上のすべてのプロジェクトで利用できます",
+      "userAllProvidersDesc": "各プロバイダーのユーザー設定に書き込み、このマシン上のすべてのプロジェクトで利用できます",
+      "localDesc": "選択したプロジェクト用に Claude のユーザー設定に保存されます",
+      "projectDesc": "選択したプロジェクトのワークスペースに保存されます",
+      "projectAllProvidersDesc": "すべてのプロバイダー向けに、選択したプロジェクトのワークスペースに書き込みます"
+    },
+    "unsupportedTransport": "MCP サーバーの追加は、すべてのプロバイダーで stdio と http のみに対応しており、{{transport}} には対応していません。",
+    "addToProvider": "{{provider}} に{{action}}",
+    "workingDirectory": "作業ディレクトリ",
+    "envVarNames": "環境変数名",
+    "bearerTokenEnvVar": "Bearer トークンの環境変数"
   },
   "saveStatus": {
     "success": "設定を保存しました！",
@@ -405,6 +457,9 @@
       },
       "codex": {
         "description": "OpenAI Codex AIアシスタント"
+      },
+      "opencode": {
+        "description": "OpenCode CLI アシスタント"
       }
     },
     "connectionStatus": "接続状態",
@@ -437,6 +492,19 @@
         "busy": "このエージェントはセッションで作業中です。終了するまで待つか停止してから更新してください。",
         "requestFailed": "アップデートは実行されませんでした: {{error}}",
         "unconfirmed": "サーバーから応答がありませんでした ({{error}})。アップデートは実行された可能性があります。上のバージョンはサーバーが最後に報告したものです。"
+      }
+    },
+    "subscriptionOverride": {
+      "title": "サブスクリプションのログインが使われていません",
+      "description": "{{source}} に {{variable}} が設定されているため、Claude Code はサブスクリプションのログインではなく、そのキーによる従量課金の API 利用としてすべてのリクエストを請求します。",
+      "descriptionWithEmail": "{{source}} に {{variable}} が設定されているため、Claude Code はサブスクリプションのログイン（{{email}}）ではなく、そのキーによる従量課金の API 利用としてすべてのリクエストを請求します。",
+      "source": {
+        "process_env": "サーバーの環境",
+        "settings_file": "~/.claude/settings.json"
+      },
+      "fix": {
+        "process_env": "サブスクリプションを使うには、サーバーを起動する場所（.env、シェルのプロファイル、サービスユニット）で {{variable}} を解除し、サーバーを再起動してください。",
+        "settings_file": "サブスクリプションを使うには、~/.claude/settings.json の \"env\" ブロックから {{variable}} を削除してください。"
       }
     },
     "login": {
@@ -549,7 +617,8 @@
     "description": {
       "claude": "Model Context Protocolサーバーは、Claudeに追加のツールやデータソースを提供します",
       "cursor": "Model Context Protocolサーバーは、Cursorに追加のツールやデータソースを提供します",
-      "codex": "Model Context Protocolサーバーは、Codexに追加のツールやデータソースを提供します"
+      "codex": "Model Context Protocolサーバーは、Codexに追加のツールやデータソースを提供します",
+      "opencode": "Model Context Protocol サーバーは、OpenCode に追加のツールとデータソースを提供します"
     },
     "addButton": "MCPサーバーを追加",
     "empty": "MCPサーバーは設定されていません",
@@ -572,6 +641,10 @@
     "actions": {
       "edit": "サーバーを編集",
       "delete": "サーバーを削除"
+    },
+    "managed": {
+      "badge": "管理対象",
+      "hint": "CloudCLI によって管理されています。"
     },
     "help": {
       "title": "Codex MCPについて",
@@ -598,13 +671,86 @@
     "installFailed": "インストールに失敗しました",
     "uninstallFailed": "削除に失敗しました",
     "toggleFailed": "切り替えに失敗しました",
+    "starterPluginLabel": "スタータープラグイン",
     "buildYourOwn": "プラグインを自作する",
     "starter": "スターター",
     "docs": "ドキュメント",
+    "sections": {
+      "officialTitle": "公式プラグイン",
+      "officialDescription": "CloudCLI チームがメンテナンスしており、そのままインストールできます。",
+      "unofficialTitle": "その他のプラグイン",
+      "unofficialDescription": "他のユーザーによる非公式のプラグインと連携機能です。インストールする前にソースを確認してください。"
+    },
     "starterPlugin": {
       "name": "プロジェクト統計",
       "badge": "スターター",
       "description": "プロジェクトのファイル数、コード行数、ファイルタイプの内訳、最近のアクティビティを表示します。",
+      "install": "インストール"
+    },
+    "terminalPlugin": {
+      "name": "ターミナル",
+      "badge": "公式",
+      "description": "画面内で完全なシェルアクセスができる統合ターミナルです。",
+      "install": "インストール"
+    },
+    "scheduledPromptPlugin": {
+      "name": "スケジュールされたプロンプト",
+      "badge": "非公式",
+      "description": "ワークスペースのプロンプトをスケジュールし、実行履歴を確認し、繰り返しのローカルタスクを管理します。",
+      "install": "インストール"
+    },
+    "prismCloudCLI": {
+      "name": "PRISM CloudCLI",
+      "badge": "非公式",
+      "description": "CloudCLI の中で使える Claude Code のセッション分析です。ブラウザを離れずに、セッションがトークンを消費している理由を確認できます。",
+      "install": "インストール"
+    },
+    "sessionManagerPlugin": {
+      "name": "セッション",
+      "badge": "非公式",
+      "description": "アクティブな Claude Code のセッションを表示、管理、強制終了します。",
+      "install": "インストール"
+    },
+    "tokenCostCalculatorPlugin": {
+      "name": "トークンコスト計算",
+      "badge": "非公式",
+      "description": "モデルの価格とトークン使用量から API コストを計算します。モデル価格のプリセットにも対応しています。",
+      "install": "インストール"
+    },
+    "taskQueuePlugin": {
+      "name": "タスクキュー",
+      "badge": "非公式",
+      "description": "エージェントのタスクを表示、絞り込み、起動できるタスクキューのダッシュボードです。",
+      "install": "インストール"
+    },
+    "githubIssuesBoardPlugin": {
+      "name": "GitHub Issues ボード",
+      "badge": "非公式",
+      "description": "GitHub Issues のカンバンボードです。TaskMaster との双方向同期と、/github-task CLI スキルの自動インストールに対応しています",
+      "install": "インストール"
+    },
+    "claudeUsagePlugin": {
+      "name": "Claude 使用状況",
+      "badge": "非公式",
+      "description": "Claude Code のプラン上限をリアルタイムで追跡し、30 日間のトークンとコストの履歴を確認できます。",
+      "install": "インストール"
+    },
+    "codexUsagePlugin": {
+      "name": "Codex 使用状況",
+      "badge": "非公式",
+      "description": "Codex のプラン上限、リセットのタイミング、30 日間のアカウントのトークン利用状況をリアルタイムで追跡します。",
+      "install": "インストール"
+    },
+    "glmUsagePlugin": {
+      "name": "GLM 使用状況",
+      "badge": "非公式",
+      "description": "GLM/Zhipu のコーディングプランのクォータをリアルタイムで追跡し、30 日間のトークン履歴を確認できます。",
+      "install": "インストール"
+    },
+    "agentMonitorPlugin": {
+      "name": "エージェントモニター",
+      "badge": "非公式",
+      "description": "チャットの終了後も動き続けるバックグラウンドのサブエージェントとシェルを確認し、停止できます。",
       "install": "インストール"
     },
     "morePlugins": "詳細",
@@ -613,5 +759,196 @@
     "installAriaLabel": "プラグインのgitリポジトリURL",
     "tab": "タブ",
     "runningStatus": "実行中"
+  },
+  "skillsPage": {
+    "description": "ローカルファイル、フォルダ全体、プロジェクト対応の場所から {{provider}} のスキルを管理します。",
+    "searchPlaceholder": "スキルを検索...",
+    "searchAriaLabel": "スキルを検索",
+    "clearSearch": "スキル検索をクリア",
+    "addSkill": "スキルを追加",
+    "refresh": "更新",
+    "scanningProjectSkills": "プロジェクトのスキルをスキャン中...",
+    "addDialogTitle": "{{provider}} のスキルを追加",
+    "addDialogDescription": "SKILL.md ファイル、またはスキルのフォルダ全体をアップロードします。",
+    "closeDialog": "スキル追加のダイアログを閉じる",
+    "savedSuccessfully": "スキルを保存しました。",
+    "footerHint": "フォルダをアップロードすると選択したフォルダ名が使われ、単体のファイルでは `SKILL.md` の `name` が使われます。",
+    "installWithCount_one": "{{count}} 個のスキルをインストール",
+    "installWithCount_other": "{{count}} 個のスキルをインストール",
+    "installPlain": "スキルをインストール",
+    "loading": "{{provider}} のスキルを読み込んでいます…",
+    "emptyTitle": "スキルはまだ見つかっていません",
+    "emptyDescription": "上でグローバルなスキルを追加するか、ワークスペースにプロジェクト専用のスキルフォルダを作成してください。",
+    "noMatchTitle": "一致するスキルがありません",
+    "noMatchDescription": "別のコマンド、名前、スコープ、プロジェクト、ソースパスをお試しください。",
+    "count_one": "{{count}} 個のスキル",
+    "count_other": "{{count}} 個のスキル",
+    "noDescription": "スキルのフロントマターに説明がありません。",
+    "pluginBadge": "プラグイン：{{name}}",
+    "projectBadge": "プロジェクト：{{name}}",
+    "source": "ソース",
+    "upload": {
+      "dropTitle": "スキルのフォルダまたは SKILL.md をドロップ",
+      "dropHint": "フォルダにはスクリプト、参照資料、アセットを含められます。",
+      "chooseFiles": "ファイルを選択",
+      "chooseFolder": "フォルダを選択",
+      "readyToInstall": "インストールの準備ができました",
+      "filesCount_one": "{{count}} 個のファイル",
+      "filesCount_other": "{{count}} 個のファイル",
+      "markdownFile": "Markdown ファイル",
+      "removeFile": "{{name}} を削除",
+      "hideInstallLocation": "インストール先を隠す",
+      "whereToInstall": "どこにインストールしますか？"
+    },
+    "errors": {
+      "tooManyFiles": "スキルのフォルダに含められるファイルは最大 {{max}} 個です。",
+      "tooLarge": "選択するスキルのフォルダは、合計 30 MB 未満にしてください。",
+      "noSkillMd": "選択したフォルダに SKILL.md ファイルがありません。",
+      "couldNotReadSkillMd": "{{folder}} から SKILL.md を読み取れませんでした。",
+      "readFailed": "スキルのフォルダを読み取れませんでした",
+      "dropMarkdown": "Markdown ファイル、または SKILL.md を含むフォルダをドロップしてください。",
+      "addFirst": "先に Markdown ファイルを追加してください。",
+      "importFailed": "スキルをインポートできませんでした"
+    },
+    "scopes": {
+      "user": "ユーザー",
+      "plugin": "プラグイン",
+      "repo": "リポジトリ",
+      "project": "プロジェクト",
+      "admin": "管理者",
+      "system": "システム"
+    }
+  },
+  "browserUse": {
+    "title": "Browser",
+    "subtitle": "AI エージェントが開いたブラウザセッションを監視します。",
+    "openSettings": "Browser の設定を開く",
+    "refreshSessions": "ブラウザセッションを更新",
+    "runtimeDisabled": "無効",
+    "runtimeReady": "準備完了",
+    "runtimeInstalling": "インストール中",
+    "runtimeSetupRequired": "セットアップが必要",
+    "loadFailed": "Browser を読み込めませんでした",
+    "actionFailed": "Browser の操作に失敗しました",
+    "inputPlaceholder": "テキストを入力して Enter でページに送信",
+    "inputSend": "送信",
+    "inputEnter": "Enter",
+    "inputTab": "Tab",
+    "inputBackspace": "Backspace",
+    "inputHint": "スクリーンショットをクリックするとページ内をクリックできます。フォーカスして矢印キー（Shift で大きく移動）を使い、Enter か Space で操作することもできます。",
+    "surfaceAriaLabel": "ブラウザのスクリーンショット。矢印キーでポインターを動かし、Enter か Space でクリックします。",
+    "requestFailed": "リクエストに失敗しました（{{status}}）",
+    "never": "なし",
+    "unknown": "不明",
+    "justNow": "たった今",
+    "secondsAgo": "{{n}}秒前",
+    "minutesAgo": "{{n}}分前",
+    "hoursAgo": "{{n}}時間前",
+    "daysAgo": "{{n}}日前",
+    "noPageLoaded": "ページが読み込まれていません",
+    "waitingAction": "待機中",
+    "emptyTitleEnabled": "ブラウザセッションはまだありません",
+    "emptyTitleDisabled": "Browser は無効です",
+    "emptyDescEnabled": "AI のタスクが Browser を使っている間、エージェントのブラウザセッションがここに表示されます。",
+    "emptyDescDisabled": "設定で Browser を有効にすると、エージェントが監視付きのブラウザセッションを開けるようになります。",
+    "runtimeSetupTitle": "ランタイムのセットアップが必要です",
+    "installing": "インストール中...",
+    "installRuntime": "ランタイムをインストール",
+    "promptLabel": "プロンプト",
+    "prompt1": "Browser を使って購入手続きの流れを確認し、壊れている UI の状態があれば報告してください。",
+    "prompt2": "Browser で <url> を開き、ページを操作して、各ステップの後に何が変わったかを要約してください。",
+    "screenshotAlt": "ブラウザセッションのスクリーンショット",
+    "waitingScreenshot": "スクリーンショットを待っています",
+    "waitingScreenshotHint": "エージェントの次のブラウザスナップショットがここに表示されます。",
+    "activeCount": "アクティブ {{n}} 件",
+    "totalCount": "合計 {{n}} 件",
+    "updated": "更新：{{time}}",
+    "statusEmpty": "空",
+    "fullScreen": "全画面",
+    "stopSession": "セッションを停止",
+    "deleteSession": "セッションを削除",
+    "sessions": "セッション",
+    "noSessions": "エージェントのブラウザセッションはありません。",
+    "selected": "選択中",
+    "statusLabel": "ステータス",
+    "none": "なし",
+    "lastAction": "最後の操作",
+    "profileLabel": "プロファイル",
+    "temporaryProfile": "一時的",
+    "stop": "停止",
+    "delete": "削除",
+    "sessionFallback": "ブラウザセッション",
+    "close": "閉じる",
+    "statusReadySession": "準備完了",
+    "statusStoppedSession": "停止済み",
+    "statusUnavailableSession": "利用不可",
+    "installFailed": "ブラウザランタイムをインストールできませんでした"
+  },
+  "browserUseSettings": {
+    "sectionTitle": "Browser",
+    "sectionDescription": "エージェントが保護された Playwright のブラウザセッションを作成できるようにします。セッションは Browser タブから監視できます。",
+    "enableLabel": "Browser を有効にする",
+    "enableDescription": "対応するエージェントに Browser を登録します。エージェントはブラウザセッションを作成でき、あなたはそれを確認、停止、削除できます。",
+    "enableAriaLabel": "Browser を有効にする",
+    "playwrightLabel": "Playwright",
+    "chromiumLabel": "Chromium",
+    "statusPrefix": "ステータス",
+    "checking": "確認中...",
+    "installed": "インストール済み",
+    "missing": "未インストール",
+    "ready": "準備完了",
+    "setupRequired": "セットアップが必要",
+    "disabled": "無効",
+    "runtimeRequiredTitle": "ブラウザランタイムが必要です",
+    "runtimeRequiredFallback": "エージェントが Browser セッションを作成できるようにするには、先にブラウザランタイムをインストールしてください。",
+    "installing": "インストール中...",
+    "installRuntime": "ランタイムをインストール",
+    "loadSettingsFailed": "Browser の設定を読み込めませんでした",
+    "loadStatusFailed": "Browser のステータスを読み込めませんでした",
+    "saveFailed": "Browser の設定を保存できませんでした",
+    "installFailed": "ブラウザランタイムをインストールできませんでした"
+  },
+  "mcpServersAdd": {
+    "menuLabel": "MCP サーバーを追加",
+    "globalButtonLabel": "グローバル MCP サーバーを追加",
+    "providerButtonLabel": "{{provider}} の MCP サーバーを追加",
+    "globalAddDescription": "グローバル MCP サーバーを追加すると、共通の stdio または HTTP サーバーが Claude、Cursor、Codex、OpenCode に書き込まれます。",
+    "providerAddDescription": "{{button}} は {{provider}} だけを変更します。",
+    "globalModalDescription": "この MCP サーバーを、Claude、Cursor、Codex、OpenCode のすべてのプロバイダーに追加します。同じ設定がすべてのプロバイダーで動作する必要があるため、stdio と HTTP のトランスポートのみに対応しています。",
+    "refreshingScopes": "プロジェクトのスコープを更新しています...",
+    "loadingServers": "MCP サーバーを読み込んでいます...",
+    "configCwd": "Cwd",
+    "configEnvVars": "環境変数"
+  },
+  "mcpTeamCard": {
+    "title": "チームの MCP 設定",
+    "description": "MCP サーバーの設定をチーム全体で共有します。全員が自動的に同期されます。",
+    "proLink": "CloudCLI Pro で利用できます"
+  },
+  "mcpServersAddErrors": {
+    "loadFailedProvider": "{{provider}} の MCP サーバーを読み込めませんでした",
+    "deleteFailed": "MCP サーバーを削除できませんでした",
+    "saveFailed": "MCP サーバーを保存できませんでした",
+    "saveGlobalFailed": "すべてのプロバイダーに MCP サーバーを保存できませんでした",
+    "selectProjectRequired": "プロジェクトスコープの MCP サーバーには、プロジェクトを選択してください",
+    "globalScopeUnsupported": "MCP サーバーの追加は、すべてのプロバイダーでユーザースコープまたはプロジェクトスコープのみに対応しています。",
+    "globalAddFailed": "すべてのプロバイダーに MCP サーバーを追加できませんでした。{{details}}",
+    "deleteConfirm": "この MCP サーバーを削除してもよろしいですか？",
+    "unknownError": "不明なエラー"
+  },
+  "about": {
+    "tagline": "オープンソースの AI コーディングアシスタントのインターフェース",
+    "starOnGitHub": "GitHub でスター",
+    "docs": "ドキュメント",
+    "hostedTitle": "CloudCLI ホスト版を試す",
+    "hostedDescription": "チームでの共同作業、共有 MCP 設定、環境間の設定同期、マネージドインフラを利用できます。",
+    "learnMore": "詳しく見る",
+    "proFeaturesTitle": "CloudCLI Pro の機能",
+    "syncSettingsTitle": "設定の同期",
+    "syncSettingsDescription": "設定、MCP 構成、テーマをすべての環境で同期します。",
+    "teamManagementTitle": "チーム管理",
+    "teamManagementDescription": "複数のユーザー、ロールベースのアクセス、チームで共有するプロジェクトを利用できます。",
+    "licensed": "AGPL-3.0 ライセンスで提供",
+    "proCta": "CloudCLI Pro で利用できます"
   }
 }
