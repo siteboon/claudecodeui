@@ -203,6 +203,63 @@ test('a steer refused because the turn is over for good is sent now, not queued 
   assert.equal(view.result.current.input, 'half-typed', 'the composer is not touched');
 });
 
+const sends = (sent: Array<Record<string, unknown>>) => sent.filter((frame) => frame.type === 'chat.send');
+
+/** Steers `text`, then has the server refuse it because the turn is over. */
+const steerThenEnded = async (view: View, sent: Array<Record<string, unknown>>, text: string, meanwhile?: () => Promise<void>) => {
+  await steer(view, text);
+  const messageId = String(steerFrames(sent)[0].messageId);
+  await meanwhile?.();
+  await act(async () => {
+    view.result.current.handleSteerOutcome('session-1', messageId, 'ended');
+  });
+};
+
+test('an ended steer that reads as a command is still sent as the message it was', async () => {
+  const { view, sent } = render();
+  await steerThenEnded(view, sent, 'help', async () => {
+    await act(async () => { view.result.current.setInput('half-typed'); });
+  });
+
+  await vi.waitFor(() => assert.equal(sends(sent).length, 1));
+  assert.equal(sends(sent)[0].content, 'help');
+  assert.equal(view.result.current.input, 'half-typed');
+});
+
+test('an ended steer leaves later composer text alone even when it reads the same', async () => {
+  const { view, sent } = render();
+  await steerThenEnded(view, sent, 'continue', async () => {
+    await act(async () => { view.result.current.setInput('continue'); });
+  });
+
+  await vi.waitFor(() => assert.equal(sends(sent).length, 1));
+  assert.equal(view.result.current.input, 'continue');
+});
+
+test('an ended steer is not dropped while another submit is still uploading', async () => {
+  let release = () => undefined as void;
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (String(url).includes('/api/assets/files')) {
+      await new Promise<void>((resolve) => { release = () => resolve(); });
+    }
+    return fakeServer(url, init);
+  }));
+  const { view, sent } = render();
+  let uploading: Promise<void> | undefined;
+  await steerThenEnded(view, sent, 'first', async () => {
+    await act(async () => {
+      view.result.current.setInput('second');
+      view.result.current.setAttachedFiles([new File(['x'], 'big.txt', { type: 'text/plain' })]);
+    });
+    act(() => {
+      uploading = view.result.current.handleSubmit({ preventDefault: () => undefined } as never);
+    });
+  });
+
+  await vi.waitFor(() => assert.deepEqual(sends(sent).map((frame) => frame.content), ['first']));
+  await act(async () => { release(); await uploading; });
+});
+
 test('a run that ends with an accepted message unread puts it back in the composer', async () => {
   const { view, sent } = render();
   await steer(view, 'stop after this file');

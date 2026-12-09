@@ -33,7 +33,7 @@ type SteerCall = { provider: string; sessionId: string; command: string; options
  * `running` decides whether the session has a chat run in progress.
  */
 async function withGateway(
-  { accepts, running }: { accepts: boolean; running: boolean },
+  { accepts, running, background = false, takeOver = false }: { accepts: boolean; running: boolean; background?: boolean; takeOver?: boolean },
   runTest: (context: { socket: ReturnType<typeof createFakeSocket>; steers: SteerCall[] }) => Promise<void>,
 ): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
@@ -64,6 +64,8 @@ async function withGateway(
       {
         runtime: {
           hasRuntime: () => true,
+          hasBackgroundWork: () => background,
+          canTakeOver: () => takeOver,
           steer: async (provider: string, sessionId: string, command: string, options: AnyRecord) => {
             steers.push({ provider, sessionId, command, options });
             return accepts;
@@ -122,7 +124,7 @@ test('a steer with no running turn is refused with STEER_UNAVAILABLE, naming the
 
     assert.equal(steers.length, 0, 'never reaches the runtime');
     assert.equal(socket.frames.at(-1)?.code, 'STEER_UNAVAILABLE');
-    assert.equal(socket.frames.at(-1)?.turnEnded, true, 'the turn is over, so the message is a new turn');
+    assert.equal(socket.frames.at(-1)?.canSendNow, true, 'no turn and no background work: a new turn costs nothing');
     assert.equal(socket.frames.at(-1)?.messageId, MESSAGE_ID);
     assert.equal(socket.frames.at(-1)?.sessionId, SESSION_ID);
   });
@@ -136,8 +138,19 @@ test('a steer the runtime refuses (the turn just ended) is reported the same way
     assert.equal(steers.length, 1);
     assert.equal(socket.frames.at(-1)?.code, 'STEER_UNAVAILABLE');
     assert.equal(socket.frames.at(-1)?.messageId, MESSAGE_ID);
-    assert.equal(socket.frames.at(-1)?.turnEnded, false, 'a refusal on a running run is not known to be the end');
+    assert.equal(socket.frames.at(-1)?.canSendNow, false, 'a refusal on a running run is not known to be the end');
   });
+});
+
+test('over background work, a refused steer may only be sent at once if the held process takes it', async () => {
+  for (const takeOver of [true, false]) {
+    await withGateway({ accepts: false, running: false, background: true, takeOver }, async ({ socket }) => {
+      socket.emit('message', JSON.stringify({ type: 'chat.steer', sessionId: SESSION_ID, messageId: MESSAGE_ID, content: 'hi' }));
+      await settle();
+
+      assert.equal(socket.frames.at(-1)?.canSendNow, takeOver);
+    });
+  }
 });
 
 test('a message id that is not a UUID is replaced, since it becomes the transcript uuid', async () => {

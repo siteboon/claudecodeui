@@ -92,6 +92,8 @@ type ActiveSession = {
   steerInput: SteerInput | null;
   /** Takes the next turn onto this process; see `AdoptTurn`. */
   adoptTurn: AdoptTurn | null;
+  /** Whether `adoptTurn` would take a turn with these options right now. */
+  canAdopt: ((options: AnyRecord) => boolean) | null;
 };
 
 /** What a steered message carries: its text, attachments, and the id it is tracked by. */
@@ -497,6 +499,7 @@ function addSession(
   releaseInput: (() => void) | null = null,
   steerInput: SteerInput | null = null,
   adoptTurn: AdoptTurn | null = null,
+  canAdopt: ((options: AnyRecord) => boolean) | null = null,
 ) {
   const existing = activeSessions.get(sessionId);
   // A different live instance under the same key means an earlier run was
@@ -546,6 +549,7 @@ function addSession(
     // steer entry point like the closer below.
     steerInput: steerInput || carried?.steerInput || null,
     adoptTurn: adoptTurn || carried?.adoptTurn || null,
+    canAdopt: canAdopt || carried?.canAdopt || null,
   };
   // Re-registered mid-run once the provider session id lands; keep the closer.
   const effectiveReleaseInput = releaseInput || carried?.releaseInput || null;
@@ -1388,27 +1392,31 @@ async function queryClaudeSDK(
     return pushed;
   };
 
+  /** The held session entry a turn with these options may join, if any. */
+  const heldEntry = (nextOptions: AnyRecord) => {
+    const entry = sessionKey() ? getSession(sessionKey()!) : undefined;
+    const takesIt = entry
+      && entry.instance === queryInstance
+      && entry.status === 'active'
+      && !entry.inputReleased
+      && turnCompleteSent
+      && heldForBackgroundWork
+      && !nextOptions.resumeAnchorId
+      && !nextOptions.resumeFromScratch
+      && launchSignature(nextOptions) === launchedWith
+      && launchedAllowedTools.every((tool) => nextOptions.toolsSettings?.allowedTools?.includes(tool));
+    return takesIt ? entry : null;
+  };
+
+  const canAdopt = (nextOptions: AnyRecord) => heldEntry(nextOptions) !== null;
+
   const adoptTurn: AdoptTurn = async (nextCommand, nextOptions, nextWriter) => {
-    const heldEntry = () => {
-      const entry = sessionKey() ? getSession(sessionKey()!) : undefined;
-      const takesIt = entry
-        && entry.instance === queryInstance
-        && entry.status === 'active'
-        && !entry.inputReleased
-        && turnCompleteSent
-        && heldForBackgroundWork
-        && !nextOptions.resumeAnchorId
-        && !nextOptions.resumeFromScratch
-        && launchSignature(nextOptions) === launchedWith
-        && launchedAllowedTools.every((tool) => nextOptions.toolsSettings?.allowedTools?.includes(tool));
-      return takesIt ? entry : null;
-    };
-    if (!heldEntry()) {
+    if (!heldEntry(nextOptions)) {
       return null;
     }
     const [nextMessage] = await buildPromptMessages(nextCommand, nextOptions.images, nextOptions.files, nextOptions.cwd);
     // Reading attachments takes a moment; the hold may have ended meanwhile.
-    const entry = heldEntry();
+    const entry = heldEntry(nextOptions);
     const uuid = crypto.randomUUID();
     if (!entry || !nextMessage || !pushPromptMessage({ ...nextMessage, priority: 'next', uuid })) {
       return null;
@@ -1684,7 +1692,7 @@ async function queryClaudeSDK(
 
     // Track the query instance for abort capability
     if (sessionKey()) {
-      addSession(sessionKey()!, queryInstance, ws, releasePromptStream, steerIntoTurn, adoptTurn);
+      addSession(sessionKey()!, queryInstance, ws, releasePromptStream, steerIntoTurn, adoptTurn, canAdopt);
     }
 
     // Settles a turn whose `result` has arrived: tells the client the turn is
@@ -1773,7 +1781,7 @@ async function queryClaudeSDK(
       if (message.session_id && !capturedSessionId) {
 
         capturedSessionId = message.session_id;
-        addSession(sessionKey()!, queryInstance, ws, releasePromptStream, steerIntoTurn, adoptTurn);
+        addSession(sessionKey()!, queryInstance, ws, releasePromptStream, steerIntoTurn, adoptTurn, canAdopt);
 
         // Set session ID on writer
         if (ws.setSessionId && typeof ws.setSessionId === 'function') {
@@ -2086,6 +2094,14 @@ async function steerClaudeSDKSession(sessionId: string, command: string, options
 }
 
 /**
+ * Whether a turn with these options would join the session's held process, and
+ * so cost none of its background work.
+ */
+function canTakeOverClaudeSDKSession(sessionId: string, options: AnyRecord): boolean {
+  return Boolean(getSession(sessionId)?.canAdopt?.(options));
+}
+
+/**
  * Sessions whose background tasks are still outstanding, with the tasks.
  *
  * A session stays here after its turn's `result` for as long as the process
@@ -2362,6 +2378,7 @@ export const claudeRuntime = {
   stopBackgroundTask: stopClaudeSDKTask,
   askSideQuestion,
   steer: steerClaudeSDKSession,
+  canTakeOver: canTakeOverClaudeSDKSession,
 };
 
 // Export public API
@@ -2369,6 +2386,7 @@ export {
   queryClaudeSDK,
   abortClaudeSDKSession,
   steerClaudeSDKSession,
+  canTakeOverClaudeSDKSession,
   listClaudeSDKBackgroundWork,
   stopClaudeSDKTask,
   isClaudeSDKSessionActive,

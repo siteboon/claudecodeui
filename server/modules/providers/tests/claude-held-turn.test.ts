@@ -7,6 +7,7 @@ import test from 'node:test';
 import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-sessions.provider.js';
 import { CLAUDE_PREDEFINED_MODELS } from '@/modules/providers/list/claude/claude-models.provider.js';
 import {
+  canTakeOverClaudeSDKSession,
   queryClaudeSDK,
   steerClaudeSDKSession,
 } from '@/modules/providers/list/claude/claude-runtime.provider.js';
@@ -321,5 +322,16 @@ test('a tool permission added on takeover and withdrawn later is revoked on the 
     assert.equal(await permissionFor(proc, 'Bash', { command: 'ls -la' }), 'ask', 'the withdrawn permission no longer applies');
     assert.equal(await permissionFor(proc, 'Read', { file_path: '/x' }), 'allow', 'what was always allowed stays');
     void third;
+  });
+});
+
+test('asked ahead, the held process says whether it would take a turn without costing the agent', async () => {
+  await withSession(async ({ sessionId, processes, send }) => {
+    await holdWithAgent(send, processes, BASE_OPTIONS);
+    const options = { ...BASE_OPTIONS, cwd: processes[0].options.cwd, sessionId };
+
+    assert.equal(canTakeOverClaudeSDKSession(sessionId, options), true);
+    assert.equal(canTakeOverClaudeSDKSession(sessionId, { ...options, model: 'another-model' }), false);
+    assert.equal(canTakeOverClaudeSDKSession('no-such-session', options), false);
   });
 });

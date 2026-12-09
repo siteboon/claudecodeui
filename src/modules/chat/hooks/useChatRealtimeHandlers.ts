@@ -194,7 +194,7 @@ export function useChatRealtimeHandlers({
           // failing — it finished — so nothing is shown or idled here; the
           // composer sends the message as the next turn instead.
           if (sid && msg.code === 'STEER_UNAVAILABLE' && typeof msg.messageId === 'string') {
-            onSteerOutcome?.(sid, msg.messageId, msg.turnEnded === true ? 'ended' : 'refused');
+            onSteerOutcome?.(sid, msg.messageId, msg.canSendNow === true ? 'ended' : 'refused');
             return;
           }
           console.error('[Chat] Protocol error:', msg.code, msg.error);
