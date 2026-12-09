@@ -253,6 +253,12 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
     const saveGeneration = loadGenerationRef.current;
     const isStaleSave = () => loadGenerationRef.current !== saveGeneration;
 
+    // One save at a time per document, as the disabled save button already
+    // does for clicks: Ctrl/Cmd+S could otherwise start a second one, and the
+    // first to finish would clear the marker while the other is still writing.
+    if (pendingSaveGenerationRef.current === saveGeneration) {
+      return;
+    }
     pendingSaveGenerationRef.current = saveGeneration;
     setSaving(true);
     setSaveError(null);
