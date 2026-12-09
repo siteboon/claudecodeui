@@ -2094,11 +2094,18 @@ async function steerClaudeSDKSession(sessionId: string, command: string, options
 }
 
 /**
- * Whether a turn with these options would join the session's held process, and
- * so cost none of its background work.
+ * Whether a new turn with these options would cost no background work: either
+ * the session holds no process (nor tracked tasks), or the held process takes
+ * the turn. A held process counts even without tracked tasks, since some work
+ * (a Monitor, for one) never reports any.
  */
 function canTakeOverClaudeSDKSession(sessionId: string, options: AnyRecord): boolean {
-  return Boolean(getSession(sessionId)?.canAdopt?.(options));
+  const session = getSession(sessionId);
+  const holdsProcess = session?.status === 'active' && !session.inputReleased;
+  if (!holdsProcess && !backgroundWork.list().some((entry) => entry.sessionId === sessionId)) {
+    return true;
+  }
+  return Boolean(session?.canAdopt?.(options));
 }
 
 /**

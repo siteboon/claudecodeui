@@ -33,7 +33,7 @@ type SteerCall = { provider: string; sessionId: string; command: string; options
  * `running` decides whether the session has a chat run in progress.
  */
 async function withGateway(
-  { accepts, running, background = false, takeOver = false }: { accepts: boolean; running: boolean; background?: boolean; takeOver?: boolean },
+  { accepts, running, takeOver = true }: { accepts: boolean; running: boolean; takeOver?: boolean },
   runTest: (context: { socket: ReturnType<typeof createFakeSocket>; steers: SteerCall[] }) => Promise<void>,
 ): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
@@ -64,7 +64,6 @@ async function withGateway(
       {
         runtime: {
           hasRuntime: () => true,
-          hasBackgroundWork: () => background,
           canTakeOver: () => takeOver,
           steer: async (provider: string, sessionId: string, command: string, options: AnyRecord) => {
             steers.push({ provider, sessionId, command, options });
@@ -124,7 +123,7 @@ test('a steer with no running turn is refused with STEER_UNAVAILABLE, naming the
 
     assert.equal(steers.length, 0, 'never reaches the runtime');
     assert.equal(socket.frames.at(-1)?.code, 'STEER_UNAVAILABLE');
-    assert.equal(socket.frames.at(-1)?.canSendNow, true, 'no turn and no background work: a new turn costs nothing');
+    assert.equal(socket.frames.at(-1)?.canSendNow, true, 'no turn, and a new one stops nothing');
     assert.equal(socket.frames.at(-1)?.messageId, MESSAGE_ID);
     assert.equal(socket.frames.at(-1)?.sessionId, SESSION_ID);
   });
@@ -142,9 +141,9 @@ test('a steer the runtime refuses (the turn just ended) is reported the same way
   });
 });
 
-test('over background work, a refused steer may only be sent at once if the held process takes it', async () => {
+test('a refused steer may only be sent at once if a new turn would stop nothing', async () => {
   for (const takeOver of [true, false]) {
-    await withGateway({ accepts: false, running: false, background: true, takeOver }, async ({ socket }) => {
+    await withGateway({ accepts: false, running: false, takeOver }, async ({ socket }) => {
       socket.emit('message', JSON.stringify({ type: 'chat.steer', sessionId: SESSION_ID, messageId: MESSAGE_ID, content: 'hi' }));
       await settle();
 
@@ -170,5 +169,15 @@ test('an empty steer is refused before it reaches the runtime', async () => {
 
     assert.equal(steers.length, 0);
     assert.equal(socket.frames.at(-1)?.code, 'MESSAGE_REQUIRED');
+  });
+});
+
+test('held work the task tracker does not know still blocks sending at once', async () => {
+  // A Monitor holds the process without ever reporting a task.
+  await withGateway({ accepts: false, running: false, takeOver: false }, async ({ socket }) => {
+    socket.emit('message', JSON.stringify({ type: 'chat.steer', sessionId: SESSION_ID, messageId: MESSAGE_ID, content: 'hi' }));
+    await settle();
+
+    assert.equal(socket.frames.at(-1)?.canSendNow, false);
   });
 });

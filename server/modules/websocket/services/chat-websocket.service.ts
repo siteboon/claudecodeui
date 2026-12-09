@@ -88,7 +88,7 @@ export type ProviderRuntimeGateway = SideQuestionRuntime & {
   steer(provider: LLMProvider, sessionId: string, command: string, options: AnyRecord): Promise<boolean>;
   /** Whether a provider runtime still holds background work for the session after its turn ended. */
   hasBackgroundWork(sessionId: string): boolean;
-  /** Whether a new turn with these options would leave that background work running. */
+  /** Whether a new turn with these options would stop none of the session's background work. */
   canTakeOver(provider: LLMProvider, sessionId: string, options: AnyRecord): boolean;
   resolveToolApproval(requestId: string, payload: ProviderPermissionDecision): void;
   getPendingApprovalsForSession(sessionId: string): unknown[];
@@ -649,13 +649,9 @@ async function handleChatSteer(
     : false;
 
   if (!steered) {
-    // The turn is over and a new one would cost no background work: either
-    // none is running, or the held process takes a turn with these options.
-    const canSendNow = run?.status !== 'running' && (
-      !dependencies.runtime.hasBackgroundWork(sessionId)
-      || dependencies.runtime.canTakeOver(
-        provider, sessionId, buildRuntimeOptions(sessionId, resolved.session, clientOptions),
-      )
+    // The turn is over and a new one with these options would stop no work.
+    const canSendNow = run?.status !== 'running' && dependencies.runtime.canTakeOver(
+      provider, sessionId, buildRuntimeOptions(sessionId, resolved.session, clientOptions),
     );
     sendProtocolError(
       ws,

@@ -332,6 +332,27 @@ test('asked ahead, the held process says whether it would take a turn without co
 
     assert.equal(canTakeOverClaudeSDKSession(sessionId, options), true);
     assert.equal(canTakeOverClaudeSDKSession(sessionId, { ...options, model: 'another-model' }), false);
-    assert.equal(canTakeOverClaudeSDKSession('no-such-session', options), false);
+    assert.equal(canTakeOverClaudeSDKSession('no-such-session', options), true, 'no process, nothing to stop');
+  });
+});
+
+test('work held without a task event counts too: another model may not start a turn unasked', async () => {
+  await withSession(async ({ sessionId, processes, send }) => {
+    const first = send('watch the log', BASE_OPTIONS);
+    await waitFor(() => processes[0]?.stdin.length === 1);
+    const proc = processes[0];
+    proc.emit(init());
+    // A Monitor keeps the process open and never reports a task.
+    proc.emit({
+      type: 'assistant', session_id: NATIVE_ID, parent_tool_use_id: null,
+      message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_m', name: 'Monitor', input: { command: 'tail -f x' } }] },
+    });
+    proc.emit(result());
+    await waitFor(() => completes(first.sent) === 1);
+    assert.equal(proc.released(), false);
+
+    const options = { ...BASE_OPTIONS, cwd: proc.options.cwd, sessionId };
+    assert.equal(canTakeOverClaudeSDKSession(sessionId, options), true);
+    assert.equal(canTakeOverClaudeSDKSession(sessionId, { ...options, model: 'another-model' }), false);
   });
 });
