@@ -63,8 +63,8 @@ type AgentRouterDependencies = {
   GithubClient: typeof import('@octokit/rest').Octokit;
 };
 
-/** Matches SCP-style Git remotes (`user@host:path`), including ones that carry `user:token@host:path` credentials. Checked before `new URL` so such inputs are never parsed as opaque URLs. */
-const SCP_REMOTE_RE = /^([^/\s]+)@([^@:/\s]+):(.+)$/;
+/** Matches strict Git-compatible SCP remotes (`user@host:path`, with no `@`, `:`, or `/` before the first `:` delimiter). Checked before `new URL` so valid SCP remotes are not treated as opaque URLs. */
+const SCP_REMOTE_RE = /^([^@:/\s]+)@([^@:/\s]+):(.+)$/;
 
 /** Placeholder returned instead of echoing a remote URL that cannot be safely parsed. */
 const UNPARSEABLE_REMOTE_URL = '<unparseable remote URL>';
@@ -78,7 +78,12 @@ export function redactRemoteUrl(raw: string): string {
 
   const scp = value.match(SCP_REMOTE_RE);
   if (scp) {
-    return `${scp[2]}:${scp[3].replace(/[?#].*$/, '')}`;
+    const redactedPath = scp[3].replace(/[?#].*$/, '');
+    // Fail closed if the SCP path contains `@` or `:` (ambiguous/nested authority or credential-like content).
+    if (/[@:]/.test(redactedPath)) {
+      return UNPARSEABLE_REMOTE_URL;
+    }
+    return `${scp[2]}:${redactedPath}`;
   }
 
   try {
@@ -136,7 +141,7 @@ export function normalizeGitHubUrl(raw: string): string | null {
   }
 
   const normalizedPath = pathname.replace(/\/+$/, '').replace(/\.git$/i, '');
-  if (!normalizedPath) {
+  if (!normalizedPath || normalizedPath === '/') {
     return null;
   }
   return `${host}${normalizedPath}`.toLowerCase();

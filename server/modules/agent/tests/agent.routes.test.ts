@@ -328,7 +328,10 @@ test('redactRemoteUrl strips credentials, queries and fragments and never echoes
     ['https://github.com/@scope/repo.git', 'https://github.com/@scope/repo.git'],
     ['ssh://user:pass@example.com/owner/repo.git', 'ssh://example.com/owner/repo.git'],
     ['git@github.com:owner/repo.git', 'github.com:owner/repo.git'],
-    ['x-access-token:secret@github.com:owner/repo.git', 'github.com:owner/repo.git'],
+    ['x-access-token:secret@github.com:owner/repo.git', unparseable],
+    ['git@mirror.example:archive@github.com:owner/repo.git', unparseable],
+    ['git@mirror.example:user:secret@github.com:owner/repo.git', unparseable],
+    ['git@mirror.example:owner/other.git', 'mirror.example:owner/other.git'],
     ['user:secret@github.com/owner/repo.git', unparseable],
     ['https://github.com/owner/repo.git?token=secret#x', 'https://github.com/owner/repo.git'],
   ];
@@ -339,6 +342,7 @@ test('redactRemoteUrl strips credentials, queries and fragments and never echoes
     assert.ok(!redacted.includes('secret'), input);
     assert.ok(!redacted.includes('pass'), input);
     assert.ok(!redacted.includes('ss@'), input);
+    assert.ok(!redacted.includes('archive'), input);
   }
 });
 
@@ -352,7 +356,7 @@ test('normalizeGitHubUrl matches equivalent GitHub remotes and rejects others', 
     'https://github.com/owner/repo/',
     'https://github.com/owner/repo.git?tab=readme#top',
     'git@github.com:owner/repo.git',
-    'x-access-token:tok?1#2@github.com:owner/repo.git',
+    'git@github.com:/owner/repo.git',
     'ssh://git@github.com/owner/repo.git',
     'ssh://git@github.com:22/owner/repo.git',
   ];
@@ -370,11 +374,20 @@ test('normalizeGitHubUrl matches equivalent GitHub remotes and rejects others', 
     assert.notEqual(normalizeGitHubUrl(url), canonical, url);
   }
 
+  // Git splits SCP remotes at the first `:`, so the host here is mirror.example and the rest is the path.
+  const nestedAuthority = normalizeGitHubUrl('git@mirror.example:archive@github.com:owner/repo.git');
+  assert.equal(nestedAuthority, 'mirror.example/archive@github.com:owner/repo');
+  assert.notEqual(nestedAuthority, canonical);
+
   for (const url of [
     '',
     'not a url',
     'user:secret@github.com/owner/repo.git',
+    'x-access-token:tok@github.com:owner/repo.git',
+    'github.com:owner/repo.git',
     'https://github.com/',
+    'https://github.com/.git',
+    'git@github.com:.git',
     'file:///owner/repo',
     'git@github.com:owner/repo.git#backup',
     'git@github.com:owner/repo.git?foo=1',
@@ -434,6 +447,42 @@ test('Agent route redacts embedded credentials from a different-repository rejec
     assert.ok(body.error.includes('https://github.com/owner/other-repo.git'));
     assert.ok(!body.error.includes('ghp_topsecret'));
     assert.ok(!body.error.includes('x-access-token'));
+  });
+
+  assert.deepEqual(spawnedArguments, [['config', '--get', 'remote.origin.url']]);
+  assert.equal(getMkdirCalls(), 0);
+  assert.deepEqual(realpathCalls, []);
+  assert.deepEqual(removedPaths, []);
+});
+
+test('Agent route rejects a nested-authority SCP remote without echoing any part of it', async () => {
+  const spawnedArguments: string[][] = [];
+  const { fileSystem, realpathCalls, removedPaths, getMkdirCalls } = createCleanupFileSystem();
+
+  await withAgentServer(createDependencies({
+    fileSystem,
+    spawnProcess: createRemoteUrlSpawn('git@mirror.example:archive@github.com:owner/repo.git', spawnedArguments),
+  }), async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        githubUrl: 'https://github.com/owner/repo.git',
+        projectPath: '/home/test/.claude/external-projects/existing',
+        message: 'Run',
+        stream: false,
+        cleanup: true,
+      }),
+    });
+    const body = await response.json() as { success: boolean; error: string };
+
+    assert.equal(response.status, 500);
+    assert.equal(body.success, false);
+    assert.ok(body.error.includes(
+      'already exists with a different repository (<unparseable remote URL>). Expected: https://github.com/owner/repo.git',
+    ));
+    assert.ok(!body.error.includes('archive'));
+    assert.ok(!body.error.includes('mirror.example'));
   });
 
   assert.deepEqual(spawnedArguments, [['config', '--get', 'remote.origin.url']]);
