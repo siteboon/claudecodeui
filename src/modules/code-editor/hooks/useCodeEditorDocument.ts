@@ -206,8 +206,12 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
   // Asks for the file to be read again. Unsaved changes still win: the request
   // comes back as the notice rather than as a silent overwrite.
   const reload = useCallback(() => {
+    // A read started during a save can land before the write and show stale text as clean.
+    if (saving) {
+      return;
+    }
     setReloadCount((previous) => previous + 1);
-  }, []);
+  }, [saving]);
 
   // The way out of that notice, taken by hand: the unsaved buffer is dropped on
   // purpose, so the guard above has nothing left to protect.

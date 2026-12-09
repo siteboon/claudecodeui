@@ -378,6 +378,39 @@ test('discarding changes waits for a save that is still in flight', async () => 
   assert.equal(disk.content, 'saved edit');
 });
 
+test('a reload waits for a save that is still in flight', async () => {
+  let finishSave: () => void = () => undefined;
+  saveFile.mockImplementation((_projectId: string, _path: string, content: string) => new Promise<Response>((resolve) => {
+    finishSave = () => {
+      disk.content = content;
+      resolve(jsonResponse({ success: true }));
+    };
+  }));
+
+  const { result } = renderDocument();
+  await waitFor(() => assert.equal(result.current.content, 'first version'));
+  // The file changes under a clean buffer, which is then saved as it is.
+  disk.content = 'changed on disk';
+
+  let save: Promise<void> = Promise.resolve();
+  act(() => {
+    save = result.current.handleSave();
+  });
+  await waitFor(() => assert.equal(result.current.saving, true));
+  const readsBeforeReload = readFile.mock.calls.length;
+
+  act(() => result.current.reload());
+
+  assert.equal(readFile.mock.calls.length, readsBeforeReload);
+  await act(async () => {
+    finishSave();
+    await save;
+  });
+  assert.equal(disk.content, 'first version');
+  assert.equal(result.current.content, disk.content);
+  assert.equal(result.current.hasUnsavedChanges, false);
+});
+
 test('opening a file again while its first read is still out is not refused', async () => {
   const pendingReads = new Map<string, (content: string) => void>();
   const { result, rerender } = renderDocument();
