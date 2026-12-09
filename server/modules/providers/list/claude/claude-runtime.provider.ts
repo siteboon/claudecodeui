@@ -90,6 +90,8 @@ type ActiveSession = {
    * it; the caller then falls back to an ordinary next turn.
    */
   steerInput: SteerInput | null;
+  /** Takes the next turn onto this process; see `AdoptTurn`. */
+  adoptTurn: AdoptTurn | null;
 };
 
 /** What a steered message carries: its text, attachments, and the id it is tracked by. */
@@ -101,6 +103,16 @@ type SteerRequest = {
 };
 
 type SteerInput = (request: SteerRequest) => Promise<boolean>;
+
+/**
+ * Offers the next turn to a process held open for background work. Resolves
+ * null when it cannot take it; otherwise `done` settles when that turn ends.
+ */
+type AdoptTurn = (
+  command: string,
+  options: AnyRecord,
+  writer: ClaudeRuntimeWriter,
+) => Promise<{ done: Promise<void> } | null>;
 
 type ToolApprovalDecision = AnyRecord | null;
 
@@ -484,6 +496,7 @@ function addSession(
   writer: ClaudeRuntimeWriter | null = null,
   releaseInput: (() => void) | null = null,
   steerInput: SteerInput | null = null,
+  adoptTurn: AdoptTurn | null = null,
 ) {
   const existing = activeSessions.get(sessionId);
   // A different live instance under the same key means an earlier run was
@@ -532,6 +545,7 @@ function addSession(
     // Re-registered mid-run once the provider session id lands; keep the
     // steer entry point like the closer below.
     steerInput: steerInput || carried?.steerInput || null,
+    adoptTurn: adoptTurn || carried?.adoptTurn || null,
   };
   // Re-registered mid-run once the provider session id lands; keep the closer.
   const effectiveReleaseInput = releaseInput || carried?.releaseInput || null;
@@ -545,6 +559,37 @@ function addSession(
   // The history reader reports a background agent as running or stopped by
   // whether this entry exists, and the cached history does not see this map.
   sessionHistoryCache.invalidate(sessionId);
+}
+
+/**
+ * The options a CLI process is started with and cannot be changed on. A turn
+ * that asks for others needs a process of its own. Allowed tools are compared
+ * separately, because adding one can be done on a live process.
+ */
+function launchSignature(options: AnyRecord): string {
+  return JSON.stringify([
+    options.cwd,
+    options.model,
+    options.effort,
+    options.permissionMode,
+    options.enforcePermissionMode,
+    options.unattended,
+    Boolean(options.toolsSettings?.skipPermissions),
+    [...(options.toolsSettings?.disallowedTools ?? [])].sort(),
+  ]);
+}
+
+/**
+ * Moves the shell commands and subagents the running turn is waiting on to the
+ * background, so a message just written to stdin is read now instead of when
+ * they return. Deferred a tick so the SDK has written the message first.
+ */
+function freeTurnForInput(instance: ClaudeQuery | null) {
+  setImmediate(() => {
+    Promise.resolve(instance?.backgroundTasks?.()).catch((error) => {
+      console.warn('[Claude SDK] Could not move running work to the background:', error?.message || error);
+    });
+  });
 }
 
 /**
@@ -1157,9 +1202,12 @@ async function loadMcpConfig(cwd: string | undefined): Promise<AnyRecord | null>
 async function queryClaudeSDK(
   command: string,
   options: AnyRecord = {},
-  ws: ClaudeRuntimeWriter,
+  writer: ClaudeRuntimeWriter,
   context: ProviderRuntimeContext,
 ): Promise<void> {
+  // Replaced when a later turn is taken onto this process, so everything below
+  // reports to the run that is current.
+  let ws = writer;
   const { sessionId, sessionSummary } = options;
   // Callers pass the stable app session id; the SDK only understands the
   // provider-native id recorded on the session row.
@@ -1226,11 +1274,26 @@ async function queryClaudeSDK(
   let mainThreadModel: string | null = null;
   let lastSentTokenBudget: TokenBudget | null = null;
 
-  // A new turn supersedes any earlier one still holding this session's process
-  // open, so held runs cannot stack up across a conversation.
+  // A process still held for background work takes the new turn itself:
+  // replacing it would stop that work. Otherwise a new turn supersedes any
+  // earlier one still holding this session's process open, so held runs cannot
+  // stack up across a conversation.
   if (sessionKey()) {
+    const adoptTurn = getSession(sessionKey()!)?.adoptTurn;
+    const adopted = adoptTurn ? await adoptTurn(command, options, ws) : null;
+    if (adopted) {
+      await adopted.done;
+      return;
+    }
     releaseHeldSession(sessionKey()!);
   }
+
+  const launchedWith = launchSignature(options);
+  const launchedAllowedTools: string[] = [...(options.toolsSettings?.allowedTools ?? [])];
+  // The array `canUseTool` reads, once the SDK options exist.
+  let liveAllowedTools: string[] = [];
+  // Settles the call that handed a later turn to this process.
+  let finishAdoptedTurn: () => void = () => {};
 
   // Closes the held stdin, going through the activeSessions entry so
   // `inputReleased` is set accurately for `askSideQuestion`'s own check —
@@ -1314,11 +1377,66 @@ async function queryClaudeSDK(
     pendingSteerIds.add(messageId);
     steeredMessageIds.add(messageId);
     const pushed = pushPromptMessage({ ...steerMessage, priority: 'next', uuid: messageId });
-    if (!pushed) {
+    if (pushed) {
+      freeTurnForInput(queryInstance);
+    } else {
       pendingSteerIds.delete(messageId);
       steeredMessageIds.delete(messageId);
     }
     return pushed;
+  };
+
+  const adoptTurn: AdoptTurn = async (nextCommand, nextOptions, nextWriter) => {
+    const heldEntry = () => {
+      const entry = sessionKey() ? getSession(sessionKey()!) : undefined;
+      const takesIt = entry
+        && entry.instance === queryInstance
+        && entry.status === 'active'
+        && !entry.inputReleased
+        && turnCompleteSent
+        && heldForBackgroundWork
+        && !nextOptions.resumeAnchorId
+        && !nextOptions.resumeFromScratch
+        && launchSignature(nextOptions) === launchedWith
+        && launchedAllowedTools.every((tool) => nextOptions.toolsSettings?.allowedTools?.includes(tool));
+      return takesIt ? entry : null;
+    };
+    if (!heldEntry()) {
+      return null;
+    }
+    const [nextMessage] = await buildPromptMessages(nextCommand, nextOptions.images, nextOptions.files, nextOptions.cwd);
+    // Reading attachments takes a moment; the hold may have ended meanwhile.
+    const entry = heldEntry();
+    const uuid = crypto.randomUUID();
+    if (!entry || !nextMessage || !pushPromptMessage({ ...nextMessage, priority: 'next', uuid })) {
+      return null;
+    }
+
+    // Until the CLI has read it, a `result` belongs to an earlier turn.
+    pendingSteerIds.add(uuid);
+    for (const tool of nextOptions.toolsSettings?.allowedTools ?? []) {
+      if (!liveAllowedTools.includes(tool)) {
+        liveAllowedTools.push(tool);
+      }
+    }
+    ws = nextWriter;
+    entry.writer = nextWriter;
+    entry.releaseDeferred = false;
+    if (capturedSessionId) {
+      nextWriter.setSessionId?.(capturedSessionId);
+    }
+    if (idleReleaseTimer) {
+      clearTimeout(idleReleaseTimer);
+      idleReleaseTimer = null;
+    }
+    // A hold with no task to show for it (a scheduled wakeup) has to survive
+    // this turn's `result` too.
+    backgroundWorkPending = !backgroundWork.hasOutstanding(sessionKey()!);
+    heldForBackgroundWork = false;
+    turnCompleteSent = false;
+    const done = new Promise<void>((resolve) => { finishAdoptedTurn = resolve; });
+    freeTurnForInput(queryInstance);
+    return { done };
   };
 
   try {
@@ -1341,6 +1459,7 @@ async function queryClaudeSDK(
     if (mcpServers) {
       sdkOptions.mcpServers = mcpServers;
     }
+    liveAllowedTools = sdkOptions.allowedTools;
 
     // Makes the CLI echo each message it reads from stdin, at the moment it
     // reads it. For a steered message that echo is the only word on when — and
@@ -1549,7 +1668,7 @@ async function queryClaudeSDK(
 
     // Track the query instance for abort capability
     if (sessionKey()) {
-      addSession(sessionKey()!, queryInstance, ws, releasePromptStream, steerIntoTurn);
+      addSession(sessionKey()!, queryInstance, ws, releasePromptStream, steerIntoTurn, adoptTurn);
     }
 
     // Settles a turn whose `result` has arrived: tells the client the turn is
@@ -1609,6 +1728,7 @@ async function queryClaudeSDK(
         heldForBackgroundWork = false;
         maybeReleasePromptStream();
       }
+      finishAdoptedTurn();
     };
 
     // A turn that ended with steered messages still unread waits for the
@@ -1637,7 +1757,7 @@ async function queryClaudeSDK(
       if (message.session_id && !capturedSessionId) {
 
         capturedSessionId = message.session_id;
-        addSession(sessionKey()!, queryInstance, ws, releasePromptStream, steerIntoTurn);
+        addSession(sessionKey()!, queryInstance, ws, releasePromptStream, steerIntoTurn, adoptTurn);
 
         // Set session ID on writer
         if (ws.setSessionId && typeof ws.setSessionId === 'function') {
@@ -1877,6 +1997,7 @@ async function queryClaudeSDK(
       steerFollowUpTimer = null;
     }
     releasePromptStream();
+    finishAdoptedTurn();
   }
 }
 
