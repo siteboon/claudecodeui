@@ -166,8 +166,10 @@ test('turning it on installs the hook for each CLI and writes the script and its
       { hooks: [{ type: 'command', command: `"/usr/bin/node" "${scriptPath}" hook codex` }] },
     ]);
     assert.equal(await readFile(scriptPath, 'utf8'), '// hook script\n');
-    // The proposals quote sessions, and their directory is the owner's alone.
-    assert.equal((await stat(dataDirectory)).mode & 0o777, 0o700);
+    // The proposals quote sessions, and their directory is the owner's alone. Windows has no such permission bits.
+    if (process.platform !== 'win32') {
+      assert.equal((await stat(dataDirectory)).mode & 0o777, 0o700);
+    }
     assert.deepEqual(await readJson(path.join(dataDirectory, 'config.json')), {
       learner: { provider: 'claude', model: 'haiku' },
       commands: { claude: ['/opt/claude'] },

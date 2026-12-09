@@ -21,6 +21,9 @@ import { readHookScript } from '../auto-learn.service.js';
 
 const line = (value: unknown): string => JSON.stringify(value);
 
+// What `symlink` fails with where the platform or the user's rights allow no link.
+const SYMLINK_UNSUPPORTED_CODES = new Set(['EACCES', 'EINVAL', 'ENOSYS', 'ENOTSUP', 'EPERM']);
+
 test('hook input needs a session id and a transcript path', () => {
   assert.deepEqual(
     readHookInput('claude', line({ session_id: 's1', transcript_path: '/t/s1.jsonl', cwd: '/work', reason: 'other' })),
@@ -221,7 +224,7 @@ test('Codex\'s project files are one per directory of the repository: the overri
   }
 });
 
-test('a session\'s instructions are its project files, then its user file, each with its imports', async () => {
+test('a session\'s instructions are its project files, then its user file, each with its imports', async (t) => {
   const { root, write, cleanup } = await createInstructionTree();
   try {
     // The user file is a link, as a synced one is. Its imports resolve next to the file it points at.
@@ -241,7 +244,16 @@ test('a session\'s instructions are its project files, then its user file, each 
     await write('steering/fenced.md', 'Never imported.');
     const userFile = path.join(root, 'home', '.claude', 'CLAUDE.md');
     await mkdir(path.dirname(userFile), { recursive: true });
-    await symlink(steering, userFile);
+    try {
+      await symlink(steering, userFile, 'file');
+    } catch (error) {
+      // Windows links a file only in Developer Mode or for an administrator.
+      if (!SYMLINK_UNSUPPORTED_CODES.has((error as NodeJS.ErrnoException).code ?? '')) {
+        throw error;
+      }
+      t.skip('File links cannot be created in this environment');
+      return;
+    }
 
     await mkdir(path.join(root, 'repo', '.git'), { recursive: true });
     const repoFile = await write('repo/CLAUDE.md', 'Use pnpm in this repository.\n@docs/style.md\n');

@@ -10,6 +10,9 @@ import { createAutoLearnProposalsService } from '../auto-learn-proposals.service
 
 type ProposalsService = ReturnType<typeof createAutoLearnProposalsService>;
 
+// What `symlink` fails with where the platform or the user's rights allow no link.
+const SYMLINK_UNSUPPORTED_CODES = new Set(['EACCES', 'EINVAL', 'ENOSYS', 'ENOTSUP', 'EPERM']);
+
 /** Approves a proposal the way Settings does: with the file and the imports its card shows at that moment. */
 const approveAsReviewed = (service: ProposalsService) => async (id: string) => {
   const card = (await service.list()).proposals.find((proposal) => proposal.id === id);
@@ -212,12 +215,21 @@ test('approving an instruction appends its text to the file and drops the propos
   }
 });
 
-test('an instruction approved for a linked file lands in the file the link points at', async () => {
+test('an instruction approved for a linked file lands in the file the link points at', async (t) => {
   const { home, service, store, cleanup } = await setup();
   try {
     const steeringFile = path.join(home, 'steering.md');
     await writeFile(steeringFile, '# Steering\n');
-    await symlink(steeringFile, path.join(home, '.claude', 'CLAUDE.md'));
+    try {
+      await symlink(steeringFile, path.join(home, '.claude', 'CLAUDE.md'), 'file');
+    } catch (error) {
+      // Windows links a file only in Developer Mode or for an administrator.
+      if (!SYMLINK_UNSUPPORTED_CODES.has((error as NodeJS.ErrnoException).code ?? '')) {
+        throw error;
+      }
+      t.skip('File links cannot be created in this environment');
+      return;
+    }
 
     await approveAsReviewed(service)(await store({ scope: 'user', text: 'Answer briefly.' }));
 

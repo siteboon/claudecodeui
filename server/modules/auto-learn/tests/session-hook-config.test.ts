@@ -6,6 +6,9 @@ import test from 'node:test';
 
 import { sessionHookConfig } from '../session-hook-config.service.js';
 
+// What `symlink` fails with where the platform or the user's rights allow no link.
+const SYMLINK_UNSUPPORTED_CODES = new Set(['EACCES', 'EINVAL', 'ENOSYS', 'ENOTSUP', 'EPERM']);
+
 const MARKER = '/data/auto-learn/session-hook.mjs';
 const COMMAND = `"/usr/bin/node" "${MARKER}" hook claude`;
 
@@ -47,7 +50,10 @@ test('install then remove leaves a file with other hooks byte-identical', async 
       { hooks: [{ type: 'command', command: COMMAND }] },
     ]);
     assert.deepEqual(installed.hooks.PostToolUse, JSON.parse(SETTINGS_WITH_HOOKS).hooks.PostToolUse);
-    assert.equal((await lstat(filePath)).mode & 0o777, 0o600);
+    // Windows has no such permission bits.
+    if (process.platform !== 'win32') {
+      assert.equal((await lstat(filePath)).mode & 0o777, 0o600);
+    }
 
     await sessionHookConfig.remove(target);
     assert.equal(await readFile(filePath, 'utf8'), SETTINGS_WITH_HOOKS);
@@ -166,12 +172,21 @@ test('a file that is not a JSON object is refused and left untouched', async () 
   }
 });
 
-test('a symlinked hooks file stays a link and its target takes the change', async () => {
+test('a symlinked hooks file stays a link and its target takes the change', async (t) => {
   const { filePath, target, cleanup } = await hooksFile();
   const realPath = path.join(path.dirname(filePath), 'real-settings.json');
   try {
     await writeFile(realPath, '{}\n');
-    await symlink(realPath, filePath);
+    try {
+      await symlink(realPath, filePath, 'file');
+    } catch (error) {
+      // Windows links a file only in Developer Mode or for an administrator.
+      if (!SYMLINK_UNSUPPORTED_CODES.has((error as NodeJS.ErrnoException).code ?? '')) {
+        throw error;
+      }
+      t.skip('File links cannot be created in this environment');
+      return;
+    }
 
     await sessionHookConfig.install(target);
     assert.equal((await lstat(filePath)).isSymbolicLink(), true);
