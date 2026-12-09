@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import type { Project, ProjectSession } from '@/shared/types';
-import { resetUserPreferences } from '@/shared/userSettings';
+import { resetUserPreferences, writeUserPreference } from '@/shared/userSettings';
 
 /**
  * A new chat starts from the selection of its project's latest session, an
@@ -185,6 +185,31 @@ test('a new chat starts from the project selection until the user picks', async 
   assert.equal(result.current.permissionMode, 'plan');
   assert.equal(result.current.currentProviderModel, 'sonnet');
   assert.equal(backend.savedModes.length, 0);
+});
+
+test('a saved default model that matches the project keeps its remembered effort', async () => {
+  backend.project = { model: 'opus', effort: 'low', permissionMode: 'acceptEdits' };
+  writeUserPreference('chatDefaults', { claude: { model: 'opus' } });
+
+  const { result } = await renderProviderState(null);
+
+  await waitFor(() => {
+    assert.equal(result.current.currentProviderModel, 'opus');
+    assert.equal(result.current.currentProviderEffort, 'low');
+  });
+});
+
+test('a different saved default model discards the project effort', async () => {
+  localStorage.setItem('claude-effort', 'high');
+  backend.project = { model: 'opus', effort: 'low', permissionMode: 'acceptEdits' };
+  writeUserPreference('chatDefaults', { claude: { model: 'sonnet' } });
+
+  const { result } = await renderProviderState(null);
+
+  await waitFor(() => {
+    assert.equal(result.current.currentProviderModel, 'sonnet');
+    assert.equal(result.current.currentProviderEffort, 'high');
+  });
 });
 
 test('a pick made before the project selection arrives keeps that field only', async () => {

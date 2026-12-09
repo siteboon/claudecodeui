@@ -3,7 +3,7 @@ import type { i18n as I18n } from 'i18next';
 import { twMerge } from 'tailwind-merge';
 
 import { PLUGIN_TRANSLATION_KEYS } from '@/shared/constants';
-import type { Plugin, Project, ProjectSession, QuickSettingsTab, SlashCommand } from '@/shared/types';
+import type { ChatDefaultsState, Plugin, Project, ProjectSession, QuickSettingsTab, SlashCommand } from '@/shared/types';
 
 //----------------- DEPLOYMENT MODE ------------
 
@@ -303,3 +303,39 @@ export function getLocalizedPluginText(
     description: t('description', { defaultValue: description, fallbackLng: false }),
   };
 }
+
+// ---------------------------
+
+//----------------- CHAT DEFAULTS ------------
+
+/**
+ * Coerces the stored `chatDefaults` preference (per-provider default model and
+ * reasoning effort) into the shape the composer and settings page can render.
+ * Malformed entries and unknown providers are dropped, and empty strings count
+ * as unset so the provider's own default applies.
+ */
+export function normalizeChatDefaults(value: unknown): ChatDefaultsState {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {};
+  }
+
+  const defaults: ChatDefaultsState = {};
+  for (const [provider, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      continue;
+    }
+
+    const record = entry as Record<string, unknown>;
+    const model = typeof record.model === 'string' ? record.model.trim() : '';
+    const effort = typeof record.effort === 'string' ? record.effort.trim() : '';
+    if (model || effort) {
+      defaults[provider as keyof ChatDefaultsState] = {
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
+      };
+    }
+  }
+  return defaults;
+}
+
+// ---------------------------
