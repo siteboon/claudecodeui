@@ -11,6 +11,11 @@ import { createAutoLearnService, resolveHookRuntime } from '../auto-learn.servic
 // What the service starts for the desktop app's Claude entry on Windows.
 const WINDOWS_CMD = 'C:\\Windows\\System32\\cmd.exe';
 
+// A test that stands in for Windows and turns Auto learn on hands the service real folders under
+// the temporary folder, and the service reads their paths as Windows paths. A temporary folder
+// with one of these characters in its path is refused for its own sake. A space changes nothing.
+const TEMP_FOLDER_SKIP = /[%!^&,;=()]/.test(os.tmpdir()) && 'The temporary folder holds a character cmd.exe changes';
+
 const catalog = (values: string[], defaultValue = values[0]): ProviderModelsDefinition => ({
   OPTIONS: values.map((value) => ({ value, label: value })),
   DEFAULT: defaultValue,
@@ -41,10 +46,10 @@ async function setup(options: {
   windowsDesktopRuntime?: string;
   /** The version the machine's Claude Code reports. Null stands for a machine where the server finds none. */
   claudeVersion?: string | null;
-  /** How the name of the home folder starts. The data directory and the launcher sit below it. */
-  homePrefix?: string;
+  /** A data directory that exists nowhere, for a service that is only asked for its status. */
+  dataDirectory?: string;
 } = {}) {
-  const home = await mkdtemp(path.join(os.tmpdir(), options.homePrefix ?? 'auto-learn-service-'));
+  const home = await mkdtemp(path.join(os.tmpdir(), 'auto-learn-service-'));
   const hookFiles: Record<AutoLearnProvider, { filePath: string; event: string }> = {
     claude: { filePath: path.join(home, '.claude', 'settings.json'), event: 'SessionEnd' },
     codex: { filePath: path.join(home, '.codex', 'hooks.json'), event: 'Stop' },
@@ -52,7 +57,7 @@ async function setup(options: {
   for (const cli of options.clis ?? ['claude', 'codex']) {
     await mkdir(path.dirname(hookFiles[cli].filePath), { recursive: true });
   }
-  const dataDirectory = path.join(home, '.cloudcli', 'auto-learn');
+  const dataDirectory = options.dataDirectory ?? path.join(home, '.cloudcli', 'auto-learn');
   const catalogs = { claude: BUILT_IN_CLAUDE, codex: BUILT_IN_CODEX, ...options.catalogs };
   const catalogRequests: AutoLearnProvider[] = [];
   const approvals: { key: string; currentHash: string }[] = [];
@@ -203,7 +208,7 @@ test('turning it on installs the hook for each CLI and writes the script and its
   }
 });
 
-test('a server on Windows names Node as the program of Claude\'s hook, and hands Codex a cmd.exe command', async () => {
+test('a server on Windows names Node as the program of Claude\'s hook, and hands Codex a cmd.exe command', { skip: TEMP_FOLDER_SKIP }, async () => {
   const nodePath = 'C:\\Program Files\\nodejs\\node.exe';
   const { service, hookFiles, dataDirectory, readJson, cleanup } = await setup({ windowsNode: nodePath });
   const scriptPath = path.join(dataDirectory, 'session-hook.mjs');
@@ -225,7 +230,7 @@ test('a server on Windows names Node as the program of Claude\'s hook, and hands
   }
 });
 
-test('the desktop app on Windows starts the script through a launcher that holds ASCII alone', async () => {
+test('the desktop app on Windows starts the script through a launcher that holds ASCII alone', { skip: TEMP_FOLDER_SKIP }, async () => {
   // A profile folder with a space, parentheses, and letters outside ASCII.
   const runtimePath = 'C:\\Users\\José Núñez (work)\\AppData\\Local\\Programs\\CloudCLI\\CloudCLI.exe';
   const { service, hookFiles, dataDirectory, readJson, cleanup } = await setup({ windowsDesktopRuntime: runtimePath });
@@ -267,37 +272,31 @@ test('the desktop app on Windows starts the script through a launcher that holds
   }
 });
 
-test('on Windows a CLI gets no hook when cmd.exe would change a path on its command line', async () => {
-  const appPath = (profile: string) => `C:\\Users\\${profile}\\AppData\\Local\\Programs\\CloudCLI\\CloudCLI.exe`;
-  /**
-   * Turns Auto learn on, then checks which CLI got a hook and the reason on the row of one that
-   * got none: the path, and the character Claude's entry and Codex's entry are refused for.
-   */
-  const turnOn = async (
+test('on Windows the row of a CLI names the path and the character cmd.exe would change on its command line', async () => {
+  // Every path of this test exists nowhere. A service that is only asked for its status writes
+  // nothing, and the row of a CLI without a hook holds the reason it would get none.
+  const profilePath = (profile: string, ...segments: string[]) => ['C:', 'Users', profile, ...segments].join('\\');
+  const dataDirectoryOf = (profile: string) => profilePath(profile, '.cloudcli', 'auto-learn');
+  const appPath = (profile: string) => profilePath(profile, 'AppData', 'Local', 'Programs', 'CloudCLI', 'CloudCLI.exe');
+  const nodePath = (profile: string) => profilePath(profile, 'nodejs', 'node.exe');
+
+  /** Checks the reason on both rows: the path, and the character Claude's entry and Codex's entry are refused for. */
+  const expectRows = async (
     options: Parameters<typeof setup>[0],
-    refusedPath: (dataDirectory: string) => string,
+    refusedPath: string,
     claudeCharacter: string | null,
     codexCharacter: string | null,
   ) => {
-    const { service, dataDirectory, cleanup } = await setup(options);
-    const reasons = [claudeCharacter, codexCharacter].map((character) => (character
-      ? `Auto learn cannot start its hook through "${refusedPath(dataDirectory)}": cmd.exe does not pass "${character}" on as it is.`
-      : undefined));
-    const label = JSON.stringify(options);
+    const { service, cleanup } = await setup(options);
     try {
-      if (claudeCharacter && codexCharacter) {
-        // The reason once, though both CLIs gave it.
-        await assert.rejects(service.update({ enabled: true }), {
-          code: 'AUTO_LEARN_HOOK_NOT_INSTALLED',
-          statusCode: 409,
-          message: reasons[0],
-        });
-      } else {
-        await service.update({ enabled: true });
-      }
       const { providers } = await service.getStatus();
-      assert.deepEqual(providers.map((provider) => provider.hookInstalled), [!claudeCharacter, !codexCharacter], label);
-      assert.deepEqual(providers.map((provider) => provider.error), reasons, label);
+      assert.deepEqual(
+        providers.map((provider) => provider.error),
+        [claudeCharacter, codexCharacter].map((character) => (character
+          ? `Auto learn cannot start its hook through "${refusedPath}": cmd.exe does not pass "${character}" on as it is.`
+          : undefined)),
+        JSON.stringify(options),
+      );
     } finally {
       await cleanup();
     }
@@ -318,23 +317,39 @@ test('on Windows a CLI gets no hook when cmd.exe would change a path on its comm
     ['Jo 100%', '%', '%'],
     ['Jo!', '!', '!'],
   ];
+  const plainData = dataDirectoryOf('jo');
   for (const [profile, claudeCharacter, codexCharacter] of profiles) {
-    await turnOn({ windowsDesktopRuntime: appPath(profile) }, () => appPath(profile), claudeCharacter, codexCharacter);
+    const dataDirectory = dataDirectoryOf(profile);
+
+    // The desktop app: its own path, then the launcher's path, which is the name of the command.
+    await expectRows({ windowsDesktopRuntime: appPath(profile), dataDirectory: plainData }, appPath(profile), claudeCharacter, codexCharacter);
+    const launcherPath = path.join(dataDirectory, 'session-hook-launcher.cmd');
+    await expectRows({ windowsDesktopRuntime: appPath('jo'), dataDirectory }, launcherPath, claudeCharacter, codexCharacter);
+
+    // A server on Node: Codex's command crosses cmd.exe with the paths of Node and of the script.
+    // Claude Code starts Node itself, and every path suits it.
+    await expectRows({ windowsNode: nodePath(profile), dataDirectory: plainData }, nodePath(profile), null, codexCharacter);
+    const scriptPath = path.join(dataDirectory, 'session-hook.mjs');
+    await expectRows({ windowsNode: nodePath('jo'), dataDirectory }, scriptPath, null, codexCharacter);
   }
+});
 
-  // The launcher's own path crosses the same command lines, as the name of the command: bare,
-  // then in quotes, then with a character no quote protects.
-  const launcherIn = (dataDirectory: string) => path.join(dataDirectory, 'session-hook-launcher.cmd');
-  await turnOn({ windowsDesktopRuntime: appPath('jo'), homePrefix: 'auto-learn-jo(work)-' }, launcherIn, '(', null);
-  await turnOn({ windowsDesktopRuntime: appPath('jo'), homePrefix: 'auto-learn R&D (work)-' }, launcherIn, null, null);
-  await turnOn({ windowsDesktopRuntime: appPath('jo'), homePrefix: 'auto-learn-100%-' }, launcherIn, '%', '%');
-
-  // A server on Node: Codex's command crosses cmd.exe with the paths of Node and of the script.
-  // Claude Code starts Node itself.
-  const nodePath = 'C:\\Users\\Jo 100%\\nodejs\\node.exe';
-  const scriptIn = (dataDirectory: string) => path.join(dataDirectory, 'session-hook.mjs');
-  await turnOn({ windowsNode: nodePath }, () => nodePath, null, '%');
-  await turnOn({ windowsNode: 'C:\\Program Files\\nodejs\\node.exe', homePrefix: 'auto-learn-100%-' }, scriptIn, null, '%');
+test('turning it on with both CLIs refused for one path fails with the reason once', { skip: TEMP_FOLDER_SKIP }, async () => {
+  // A percent sign is refused in a path of any shape, for both CLIs.
+  const runtimePath = 'C:\\Users\\Jo 100%\\AppData\\Local\\Programs\\CloudCLI\\CloudCLI.exe';
+  const { service, hookFiles, cleanup } = await setup({ windowsDesktopRuntime: runtimePath });
+  try {
+    await assert.rejects(service.update({ enabled: true }), {
+      code: 'AUTO_LEARN_HOOK_NOT_INSTALLED',
+      statusCode: 409,
+      message: `Auto learn cannot start its hook through "${runtimePath}": cmd.exe does not pass "%" on as it is.`,
+    });
+    await assert.rejects(readFile(hookFiles.claude.filePath), { code: 'ENOENT' });
+    await assert.rejects(readFile(hookFiles.codex.filePath), { code: 'ENOENT' });
+    assert.equal((await service.getStatus()).enabled, false);
+  } finally {
+    await cleanup();
+  }
 });
 
 test('the hook runtime follows the platform and the program the server runs on', () => {
@@ -363,7 +378,7 @@ test('the hook runtime follows the platform and the program the server runs on',
   );
 });
 
-test('the Claude Code version is read on Windows alone: for the first status that needs it, and at each turn on', async () => {
+test('the Claude Code version is read on Windows alone: for the first status that needs it, and at each turn on', { skip: TEMP_FOLDER_SKIP }, async () => {
   const posix = await setup({ clis: ['claude'] });
   const windows = await setup({ windowsNode: 'C:\\Program Files\\nodejs\\node.exe', clis: ['claude'], claudeVersion: '2.1.138' });
   const codexOnly = await setup({ windowsNode: 'C:\\Program Files\\nodejs\\node.exe', clis: ['codex'] });
@@ -391,7 +406,7 @@ test('the Claude Code version is read on Windows alone: for the first status tha
   }
 });
 
-test('on Windows a Claude Code that predates hook arguments gets no hook, and its row says why', async () => {
+test('on Windows a Claude Code that predates hook arguments gets no hook, and its row says why', { skip: TEMP_FOLDER_SKIP }, async () => {
   const reason = 'Auto learn needs Claude Code 2.1.139 or later on Windows, and the one this server starts is 2.1.138. '
     + 'Update Claude Code, then turn Auto learn off and on again.';
   const runtimes = [
@@ -447,7 +462,7 @@ test('on Windows a Claude Code that predates hook arguments gets no hook, and it
   }
 });
 
-test('a refresh leaves an entry it has no working replacement for', async () => {
+test('a refresh leaves an entry it has no working replacement for', { skip: TEMP_FOLDER_SKIP }, async () => {
   const { service, hookFiles, dataDirectory, readJson, cleanup } = await setup({
     windowsDesktopRuntime: 'C:\\Program Files\\CloudCLI\\CloudCLI.exe',
     claudeVersion: '2.1.138',
