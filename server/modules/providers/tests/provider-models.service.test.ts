@@ -715,3 +715,50 @@ test('resolveResumeModel never consults provider-global state', async () => {
   assert.equal(model, 'gpt-5.5');
   assert.equal(providerLookups, 0);
 });
+
+test('a refresh has an adapter that lists its models from outside list them again, and the merged catalog keeps the Bedrock source', async () => {
+  const catalog = createCatalogStore();
+  catalog.createCustomProviderModel('codex', { id: 'my-model', model: 'My model' });
+  const listed = (refreshedAt: string): ProviderModelsDefinition => ({
+    OPTIONS: [{ value: 'openai.example', label: 'Example' }],
+    DEFAULT: 'openai.example',
+    BEDROCK: { region: 'us-east-1', refreshedAt },
+  });
+  let refreshes = 0;
+  const service = createProviderModelsService({
+    catalog,
+    sessions: createSessionStore(),
+    settings: createSettingsStore(),
+    resolveProvider: () => ({
+      models: {
+        getSupportedModels: async () => listed('2026-12-03T00:00:00.000Z'),
+        refreshSupportedModels: async () => {
+          refreshes += 1;
+          return listed('2026-12-04T00:00:00.000Z');
+        },
+        getCurrentActiveModel: async (): Promise<ProviderCurrentActiveModel> => ({ model: 'openai.example' }),
+      },
+    }),
+  });
+
+  const read = await service.getProviderModels('codex');
+  assert.equal(refreshes, 0);
+  assert.deepEqual(read.BEDROCK, { region: 'us-east-1', refreshedAt: '2026-12-03T00:00:00.000Z' });
+
+  const refreshed = await service.refreshProviderModels('codex');
+  assert.equal(refreshes, 1);
+  assert.deepEqual(refreshed.BEDROCK, { region: 'us-east-1', refreshedAt: '2026-12-04T00:00:00.000Z' });
+  // Merged like any other read: the listed models, then the custom rows.
+  assert.deepEqual(refreshed.OPTIONS.map((option) => option.value), ['openai.example', 'my-model']);
+});
+
+test('a refresh reads the catalog of an adapter with nothing to list again', async () => {
+  const calls: LLMProvider[] = [];
+  const { service } = createTestService({ onCatalogRead: (provider) => calls.push(provider) });
+
+  const models = await service.refreshProviderModels('cursor');
+
+  assert.deepEqual(calls, ['cursor']);
+  assert.equal(models.DEFAULT, 'cursor-default');
+  assert.equal('BEDROCK' in models, false);
+});

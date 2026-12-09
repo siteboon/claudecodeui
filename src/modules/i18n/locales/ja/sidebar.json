@@ -1,4 +1,10 @@
 {
+  "pinned": {
+    "title": "ピン留めしたセッション",
+    "pin": "セッションをピン留め",
+    "unpin": "セッションのピン留めを解除",
+    "error": "セッションのピン留めを読み込めないか、保存できませんでした。もう一度お試しください。"
+  },
   "projects": {
     "title": "プロジェクト",
     "newProject": "新規プロジェクト",
@@ -37,6 +43,8 @@
     "selectAll": "すべて選択",
     "selectAllLoaded": "読み込み済みをすべて選択",
     "clearSelection": "選択を解除",
+    "deleteSelected_one": "{{count}}件のセッションを削除",
+    "deleteSelected_other": "{{count}}件のセッションを削除",
     "deleteSelected": "{{count}}件のセッションを削除",
     "expandForks": "{{session}}のフォークを展開",
     "collapseForks": "{{session}}のフォークを折りたたむ"
@@ -55,8 +63,11 @@
     "activeSessionIndicator": "最近アクティブなセッション（過去10分以内）",
     "save": "保存",
     "cancel": "キャンセル",
+    "clearSearch": "検索をクリア",
     "openCommandPalette": "コマンドパレットを開く",
-    "attentionRequiredIndicator": "セッションが対応を必要としています"
+    "attentionRequiredIndicator": "セッションが対応を必要としています",
+    "backgroundWorkIndicator": "バックグラウンドで作業中",
+    "processingSessionIndicator": "セッションを処理中"
   },
   "navigation": {
     "chat": "チャット",
@@ -108,6 +119,8 @@
     "enterProjectPath": "プロジェクトのパスを入力してください",
     "deleteSessionFailed": "セッションの削除に失敗しました。もう一度お試しください。",
     "deleteSessionError": "セッションの削除でエラーが発生しました。もう一度お試しください。",
+    "archiveSessionFailed": "セッションのアーカイブに失敗しました。もう一度お試しください。",
+    "archiveSessionError": "セッションのアーカイブでエラーが発生しました。もう一度お試しください。",
     "renameSessionFailed": "セッション名の変更に失敗しました。もう一度お試しください。",
     "renameSessionError": "セッション名の変更でエラーが発生しました。もう一度お試しください。",
     "deleteProjectFailed": "プロジェクトの除去に失敗しました。もう一度お試しください。",
@@ -121,6 +134,8 @@
     "restoreSessionFailed": "セッションの復元に失敗しました。もう一度お試しください。",
     "restoreSessionError": "セッションの復元でエラーが発生しました。もう一度お試しください。",
     "forkSessionError": "このセッションを分岐できませんでした。もう一度お試しください。",
+    "deleteSessionsPartialFailure_one": "{{total}}件中{{count}}件のセッションを削除できませんでした。もう一度お試しください。",
+    "deleteSessionsPartialFailure_other": "{{total}}件中{{count}}件のセッションを削除できませんでした。もう一度お試しください。",
     "deleteSessionsPartialFailure": "{{total}}件中{{count}}件のセッションを削除できませんでした。もう一度お試しください。"
   },
   "version": {
@@ -130,23 +145,79 @@
   "search": {
     "modeProjects": "プロジェクト",
     "modeConversations": "会話",
-    "modeMore": "その他"
+    "modeMore": "その他",
+    "conversationsPlaceholder": "会話内を検索...",
+    "searching": "検索中...",
+    "sessionTitles": "セッション",
+    "conversationContents": "会話の内容",
+    "noResults": "結果が見つかりません",
+    "tryDifferentQuery": "別の検索語をお試しください",
+    "matches_one": "{{count}}件の一致",
+    "matches_other": "{{count}}件の一致",
+    "projectsScanned_one": "{{count}}件のプロジェクトを検索済み",
+    "projectsScanned_other": "{{count}}件のプロジェクトを検索済み",
+    "runningTooltip": "実行中のセッション",
+    "archiveOnlyTooltip": "アーカイブのみ",
+    "archivedPlaceholder": "アーカイブ済みのセッションを検索...",
+    "runningPlaceholder": "実行中のセッションを検索..."
+  },
+  "recent": {
+    "title": "最近の会話",
+    "emptyTitle": "会話はまだありません",
+    "emptyDescription": "最近更新された会話がここに表示されます。",
+    "loadFailed": "最近の会話を読み込めませんでした",
+    "loadMore": "以前の会話を読み込む",
+    "loadingMore": "さらに読み込んでいます..."
   },
   "deleteConfirmation": {
     "deleteProject": "プロジェクトを除去",
     "deleteSession": "セッションを削除",
     "confirmDelete": "このプロジェクトをどうしますか：",
+    "sessionCount_one": "このプロジェクトには{{count}}件の会話があります。",
+    "sessionCount_other": "このプロジェクトには{{count}}件の会話があります。",
     "sessionCount": "このプロジェクトには{{count}}件の会話があります。",
     "removeFromSidebar": "サイドバーからのみ除去",
     "archiveProject": "プロジェクトをアーカイブ",
     "deleteSessionPermanently": "完全に削除",
+    "confirmDeleteSession": "完全に削除",
+    "deleteSessionNotice": "セッションとその履歴が削除されます。この操作は取り消せません。",
     "deleteAllData": "すべてのデータを完全に削除",
     "allConversationsDeleted": "プロジェクトはサイドバーから除去されます。ファイル、メモリ、セッションデータは保持されます。",
     "cannotUndo": "後からプロジェクトを再追加できます。",
     "confirmDeleteSessions": "次のセッションをどうしますか：",
+    "deleteSessions_one": "{{count}}件のセッションを削除",
+    "deleteSessions_other": "{{count}}件のセッションを削除",
+    "selectedSessions_one": "選択した{{count}}件のセッション",
+    "selectedSessions_other": "選択した{{count}}件のセッション",
+    "archiveSessions_one": "{{count}}件のセッションをアーカイブ",
+    "archiveSessions_other": "{{count}}件のセッションをアーカイブ",
+    "archiveSessionsNotice_one": "アーカイブすると、セッションはアクティブな一覧から外れますが、履歴は保持されます。",
+    "archiveSessionsNotice_other": "アーカイブすると、セッションはアクティブな一覧から外れますが、履歴は保持されます。",
     "deleteSessions": "{{count}}件のセッションを削除",
     "selectedSessions": "選択した{{count}}件のセッション",
     "archiveSessions": "{{count}}件のセッションをアーカイブ",
     "archiveSessionsNotice": "アーカイブすると、セッションはアクティブな一覧から外れますが、履歴は保持されます。"
+  },
+  "running": {
+    "emptyTitle": "実行中のセッションはありません",
+    "noMatchingSessions": "この検索に一致する実行中のセッションはありません。",
+    "emptyDescription": "プロバイダーが処理している間、実行中の作業がここに表示されます。",
+    "title": "実行中"
+  },
+  "archived": {
+    "loadingTitle": "アーカイブを読み込んでいます...",
+    "loadingDescription": "後で復元できる非表示のワークスペースとセッションを取得しています。",
+    "noMatchingSessions": "一致するアーカイブ済みの項目はありません",
+    "emptyTitle": "アーカイブ済みの項目はありません",
+    "tryDifferentSearch": "別の検索語をお試しください。",
+    "emptyDescription": "アクティブな一覧から非表示にしたワークスペースとセッションがここに表示されます。",
+    "title": "アーカイブ",
+    "restoreHint": "必要なときに項目を復元できます",
+    "collapseProject": "{{project}}を折りたたむ",
+    "expandProject": "{{project}}を展開",
+    "restoreProject": "ワークスペースを復元",
+    "restoreAction": "復元",
+    "restore": "セッションを復元",
+    "deletePermanently": "完全に削除"
   }
 }
