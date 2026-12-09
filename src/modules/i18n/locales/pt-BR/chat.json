@@ -175,6 +175,9 @@
     "routeSessionUnresolved": "Esta conversa ainda está carregando. Aguarde um momento ou reabra-a na barra lateral e envie novamente."
   },
   "composer": {
+    "compactMode": "Ativar modo compacto",
+    "exitCompactMode": "Sair do modo compacto",
+    "moreTools": "Mais ferramentas de chat",
     "reasoning": "Raciocínio",
     "model": "Modelo",
     "effortDefault": "Padrão",

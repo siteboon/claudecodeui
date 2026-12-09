@@ -163,6 +163,9 @@
     "routeSessionUnresolved": "Percakapan ini masih dimuat. Tunggu sebentar atau buka lagi dari bilah samping, lalu kirim ulang."
   },
   "composer": {
+    "compactMode": "Masuk ke mode ringkas",
+    "exitCompactMode": "Keluar dari mode ringkas",
+    "moreTools": "Alat obrolan lainnya",
     "reasoning": "Penalaran",
     "model": "Model",
     "effortDefault": "Default",
