@@ -41,6 +41,8 @@ import { ScheduledMessageList } from '@/modules/chat/composer/ScheduledMessageLi
 import ComposerModelMenu from '@/modules/chat/composer/ComposerModelMenu';
 import ComposerPermissionMenu from '@/modules/chat/composer/ComposerPermissionMenu';
 import ComposerSendMenu from '@/modules/chat/composer/ComposerSendMenu';
+import { PluginCompletionMenu } from '@/modules/plugins';
+import type { PluginCompletionItem } from '@/modules/plugins';
 
 type MentionableFile = {
   name: string;
@@ -119,6 +121,10 @@ type ChatComposerProps = {
   onCloseCommandMenu: () => void;
   isCommandMenuOpen: boolean;
   frequentCommands: SlashCommand[];
+  pluginCompletionItems?: PluginCompletionItem[];
+  selectedPluginCompletionIndex?: number;
+  showPluginCompletions?: boolean;
+  onSelectPluginCompletion?: (item: PluginCompletionItem) => void;
   getRootProps: (...args: unknown[]) => Record<string, unknown>;
   getInputProps: (...args: unknown[]) => Record<string, unknown>;
   openAttachmentPicker: () => void;
@@ -201,6 +207,10 @@ export default function ChatComposer({
   onCloseCommandMenu,
   isCommandMenuOpen,
   frequentCommands,
+  pluginCompletionItems = [],
+  selectedPluginCompletionIndex = 0,
+  showPluginCompletions = false,
+  onSelectPluginCompletion = () => undefined,
   getRootProps,
   getInputProps,
   openAttachmentPicker,
@@ -418,6 +428,13 @@ export default function ChatComposer({
           position={commandMenuPosition}
           isOpen={isCommandMenuOpen}
           frequentCommands={frequentCommands}
+        />
+
+        <PluginCompletionMenu
+          items={pluginCompletionItems}
+          selectedIndex={selectedPluginCompletionIndex}
+          onSelect={onSelectPluginCompletion}
+          isOpen={showPluginCompletions}
         />
 
         <PromptInput
