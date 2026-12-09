@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, realpath } from 'node:fs/promises';
 import * as nodeModule from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +10,7 @@ import type {
   CodexHook,
   ProviderModelsDefinition,
 } from '@/shared/types.js';
-import { AppError, readObjectRecord } from '@/shared/utils.js';
+import { AppError, readObjectRecord, writeFileAtomically } from '@/shared/utils.js';
 
 import { AUTO_LEARN_FILES, DEFAULT_QUIET_PERIOD_MS } from './auto-learn-hook.js';
 import { sessionHookConfig } from './session-hook-config.service.js';
@@ -120,7 +120,7 @@ function pickDefaultModel(provider: AutoLearnProvider, catalog: ProviderModelsDe
  * Creates the Auto learn workflows: reading the state Settings shows, turning
  * the session hooks on and off, and choosing the learner.
  *
- * "On" has no flag of its own. It is the hook entry in a CLI's hooks file, so
+ * "On" has no flag of its own. It is the hook entry in a CLI's hooks file:
  * an entry the user removes by hand reads as off.
  */
 export function createAutoLearnService(dependencies: AutoLearnDependencies) {
@@ -155,7 +155,18 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
   const writeConfig = async (config: AutoLearnConfig): Promise<void> => {
     // The directory also takes the proposals, which quote sessions: owner only.
     await mkdir(dependencies.dataDirectory, { recursive: true, mode: 0o700 });
-    await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
+    // A worker reads the config at the start of every pass. It finds the old one or the new one, never a part.
+    await writeFileAtomically(configPath, `${JSON.stringify(config, null, 2)}\n`);
+  };
+
+  // The changes of this service run one after the other. Each reads a hooks file or the config,
+  // decides on what it read, and writes: the startup refresh must not put back a hook that a
+  // Settings request removed while the refresh was waiting.
+  let lastChange: Promise<unknown> = Promise.resolve();
+  const runExclusive = <Result>(change: () => Promise<Result>): Promise<Result> => {
+    const result = lastChange.then(change, change);
+    lastChange = result.catch(() => undefined);
+    return result;
   };
 
   /** True when the CLI's config directory exists: the user has set that CLI up. */
@@ -197,7 +208,8 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
       }
     }
     await writeConfig(config);
-    await writeFile(scriptPath, await dependencies.readHookScript());
+    // The installed hooks name this file, and a CLI may start it at any moment.
+    await writeFileAtomically(scriptPath, await dependencies.readHookScript());
   };
 
   /**
@@ -328,16 +340,18 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
     getStatus,
 
     /** Applies a Settings change and returns the state it leaves. */
-    async update(update: AutoLearnUpdate) {
-      if (update.learner) {
-        await saveLearner(update.learner);
-      }
-      if (update.enabled === true) {
-        await installHooks();
-      } else if (update.enabled === false) {
-        await removeHooks();
-      }
-      return getStatus();
+    update(update: AutoLearnUpdate) {
+      return runExclusive(async () => {
+        if (update.learner) {
+          await saveLearner(update.learner);
+        }
+        if (update.enabled === true) {
+          await installHooks();
+        } else if (update.enabled === false) {
+          await removeHooks();
+        }
+        return getStatus();
+      });
     },
 
     /**
@@ -366,21 +380,23 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
      * and the CLI installs the server runs now. Does nothing while Auto learn
      * is off.
      */
-    async refreshInstalledHooks(): Promise<void> {
-      const installedProviders: AutoLearnProvider[] = [];
-      for (const provider of AUTO_LEARN_PROVIDERS) {
-        // A hooks file that cannot be read holds no hook this server can refresh.
-        if (await sessionHookConfig.isInstalled(hookTarget(provider)).catch(() => false)) {
-          installedProviders.push(provider);
+    refreshInstalledHooks(): Promise<void> {
+      return runExclusive(async () => {
+        const installedProviders: AutoLearnProvider[] = [];
+        for (const provider of AUTO_LEARN_PROVIDERS) {
+          // A hooks file that cannot be read holds no hook this server can refresh.
+          if (await sessionHookConfig.isInstalled(hookTarget(provider)).catch(() => false)) {
+            installedProviders.push(provider);
+          }
         }
-      }
-      if (installedProviders.length === 0) {
-        return;
-      }
-      await prepareDataDirectory();
-      for (const provider of installedProviders) {
-        await sessionHookConfig.install(hookTarget(provider));
-      }
+        if (installedProviders.length === 0) {
+          return;
+        }
+        await prepareDataDirectory();
+        for (const provider of installedProviders) {
+          await sessionHookConfig.install(hookTarget(provider));
+        }
+      });
     },
   };
 }

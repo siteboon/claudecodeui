@@ -1,6 +1,6 @@
-import { readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 
-import { AppError, readObjectRecord } from '@/shared/utils.js';
+import { AppError, decodeSettingsFile, readObjectRecord, writeFileAtomically } from '@/shared/utils.js';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -31,6 +31,13 @@ type HookFile = {
   trailingNewline: boolean;
   /** Permission bits of the existing file; null when there is none yet. */
   mode: number | null;
+  /** The byte order mark the file starts with. The file is written back in the encoding it names. */
+  byteOrderMark: 'none' | 'utf8' | 'utf16le';
+};
+
+const BYTE_ORDER_MARKS = {
+  utf8: Buffer.from([0xef, 0xbb, 0xbf]),
+  utf16le: Buffer.from([0xff, 0xfe]),
 };
 
 const invalidFile = (filePath: string, reason: string): AppError => new AppError(
@@ -39,21 +46,30 @@ const invalidFile = (filePath: string, reason: string): AppError => new AppError
 );
 
 /**
- * Reads a hooks file. A missing file reads as an empty document. A file that
- * is not a JSON object is refused: writing it back would drop whatever the
- * user has in it.
+ * Reads a hooks file. A missing file reads as an empty document, and so does
+ * one that holds nothing: the CLIs load both as `{}`. The file is decoded the
+ * way the Claude CLI decodes its settings, with or without a byte order mark,
+ * in UTF-8 or UTF-16LE. A file that is not a JSON object is refused: writing
+ * it back would drop whatever the user has in it.
  */
 async function readHookFile(filePath: string): Promise<HookFile> {
-  let text: string;
+  let bytes: Buffer;
   let mode: number;
   try {
-    text = await readFile(filePath, 'utf8');
+    bytes = await readFile(filePath);
     mode = (await stat(filePath)).mode & 0o777;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { document: {}, indent: '  ', trailingNewline: true, mode: null };
+      return { document: {}, indent: '  ', trailingNewline: true, mode: null, byteOrderMark: 'none' };
     }
     throw error;
+  }
+
+  const byteOrderMark = (['utf16le', 'utf8'] as const)
+    .find((name) => bytes.subarray(0, BYTE_ORDER_MARKS[name].length).equals(BYTE_ORDER_MARKS[name])) ?? 'none';
+  const text = decodeSettingsFile(bytes);
+  if (!text.trim()) {
+    return { document: {}, indent: '  ', trailingNewline: true, mode, byteOrderMark };
   }
 
   let parsed: unknown;
@@ -72,20 +88,22 @@ async function readHookFile(filePath: string): Promise<HookFile> {
     indent: text.match(/^([ \t]+)"/m)?.[1] ?? '  ',
     trailingNewline: text.endsWith('\n'),
     mode,
+    byteOrderMark,
   };
 }
 
 /**
- * Writes the document through a temporary file and a rename. A reader never
- * sees half a file. A symlinked hooks file keeps its link: the rename lands on
- * the link's target.
+ * Replaces the hooks file with the document, in the encoding it was read in.
+ * A symlinked hooks file keeps its link: the new file lands on the link's
+ * target.
  */
 async function writeHookFile(filePath: string, file: HookFile, document: JsonRecord): Promise<void> {
   const targetPath = file.mode === null ? filePath : await realpath(filePath);
-  const temporaryPath = `${targetPath}.cloudcli-${process.pid}.tmp`;
   const text = JSON.stringify(document, null, file.indent) + (file.trailingNewline ? '\n' : '');
-  await writeFile(temporaryPath, text, { mode: file.mode ?? 0o600 });
-  await rename(temporaryPath, targetPath);
+  const bytes = file.byteOrderMark === 'none'
+    ? Buffer.from(text, 'utf8')
+    : Buffer.concat([BYTE_ORDER_MARKS[file.byteOrderMark], Buffer.from(text, file.byteOrderMark)]);
+  await writeFileAtomically(targetPath, bytes, file.mode ?? 0o600);
 }
 
 /** The matcher groups registered for an event; refuses a shape the CLI itself would not load. */

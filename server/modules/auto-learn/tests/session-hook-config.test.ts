@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { lstat, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -112,6 +112,44 @@ test('a missing file reads as not installed and is created by install', async ()
     });
   } finally {
     await cleanup();
+  }
+});
+
+test('a file with a byte order mark, in UTF-8 or UTF-16LE, is read and written back in its encoding', async () => {
+  for (const [byteOrderMark, encoding] of [[[0xef, 0xbb, 0xbf], 'utf8'], [[0xff, 0xfe], 'utf16le']] as const) {
+    const original = Buffer.concat([Buffer.from(byteOrderMark), Buffer.from(SETTINGS_WITH_HOOKS, encoding)]);
+    const { filePath, target, cleanup } = await hooksFile();
+    try {
+      await writeFile(filePath, original);
+      await sessionHookConfig.install(target);
+
+      const installed = await readFile(filePath);
+      assert.deepEqual([...installed.subarray(0, byteOrderMark.length)], [...byteOrderMark]);
+      assert.equal(JSON.parse(installed.subarray(byteOrderMark.length).toString(encoding)).hooks.SessionEnd.length, 2);
+      assert.equal(await sessionHookConfig.isInstalled(target), true);
+      // The temporary file of the write is gone.
+      assert.deepEqual(await readdir(path.dirname(filePath)), ['settings.json']);
+
+      await sessionHookConfig.remove(target);
+      assert.equal((await readFile(filePath)).equals(original), true);
+    } finally {
+      await cleanup();
+    }
+  }
+});
+
+test('a file that holds nothing reads as an empty document, the way the CLIs load it', async () => {
+  for (const content of ['', ' \n']) {
+    const { filePath, target, cleanup } = await hooksFile(content);
+    try {
+      assert.equal(await sessionHookConfig.isInstalled(target), false);
+      await sessionHookConfig.install(target);
+      assert.deepEqual(JSON.parse(await readFile(filePath, 'utf8')), {
+        hooks: { SessionEnd: [{ hooks: [{ type: 'command', command: COMMAND }] }] },
+      });
+    } finally {
+      await cleanup();
+    }
   }
 });
 

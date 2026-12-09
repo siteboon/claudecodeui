@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -30,6 +30,8 @@ async function setup(options: {
   catalogs?: Partial<Record<AutoLearnProvider, ProviderModelsDefinition>>;
   /** Stands in for a Codex that cannot be asked for its hooks. */
   codexUnavailable?: boolean;
+  /** How long reading the hook script takes: the time a refresh spends between looking and writing. */
+  scriptDelayMs?: number;
 } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'auto-learn-service-'));
   const hookFiles: Record<AutoLearnProvider, { filePath: string; event: string }> = {
@@ -57,7 +59,10 @@ async function setup(options: {
     },
     resolveCommand: (provider) => (provider === 'claude' ? ['/opt/claude'] : null),
     nodeCommand: '"/usr/bin/node"',
-    readHookScript: async () => '// hook script\n',
+    readHookScript: async () => {
+      await new Promise((resolve) => setTimeout(resolve, options.scriptDelayMs ?? 0));
+      return '// hook script\n';
+    },
     // Codex's inventory: every Stop hook of the hooks file under its positional
     // key, untrusted until that key has been approved.
     listCodexHooks: async () => {
@@ -161,7 +166,7 @@ test('turning it on installs the hook for each CLI and writes the script and its
       { hooks: [{ type: 'command', command: `"/usr/bin/node" "${scriptPath}" hook codex` }] },
     ]);
     assert.equal(await readFile(scriptPath, 'utf8'), '// hook script\n');
-    // The review file quotes sessions, and its directory is the owner's alone.
+    // The proposals quote sessions, and their directory is the owner's alone.
     assert.equal((await stat(dataDirectory)).mode & 0o777, 0o700);
     assert.deepEqual(await readJson(path.join(dataDirectory, 'config.json')), {
       learner: { provider: 'claude', model: 'haiku' },
@@ -169,6 +174,8 @@ test('turning it on installs the hook for each CLI and writes the script and its
       instructionFiles,
       quietPeriodMs: 300_000,
     });
+    // Both files were replaced through a temporary file, and none is left.
+    assert.deepEqual((await readdir(dataDirectory)).sort(), ['config.json', 'session-hook.mjs']);
   } finally {
     await cleanup();
   }
@@ -323,6 +330,25 @@ test('the startup refresh does nothing while off and rewrites the script while o
     await writeFile(scriptPath, '// stale\n');
     await service.refreshInstalledHooks();
     assert.equal(await readFile(scriptPath, 'utf8'), '// hook script\n');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('turning it off while the startup refresh runs leaves it off', async () => {
+  const { service, hookFiles, readJson, cleanup } = await setup({ scriptDelayMs: 50 });
+  try {
+    await service.update({ enabled: true });
+
+    // The refresh has seen the hooks and waits on the script. The Settings request arrives in between.
+    const refresh = service.refreshInstalledHooks();
+    const disabled = await service.update({ enabled: false });
+    await refresh;
+
+    assert.equal(disabled.enabled, false);
+    assert.equal((await service.getStatus()).enabled, false);
+    assert.deepEqual(await readJson(hookFiles.claude.filePath), {});
+    assert.deepEqual(await readJson(hookFiles.codex.filePath), {});
   } finally {
     await cleanup();
   }
