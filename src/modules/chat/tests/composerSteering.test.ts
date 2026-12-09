@@ -177,87 +177,10 @@ test('a steer refused because the turn had ended is queued as the next turn, lea
   });
   await vi.waitFor(() => assert.equal(queued.get('session-1')?.content, 'one more thing'));
 
+  assert.equal(queued.get('session-1')?.options?.joinHeldWork, true, 'the server may send it past held work');
   assert.deepEqual(view.result.current.pendingSteers, []);
   assert.equal(view.result.current.queuedDraft?.content, 'one more thing');
   assert.equal(view.result.current.input, 'half-typed', 'the composer is not touched');
-});
-
-test('a steer refused because the turn is over for good is sent now, not queued behind background work', async () => {
-  const { view, sent } = render();
-  await steer(view, 'one more thing');
-  const messageId = String(steerFrames(sent)[0].messageId);
-  await act(async () => { view.result.current.setInput('half-typed'); });
-
-  // The session still looks busy (background work holds its process), so a
-  // queued message would wait for that work.
-  await act(async () => {
-    view.result.current.handleSteerOutcome('session-1', messageId, 'ended');
-  });
-  await vi.waitFor(() => assert.equal(sent.filter((frame) => frame.type === 'chat.send').length, 1));
-
-  const frame = sent.find((candidate) => candidate.type === 'chat.send') as Record<string, unknown>;
-  assert.equal(frame.content, 'one more thing');
-  assert.equal(frame.sessionId, 'session-1');
-  assert.equal(queued.size, 0, 'nothing waits in the queue');
-  assert.deepEqual(view.result.current.pendingSteers, []);
-  assert.equal(view.result.current.input, 'half-typed', 'the composer is not touched');
-});
-
-const sends = (sent: Array<Record<string, unknown>>) => sent.filter((frame) => frame.type === 'chat.send');
-
-/** Steers `text`, then has the server refuse it because the turn is over. */
-const steerThenEnded = async (view: View, sent: Array<Record<string, unknown>>, text: string, meanwhile?: () => Promise<void>) => {
-  await steer(view, text);
-  const messageId = String(steerFrames(sent)[0].messageId);
-  await meanwhile?.();
-  await act(async () => {
-    view.result.current.handleSteerOutcome('session-1', messageId, 'ended');
-  });
-};
-
-test('an ended steer that reads as a command is still sent as the message it was', async () => {
-  const { view, sent } = render();
-  await steerThenEnded(view, sent, 'help', async () => {
-    await act(async () => { view.result.current.setInput('half-typed'); });
-  });
-
-  await vi.waitFor(() => assert.equal(sends(sent).length, 1));
-  assert.equal(sends(sent)[0].content, 'help');
-  assert.equal(view.result.current.input, 'half-typed');
-});
-
-test('an ended steer leaves later composer text alone even when it reads the same', async () => {
-  const { view, sent } = render();
-  await steerThenEnded(view, sent, 'continue', async () => {
-    await act(async () => { view.result.current.setInput('continue'); });
-  });
-
-  await vi.waitFor(() => assert.equal(sends(sent).length, 1));
-  assert.equal(view.result.current.input, 'continue');
-});
-
-test('an ended steer is not dropped while another submit is still uploading', async () => {
-  let release = () => undefined as void;
-  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-    if (String(url).includes('/api/assets/files')) {
-      await new Promise<void>((resolve) => { release = () => resolve(); });
-    }
-    return fakeServer(url, init);
-  }));
-  const { view, sent } = render();
-  let uploading: Promise<void> | undefined;
-  await steerThenEnded(view, sent, 'first', async () => {
-    await act(async () => {
-      view.result.current.setInput('second');
-      view.result.current.setAttachedFiles([new File(['x'], 'big.txt', { type: 'text/plain' })]);
-    });
-    act(() => {
-      uploading = view.result.current.handleSubmit({ preventDefault: () => undefined } as never);
-    });
-  });
-
-  await vi.waitFor(() => assert.deepEqual(sends(sent).map((frame) => frame.content), ['first']));
-  await act(async () => { release(); await uploading; });
 });
 
 test('a run that ends with an accepted message unread puts it back in the composer', async () => {

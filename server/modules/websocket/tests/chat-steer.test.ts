@@ -33,7 +33,7 @@ type SteerCall = { provider: string; sessionId: string; command: string; options
  * `running` decides whether the session has a chat run in progress.
  */
 async function withGateway(
-  { accepts, running, takeOver = true }: { accepts: boolean; running: boolean; takeOver?: boolean },
+  { accepts, running }: { accepts: boolean; running: boolean },
   runTest: (context: { socket: ReturnType<typeof createFakeSocket>; steers: SteerCall[] }) => Promise<void>,
 ): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
@@ -64,7 +64,6 @@ async function withGateway(
       {
         runtime: {
           hasRuntime: () => true,
-          canTakeOver: () => takeOver,
           steer: async (provider: string, sessionId: string, command: string, options: AnyRecord) => {
             steers.push({ provider, sessionId, command, options });
             return accepts;
@@ -123,7 +122,6 @@ test('a steer with no running turn is refused with STEER_UNAVAILABLE, naming the
 
     assert.equal(steers.length, 0, 'never reaches the runtime');
     assert.equal(socket.frames.at(-1)?.code, 'STEER_UNAVAILABLE');
-    assert.equal(socket.frames.at(-1)?.canSendNow, true, 'no turn, and a new one stops nothing');
     assert.equal(socket.frames.at(-1)?.messageId, MESSAGE_ID);
     assert.equal(socket.frames.at(-1)?.sessionId, SESSION_ID);
   });
@@ -137,19 +135,7 @@ test('a steer the runtime refuses (the turn just ended) is reported the same way
     assert.equal(steers.length, 1);
     assert.equal(socket.frames.at(-1)?.code, 'STEER_UNAVAILABLE');
     assert.equal(socket.frames.at(-1)?.messageId, MESSAGE_ID);
-    assert.equal(socket.frames.at(-1)?.canSendNow, false, 'a refusal on a running run is not known to be the end');
   });
-});
-
-test('a refused steer may only be sent at once if a new turn would stop nothing', async () => {
-  for (const takeOver of [true, false]) {
-    await withGateway({ accepts: false, running: false, takeOver }, async ({ socket }) => {
-      socket.emit('message', JSON.stringify({ type: 'chat.steer', sessionId: SESSION_ID, messageId: MESSAGE_ID, content: 'hi' }));
-      await settle();
-
-      assert.equal(socket.frames.at(-1)?.canSendNow, takeOver);
-    });
-  }
 });
 
 test('a message id that is not a UUID is replaced, since it becomes the transcript uuid', async () => {
@@ -169,15 +155,5 @@ test('an empty steer is refused before it reaches the runtime', async () => {
 
     assert.equal(steers.length, 0);
     assert.equal(socket.frames.at(-1)?.code, 'MESSAGE_REQUIRED');
-  });
-});
-
-test('held work the task tracker does not know still blocks sending at once', async () => {
-  // A Monitor holds the process without ever reporting a task.
-  await withGateway({ accepts: false, running: false, takeOver: false }, async ({ socket }) => {
-    socket.emit('message', JSON.stringify({ type: 'chat.steer', sessionId: SESSION_ID, messageId: MESSAGE_ID, content: 'hi' }));
-    await settle();
-
-    assert.equal(socket.frames.at(-1)?.canSendNow, false);
   });
 });

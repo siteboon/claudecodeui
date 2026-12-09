@@ -875,6 +875,12 @@ function extractCumulativeTokenBudget(rawMessage: unknown, reportedContextWindow
 // reports back in a later turn.
 const DEFERRED_WORK_TOOLS = new Set(['Monitor', 'ScheduleWakeup', 'CronCreate', 'TaskCreate', 'Workflow']);
 
+function usesDeferredTool(sdkMessage: AnyRecord): boolean {
+  const content = sdkMessage?.message?.content;
+  return Array.isArray(content)
+    && content.some((block: AnyRecord | null) => block?.type === 'tool_use' && DEFERRED_WORK_TOOLS.has(block.name));
+}
+
 /**
  * Detects tool calls that keep working after the turn's `result` arrives.
  *
@@ -1264,6 +1270,10 @@ async function queryClaudeSDK(
   // for tools that emit none (Monitor, ScheduleWakeup, CronCreate, TaskCreate)
   // and for an SDK that does not report tasks at all.
   let sawTaskEventThisTurn = false;
+  // A tool whose work reports no task was used on this process.
+  let usedDeferredTool = false;
+  // The turn took over a process that was held for such work.
+  let inheritedDeferredWork = false;
   // True while the process is being held open for background work, so a later
   // `result` can be recognised as that work reporting back.
   let heldForBackgroundWork = false;
@@ -1455,7 +1465,9 @@ async function queryClaudeSDK(
     }
     // A hold with no task to show for it (a scheduled wakeup) has to survive
     // this turn's `result` too.
-    backgroundWorkPending = !backgroundWork.hasOutstanding(sessionKey()!);
+    // Work held without a task of its own (a Monitor, a wake-up) outlives this
+    // turn's task events, which would otherwise be read as the whole truth.
+    inheritedDeferredWork = !backgroundWork.hasOutstanding(sessionKey()!) || usedDeferredTool;
     heldForBackgroundWork = false;
     turnCompleteSent = false;
     const done = new Promise<void>((resolve) => { finishAdoptedTurn = resolve; });
@@ -1738,7 +1750,9 @@ async function queryClaudeSDK(
       // `startsBackgroundWork`, but the CLI runs it in the foreground and
       // it has settled before this `result` — holding for it kept a process
       // alive for the full ceiling with nothing outstanding.
-      const holdForTurn = sawTaskEventThisTurn ? stillOutstanding : backgroundWorkPending || stillOutstanding;
+      const holdForTurn = inheritedDeferredWork
+        || (sawTaskEventThisTurn ? stillOutstanding : backgroundWorkPending || stillOutstanding);
+      inheritedDeferredWork = false;
       backgroundWorkPending = false;
       sawTaskEventThisTurn = false;
       if (holdForTurn) {
@@ -1886,6 +1900,7 @@ async function queryClaudeSDK(
 
       if (startsBackgroundWork(message)) {
         backgroundWorkPending = true;
+        usedDeferredTool ||= usesDeferredTool(message);
       }
       if (message.type === 'system' && message.subtype === 'task_started') {
         sawTaskEventThisTurn = true;

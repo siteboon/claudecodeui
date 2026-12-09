@@ -212,6 +212,24 @@ function buildRuntimeOptions(
 }
 
 /**
+ * Whether a turn with these options could start on the session right now
+ * without stopping background work: none is held, or the held process takes it.
+ */
+export function canStartTurnWithoutStoppingWork(
+  sessionId: string,
+  clientOptions: AnyRecord,
+  runtime: ProviderRuntimeGateway,
+): boolean {
+  const session = sessionsDb.getSessionById(sessionId);
+  if (!session) {
+    return false;
+  }
+  return runtime.canTakeOver(
+    session.provider as LLMProvider, sessionId, buildRuntimeOptions(sessionId, session, clientOptions),
+  );
+}
+
+/**
  * Shared front half of `chat.send` and `chat.edit-send`: the session row and
  * provider come from the database, never from the client.
  */
@@ -649,17 +667,12 @@ async function handleChatSteer(
     : false;
 
   if (!steered) {
-    // The turn is over and a new one with these options would stop no work.
-    const canSendNow = run?.status !== 'running' && dependencies.runtime.canTakeOver(
-      provider, sessionId, buildRuntimeOptions(sessionId, resolved.session, clientOptions),
-    );
     sendProtocolError(
       ws,
       'STEER_UNAVAILABLE',
       `Session "${sessionId}" has no running turn to send the message into.`,
       sessionId,
-      // `canSendNow` lets the sender start that new turn without queueing.
-      { messageId, canSendNow },
+      { messageId },
     );
     return;
   }

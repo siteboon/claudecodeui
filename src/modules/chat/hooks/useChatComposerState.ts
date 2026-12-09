@@ -134,13 +134,6 @@ type SubmitOptions = {
    * Falls through to the ordinary send when no turn is running any more.
    */
   steerIntoTurn?: boolean;
-  /**
-   * Send the message as a turn now even though the session still shows as
-   * busy. Set for a steered message the server refused because the turn had
-   * ended: what keeps the session busy is background work, which the server
-   * lets the new turn join, and queueing behind it could take minutes.
-   */
-  sendNow?: boolean;
 };
 
 const createFakeSubmitEvent = () => {
@@ -333,8 +326,6 @@ export function useChatComposerState({
       submitOptions?: SubmitOptions,
     ) => Promise<void>) | null
   >(null);
-  // `submitMessage`, for callers declared before it.
-  const submitMessageRef = useRef<typeof handleSubmitRef.current>(null);
   const inputValueRef = useRef(input);
   // Read when a send starts, so the established session reports that send's
   // New Session trigger even if the user clicks New Session while it is out.
@@ -1108,7 +1099,7 @@ export function useChatComposerState({
   // composer at once, as a sent message does, and waits as a card until the
   // agent reads it. Attachments must already be uploaded.
   const steerIntoRunningTurn = useCallback(
-    (message: { content: string; attachments: File[]; uploadedAttachments: unknown[] }, steerSessionKey: string, options: QueuedSendOptions, submittedScope: string | null, submittedRevision: number) => {
+    (message: { content: string; attachments: File[]; uploadedAttachments: unknown[] }, steerSessionKey: string, submittedScope: string | null, submittedRevision: number) => {
       const messageId = createSteerMessageId();
       updatePendingSteers((current) => [...current, {
         messageId,
@@ -1116,7 +1107,6 @@ export function useChatComposerState({
         content: message.content,
         attachments: message.attachments,
         uploadedAttachments: message.uploadedAttachments,
-        options,
         status: 'sending',
       }]);
       sendMessage({
@@ -1124,9 +1114,7 @@ export function useChatComposerState({
         sessionId: steerSessionKey,
         messageId,
         content: message.content,
-        // The turn options let the server say whether, should the turn have
-        // ended, this message could start the next one at no cost.
-        options: { ...options, attachments: message.uploadedAttachments },
+        options: { attachments: message.uploadedAttachments },
       });
       recordSentMessage(message.content, steerSessionKey);
       // Attachments are not kept per chat: the steered ones leave even when another chat is open now.
@@ -1181,26 +1169,14 @@ export function useChatComposerState({
       // for this conversation now, so it goes out as the next turn — the
       // queue sends it as soon as the session is idle, which it about is.
       updatePendingSteers((current) => current.filter((candidate) => candidate.messageId !== messageId));
-      const draft: QueuedDraft = {
+      void queueMessage({
         content: steer.content,
         attachments: steer.attachments,
         uploadedAttachments: steer.uploadedAttachments,
-        options: steer.options ?? buildSendOptions(steer.content),
-      };
-      if (outcome === 'ended' && submitMessageRef.current) {
-        // The session only looks busy because background work holds its
-        // process; the queue would wait for that work. Send now instead.
-        // Straight to `submitMessage`: the content is fixed and uploaded, and
-        // `handleSubmit`'s double-press lock would drop it while another send
-        // is still uploading.
-        void submitMessageRef.current(createFakeSubmitEvent(), draft, {
-          sendNow: true,
-          presetBackgroundChoice: 'send',
-          skipCommandInterception: true,
-        });
-        return;
-      }
-      void queueMessage(draft, steer.sessionKey, { fromComposer: false });
+        // Background work may still hold the session: this one need not wait
+        // for it when the server can start it without stopping that work.
+        options: { ...buildSendOptions(steer.content), joinHeldWork: true },
+      }, steer.sessionKey, { fromComposer: false });
     },
     [buildSendOptions, queueMessage, updatePendingSteers],
   );
@@ -1299,7 +1275,7 @@ export function useChatComposerState({
       // A turn is already in flight: stash this message instead of sending it.
       // Upload attached files now so the queued record contains durable image
       // descriptors that can be sent even if another session is open later.
-      if (isLoading && !submitOptions?.sendNow) {
+      if (isLoading) {
         // A run can restart in the tiny gap between scheduling and flushing a
         // queued submission. Put the same durable draft back without uploading
         // its files again.
@@ -1337,7 +1313,7 @@ export function useChatComposerState({
             content: currentInput,
             attachments: currentAttachments,
             uploadedAttachments,
-          }, queuedSessionKey, queuedOptions, submittedScope, submittedRevision);
+          }, queuedSessionKey, submittedScope, submittedRevision);
           return;
         }
 
@@ -1506,9 +1482,6 @@ export function useChatComposerState({
         }
       }
 
-      // A refused steer sent on its own is not part of an edit the user began
-      // since, and must not become one.
-      const replacedAnchorId = submitOptions?.sendNow ? null : editingAnchorId;
       const attachmentRecords = uploadedAttachments as ChatAttachment[];
       const userMessage: ChatMessage = {
         type: 'user',
@@ -1519,7 +1492,7 @@ export function useChatComposerState({
         // Tags this echo as the replacement, so the truncation the server
         // broadcasts a moment later cuts the turns being replaced without
         // taking the message the user just sent with them.
-        ...(replacedAnchorId ? { replacesAnchorId: replacedAnchorId } : {}),
+        ...(editingAnchorId ? { replacesAnchorId: editingAnchorId } : {}),
       };
 
       addMessage(userMessage);
@@ -1541,9 +1514,9 @@ export function useChatComposerState({
         // Replacing an already-sent message is its own frame: it changes the
         // shape of the conversation, so it gets validated separately and can
         // report why it was refused.
-        type: replacedAnchorId ? 'chat.edit-send' : 'chat.send',
+        type: editingAnchorId ? 'chat.edit-send' : 'chat.send',
         sessionId: targetSessionId,
-        ...(replacedAnchorId ? { anchorId: replacedAnchorId } : {}),
+        ...(editingAnchorId ? { anchorId: editingAnchorId } : {}),
         content: messageContent,
         options: {
           ...sendOptions,
@@ -1551,7 +1524,7 @@ export function useChatComposerState({
         },
       });
       // Only this send's edit: an edit begun in another chat during the upload stays.
-      setEditingAnchorId((current) => (current === replacedAnchorId ? null : current));
+      setEditingAnchorId((current) => (current === editingAnchorId ? null : current));
 
       // Recorded under the (possibly just-allocated) session id, so the first
       // message of a new chat lands in the history of the session the user is
@@ -1560,11 +1533,6 @@ export function useChatComposerState({
       recordSentMessage(currentInput, targetSessionId);
       // Attachments are not kept per chat, so only the ones just sent go.
       setAttachedFiles((files) => files.filter((file) => !currentAttachments.includes(file)));
-      // A refused steer left the composer when it was steered: whatever is in
-      // there now was typed since, even if it reads the same.
-      if (submitOptions?.sendNow) {
-        return;
-      }
       // A brand-new chat moves from its project scope to its allocated session id meanwhile.
       const stillOpen = draftScopeRef.current === submittedScope || draftScopeRef.current === targetSessionId;
       if (!stillOpen) {
@@ -1666,10 +1634,6 @@ export function useChatComposerState({
     },
     [askSideQuestionAndClear, handleSubmit, sessionKey],
   );
-
-  useEffect(() => {
-    submitMessageRef.current = submitMessage;
-  }, [submitMessage]);
 
   useEffect(() => {
     handleSubmitRef.current = handleSubmit;

@@ -875,8 +875,6 @@ export type PendingSteer = {
   attachments: File[];
   /** Descriptors uploaded before it was sent, reused if it has to be queued instead. */
   uploadedAttachments: unknown[];
-  /** The turn options at the time of sending. */
-  options?: QueuedSendOptions;
   status: 'sending' | 'accepted';
 };
 
@@ -887,10 +885,7 @@ export type PendingSteer = {
  * agent read it; its echo is in the transcript). `delivered` is reported for
  * every live user message, so the composer matches it against its own ids.
  */
-export type SteerOutcome = 'accepted' | 'refused' | 'ended' | 'delivered';
-// `ended` is a refusal that says the turn is over and a new one costs no
-// background work: the message goes out as the next turn at once instead of
-// waiting in the queue for work that may run for minutes.
+export type SteerOutcome = 'accepted' | 'refused' | 'delivered';
 
 /** The answer to the prompt shown when sending over a session's background work: send now (stopping that work), queue the message until the work finishes, ask a side question instead, or do nothing. */
 export type BackgroundSendChoice = 'send' | 'queue' | 'sideQuestion' | 'cancel';

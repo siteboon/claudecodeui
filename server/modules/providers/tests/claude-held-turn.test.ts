@@ -356,3 +356,29 @@ test('work held without a task event counts too: another model may not start a t
     assert.equal(canTakeOverClaudeSDKSession(sessionId, { ...options, model: 'another-model' }), false);
   });
 });
+
+test('a hold inherited from work without task events survives a taken-over turn that runs an agent', async () => {
+  await withSession(async ({ processes, send }) => {
+    const first = send('watch the log', BASE_OPTIONS);
+    await waitFor(() => processes[0]?.stdin.length === 1);
+    const proc = processes[0];
+    proc.emit(init());
+    proc.emit({
+      type: 'assistant', session_id: NATIVE_ID, parent_tool_use_id: null,
+      message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_m', name: 'Monitor', input: { command: 'tail -f x' } }] },
+    });
+    proc.emit(result());
+    await waitFor(() => completes(first.sent) === 1);
+
+    const second = send('and check the build', BASE_OPTIONS);
+    await waitFor(() => proc.stdin.length === 2);
+    proc.emit(echo(proc.stdin[1]));
+    proc.emit(agentCall());
+    proc.emit(taskStarted());
+    proc.emit(taskDone());
+    proc.emit(result());
+    await waitFor(() => second.resolved());
+
+    assert.equal(proc.released(), false, 'the monitor still needs the process');
+  });
+});
