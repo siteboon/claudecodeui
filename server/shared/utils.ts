@@ -1561,8 +1561,9 @@ function parseCliVersion(output: string): string | null {
  *
  * Synchronous on purpose: provider status checks already ran `--version` this
  * way, and the 5 s timeout bounds the wait. Used by every provider's auth
- * status (`installed` and `installedVersion`) and by the providers module's
- * CLI update service (the version before and after an update).
+ * status (`installed` and `installedVersion`), by the providers module's
+ * CLI update service (the version before and after an update), and by the
+ * Auto learn module (the Claude Code release a hook entry has to suit).
  */
 export function probeCliVersion(command: string, args: string[] = ['--version']): CliVersionProbe {
   const result = spawn.sync(command, args, {
@@ -1603,7 +1604,8 @@ export function isReleaseVersion(version: string): boolean {
  *
  * Used by the providers module's CLI update service (whether npm has a newer
  * release) and its Codex CLI resolver (whether CloudCLI's bundled Codex is
- * newer than the user's own install).
+ * newer than the user's own install), and by the Auto learn service (whether
+ * the machine's Claude Code predates a hook entry with arguments).
  */
 export function isNewerVersion(candidate: string, current: string): boolean {
   const next = RELEASE_VERSION_PATTERN.exec(candidate);

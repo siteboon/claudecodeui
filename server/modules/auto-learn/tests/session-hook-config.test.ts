@@ -94,7 +94,7 @@ test('install twice keeps one entry and follows a changed command', async () => 
 
 test('a hook with arguments is written in exec form, found by its arguments, and follows a change of form', async () => {
   const { filePath, target, cleanup } = await hooksFile('{}\n');
-  const launcher = '/data/auto-learn/session-hook.cmd';
+  const launcher = '/data/auto-learn/session-hook-launcher.cmd';
   const execTarget = { ...target, command: 'cmd.exe', args: ['/d', '/c', launcher, 'hook', 'claude'], marker: '/data/auto-learn/session-hook' };
   const readHooks = async () => JSON.parse(await readFile(filePath, 'utf8')).hooks.SessionEnd;
   try {

@@ -1511,7 +1511,7 @@ export type SettingsMainTab = 'agents' | 'appearance' | 'git' | 'api' | 'autoLea
 /** A CLI that Auto learn can hook; use it to key the Auto learn settings rows and the learner model each CLI's sessions are analysed with. */
 export type AutoLearnProvider = Extract<LLMProvider, 'claude' | 'codex'>;
 
-/** One CLI's row of the Auto learn settings as `GET /api/auto-learn` returns it: whether the CLI is set up, and whether its session hook is installed, in which file and with which command. `approval` is set on the Codex row while its hook is installed: Codex skips a user hook until the user has approved it (`needed`), and `unknown` means Codex could not be asked. `error` says why the hooks file could not be read. */
+/** One CLI's row of the Auto learn settings as `GET /api/auto-learn` returns it: whether the CLI is set up, and whether its session hook is installed, in which file and with which command. `approval` is set on the Codex row while its hook is installed: Codex skips a user hook until the user has approved it (`needed`), and `unknown` means Codex could not be asked. `error` says why the hooks file could not be read, or why a hook would not run on this machine. */
 export type AutoLearnProviderStatus = {
   provider: AutoLearnProvider;
   available: boolean;

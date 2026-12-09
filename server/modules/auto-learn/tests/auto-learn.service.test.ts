@@ -6,7 +6,10 @@ import test from 'node:test';
 
 import type { AutoLearnProvider, ProviderModelsDefinition } from '@/shared/types.js';
 
-import { createAutoLearnService } from '../auto-learn.service.js';
+import { createAutoLearnService, resolveHookRuntime } from '../auto-learn.service.js';
+
+// What the service starts for the desktop app's Claude entry on Windows.
+const WINDOWS_CMD = 'C:\\Windows\\System32\\cmd.exe';
 
 const catalog = (values: string[], defaultValue = values[0]): ProviderModelsDefinition => ({
   OPTIONS: values.map((value) => ({ value, label: value })),
@@ -32,10 +35,16 @@ async function setup(options: {
   codexUnavailable?: boolean;
   /** How long reading the hook script takes: the time a refresh spends between looking and writing. */
   scriptDelayMs?: number;
+  /** The Node program of a server on Windows: Claude's hook then names it as the program to start. */
+  windowsNode?: string;
   /** The desktop app's program on Windows: hooks then start the script through a launcher file. */
   windowsDesktopRuntime?: string;
+  /** The version the machine's Claude Code reports. Null stands for a machine where the server finds none. */
+  claudeVersion?: string | null;
+  /** How the name of the home folder starts. The data directory and the launcher sit below it. */
+  homePrefix?: string;
 } = {}) {
-  const home = await mkdtemp(path.join(os.tmpdir(), 'auto-learn-service-'));
+  const home = await mkdtemp(path.join(os.tmpdir(), options.homePrefix ?? 'auto-learn-service-'));
   const hookFiles: Record<AutoLearnProvider, { filePath: string; event: string }> = {
     claude: { filePath: path.join(home, '.claude', 'settings.json'), event: 'SessionEnd' },
     codex: { filePath: path.join(home, '.codex', 'hooks.json'), event: 'Stop' },
@@ -51,6 +60,8 @@ async function setup(options: {
     claude: path.join(home, '.claude', 'CLAUDE.md'),
     codex: path.join(home, '.codex', 'AGENTS.md'),
   };
+  const windowsProgram = options.windowsDesktopRuntime ?? options.windowsNode;
+  let versionReads = 0;
   const service = createAutoLearnService({
     dataDirectory,
     userInstructionFile: (provider) => instructionFiles[provider],
@@ -60,9 +71,13 @@ async function setup(options: {
       return catalogs[provider];
     },
     resolveCommand: (provider) => (provider === 'claude' ? ['/opt/claude'] : null),
-    hookRuntime: options.windowsDesktopRuntime
-      ? { windowsDesktopRuntime: options.windowsDesktopRuntime }
-      : { nodeCommand: '"/usr/bin/node"' },
+    hookRuntime: resolveHookRuntime(windowsProgram
+      ? { platform: 'win32', execPath: windowsProgram, isDesktopApp: Boolean(options.windowsDesktopRuntime), environment: { SystemRoot: 'C:\\Windows' } }
+      : { platform: 'linux', execPath: '/usr/bin/node', isDesktopApp: false, environment: {} }),
+    readClaudeVersion: () => {
+      versionReads += 1;
+      return options.claudeVersion === undefined ? '2.1.337' : options.claudeVersion;
+    },
     readHookScript: async () => {
       await new Promise((resolve) => setTimeout(resolve, options.scriptDelayMs ?? 0));
       return '// hook script\n';
@@ -98,6 +113,7 @@ async function setup(options: {
     dataDirectory,
     catalogRequests,
     approvals,
+    countVersionReads: () => versionReads,
     readJson: async (filePath: string) => JSON.parse(await readFile(filePath, 'utf8')),
     cleanup: () => rm(home, { recursive: true, force: true }),
   };
@@ -187,31 +203,59 @@ test('turning it on installs the hook for each CLI and writes the script and its
   }
 });
 
-test('the desktop app on Windows starts the script through a launcher that makes its own program act as Node', async () => {
-  const { service, hookFiles, dataDirectory, readJson, cleanup } = await setup({
-    windowsDesktopRuntime: 'C:\\Users\\Jo 100%\\AppData\\Local\\Programs\\CloudCLI\\CloudCLI.exe',
-  });
-  const launcherPath = path.join(dataDirectory, 'session-hook.cmd');
+test('a server on Windows names Node as the program of Claude\'s hook, and hands Codex a cmd.exe command', async () => {
+  const nodePath = 'C:\\Program Files\\nodejs\\node.exe';
+  const { service, hookFiles, dataDirectory, readJson, cleanup } = await setup({ windowsNode: nodePath });
+  const scriptPath = path.join(dataDirectory, 'session-hook.mjs');
   try {
     const status = await service.update({ enabled: true });
     assert.deepEqual(status.providers.map((provider) => provider.hookInstalled), [true, true]);
 
-    // A batch file: the variable, then the app's program with the script next to the launcher and the hook's arguments.
-    assert.equal(await readFile(launcherPath, 'utf8'), [
-      '@echo off',
-      'set ELECTRON_RUN_AS_NODE=1',
-      '"C:\\Users\\Jo 100%%\\AppData\\Local\\Programs\\CloudCLI\\CloudCLI.exe" "%~dp0session-hook.mjs" %*',
-      '',
-    ].join('\r\n'));
-
-    // Claude Code starts cmd.exe itself, with no shell between. Codex hands its command to cmd.exe.
+    // Claude Code starts Node itself: neither Git Bash nor PowerShell reads the entry.
     assert.deepEqual((await readJson(hookFiles.claude.filePath)).hooks.SessionEnd, [
-      { hooks: [{ type: 'command', command: 'cmd.exe', args: ['/d', '/c', launcherPath, 'hook', 'claude'] }] },
+      { hooks: [{ type: 'command', command: nodePath, args: [scriptPath, 'hook', 'claude'] }] },
     ]);
     assert.deepEqual((await readJson(hookFiles.codex.filePath)).hooks.Stop, [
-      { hooks: [{ type: 'command', command: `"${launcherPath}" hook codex` }] },
+      { hooks: [{ type: 'command', command: `"${nodePath}" "${scriptPath}" hook codex` }] },
     ]);
-    assert.equal(status.providers[1].hookCommand, `"${launcherPath}" hook codex`);
+    // Node needs no launcher.
+    assert.deepEqual((await readdir(dataDirectory)).sort(), ['config.json', 'session-hook.mjs']);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('the desktop app on Windows starts the script through a launcher that holds ASCII alone', async () => {
+  // A profile folder with a space, parentheses, and letters outside ASCII.
+  const runtimePath = 'C:\\Users\\José Núñez (work)\\AppData\\Local\\Programs\\CloudCLI\\CloudCLI.exe';
+  const { service, hookFiles, dataDirectory, readJson, cleanup } = await setup({ windowsDesktopRuntime: runtimePath });
+  const launcherPath = path.join(dataDirectory, 'session-hook-launcher.cmd');
+  try {
+    const status = await service.update({ enabled: true });
+    assert.deepEqual(status.providers.map((provider) => provider.hookInstalled), [true, true]);
+
+    // A batch file: the variable, then the program its first argument names, with the script next
+    // to the launcher and the two words of the hook.
+    const launcher = await readFile(launcherPath);
+    assert.equal(launcher.toString('latin1'), [
+      '@echo off',
+      'setlocal EnableExtensions',
+      'set ELECTRON_RUN_AS_NODE=1',
+      '"%~1" "%~dp0session-hook.mjs" %2 %3',
+      '',
+    ].join('\r\n'));
+    // cmd.exe reads the file in the code page of its console. An ASCII byte is the same character in each.
+    assert.equal(launcher.every((byte) => byte < 0x80), true);
+
+    // The app's path travels on the command line. Claude Code starts cmd.exe itself, by its full
+    // path and with `call` ahead of two paths it may quote. Codex hands its command to cmd.exe.
+    assert.deepEqual((await readJson(hookFiles.claude.filePath)).hooks.SessionEnd, [
+      { hooks: [{ type: 'command', command: WINDOWS_CMD, args: ['/d', '/c', 'call', launcherPath, runtimePath, 'hook', 'claude'] }] },
+    ]);
+    assert.deepEqual((await readJson(hookFiles.codex.filePath)).hooks.Stop, [
+      { hooks: [{ type: 'command', command: `"${launcherPath}" "${runtimePath}" hook codex` }] },
+    ]);
+    assert.equal(status.providers[1].hookCommand, `"${launcherPath}" "${runtimePath}" hook codex`);
     assert.equal(status.providers[1].approval, 'needed');
 
     const disabled = await service.update({ enabled: false });
@@ -223,16 +267,221 @@ test('the desktop app on Windows starts the script through a launcher that makes
   }
 });
 
+test('on Windows a CLI gets no hook when cmd.exe would change a path on its command line', async () => {
+  const appPath = (profile: string) => `C:\\Users\\${profile}\\AppData\\Local\\Programs\\CloudCLI\\CloudCLI.exe`;
+  /**
+   * Turns Auto learn on, then checks which CLI got a hook and the reason on the row of one that
+   * got none: the path, and the character Claude's entry and Codex's entry are refused for.
+   */
+  const turnOn = async (
+    options: Parameters<typeof setup>[0],
+    refusedPath: (dataDirectory: string) => string,
+    claudeCharacter: string | null,
+    codexCharacter: string | null,
+  ) => {
+    const { service, dataDirectory, cleanup } = await setup(options);
+    const reasons = [claudeCharacter, codexCharacter].map((character) => (character
+      ? `Auto learn cannot start its hook through "${refusedPath(dataDirectory)}": cmd.exe does not pass "${character}" on as it is.`
+      : undefined));
+    const label = JSON.stringify(options);
+    try {
+      if (claudeCharacter && codexCharacter) {
+        // The reason once, though both CLIs gave it.
+        await assert.rejects(service.update({ enabled: true }), {
+          code: 'AUTO_LEARN_HOOK_NOT_INSTALLED',
+          statusCode: 409,
+          message: reasons[0],
+        });
+      } else {
+        await service.update({ enabled: true });
+      }
+      const { providers } = await service.getStatus();
+      assert.deepEqual(providers.map((provider) => provider.hookInstalled), [!claudeCharacter, !codexCharacter], label);
+      assert.deepEqual(providers.map((provider) => provider.error), reasons, label);
+    } finally {
+      await cleanup();
+    }
+  };
+
+  // A profile folder, then the character Claude's entry and Codex's entry are refused for. Claude
+  // Code passes a path without a space bare, and its command line starts with `call`. Codex quotes
+  // every path.
+  const profiles: [string, string | null, string | null][] = [
+    ['R&D', '&', null],
+    ['jo(work)', '(', null],
+    ['Smith,John', ',', null],
+    ['a;b', ';', null],
+    ['a=b', '=', null],
+    ['R&D Team (x86)', null, null],
+    ['Smith, John', null, null],
+    ['Jo ^ Co', '^', null],
+    ['Jo 100%', '%', '%'],
+    ['Jo!', '!', '!'],
+  ];
+  for (const [profile, claudeCharacter, codexCharacter] of profiles) {
+    await turnOn({ windowsDesktopRuntime: appPath(profile) }, () => appPath(profile), claudeCharacter, codexCharacter);
+  }
+
+  // The launcher's own path crosses the same command lines, as the name of the command: bare,
+  // then in quotes, then with a character no quote protects.
+  const launcherIn = (dataDirectory: string) => path.join(dataDirectory, 'session-hook-launcher.cmd');
+  await turnOn({ windowsDesktopRuntime: appPath('jo'), homePrefix: 'auto-learn-jo(work)-' }, launcherIn, '(', null);
+  await turnOn({ windowsDesktopRuntime: appPath('jo'), homePrefix: 'auto-learn R&D (work)-' }, launcherIn, null, null);
+  await turnOn({ windowsDesktopRuntime: appPath('jo'), homePrefix: 'auto-learn-100%-' }, launcherIn, '%', '%');
+
+  // A server on Node: Codex's command crosses cmd.exe with the paths of Node and of the script.
+  // Claude Code starts Node itself.
+  const nodePath = 'C:\\Users\\Jo 100%\\nodejs\\node.exe';
+  const scriptIn = (dataDirectory: string) => path.join(dataDirectory, 'session-hook.mjs');
+  await turnOn({ windowsNode: nodePath }, () => nodePath, null, '%');
+  await turnOn({ windowsNode: 'C:\\Program Files\\nodejs\\node.exe', homePrefix: 'auto-learn-100%-' }, scriptIn, null, '%');
+});
+
+test('the hook runtime follows the platform and the program the server runs on', () => {
+  const environment = { SystemRoot: 'D:\\WINNT' };
+  const macApp = '/Applications/CloudCLI.app/Contents/MacOS/CloudCLI';
+  assert.deepEqual(
+    resolveHookRuntime({ platform: 'linux', execPath: '/usr/bin/node', isDesktopApp: false, environment }),
+    { nodeCommand: '"/usr/bin/node"' },
+  );
+  assert.deepEqual(
+    resolveHookRuntime({ platform: 'darwin', execPath: macApp, isDesktopApp: true, environment }),
+    { nodeCommand: `ELECTRON_RUN_AS_NODE=1 "${macApp}"` },
+  );
+  assert.deepEqual(
+    resolveHookRuntime({ platform: 'win32', execPath: 'C:\\Program Files\\nodejs\\node.exe', isDesktopApp: false, environment }),
+    { windowsNode: 'C:\\Program Files\\nodejs\\node.exe' },
+  );
+  // cmd.exe by its full path, in the Windows folder the environment names.
+  assert.deepEqual(
+    resolveHookRuntime({ platform: 'win32', execPath: 'C:\\CloudCLI\\CloudCLI.exe', isDesktopApp: true, environment }),
+    { windowsDesktopRuntime: 'C:\\CloudCLI\\CloudCLI.exe', commandProcessor: 'D:\\WINNT\\System32\\cmd.exe' },
+  );
+  assert.deepEqual(
+    resolveHookRuntime({ platform: 'win32', execPath: 'C:\\CloudCLI\\CloudCLI.exe', isDesktopApp: true, environment: {} }),
+    { windowsDesktopRuntime: 'C:\\CloudCLI\\CloudCLI.exe', commandProcessor: WINDOWS_CMD },
+  );
+});
+
+test('the Claude Code version is read on Windows alone: for the first status that needs it, and at each turn on', async () => {
+  const posix = await setup({ clis: ['claude'] });
+  const windows = await setup({ windowsNode: 'C:\\Program Files\\nodejs\\node.exe', clis: ['claude'], claudeVersion: '2.1.138' });
+  const codexOnly = await setup({ windowsNode: 'C:\\Program Files\\nodejs\\node.exe', clis: ['codex'] });
+  try {
+    await posix.service.getStatus();
+    await posix.service.update({ enabled: true });
+    assert.equal(posix.countVersionReads(), 0);
+
+    // Codex's entry suits every Claude Code.
+    await codexOnly.service.getStatus();
+    await codexOnly.service.update({ enabled: true });
+    assert.equal(codexOnly.countVersionReads(), 0);
+
+    await windows.service.getStatus();
+    await windows.service.getStatus();
+    assert.equal(windows.countVersionReads(), 1);
+    // Turning it on asks again: the user may have updated Claude Code.
+    await assert.rejects(windows.service.update({ enabled: true }), { code: 'AUTO_LEARN_HOOK_NOT_INSTALLED' });
+    await windows.service.getStatus();
+    assert.equal(windows.countVersionReads(), 2);
+  } finally {
+    await posix.cleanup();
+    await windows.cleanup();
+    await codexOnly.cleanup();
+  }
+});
+
+test('on Windows a Claude Code that predates hook arguments gets no hook, and its row says why', async () => {
+  const reason = 'Auto learn needs Claude Code 2.1.139 or later on Windows, and the one this server starts is 2.1.138. '
+    + 'Update Claude Code, then turn Auto learn off and on again.';
+  const runtimes = [
+    { windowsNode: 'C:\\Program Files\\nodejs\\node.exe' },
+    { windowsDesktopRuntime: 'C:\\Program Files\\CloudCLI\\CloudCLI.exe' },
+  ];
+  for (const runtime of runtimes) {
+    // Next to a Codex that is set up: Codex gets its hook, and Claude's row holds the reason.
+    const withCodex = await setup({ ...runtime, claudeVersion: '2.1.138' });
+    try {
+      const status = await withCodex.service.update({ enabled: true });
+      assert.deepEqual(status.providers.map((provider) => provider.hookInstalled), [false, true]);
+      assert.equal(status.providers[0].error, reason);
+      assert.equal(status.providers[1].error, undefined);
+      await assert.rejects(readFile(withCodex.hookFiles.claude.filePath), { code: 'ENOENT' });
+    } finally {
+      await withCodex.cleanup();
+    }
+
+    // Alone: turning Auto learn on fails with the reason.
+    const alone = await setup({ ...runtime, clis: ['claude'], claudeVersion: '2.1.138' });
+    try {
+      await assert.rejects(alone.service.update({ enabled: true }), {
+        code: 'AUTO_LEARN_HOOK_NOT_INSTALLED',
+        statusCode: 409,
+        message: reason,
+      });
+      await assert.rejects(readFile(alone.hookFiles.claude.filePath), { code: 'ENOENT' });
+    } finally {
+      await alone.cleanup();
+    }
+
+    // The first release that reads the field, and a machine where the server finds no Claude Code.
+    for (const claudeVersion of ['2.1.139', null]) {
+      const supported = await setup({ ...runtime, claudeVersion });
+      try {
+        const status = await supported.service.update({ enabled: true });
+        assert.deepEqual(status.providers.map((provider) => provider.hookInstalled), [true, true]);
+        assert.equal(status.providers[0].error, undefined);
+      } finally {
+        await supported.cleanup();
+      }
+    }
+  }
+
+  // A POSIX shell runs the entry of every release.
+  const posix = await setup({ claudeVersion: '2.1.138' });
+  try {
+    const status = await posix.service.update({ enabled: true });
+    assert.deepEqual(status.providers.map((provider) => provider.hookInstalled), [true, true]);
+  } finally {
+    await posix.cleanup();
+  }
+});
+
+test('a refresh leaves an entry it has no working replacement for', async () => {
+  const { service, hookFiles, dataDirectory, readJson, cleanup } = await setup({
+    windowsDesktopRuntime: 'C:\\Program Files\\CloudCLI\\CloudCLI.exe',
+    claudeVersion: '2.1.138',
+  });
+  const scriptPath = path.join(dataDirectory, 'session-hook.mjs');
+  const launcherPath = path.join(dataDirectory, 'session-hook-launcher.cmd');
+  const earlierClaudeHook = { type: 'command', command: `"C:\\Program Files\\nodejs\\node.exe" "${scriptPath}" hook claude` };
+  try {
+    await writeFile(hookFiles.claude.filePath, JSON.stringify({ hooks: { SessionEnd: [{ hooks: [earlierClaudeHook] }] } }));
+    await writeFile(hookFiles.codex.filePath, JSON.stringify({
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: `"C:\\Program Files\\nodejs\\node.exe" "${scriptPath}" hook codex` }] }] },
+    }));
+
+    await service.refreshInstalledHooks();
+    assert.deepEqual((await readJson(hookFiles.claude.filePath)).hooks.SessionEnd, [{ hooks: [earlierClaudeHook] }]);
+    assert.deepEqual((await readJson(hookFiles.codex.filePath)).hooks.Stop, [
+      { hooks: [{ type: 'command', command: `"${launcherPath}" "C:\\Program Files\\CloudCLI\\CloudCLI.exe" hook codex` }] },
+    ]);
+  } finally {
+    await cleanup();
+  }
+});
+
 test('a hook another install of the app wrote is found and replaced, whichever file it names', async () => {
   const { service, hookFiles, dataDirectory, readJson, cleanup } = await setup();
-  const launcherPath = path.join(dataDirectory, 'session-hook.cmd');
+  const launcherPath = path.join(dataDirectory, 'session-hook-launcher.cmd');
+  const runtimePath = 'C:\\Program Files\\CloudCLI\\CloudCLI.exe';
   try {
     // The desktop app wrote both entries. This server starts the script with Node.
     await writeFile(hookFiles.claude.filePath, JSON.stringify({
-      hooks: { SessionEnd: [{ hooks: [{ type: 'command', command: 'cmd.exe', args: ['/d', '/c', launcherPath, 'hook', 'claude'] }] }] },
+      hooks: { SessionEnd: [{ hooks: [{ type: 'command', command: WINDOWS_CMD, args: ['/d', '/c', 'call', launcherPath, runtimePath, 'hook', 'claude'] }] }] },
     }));
     await writeFile(hookFiles.codex.filePath, JSON.stringify({
-      hooks: { Stop: [{ hooks: [{ type: 'command', command: `"${launcherPath}" hook codex` }] }] },
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: `"${launcherPath}" "${runtimePath}" hook codex` }] }] },
     }));
     assert.equal((await service.getStatus()).enabled, true);
 

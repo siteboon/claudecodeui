@@ -10,10 +10,28 @@ import type {
   CodexHook,
   ProviderModelsDefinition,
 } from '@/shared/types.js';
-import { AppError, readObjectRecord, writeFileAtomically } from '@/shared/utils.js';
+import { AppError, isNewerVersion, readObjectRecord, writeFileAtomically } from '@/shared/utils.js';
 
 import { AUTO_LEARN_FILES, DEFAULT_QUIET_PERIOD_MS } from './auto-learn-hook.js';
 import { sessionHookConfig } from './session-hook-config.service.js';
+
+/**
+ * How a session hook starts the script, by the platform and the runtime the
+ * server runs on.
+ *
+ * - `nodeCommand`: text a POSIX shell runs ahead of the script's path. It
+ *   starts Node, or the desktop app's program with the variable that makes it
+ *   act as Node.
+ * - `windowsNode`: the path of the Node program on Windows.
+ * - `windowsDesktopRuntime`: the path of the desktop app's own program on
+ *   Windows. It acts as Node only with a variable set, which no hook entry can
+ *   do there: a launcher file next to the script sets it, and
+ *   `commandProcessor`, the full path of cmd.exe, runs the launcher.
+ */
+type AutoLearnHookRuntime =
+  | { nodeCommand: string }
+  | { windowsNode: string }
+  | { windowsDesktopRuntime: string; commandProcessor: string };
 
 type AutoLearnDependencies = {
   /** Where the hook script's copy, its config, its queue and the proposals live. */
@@ -26,14 +44,14 @@ type AutoLearnDependencies = {
   getModels(provider: AutoLearnProvider): Promise<ProviderModelsDefinition>;
   /** Program and leading arguments that start a provider's CLI; null when the server finds none. */
   resolveCommand(provider: AutoLearnProvider): string[] | null;
+  /** How a hook starts the script on this platform and runtime. */
+  hookRuntime: AutoLearnHookRuntime;
   /**
-   * How a hook starts the script. `nodeCommand` is shell text that runs a
-   * script under Node, ahead of the script's path. `windowsDesktopRuntime` is
-   * the desktop app's own program on Windows. It acts as Node only with a
-   * variable set, which no hook entry can do there: a launcher file next to
-   * the script sets it.
+   * The version of the Claude Code this server starts. Null when the server
+   * finds none on the machine, or reads no version from the one it finds. It
+   * starts the CLI and holds the server until the CLI answers.
    */
-  hookRuntime: { nodeCommand: string } | { windowsDesktopRuntime: string };
+  readClaudeVersion(): string | null;
   /** The hook script as JavaScript. */
   readHookScript(): Promise<string>;
   /** The hooks Codex itself lists for a directory. Rejects when Codex cannot be asked. */
@@ -57,7 +75,7 @@ type AutoLearnProviderStatus = {
    * asked. Claude Code has no such step, and its row carries no value.
    */
   approval?: 'approved' | 'needed' | 'unknown';
-  /** Why the hooks file could not be read. */
+  /** Why the hooks file could not be read, or why a hook would not run on this machine. */
   error?: string;
 };
 
@@ -123,17 +141,77 @@ function pickDefaultModel(provider: AutoLearnProvider, catalog: ProviderModelsDe
 }
 
 /**
- * The launcher of the desktop app on Windows: a batch file that makes the
- * app's own program act as Node, then starts the hook script next to it with
- * the arguments and the input of the hook. A percent sign in the program's
- * path is doubled, the way a batch file spells one.
+ * The first Claude Code release that reads `args` in a hook entry and starts
+ * the entry's program with no shell. An earlier release ignores the field and
+ * hands `command` alone to a shell.
  */
-const buildWindowsLauncher = (runtimePath: string): string => [
+const CLAUDE_EXEC_HOOK_VERSION = '2.1.139';
+
+/**
+ * The launcher of the desktop app on Windows: a batch file that makes the
+ * program its first argument names act as Node, then starts the hook script
+ * next to it with the two words and the input of the hook. cmd.exe reads a
+ * batch file in the code page of its console, and a command line as Unicode:
+ * the file holds ASCII alone, and the app's path reaches it as an argument.
+ * `%~1` and `%~dp0` need the command extensions, which a machine can turn off.
+ */
+const WINDOWS_LAUNCHER = [
   '@echo off',
+  'setlocal EnableExtensions',
   'set ELECTRON_RUN_AS_NODE=1',
-  `"${runtimePath.replaceAll('%', '%%')}" "%~dp0${AUTO_LEARN_FILES.script}" %*`,
+  `"%~1" "%~dp0${AUTO_LEARN_FILES.script}" %2 %3`,
   '',
 ].join('\r\n');
+
+/**
+ * The first character of a Windows path that cmd.exe would not hand on as it
+ * is, on the command line of a CLI's hook entry. Null when the path passes
+ * unchanged.
+ *
+ * Inside quotes cmd.exe still replaces `%name%`, and `!name!` on a machine
+ * with delayed expansion on. Codex's command quotes each path. Claude Code
+ * quotes an argument that holds a space and passes any other bare: cmd.exe
+ * splits a bare one at `&`, `,`, `;`, `=` and a parenthesis. Claude's command
+ * line starts with `call`, which doubles a caret.
+ */
+function findCmdSpecialCharacter(provider: AutoLearnProvider, windowsPath: string): string | null {
+  let special = /[%!]/;
+  if (provider === 'claude') {
+    special = windowsPath.includes(' ') ? /[%!^]/ : /[%!^&,;=()]/;
+  }
+  return windowsPath.match(special)?.[0] ?? null;
+}
+
+/**
+ * Used by the Auto learn module to tell the service how hooks start the
+ * script on the machine the server runs on, and by the service's tests.
+ *
+ * The desktop app's runtime is Electron, which acts as Node only while
+ * `ELECTRON_RUN_AS_NODE` is set. A POSIX shell sets it in front of the
+ * command. Windows has no one shell for both CLIs: the service builds each
+ * entry from the program's path.
+ */
+export function resolveHookRuntime(host: {
+  platform: NodeJS.Platform;
+  /** The program the server runs on. */
+  execPath: string;
+  /** True when that program is the desktop app's own. */
+  isDesktopApp: boolean;
+  /** Names the Windows folder, which holds cmd.exe. */
+  environment: NodeJS.ProcessEnv;
+}): AutoLearnHookRuntime {
+  if (host.platform !== 'win32') {
+    return { nodeCommand: host.isDesktopApp ? `ELECTRON_RUN_AS_NODE=1 "${host.execPath}"` : `"${host.execPath}"` };
+  }
+  if (!host.isDesktopApp) {
+    return { windowsNode: host.execPath };
+  }
+  return {
+    windowsDesktopRuntime: host.execPath,
+    // By its full path. A program named alone can be found in the session's folder first.
+    commandProcessor: path.win32.join(host.environment.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'),
+  };
+}
 
 /**
  * Creates the Auto learn workflows: reading the state Settings shows, turning
@@ -157,12 +235,60 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
     if ('nodeCommand' in runtime) {
       return { ...hookFile, command: `${runtime.nodeCommand} "${scriptPath}" hook ${provider}`, marker: hookMarker };
     }
-    // The desktop app on Windows. Codex hands a hook command to cmd.exe, which runs a launcher by its
-    // path. Claude Code hands one to Git Bash, or to PowerShell where Git Bash is missing, and no
-    // spelling runs in both: it is given cmd.exe as the program to start, with no shell between.
+    // Windows. Codex hands a hook command to cmd.exe inside one more pair of quotes, and cmd.exe takes
+    // that pair off: each path keeps its own. Claude Code hands one to Git Bash, or to PowerShell
+    // where Git Bash is missing, and no spelling runs in both: its entry names a program to start,
+    // with no shell between.
+    if ('windowsNode' in runtime) {
+      return provider === 'codex'
+        ? { ...hookFile, command: `"${runtime.windowsNode}" "${scriptPath}" hook codex`, marker: hookMarker }
+        : { ...hookFile, command: runtime.windowsNode, args: [scriptPath, 'hook', 'claude'], marker: hookMarker };
+    }
+    // The desktop app: cmd.exe runs the launcher. A command line that starts with a quote and holds
+    // more than two loses its first and its last in cmd.exe. Claude's starts with `call`.
+    const { windowsDesktopRuntime: runtimePath, commandProcessor } = runtime;
     return provider === 'codex'
-      ? { ...hookFile, command: `"${launcherPath}" hook codex`, marker: hookMarker }
-      : { ...hookFile, command: 'cmd.exe', args: ['/d', '/c', launcherPath, 'hook', 'claude'], marker: hookMarker };
+      ? { ...hookFile, command: `"${launcherPath}" "${runtimePath}" hook codex`, marker: hookMarker }
+      : { ...hookFile, command: commandProcessor, args: ['/d', '/c', 'call', launcherPath, runtimePath, 'hook', 'claude'], marker: hookMarker };
+  };
+
+  // Reading the version holds the server until the CLI answers. It is read for the first status
+  // that needs it, and again each time Auto learn is turned on.
+  let claudeVersion: string | null | undefined;
+  const readClaudeVersion = (again: boolean): string | null => {
+    if (again || claudeVersion === undefined) {
+      claudeVersion = dependencies.readClaudeVersion();
+    }
+    return claudeVersion;
+  };
+
+  /**
+   * Why a CLI's hook would not run on this machine, or null. Asked before a
+   * hook is written, and by Settings for a CLI that has none. `readVersionAgain`
+   * asks Claude Code for its version once more: the user may have updated it.
+   */
+  const findHookObstacle = (provider: AutoLearnProvider, readVersionAgain = false): string | null => {
+    const runtime = dependencies.hookRuntime;
+    if ('nodeCommand' in runtime) {
+      return null;
+    }
+    // The paths of the entry that cross a cmd.exe command line. Claude's entry for Node crosses none.
+    const nodePaths = provider === 'codex' && 'windowsNode' in runtime ? [runtime.windowsNode, scriptPath] : [];
+    const cmdPaths = 'windowsDesktopRuntime' in runtime ? [launcherPath, runtime.windowsDesktopRuntime] : nodePaths;
+    for (const windowsPath of cmdPaths) {
+      const special = findCmdSpecialCharacter(provider, windowsPath);
+      if (special) {
+        return `Auto learn cannot start its hook through "${windowsPath}": cmd.exe does not pass "${special}" on as it is.`;
+      }
+    }
+    if (provider !== 'claude') {
+      return null;
+    }
+    // A machine with no Claude Code of its own runs the one the server ships, a later release.
+    const version = readClaudeVersion(readVersionAgain);
+    return version && isNewerVersion(CLAUDE_EXEC_HOOK_VERSION, version)
+      ? `Auto learn needs Claude Code ${CLAUDE_EXEC_HOOK_VERSION} or later on Windows, and the one this server starts is ${version}. Update Claude Code, then turn Auto learn off and on again.`
+      : null;
   };
 
   const readConfig = async (): Promise<AutoLearnConfig> => {
@@ -242,7 +368,7 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
     // The installed hooks name this file, and a CLI may start it at any moment.
     await writeFileAtomically(scriptPath, await dependencies.readHookScript());
     if ('windowsDesktopRuntime' in dependencies.hookRuntime) {
-      await writeFileAtomically(launcherPath, buildWindowsLauncher(dependencies.hookRuntime.windowsDesktopRuntime));
+      await writeFileAtomically(launcherPath, WINDOWS_LAUNCHER);
     }
   };
 
@@ -293,6 +419,11 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
         if (provider === 'codex') {
           status.approval = await readCodexApproval(installed);
         }
+      } else if (status.available) {
+        const obstacle = findHookObstacle(provider);
+        if (obstacle) {
+          status.error = obstacle;
+        }
       }
     } catch (error) {
       status.error = readErrorMessage(error);
@@ -341,6 +472,11 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
       if (!await pathExists(path.dirname(target.filePath))) {
         continue;
       }
+      const obstacle = findHookObstacle(provider, true);
+      if (obstacle) {
+        failures.push(obstacle);
+        continue;
+      }
       try {
         await sessionHookConfig.install(target);
         installed += 1;
@@ -350,7 +486,8 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
     }
     if (installed === 0) {
       throw new AppError(
-        failures.join(' ') || 'Auto learn found no Claude Code or Codex configuration to add its hook to.',
+        // Two CLIs refused for one reason give it once.
+        [...new Set(failures)].join(' ') || 'Auto learn found no Claude Code or Codex configuration to add its hook to.',
         { code: 'AUTO_LEARN_HOOK_NOT_INSTALLED', statusCode: 409 },
       );
     }
@@ -428,7 +565,10 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
         }
         await prepareDataDirectory();
         for (const provider of installedProviders) {
-          await sessionHookConfig.install(hookTarget(provider));
+          // An entry this server has no working replacement for stays as it is.
+          if (!findHookObstacle(provider)) {
+            await sessionHookConfig.install(hookTarget(provider));
+          }
         }
       });
     },

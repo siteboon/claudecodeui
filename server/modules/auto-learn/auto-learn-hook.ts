@@ -65,7 +65,7 @@ type LearnerCommand = {
  */
 export const AUTO_LEARN_FILES = {
   script: 'session-hook.mjs',
-  launcher: 'session-hook.cmd',
+  launcher: 'session-hook-launcher.cmd',
   config: 'config.json',
   proposals: 'proposals',
   log: 'hook.log',

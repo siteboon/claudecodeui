@@ -9,29 +9,13 @@ import {
 } from '@/modules/providers/index.js';
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import type { AutoLearnProvider } from '@/shared/types.js';
-import { resolveClaudeUserSettingsPath } from '@/shared/utils.js';
+import { probeCliVersion, resolveClaudeUserSettingsPath } from '@/shared/utils.js';
 
 import { createAutoLearnProposalsService } from './auto-learn-proposals.service.js';
 import { createAutoLearnRouter } from './auto-learn.routes.js';
-import { createAutoLearnService, readHookScript } from './auto-learn.service.js';
+import { createAutoLearnService, readHookScript, resolveHookRuntime } from './auto-learn.service.js';
 
 const CODEX_HOOKS_TIMEOUT_MS = 10_000;
-
-/**
- * How a hook starts a script under the runtime this server runs on. The
- * desktop app's runtime is Electron, which acts as Node only while
- * `ELECTRON_RUN_AS_NODE` is set. A POSIX shell sets it in front of the
- * command. On Windows the service writes a launcher file that sets it, and
- * needs the program's path for that.
- */
-function resolveHookRuntime(): { nodeCommand: string } | { windowsDesktopRuntime: string } {
-  if (!process.versions.electron) {
-    return { nodeCommand: `"${process.execPath}"` };
-  }
-  return process.platform === 'win32'
-    ? { windowsDesktopRuntime: process.execPath }
-    : { nodeCommand: `ELECTRON_RUN_AS_NODE=1 "${process.execPath}"` };
-}
 
 /**
  * Each CLI's user-level hooks file, and the event that reports a session's
@@ -73,7 +57,17 @@ const autoLearnService = createAutoLearnService({
   hookFile: resolveHookFile,
   getModels: (provider) => providerModelsService.getProviderModels(provider),
   resolveCommand: resolveCliCommand,
-  hookRuntime: resolveHookRuntime(),
+  hookRuntime: resolveHookRuntime({
+    platform: process.platform,
+    execPath: process.execPath,
+    isDesktopApp: Boolean(process.versions.electron),
+    environment: process.env,
+  }),
+  readClaudeVersion: () => {
+    // The program chats and the learner start. Windows may find none, and chats then run the Agent SDK's own.
+    const claudePath = resolveClaudeCodeExecutablePath();
+    return claudePath ? probeCliVersion(claudePath).version : null;
+  },
   readHookScript,
   // Settings waits on this answer. A Codex that hangs is given up on, and the row falls back.
   listCodexHooks: (cwd) => listCodexHooks(cwd, AbortSignal.timeout(CODEX_HOOKS_TIMEOUT_MS)),
