@@ -75,6 +75,7 @@
     "darkMode": "מצב כהה",
     "showRawParameters": "הצגת פרמטרים גולמיים",
     "showThinking": "הצגת חשיבה",
+    "expandThinking": "הרחבת חשיבה כברירת מחדל",
     "sendByCtrlEnter": "שליחה ב-Ctrl+Enter",
     "voiceEnabled": "קול (מיקרופון + הקראה)",
     "sendByCtrlEnterDescription": "כשהאפשרות מופעלת, הודעה נשלחת ב-Ctrl+Enter במקום ב-Enter בלבד. שימושי למשתמשי IME כדי למנוע שליחה בטעות.",
