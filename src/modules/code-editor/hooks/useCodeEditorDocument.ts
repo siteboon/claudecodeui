@@ -79,6 +79,9 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
   // aborted, so a read or save still in flight when a newer load starts must not
   // land on the new buffer, baseline or save state.
   const loadGenerationRef = useRef(0);
+  // The load generation a save still in flight belongs to, if any. The load
+  // effect reads it without depending on the `saving` state.
+  const pendingSaveGenerationRef = useRef<number | null>(null);
 
   const setSavedContent = useCallback((text: string) => {
     savedContentRef.current = text;
@@ -121,6 +124,12 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
     // so; `reloadDiscardingChanges` is the deliberate way through.
     if (isSameDocument && hasUnsavedChanges && !discardConfirmed) {
       setUnsavedChangesBlockedReload(true);
+      return;
+    }
+
+    // Opening the same document again while it is being saved: a read could
+    // land before the write and leave the old text on screen as clean.
+    if (isSameDocument && pendingSaveGenerationRef.current === loadGenerationRef.current) {
       return;
     }
 
@@ -244,6 +253,7 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
     const saveGeneration = loadGenerationRef.current;
     const isStaleSave = () => loadGenerationRef.current !== saveGeneration;
 
+    pendingSaveGenerationRef.current = saveGeneration;
     setSaving(true);
     setSaveError(null);
 
@@ -287,6 +297,9 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
         setSaveError(message);
       }
     } finally {
+      if (pendingSaveGenerationRef.current === saveGeneration) {
+        pendingSaveGenerationRef.current = null;
+      }
       if (!isStaleSave()) {
         setSaving(false);
       }
