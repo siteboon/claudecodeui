@@ -163,3 +163,36 @@ test('invalidating a session re-parses its unchanged transcript on the next read
     assert.equal(second?.messages[0]?.content, 'load-2');
   });
 });
+
+test('a request for the session\'s new transcript does not join the old transcript\'s load', async () => {
+  // An edit of the first prompt moves the session row to a new transcript.
+  // A read that arrives while the old file is still being parsed must load
+  // the file the session points at now, not the one it left.
+  const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'session-history-cache-edit-'));
+  const oldPath = path.join(tempDirectory, 'old.jsonl');
+  const newPath = path.join(tempDirectory, 'new.jsonl');
+  await writeFile(oldPath, '{"type":"user"}\n', 'utf8');
+  await writeFile(newPath, '{"type":"assistant"}\n', 'utf8');
+  try {
+    const cache = createSessionHistoryCache();
+    let loads = 0;
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const loaderFor = (marker: string) => async () => {
+      loads += 1;
+      await gate;
+      return historyResult(marker);
+    };
+
+    const oldRequest = cache.getFullHistory({ sessionId: 's1', transcriptPath: oldPath, loadFull: loaderFor('old') });
+    const newRequest = cache.getFullHistory({ sessionId: 's1', transcriptPath: newPath, loadFull: loaderFor('new') });
+    release!();
+    const [oldResult, newResult] = await Promise.all([oldRequest, newRequest]);
+
+    assert.equal(loads, 2);
+    assert.equal(oldResult?.messages[0]?.id, 'old');
+    assert.equal(newResult?.messages[0]?.id, 'new');
+  } finally {
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+});
