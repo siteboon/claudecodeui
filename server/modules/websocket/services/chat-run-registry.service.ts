@@ -276,6 +276,10 @@ export const chatRunRegistry = {
       decorateOutboundEvent: (message) => decorateAndRecordEvent(run, message),
     });
 
+    if (existing) {
+      run.writer.inheritConnections(existing.writer);
+    }
+
     runs.set(input.appSessionId, run);
     return run;
   },
