@@ -642,7 +642,9 @@ async function handleChatSteer(
       'STEER_UNAVAILABLE',
       `Session "${sessionId}" has no running turn to send the message into.`,
       sessionId,
-      { messageId },
+      // `turnEnded` tells the sender the turn is over for good (its process may
+      // only be held open for background work), so the message is a new turn.
+      { messageId, turnEnded: run?.status !== 'running' },
     );
     return;
   }

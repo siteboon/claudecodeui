@@ -134,6 +134,13 @@ type SubmitOptions = {
    * Falls through to the ordinary send when no turn is running any more.
    */
   steerIntoTurn?: boolean;
+  /**
+   * Send the message as a turn now even though the session still shows as
+   * busy. Set for a steered message the server refused because the turn had
+   * ended: what keeps the session busy is background work, which the server
+   * lets the new turn join, and queueing behind it could take minutes.
+   */
+  sendNow?: boolean;
 };
 
 const createFakeSubmitEvent = () => {
@@ -1169,12 +1176,22 @@ export function useChatComposerState({
       // for this conversation now, so it goes out as the next turn — the
       // queue sends it as soon as the session is idle, which it about is.
       updatePendingSteers((current) => current.filter((candidate) => candidate.messageId !== messageId));
-      void queueMessage({
+      const draft: QueuedDraft = {
         content: steer.content,
         attachments: steer.attachments,
         uploadedAttachments: steer.uploadedAttachments,
         options: buildSendOptions(steer.content),
-      }, steer.sessionKey, { fromComposer: false });
+      };
+      if (outcome === 'ended' && handleSubmitRef.current && !steer.content.trimStart().startsWith('/')) {
+        // The session only looks busy because background work holds its
+        // process; the queue would wait for that work. Send now instead.
+        void handleSubmitRef.current(createFakeSubmitEvent(), draft, {
+          sendNow: true,
+          presetBackgroundChoice: 'send',
+        });
+        return;
+      }
+      void queueMessage(draft, steer.sessionKey, { fromComposer: false });
     },
     [buildSendOptions, queueMessage, updatePendingSteers],
   );
@@ -1273,7 +1290,7 @@ export function useChatComposerState({
       // A turn is already in flight: stash this message instead of sending it.
       // Upload attached files now so the queued record contains durable image
       // descriptors that can be sent even if another session is open later.
-      if (isLoading) {
+      if (isLoading && !submitOptions?.sendNow) {
         // A run can restart in the tiny gap between scheduling and flushing a
         // queued submission. Put the same durable draft back without uploading
         // its files again.
@@ -1480,6 +1497,9 @@ export function useChatComposerState({
         }
       }
 
+      // A refused steer sent on its own is not part of an edit the user began
+      // since, and must not become one.
+      const replacedAnchorId = submitOptions?.sendNow ? null : editingAnchorId;
       const attachmentRecords = uploadedAttachments as ChatAttachment[];
       const userMessage: ChatMessage = {
         type: 'user',
@@ -1490,7 +1510,7 @@ export function useChatComposerState({
         // Tags this echo as the replacement, so the truncation the server
         // broadcasts a moment later cuts the turns being replaced without
         // taking the message the user just sent with them.
-        ...(editingAnchorId ? { replacesAnchorId: editingAnchorId } : {}),
+        ...(replacedAnchorId ? { replacesAnchorId: replacedAnchorId } : {}),
       };
 
       addMessage(userMessage);
@@ -1512,9 +1532,9 @@ export function useChatComposerState({
         // Replacing an already-sent message is its own frame: it changes the
         // shape of the conversation, so it gets validated separately and can
         // report why it was refused.
-        type: editingAnchorId ? 'chat.edit-send' : 'chat.send',
+        type: replacedAnchorId ? 'chat.edit-send' : 'chat.send',
         sessionId: targetSessionId,
-        ...(editingAnchorId ? { anchorId: editingAnchorId } : {}),
+        ...(replacedAnchorId ? { anchorId: replacedAnchorId } : {}),
         content: messageContent,
         options: {
           ...sendOptions,
@@ -1522,7 +1542,7 @@ export function useChatComposerState({
         },
       });
       // Only this send's edit: an edit begun in another chat during the upload stays.
-      setEditingAnchorId((current) => (current === editingAnchorId ? null : current));
+      setEditingAnchorId((current) => (current === replacedAnchorId ? null : current));
 
       // Recorded under the (possibly just-allocated) session id, so the first
       // message of a new chat lands in the history of the session the user is
@@ -1538,6 +1558,11 @@ export function useChatComposerState({
         if (submittedScope && readDraftText(submittedScope) === currentInput) {
           writeDraftText(submittedScope, '');
         }
+        return;
+      }
+      // A refused steer comes back from the server while the user may have typed
+      // something new; that text stays.
+      if (submitOptions?.sendNow && inputValueRef.current !== currentInput) {
         return;
       }
       if (submittedScope) {

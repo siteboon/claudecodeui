@@ -885,7 +885,10 @@ export type PendingSteer = {
  * agent read it; its echo is in the transcript). `delivered` is reported for
  * every live user message, so the composer matches it against its own ids.
  */
-export type SteerOutcome = 'accepted' | 'refused' | 'delivered';
+export type SteerOutcome = 'accepted' | 'refused' | 'ended' | 'delivered';
+// `ended` is a refusal that says the turn is over for good (a process held open
+// only for background work counts): the message goes out as the next turn at
+// once instead of waiting in the queue for work that may run for minutes.
 
 /** The answer to the prompt shown when sending over a session's background work: send now (stopping that work), queue the message until the work finishes, ask a side question instead, or do nothing. */
 export type BackgroundSendChoice = 'send' | 'queue' | 'sideQuestion' | 'cancel';

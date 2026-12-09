@@ -182,6 +182,27 @@ test('a steer refused because the turn had ended is queued as the next turn, lea
   assert.equal(view.result.current.input, 'half-typed', 'the composer is not touched');
 });
 
+test('a steer refused because the turn is over for good is sent now, not queued behind background work', async () => {
+  const { view, sent } = render();
+  await steer(view, 'one more thing');
+  const messageId = String(steerFrames(sent)[0].messageId);
+  await act(async () => { view.result.current.setInput('half-typed'); });
+
+  // The session still looks busy (background work holds its process), so a
+  // queued message would wait for that work.
+  await act(async () => {
+    view.result.current.handleSteerOutcome('session-1', messageId, 'ended');
+  });
+  await vi.waitFor(() => assert.equal(sent.filter((frame) => frame.type === 'chat.send').length, 1));
+
+  const frame = sent.find((candidate) => candidate.type === 'chat.send') as Record<string, unknown>;
+  assert.equal(frame.content, 'one more thing');
+  assert.equal(frame.sessionId, 'session-1');
+  assert.equal(queued.size, 0, 'nothing waits in the queue');
+  assert.deepEqual(view.result.current.pendingSteers, []);
+  assert.equal(view.result.current.input, 'half-typed', 'the composer is not touched');
+});
+
 test('a run that ends with an accepted message unread puts it back in the composer', async () => {
   const { view, sent } = render();
   await steer(view, 'stop after this file');

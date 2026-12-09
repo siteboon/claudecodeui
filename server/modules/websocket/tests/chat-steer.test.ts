@@ -122,6 +122,7 @@ test('a steer with no running turn is refused with STEER_UNAVAILABLE, naming the
 
     assert.equal(steers.length, 0, 'never reaches the runtime');
     assert.equal(socket.frames.at(-1)?.code, 'STEER_UNAVAILABLE');
+    assert.equal(socket.frames.at(-1)?.turnEnded, true, 'the turn is over, so the message is a new turn');
     assert.equal(socket.frames.at(-1)?.messageId, MESSAGE_ID);
     assert.equal(socket.frames.at(-1)?.sessionId, SESSION_ID);
   });
@@ -135,6 +136,7 @@ test('a steer the runtime refuses (the turn just ended) is reported the same way
     assert.equal(steers.length, 1);
     assert.equal(socket.frames.at(-1)?.code, 'STEER_UNAVAILABLE');
     assert.equal(socket.frames.at(-1)?.messageId, MESSAGE_ID);
+    assert.equal(socket.frames.at(-1)?.turnEnded, false, 'a refusal on a running run is not known to be the end');
   });
 });
 
