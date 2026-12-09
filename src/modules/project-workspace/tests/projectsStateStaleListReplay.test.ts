@@ -19,6 +19,7 @@ vi.mock('@/shared/api', () => ({
     projectTaskmaster: () => Promise.resolve({ ok: false }),
     sessionDetails: () => Promise.resolve({ ok: false }),
     projectSessions: () => projectSessionsResponse(),
+    renameSession: () => Promise.resolve({ ok: true }),
   },
 }));
 
@@ -159,4 +160,53 @@ test('a session deleted after its upsert is not put back by the late list', asyn
     slow.resolve(respond([{ ...buildProject('Original'), sessions: [], sessionMeta: { hasMore: false, total: 0 } }]));
   });
   assert.equal(summaryOf(result.current.projects), undefined);
+});
+
+// A fork upserted while a list is out logs its parent's snapshot; a local change to that parent must reach it.
+const forkUpsert = {
+  kind: 'session_upserted',
+  sessionId: 'fork-1',
+  provider: 'claude',
+  session: {
+    id: 'fork-1',
+    summary: 'Fork',
+    forkedFromSessionId: 'parent-1',
+    forkAncestors: [{ id: 'parent-1', summary: 'Parent', __provider: 'claude' }],
+  },
+  project: { projectId: 'project-1', path: '/repo', fullPath: '/repo', displayName: 'Repo', isStarred: false },
+};
+
+const ancestorsOfFork = (projects: Project[]) =>
+  projects[0]?.sessions?.find((session) => session.id === 'fork-1')?.forkAncestors;
+
+test('a parent deleted while its fork upsert is logged does not come back with the replay', async () => {
+  const { result } = await renderLoaded(buildProject('Original'));
+  const slow = deferred<unknown>();
+  projectsResponse.mockReturnValueOnce(slow.promise);
+
+  act(() => emit({ kind: 'websocket_reconnected' }));
+  act(() => emit(forkUpsert));
+  act(() => result.current.handleSessionDelete('parent-1'));
+
+  await act(async () => {
+    slow.resolve(respond([buildProject('Original')]));
+  });
+  assert.deepEqual(ancestorsOfFork(result.current.projects), []);
+});
+
+test('a parent renamed while its fork upsert is logged keeps the new title after the replay', async () => {
+  const { result } = await renderLoaded(buildProject('Original'));
+  const slow = deferred<unknown>();
+  projectsResponse.mockReturnValueOnce(slow.promise);
+
+  act(() => emit({ kind: 'websocket_reconnected' }));
+  act(() => emit(forkUpsert));
+  await act(async () => {
+    await result.current.renameSession('parent-1', 'Parent renamed');
+  });
+
+  await act(async () => {
+    slow.resolve(respond([buildProject('Original')]));
+  });
+  assert.equal(ancestorsOfFork(result.current.projects)?.[0]?.summary, 'Parent renamed');
 });

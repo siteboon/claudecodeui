@@ -549,6 +549,15 @@ export function useProjectsState({
   const forgetUpserts = useCallback((matches: (upsert: SessionUpsertedEvent) => boolean) => {
     upsertLogRef.current = upsertLogRef.current.filter((entry) => !matches(entry.upsert));
   }, []);
+  // A logged fork still carries its ancestor's snapshot from before a local rename or delete.
+  const reviseLoggedAncestor = useCallback((ancestorId: string, revise: (ancestor: ProjectSession) => ProjectSession | null) => {
+    upsertLogRef.current = upsertLogRef.current.map((entry) => {
+      const ancestors = entry.upsert.session?.forkAncestors;
+      if (!ancestors?.some((ancestor) => ancestor.id === ancestorId)) return entry;
+      const forkAncestors = ancestors.flatMap((ancestor) => (ancestor.id === ancestorId ? revise(ancestor) ?? [] : [ancestor]));
+      return { ...entry, upsert: { ...entry.upsert, session: { ...entry.upsert.session, forkAncestors } } };
+    });
+  }, []);
   // Reads the log now: a `setProjects` updater runs later, after `endListRequest` may have cleared it.
   const replayUpsertsSince = useCallback((generation: number) => {
     const entries = upsertLogRef.current.filter((entry) => entry.generation > generation);
@@ -1149,11 +1158,12 @@ export function useProjectsState({
       }
 
       forgetUpserts((upsert) => getSessionAliasIds(upsert).has(sessionIdToDelete));
+      reviseLoggedAncestor(sessionIdToDelete, () => null);
       setProjects((prevProjects) =>
         prevProjects.map((project) => removeSessionFromProject(project, sessionIdToDelete)),
       );
     },
-    [clearSessionAttention, forgetUpserts, navigate],
+    [clearSessionAttention, forgetUpserts, navigate, reviseLoggedAncestor],
   );
 
   const handleSidebarRefresh = useCallback(async () => {
@@ -1235,6 +1245,7 @@ export function useProjectsState({
       return false;
     }
     forgetUpserts((upsert) => getSessionAliasIds(upsert).has(sessionIdToRename));
+    reviseLoggedAncestor(sessionIdToRename, (ancestor) => ({ ...ancestor, summary: trimmed }));
 
     setProjects((previousProjects) => {
       let changed = false;
@@ -1261,7 +1272,7 @@ export function useProjectsState({
     });
 
     return true;
-  }, [forgetUpserts]);
+  }, [forgetUpserts, reviseLoggedAncestor]);
 
   const loadMoreProjectSessions = useCallback(async (projectId: string) => {
     const project = projects.find((candidate) => candidate.projectId === projectId);
