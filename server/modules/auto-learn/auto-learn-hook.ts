@@ -562,19 +562,27 @@ function buildLearnerPrompt(session: QueuedSession, digest: string, instructions
   ].join('\n');
 }
 
-/** The program and leading arguments that start a CLI: the server's resolved command line, or the CLI's name from PATH. */
-const cliCommand = (provider: AutoLearnProvider, configuredCommand: string[] | undefined): string[] => (
-  configuredCommand?.length ? configuredCommand : [provider]
-);
+/**
+ * The program and leading arguments that start a CLI: the server's resolved
+ * command line, or the CLI's name from PATH. A CLI installed as a JavaScript
+ * file is no program an operating system starts: the runtime of this script
+ * runs it.
+ */
+function cliCommand(provider: AutoLearnProvider, configuredCommand: string[] | undefined): string[] {
+  const command = configuredCommand?.length ? configuredCommand : [provider];
+  return /\.[cm]?js$/i.test(command[0]) ? [process.execPath, ...command] : command;
+}
 
 /**
  * Names of the MCP servers Codex has configured, which a learner run turns
- * off one by one: Codex has no single switch for them. Null when the list
- * cannot be read, and the run is skipped.
+ * off one by one: Codex has no single switch for them. The list is read in
+ * `cwd`, the directory the learner runs in, and holds what Codex configures
+ * for a run there. Null when the list cannot be read, and the run is skipped.
  */
-function listCodexMcpServers(configuredCommand: string[] | undefined): string[] | null {
+function listCodexMcpServers(configuredCommand: string[] | undefined, cwd: string): string[] | null {
   const [program, ...leadingArgs] = cliCommand('codex', configuredCommand);
   const listing = spawnSync(program, [...leadingArgs, 'mcp', 'list', '--json'], {
+    cwd,
     encoding: 'utf8',
     timeout: 30_000,
     windowsHide: true,
@@ -728,8 +736,13 @@ export function readProposals(answer: string): ProposalDraft[] {
     : [];
 }
 
-/** What makes two proposals the same: kind, scope, the project of a project proposal, and the text. */
-const proposalIdentity = (proposal: Pick<AutoLearnProposal, 'kind' | 'scope' | 'cwd' | 'text' | 'name'>): string => [
+/**
+ * What makes two proposals the same: the CLI, kind, scope, the project of a
+ * project proposal, and the text. The CLI counts: the same instruction or
+ * skill goes to another file for Claude Code than for Codex.
+ */
+const proposalIdentity = (proposal: Pick<AutoLearnProposal, 'provider' | 'kind' | 'scope' | 'cwd' | 'text' | 'name'>): string => [
+  proposal.provider,
   proposal.kind,
   proposal.scope,
   proposal.scope === 'project' ? proposal.cwd : '',
@@ -841,11 +854,12 @@ async function analyseSession(
 
   if (messages.some((message) => message.role === 'user') && learner) {
     const configuredCommand = config.commands[learner.provider];
-    const codexMcpServers = learner.provider === 'codex' ? listCodexMcpServers(configuredCommand) : [];
     // Run in the session's directory, the session's own CLI loads the session's instruction files by
     // itself. Another CLI is given them in the prompt, and runs next to the script: the project's
     // instruction files for that CLI are no part of the session.
     const isSessionCli = learner.provider === session.provider;
+    const learnerDirectory = isSessionCli && session.cwd && fs.existsSync(session.cwd) ? session.cwd : root;
+    const codexMcpServers = learner.provider === 'codex' ? listCodexMcpServers(configuredCommand, learnerDirectory) : [];
     const result: LearnerResult = codexMcpServers === null
       ? { ok: false, error: 'the MCP servers of Codex could not be listed, and the run was skipped' }
       : await runLearner(
@@ -857,7 +871,7 @@ async function analyseSession(
           codexMcpServers,
         ),
         buildLearnerPrompt(session, buildDigest(messages), isSessionCli ? null : readSessionInstructions(session, config)),
-        isSessionCli && session.cwd && fs.existsSync(session.cwd) ? session.cwd : root,
+        learnerDirectory,
       );
     if (result.ok) {
       const stored = storeProposals(root, session, learner.model, readProposals(result.output));
@@ -887,19 +901,52 @@ async function analyseSession(
   return true;
 }
 
-function acquireLock(root: string): boolean {
-  const lockPath = dataPath(root, AUTO_LEARN_FILES.lock);
-  if (isWorkerRunning(root)) {
-    return false;
-  }
-  fs.rmSync(lockPath, { force: true });
+/** True while the lock file holds this worker's process id. */
+function ownsLock(lockPath: string): boolean {
   try {
-    fs.mkdirSync(root, { recursive: true });
-    fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx' });
-    return true;
+    return fs.readFileSync(lockPath, 'utf8') === String(process.pid);
   } catch {
     return false;
   }
+}
+
+/**
+ * Takes the worker lock, or returns false while another worker holds it. The
+ * lock is created exclusively: of several workers that start together, one
+ * gets it. A lock whose worker stopped without removing it is taken away by
+ * a rename, which succeeds for one worker alone.
+ */
+function acquireLock(root: string): boolean {
+  const lockPath = dataPath(root, AUTO_LEARN_FILES.lock);
+  const stalePath = `${lockPath}.${process.pid}.stale`;
+  try {
+    fs.mkdirSync(root, { recursive: true });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx' });
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || isWorkerRunning(root)) {
+          return false;
+        }
+      }
+      fs.renameSync(lockPath, stalePath);
+      // Another worker replaced the stale lock between the check and the rename.
+      // Its lock goes back, unless a newer one stands there by now.
+      if (Date.now() - fs.statSync(stalePath).mtimeMs < LOCK_STALE_MS) {
+        try {
+          fs.linkSync(stalePath, lockPath);
+        } finally {
+          fs.rmSync(stalePath, { force: true });
+        }
+        return false;
+      }
+      fs.rmSync(stalePath, { force: true });
+    }
+  } catch {
+    // The lock went to another worker in between.
+  }
+  return false;
 }
 
 async function runWorker(root: string): Promise<void> {
@@ -909,14 +956,17 @@ async function runWorker(root: string): Promise<void> {
   while (acquireLock(root)) {
     const heartbeat = setInterval(() => {
       try {
-        fs.utimesSync(lockPath, new Date(), new Date());
+        if (ownsLock(lockPath)) {
+          fs.utimesSync(lockPath, new Date(), new Date());
+        }
       } catch {
         // The lock is gone. The next hook starts a new worker.
       }
     }, LOCK_HEARTBEAT_MS);
 
     try {
-      for (let queue = readQueue(root); queue.length > 0; queue = readQueue(root)) {
+      // A worker that stood still past the stale time lost its lock to another, and stops here.
+      for (let queue = readQueue(root); queue.length > 0 && ownsLock(lockPath); queue = readQueue(root)) {
         const config = readConfig(root);
         let analysedAny = false;
         for (const queued of queue) {
@@ -928,7 +978,9 @@ async function runWorker(root: string): Promise<void> {
       }
     } finally {
       clearInterval(heartbeat);
-      fs.rmSync(lockPath, { force: true });
+      if (ownsLock(lockPath)) {
+        fs.rmSync(lockPath, { force: true });
+      }
     }
 
     if (readQueue(root).length === 0) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -123,6 +123,17 @@ test('a Claude learner run has no tools, no MCP servers, no hooks, and keeps no 
       '--settings', '{"disableAllHooks":true}',
     ],
   });
+});
+
+test('a CLI installed as a JavaScript file is started through the runtime of the script', () => {
+  const claude = buildLearnerCommand('claude', 'haiku', ['C:\\tools\\claude\\cli.js'], '/data/answer.txt');
+  assert.equal(claude.program, process.execPath);
+  assert.deepEqual(claude.args.slice(0, 2), ['C:\\tools\\claude\\cli.js', '--print']);
+
+  // A command line that already starts with a runtime is left as it is.
+  const codex = buildLearnerCommand('codex', 'gpt-6-luna', ['/usr/bin/node', '/opt/codex/bin/codex.js'], '/data/answer.txt');
+  assert.equal(codex.program, '/usr/bin/node');
+  assert.deepEqual(codex.args.slice(0, 2), ['/opt/codex/bin/codex.js', 'exec']);
 });
 
 test('a Codex learner run is read-only, with hooks, notify and each MCP server off', () => {
@@ -276,6 +287,7 @@ import path from 'node:path';
 const args = process.argv.slice(2);
 const directory = path.dirname(process.argv[1]);
 if (args[0] === 'mcp') {
+  fs.appendFileSync(path.join(directory, 'mcp-listings.jsonl'), JSON.stringify({ cwd: process.cwd() }) + '\\n');
   process.stdout.write(JSON.stringify([{ name: 'browser' }]));
 } else {
   let input = '';
@@ -333,6 +345,12 @@ async function installScript(learner: AutoLearnLearner = { provider: 'claude', m
     return text.split('\n').filter(Boolean).map((call) => JSON.parse(call));
   };
 
+  /** The directories the stand-in CLI was asked for its MCP servers in. */
+  const readMcpListingDirectories = async (): Promise<string[]> => {
+    const text = await readFile(path.join(root, 'mcp-listings.jsonl'), 'utf8').catch(() => '');
+    return text.split('\n').filter(Boolean).map((listing) => JSON.parse(listing).cwd);
+  };
+
   /** Waits for the detached worker: it is done when its lock and its queue are gone. */
   const waitForWorker = async (): Promise<void> => {
     for (let attempt = 0; attempt < 200; attempt += 1) {
@@ -352,6 +370,7 @@ async function installScript(learner: AutoLearnLearner = { provider: 'claude', m
     project,
     fireHook,
     readCalls,
+    readMcpListingDirectories,
     waitForWorker,
     /** The proposals the worker stored, oldest first, without the two fields that differ on every run. */
     readStoredProposals: async () => {
@@ -469,7 +488,7 @@ test('a hook fired inside a learner run queues nothing', async () => {
 });
 
 test('a learner of another CLI is given the session\'s instruction files, and runs outside the project', async () => {
-  const { root, dataDirectory, project, fireHook, readCalls, waitForWorker, readStoredProposals, cleanup } = await installScript({
+  const { root, dataDirectory, project, fireHook, readCalls, readMcpListingDirectories, waitForWorker, readStoredProposals, cleanup } = await installScript({
     provider: 'codex',
     model: 'gpt-6-luna',
   });
@@ -491,6 +510,8 @@ test('a learner of another CLI is given the session\'s instruction files, and ru
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0].args.slice(0, 3), ['exec', '--model', 'gpt-6-luna']);
     assert.equal(calls[0].cwd, dataDirectory);
+    // The MCP servers are listed where the learner runs.
+    assert.deepEqual(await readMcpListingDirectories(), [dataDirectory]);
     assert.match(calls[0].input, /transcript of a finished Claude Code session/);
     assert.match(calls[0].input, /appended as it stands to CLAUDE\.md, or to ~\/\.claude\/CLAUDE\.md/);
     const [, instructions] = calls[0].input.match(/<instructions>\n([\s\S]*)\n<\/instructions>/) ?? [];
@@ -510,7 +531,7 @@ test('a learner of another CLI is given the session\'s instruction files, and ru
 });
 
 test('a Codex session is analysed by Codex, which answers through its answer file', async () => {
-  const { root, project, fireHook, readCalls, waitForWorker, readStoredProposals, cleanup } = await installScript({
+  const { root, project, fireHook, readCalls, readMcpListingDirectories, waitForWorker, readStoredProposals, cleanup } = await installScript({
     provider: 'codex',
     model: 'gpt-6-luna',
   });
@@ -530,6 +551,9 @@ test('a Codex session is analysed by Codex, which answers through its answer fil
     assert.equal(calls[0].marker, '1');
     assert.deepEqual(calls[0].args.slice(0, 3), ['exec', '--model', 'gpt-6-luna']);
     assert.ok(calls[0].args.includes('mcp_servers.browser.enabled=false'));
+    // Codex is the session's own CLI: it runs in the project, and its MCP servers are listed there.
+    assert.equal(calls[0].cwd, project);
+    assert.deepEqual(await readMcpListingDirectories(), [project]);
     assert.match(calls[0].input, /appended as it stands to AGENTS\.md, or to ~\/\.codex\/AGENTS\.md/);
     const [proposal] = await readStoredProposals();
     assert.deepEqual(
@@ -561,6 +585,77 @@ test('a failed learner run stores no proposal and leaves the session to be retri
     assert.equal((await readCalls()).length, 2);
     assert.equal((await readStoredProposals()).length, 1);
     assert.match(await readFile(path.join(dataDirectory, AUTO_LEARN_FILES.log), 'utf8'), /analysed 1 messages with haiku, 1 new proposals/);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('workers that start together: one takes the lock, and a session is analysed once', async () => {
+  const { root, dataDirectory, project, fireHook, readCalls, waitForWorker, cleanup } = await installScript();
+  const lockPath = path.join(dataDirectory, AUTO_LEARN_FILES.lock);
+  const scriptPath = path.join(dataDirectory, AUTO_LEARN_FILES.script);
+  try {
+    await writeFile(path.join(root, 'session.jsonl'), `${line({ type: 'user', message: { role: 'user', content: 'Hello.' } })}\n`);
+    // Queued under another worker's lock: the hook itself starts no worker.
+    await writeFile(lockPath, '1');
+    await fireHook('claude', { session_id: 'abc', transcript_path: path.join(root, 'session.jsonl'), cwd: project });
+    await rm(lockPath);
+
+    // A server that stops ends every session at once, and each of their hooks starts a worker.
+    await Promise.all(Array.from({ length: 24 }, () => new Promise<void>((resolve, reject) => {
+      spawn(process.execPath, [scriptPath, 'worker'], { stdio: 'ignore' }).on('error', reject).on('close', () => resolve());
+    })));
+    await waitForWorker();
+
+    assert.equal((await readCalls()).length, 1);
+    assert.doesNotMatch(await readFile(path.join(dataDirectory, AUTO_LEARN_FILES.log), 'utf8'), /learner failed/);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a live lock keeps a second worker out, and a lock left by a dead worker is taken over', async () => {
+  const { root, dataDirectory, project, fireHook, readCalls, waitForWorker, cleanup } = await installScript();
+  const lockPath = path.join(dataDirectory, AUTO_LEARN_FILES.lock);
+  const transcriptPath = path.join(root, 'session.jsonl');
+  const hookInput = { session_id: 'abc', transcript_path: transcriptPath, cwd: project };
+  try {
+    await writeFile(transcriptPath, `${line({ type: 'user', message: { role: 'user', content: 'Hello.' } })}\n`);
+
+    // Another worker holds a fresh lock: the hook starts none, and the session waits in the queue.
+    await writeFile(lockPath, '1');
+    await fireHook('claude', hookInput);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.deepEqual(await readCalls(), []);
+    assert.equal(await readFile(lockPath, 'utf8'), '1');
+
+    // The same lock, untouched for ten minutes: its worker is gone.
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60_000);
+    await utimes(lockPath, tenMinutesAgo, tenMinutesAgo);
+    await fireHook('claude', hookInput);
+    await waitForWorker();
+    assert.equal((await readCalls()).length, 1);
+    assert.deepEqual((await readdir(dataDirectory)).filter((name) => name.startsWith(AUTO_LEARN_FILES.lock)), []);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('the same proposal from a session of each CLI is stored for both: each goes to another file', async () => {
+  const { root, project, fireHook, waitForWorker, readStoredProposals, cleanup } = await installScript();
+  try {
+    await writeFile(path.join(root, 'session.jsonl'), `${line({ type: 'user', message: { role: 'user', content: 'This repo uses pnpm.' } })}\n`);
+    await writeFile(path.join(root, 'rollout.jsonl'), `${line({ type: 'event_msg', payload: { type: 'user_message', message: 'This repo uses pnpm.' } })}\n`);
+
+    await fireHook('claude', { session_id: 'abc', transcript_path: path.join(root, 'session.jsonl'), cwd: project });
+    await waitForWorker();
+    await fireHook('codex', { session_id: 'thread-1', transcript_path: path.join(root, 'rollout.jsonl'), cwd: project });
+    await waitForWorker();
+
+    assert.deepEqual(
+      (await readStoredProposals()).map((proposal) => [proposal.provider, proposal.text]),
+      [['claude', 'Use pnpm in this project, never npm.'], ['codex', 'Use pnpm in this project, never npm.']],
+    );
   } finally {
     await cleanup();
   }
