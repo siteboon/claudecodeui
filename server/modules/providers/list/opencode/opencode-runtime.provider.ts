@@ -66,6 +66,7 @@ import {
   createNormalizedMessage,
   getOpenCodeDatabasePath,
   readObjectRecord,
+  readTimeoutMsFromEnv,
   SIDE_CONVERSATION_DEVELOPER_INSTRUCTIONS,
   SIDE_QUESTION_ANSWER_SEPARATOR,
   stripJsonComments,
@@ -129,23 +130,18 @@ const OWNER_PID_ENV = 'CLOUDCLI_OPENCODE_OWNER_PID';
 /** How long stopping a turn waits for OpenCode's session abort before stopping the server anyway. */
 const SESSION_ABORT_TIMEOUT_MS = 5_000;
 
-const readTimeoutFromEnv = (name: string, fallback: number): number => {
-  const parsed = Number.parseInt(process.env[name] ?? '', 10);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
-};
-
 /**
  * Unanswered permission prompts are rejected after this long (0 waits), the
  * same default the Claude runtime uses, so a run nobody watches does not hold
  * its server forever.
  */
-const TOOL_APPROVAL_TIMEOUT_MS = readTimeoutFromEnv('OPENCODE_TOOL_APPROVAL_TIMEOUT_MS', 55_000);
+const TOOL_APPROVAL_TIMEOUT_MS = readTimeoutMsFromEnv('OPENCODE_TOOL_APPROVAL_TIMEOUT_MS', 55_000);
 
 /**
  * Unanswered questions are dismissed after this long (0 waits). Longer than
  * for permissions: a question usually needs thought, not just a yes or no.
  */
-const QUESTION_TIMEOUT_MS = readTimeoutFromEnv('OPENCODE_QUESTION_TIMEOUT_MS', 30 * 60_000);
+const QUESTION_TIMEOUT_MS = readTimeoutMsFromEnv('OPENCODE_QUESTION_TIMEOUT_MS', 30 * 60_000);
 
 /**
  * Upper bound on how many chats keep their "Always allow" approvals in memory.

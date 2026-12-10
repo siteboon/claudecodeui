@@ -59,6 +59,55 @@ export const resolveClaudeUserSettingsPath = (): string => {
   return path.join(baseDirectory, 'settings.json');
 };
 
+/**
+ * The longest delay `setTimeout` honours (about 24.8 days). Node fires a
+ * longer delay after 1 ms, so a timeout read from the environment is capped
+ * here.
+ */
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
+/**
+ * Reads a timeout in milliseconds from an environment variable, so every
+ * operator-facing timeout is parsed the same way. Used by the websocket
+ * module (detached Shell PTY timeout) and the OpenCode runtime (approval and
+ * question timeouts).
+ *
+ * - Unset or blank: `defaultMs`.
+ * - A whole number of milliseconds: that value. `0` is returned as `0`; the
+ *   caller decides what it means (all current callers treat it as "no limit").
+ * - Anything else (`30m`, `-1`, `1.5`): `defaultMs`, with a warning, so a typo
+ *   does not silently change the limit.
+ * - A value above Node's timer maximum: the maximum, with a warning.
+ *
+ * Callers usually read the value once, when their module loads.
+ */
+export function readTimeoutMsFromEnv(
+  name: string,
+  defaultMs: number,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const rawValue = env[name]?.trim() ?? '';
+  if (!rawValue) {
+    return defaultMs;
+  }
+
+  if (!/^\d+$/.test(rawValue)) {
+    console.warn(
+      `[WARN] Ignoring ${name}="${rawValue}": expected a whole number of milliseconds (0 = no limit). Using the default of ${defaultMs} ms.`,
+    );
+    return defaultMs;
+  }
+
+  const timeoutMs = Number(rawValue);
+  if (timeoutMs > MAX_TIMER_DELAY_MS) {
+    console.warn(
+      `[WARN] ${name}=${rawValue} is longer than Node.js timers allow. Using ${MAX_TIMER_DELAY_MS} ms (about 24.8 days).`,
+    );
+    return MAX_TIMER_DELAY_MS;
+  }
+  return timeoutMs;
+}
+
 // ---------------------------
 //----------------- SECRET COMPARISON UTILITIES ------------
 /**

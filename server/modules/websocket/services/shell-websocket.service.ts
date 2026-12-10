@@ -6,7 +6,7 @@ import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
 import { resolveCodexCommandLine } from '@/modules/providers/index.js';
-import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
+import { parseIncomingJsonObject, readTimeoutMsFromEnv, stripAnsiSequences } from '@/shared/utils.js';
 
 type ShellIncomingMessage = {
   type?: string;
@@ -44,8 +44,9 @@ type PtySessionEntry = {
 };
 
 const ptySessionsMap = new Map<string, PtySessionEntry>();
-// How long a detached pty may go without output before it is ended.
-const PTY_SESSION_TIMEOUT = 30 * 60 * 1000;
+// How long a detached pty may go without output before it is ended. Operators
+// can change it with PTY_SESSION_TIMEOUT_MS; 0 never ends a detached pty.
+const PTY_SESSION_TIMEOUT_MS = readTimeoutMsFromEnv('PTY_SESSION_TIMEOUT_MS', 30 * 60 * 1000);
 const SHELL_URL_PARSE_BUFFER_LIMIT = 32768;
 const TRAILING_URL_PUNCTUATION_REGEX = /[)\]}>.,;:!?]+$/;
 
@@ -128,6 +129,11 @@ type ShellWebSocketDependencies = {
   spawnPty?: typeof pty.spawn;
   /** Program and arguments that start Codex; tests replace the real resolver. */
   resolveCodexCommandLine?: () => string[] | null;
+  /**
+   * How long a detached pty may stay quiet before it is ended (0 = never).
+   * Defaults to PTY_SESSION_TIMEOUT_MS; tests pass their own value.
+   */
+  detachedPtyTimeoutMs?: number;
 };
 
 /**
@@ -542,7 +548,7 @@ function prioritizeUserNpmGlobalBin(env: NodeJS.ProcessEnv): { key: string; valu
 
 /**
  * Arms the timer that ends a detached pty once it has been quiet for
- * PTY_SESSION_TIMEOUT. Output does not touch the timer: it only moves
+ * `timeoutMs`. Output does not touch the timer: it only moves
  * `lastActivityAt`, and the timer re-arms itself for the time still left when
  * it finds the pty was active in the meantime. That keeps the per-chunk cost of
  * a busy pty at a single timestamp write.
@@ -550,6 +556,7 @@ function prioritizeUserNpmGlobalBin(env: NodeJS.ProcessEnv): { key: string; valu
 function scheduleDetachedPtyCleanup(
   ptySessionKey: string,
   session: PtySessionEntry,
+  timeoutMs: number,
   delayMs: number
 ): void {
   session.timeoutId = setTimeout(() => {
@@ -562,16 +569,21 @@ function scheduleDetachedPtyCleanup(
     // Capped at the full timeout so a clock that jumped backwards cannot keep
     // the pty alive for longer than one extra timeout.
     const remainingMs = Math.min(
-      PTY_SESSION_TIMEOUT - (Date.now() - session.lastActivityAt),
-      PTY_SESSION_TIMEOUT
+      timeoutMs - (Date.now() - session.lastActivityAt),
+      timeoutMs
     );
     if (remainingMs > 0) {
-      scheduleDetachedPtyCleanup(ptySessionKey, session, remainingMs);
+      scheduleDetachedPtyCleanup(ptySessionKey, session, timeoutMs, remainingMs);
       return;
     }
 
+    // Whole minutes for the default and most settings; seconds otherwise, so a
+    // short timeout does not log as a fraction of a minute.
+    const timeoutLabel = timeoutMs % 60000 === 0
+      ? `${timeoutMs / 60000} minutes`
+      : `${timeoutMs / 1000} seconds`;
     console.log(
-      `[INFO] Ending detached shell session after ${PTY_SESSION_TIMEOUT / 60000} minutes without a client or output: project=${session.projectPath} session=${session.sessionId ?? 'default'}`
+      `[INFO] Ending detached shell session after ${timeoutLabel} without a client or output: project=${session.projectPath} session=${session.sessionId ?? 'default'}`
     );
     session.pty.kill();
     ptySessionsMap.delete(ptySessionKey);
@@ -915,7 +927,10 @@ export function handleShellConnection(
     // The quiet period starts at the detach: output from before it does not
     // shorten the time a client has to come back.
     session.lastActivityAt = Date.now();
-    scheduleDetachedPtyCleanup(ptySessionKey, session, PTY_SESSION_TIMEOUT);
+    const timeoutMs = dependencies.detachedPtyTimeoutMs ?? PTY_SESSION_TIMEOUT_MS;
+    if (timeoutMs > 0) {
+      scheduleDetachedPtyCleanup(ptySessionKey, session, timeoutMs, timeoutMs);
+    }
   });
 
   ws.on('error', (error) => {

@@ -791,7 +791,7 @@ const MINUTE_MS = 60 * 1000;
  * Starts a plain shell on a fake pty with the clock and timers mocked, so a
  * test can detach it and step through the 30 minute timeout.
  */
-function startShellWithMockedClock(t: TestContext) {
+function startShellWithMockedClock(t: TestContext, detachedPtyTimeoutMs?: number) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const log = t.mock.method(console, 'log', () => undefined);
 
@@ -799,6 +799,7 @@ function startShellWithMockedClock(t: TestContext) {
   const dependencies = {
     resolveProviderSessionId: () => null,
     spawnPty: () => pty as never,
+    detachedPtyTimeoutMs,
   };
   // The mocked clock starts at 0 in every test, so a time-based id would repeat.
   const initMessage = JSON.stringify({
@@ -916,4 +917,45 @@ test('reattaching cancels the cleanup and replays what the pty printed meanwhile
   assert.equal(shell.pty.killed, false);
   shell.tick(1);
   assert.equal(shell.pty.killed, true);
+});
+
+test('a configured timeout ends a quiet detached pty after that time', (t) => {
+  const shell = startShellWithMockedClock(t, 90 * 1000);
+
+  shell.socket.emit('close');
+  shell.tick(90 * 1000 - 1);
+  assert.equal(shell.pty.killed, false);
+
+  shell.tick(1);
+  assert.equal(shell.pty.killed, true);
+  assert.match(shell.cleanupLogs()[0], /90 seconds without a client or output/);
+});
+
+test('a configured timeout also restarts on output', (t) => {
+  const shell = startShellWithMockedClock(t, 2 * 60 * MINUTE_MS);
+
+  shell.socket.emit('close');
+  shell.tick(90 * MINUTE_MS);
+  shell.pty.emitData('still working');
+
+  shell.tick(2 * 60 * MINUTE_MS - 1);
+  assert.equal(shell.pty.killed, false);
+
+  shell.tick(1);
+  assert.equal(shell.pty.killed, true);
+  assert.match(shell.cleanupLogs()[0], /120 minutes without a client or output/);
+});
+
+test('a timeout of 0 never ends a detached pty', (t) => {
+  const shell = startShellWithMockedClock(t, 0);
+
+  shell.socket.emit('close');
+  shell.tick(7 * 24 * 60 * MINUTE_MS);
+  assert.equal(shell.pty.killed, false);
+  assert.deepEqual(shell.cleanupLogs(), []);
+
+  // The pty is still registered, so a returning client gets it back.
+  shell.pty.emitData('printed-while-detached');
+  const returningSocket = shell.attach();
+  assert.ok(returningSocket.frames.some((frame) => frame.includes('printed-while-detached')));
 });
