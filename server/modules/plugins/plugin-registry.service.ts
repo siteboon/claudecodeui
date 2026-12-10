@@ -27,7 +27,20 @@ function sanitizeRepoUrl(raw) {
   }
 }
 const ALLOWED_TYPES = ['react', 'module'];
-const ALLOWED_SLOTS = ['tab'];
+// 'tab' adds a workspace tab; 'panel' adds the plugin to the collapsible side panel next to the chat.
+const ALLOWED_SLOTS = ['tab', 'panel'];
+
+/**
+ * The slots a manifest asks for, in order and without duplicates. `slots` (an array) lets one
+ * plugin offer several surfaces; the older single `slot` string still works, and a manifest
+ * with neither gets a tab.
+ */
+function readManifestSlots(manifest) {
+  if (Array.isArray(manifest.slots) && manifest.slots.length > 0) {
+    return [...new Set(manifest.slots)];
+  }
+  return [manifest.slot || 'tab'];
+}
 
 export function getPluginsDir() {
   if (!fs.existsSync(PLUGINS_DIR)) {
@@ -77,6 +90,13 @@ export function validateManifest(manifest) {
 
   if (manifest.slot && !ALLOWED_SLOTS.includes(manifest.slot)) {
     return { valid: false, error: `Invalid plugin slot: ${manifest.slot}. Must be one of: ${ALLOWED_SLOTS.join(', ')}` };
+  }
+
+  if (manifest.slots !== undefined) {
+    if (!Array.isArray(manifest.slots) || manifest.slots.length === 0
+      || !manifest.slots.every(s => ALLOWED_SLOTS.includes(s))) {
+      return { valid: false, error: `slots must be a non-empty array of: ${ALLOWED_SLOTS.join(', ')}` };
+    }
   }
 
   // Validate entry is a relative path without traversal
@@ -213,6 +233,7 @@ export function scanPlugins() {
         }
       } catch { /* ignore */ }
 
+      const slots = readManifestSlots(manifest);
       plugins.push({
         name: manifest.name,
         displayName: manifest.displayName,
@@ -221,7 +242,9 @@ export function scanPlugins() {
         author: manifest.author || '',
         icon: manifest.icon || 'Puzzle',
         type: manifest.type || 'module',
-        slot: manifest.slot || 'tab',
+        // `slot` stays the first slot for clients that read only that field.
+        slot: slots[0],
+        slots,
         entry: manifest.entry,
         server: manifest.server || null,
         permissions: manifest.permissions || [],
