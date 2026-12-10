@@ -1,6 +1,7 @@
 import fsSync, { promises as fs } from 'node:fs';
 import path from 'node:path';
 
+import heicConvert from 'heic-convert';
 import mime from 'mime-types';
 
 import { getGlobalImageAssetsDir, toPosixPath } from '@/shared/image-attachments.js';
@@ -8,6 +9,8 @@ import { getGlobalImageAssetsDir, toPosixPath } from '@/shared/image-attachments
 /**
  * Image mime types accepted for chat attachment uploads. SVG is allowed for
  * storage/preview even though some providers (Claude API) skip it at send time.
+ * HEIC/HEIF is accepted as upload input only: those files are converted to JPEG
+ * before they are stored, because no provider accepts HEIC.
  */
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/jpeg',
@@ -15,7 +18,31 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/gif',
   'image/webp',
   'image/svg+xml',
+  'image/heic',
+  'image/heic-sequence',
+  'image/heif',
+  'image/heif-sequence',
 ]);
+
+// iPhone photos: extension, declared mime type, and the ISO-BMFF `ftyp` brands
+// that identify a HEIC/HEIF still image regardless of what the client declared.
+const HEIC_FILE_EXTENSIONS = new Set(['.heic', '.heif', '.hif']);
+const HEIC_MIME_TYPES = new Set([
+  'image/heic',
+  'image/heic-sequence',
+  'image/heif',
+  'image/heif-sequence',
+]);
+const HEIC_FTYP_BRANDS = new Set([
+  'heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'hevm', 'hevs', 'mif1', 'msf1',
+]);
+
+// A converted photo is re-encoded at the lower quality only when the first pass
+// lands above the 5 MB per-image limit the Claude API enforces, which only
+// happens for very large (24 MP and up) iPhone stills.
+const HEIC_JPEG_QUALITY = 0.8;
+const HEIC_JPEG_FALLBACK_QUALITY = 0.6;
+const HEIC_JPEG_SIZE_LIMIT_BYTES = 4 * 1024 * 1024;
 
 // Used only by this service and the assets routes via the barrel file.
 type StoredImageAsset = {
@@ -28,18 +55,32 @@ type StoredImageAsset = {
 };
 
 // Shape of one multer-stored file; kept local because only this module reads it.
-type UploadedImageFile = {
+type UploadedFile = {
   originalname: string;
   filename: string;
   size: number;
   mimetype: string;
 };
 
-type UploadedAttachmentFile = UploadedImageFile;
-
 /** Returns whether one uploaded mime type may be stored as a chat image asset. */
 export function isAllowedImageMimeType(mimeType: string): boolean {
   return ALLOWED_IMAGE_MIME_TYPES.has(mimeType);
+}
+
+/**
+ * Upload filter for the image route. Browsers declare HEIC photos as
+ * `image/heic` on iOS but as `application/octet-stream` elsewhere, so a
+ * `.heic`/`.heif`/`.hif` filename is accepted too; the stored bytes are checked
+ * against their `ftyp` brand before they are converted, so a renamed non-image
+ * is never treated as a photo.
+ * Used by the assets routes through this service.
+ */
+export function isAllowedImageUpload(file: { originalname?: string; mimetype: string }): boolean {
+  if (isAllowedImageMimeType(file.mimetype.toLowerCase())) {
+    return true;
+  }
+  const name = typeof file.originalname === 'string' ? file.originalname : '';
+  return HEIC_FILE_EXTENSIONS.has(path.extname(name).toLowerCase());
 }
 
 /** Creates the global `~/.cloudcli/assets` folder if needed and returns it. */
@@ -49,28 +90,121 @@ export async function ensureImageAssetsDir(): Promise<string> {
   return assetsDir;
 }
 
-/**
- * Maps multer-stored upload files to the attachment records returned to the
- * chat composer. The absolute path is what providers receive and what session
- * history carries back to the UI.
- */
-export function buildStoredImageRecords(files: UploadedImageFile[]): StoredImageAsset[] {
-  const assetsDir = getGlobalImageAssetsDir();
-  return files.map((file) => ({
+/** Storage record for one uploaded file, shared by both routes through this service. */
+function recordForStoredFile(file: UploadedFile): StoredImageAsset {
+  return {
     name: file.originalname,
-    path: toPosixPath(path.join(assetsDir, file.filename)),
+    path: toPosixPath(path.join(getGlobalImageAssetsDir(), file.filename)),
     size: file.size,
     mimeType: file.mimetype,
+  };
+}
+
+/** Swaps the extension of a stored filename, keeping the rest of it intact. */
+function replaceExtension(filename: string, extension: string): string {
+  const lastDot = filename.lastIndexOf('.');
+  const base = lastDot > 0 ? filename.slice(0, lastDot) : filename;
+  return `${base}${extension}`;
+}
+
+/**
+ * Detects an iPhone HEIC/HEIF upload. The declared mime type and the filename
+ * are checked first; the stored bytes are the final answer, because clients send
+ * HEIC as `application/octet-stream` and a renamed text file must not be treated
+ * as a photo. Used by {@link buildConvertedImageRecords}.
+ */
+async function isHeicUpload(file: UploadedFile, absolutePath: string): Promise<boolean> {
+  if (HEIC_MIME_TYPES.has(file.mimetype.toLowerCase())) {
+    return true;
+  }
+  if (HEIC_FILE_EXTENSIONS.has(path.extname(file.originalname).toLowerCase())) {
+    return true;
+  }
+  if (HEIC_FILE_EXTENSIONS.has(path.extname(file.filename).toLowerCase())) {
+    return true;
+  }
+
+  try {
+    const handle = await fs.open(absolutePath, 'r');
+    try {
+      const header = Buffer.alloc(12);
+      const { bytesRead } = await handle.read(header, 0, header.length, 0);
+      if (bytesRead < header.length || header.toString('latin1', 4, 8) !== 'ftyp') {
+        return false;
+      }
+      return HEIC_FTYP_BRANDS.has(header.toString('latin1', 8, 12).trim().toLowerCase());
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Converts HEIC bytes to JPEG. heic-convert is a WASM build of libheif, so this
+ * needs no ImageMagick or other system binary on Linux, macOS or Windows. The
+ * second pass exists only to keep an unusually large photo under the provider
+ * image limit. Used by {@link buildConvertedImageRecords}.
+ */
+async function convertHeicBufferToJpeg(buffer: Buffer): Promise<Buffer> {
+  const jpeg = Buffer.from(await heicConvert({
+    buffer, format: 'JPEG', quality: HEIC_JPEG_QUALITY,
+  }));
+
+  if (jpeg.length <= HEIC_JPEG_SIZE_LIMIT_BYTES) {
+    return jpeg;
+  }
+
+  return Buffer.from(await heicConvert({
+    buffer, format: 'JPEG', quality: HEIC_JPEG_FALLBACK_QUALITY,
   }));
 }
 
 /**
- * Maps multer-stored files to provider-neutral attachment records for the
- * assets route. The shared storage format intentionally matches image records
- * so one uploaded file can move through queueing and provider dispatch.
+ * Stores uploaded chat images, converting HEIC/HEIF photos to JPEG first.
+ *
+ * Every provider runtime the app talks to reads JPEG and none of them reads
+ * HEIC (the Claude API skips it, Codex `local_image` and the Cursor/OpenCode
+ * file tools cannot decode it), so the conversion belongs at the upload
+ * boundary: past this point an iPhone photo is an ordinary image attachment.
+ * A photo that fails to convert stays attached as a plain file, which is what
+ * happened to every HEIC upload before this step existed.
+ * Used by the assets routes through this service.
  */
-export function buildStoredAttachmentRecords(files: UploadedAttachmentFile[]): StoredImageAsset[] {
-  return buildStoredImageRecords(files);
+export async function buildConvertedImageRecords(
+  files: UploadedFile[],
+): Promise<StoredImageAsset[]> {
+  const assetsDir = getGlobalImageAssetsDir();
+  const records: StoredImageAsset[] = [];
+
+  for (const file of files) {
+    const sourcePath = path.join(assetsDir, file.filename);
+    if (!(await isHeicUpload(file, sourcePath))) {
+      records.push(recordForStoredFile(file));
+      continue;
+    }
+
+    const jpegPath = path.join(assetsDir, replaceExtension(file.filename, '.jpg'));
+    try {
+      const jpeg = await convertHeicBufferToJpeg(await fs.readFile(sourcePath));
+      await fs.writeFile(jpegPath, jpeg);
+      await fs.rm(sourcePath, { force: true });
+      records.push({
+        name: replaceExtension(file.originalname, '.jpg'),
+        path: toPosixPath(jpegPath),
+        size: jpeg.length,
+        mimeType: 'image/jpeg',
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`[Attachments] HEIC conversion failed for ${file.filename}: ${message}`);
+      await fs.rm(jpegPath, { force: true }).catch(() => undefined);
+      records.push(recordForStoredFile(file));
+    }
+  }
+
+  return records;
 }
 
 /**
