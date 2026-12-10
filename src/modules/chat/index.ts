@@ -1,2 +1,2 @@
 export { default as ChatInterface } from '@/modules/chat/ChatInterface';
-export { getClaudeSettings } from '@/modules/chat/utils/chatStorage';
+export { getClaudeSettings, readStoredProviderModel } from '@/modules/chat/utils/chatStorage';
