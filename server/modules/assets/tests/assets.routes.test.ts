@@ -11,9 +11,11 @@ import express from 'express';
 
 import { assetsRoutes } from '@/modules/assets/index.js';
 
-// The same 320x200 gradient the service test uses, so the route test drives the
-// real HEIC decode instead of a stub.
-const HEIC_FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'sample-photo.heic');
+// The same 320x200 gradients the service test uses, so the route test drives
+// the real decoders instead of a stub.
+const FIXTURES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
+const HEIC_FIXTURE = path.join(FIXTURES_DIR, 'sample-photo.heic');
+const AVIF_FIXTURE = path.join(FIXTURES_DIR, 'sample-photo.avif');
 
 // os.homedir() reads HOME on POSIX and USERPROFILE on Windows; restoring an
 // unset variable means deleting it, because assigning `undefined` stores the
@@ -120,6 +122,26 @@ test('the image route accepts HEIC declared as a binary stream', async (t) => {
   });
 });
 
+test('an AVIF upload declared as a binary stream is converted too', async (t) => {
+  await withAssetsServer(t, async (baseUrl, assetsDir) => {
+    const response = await uploadTo(
+      `${baseUrl}/api/assets/files`, 'files', await fs.readFile(AVIF_FIXTURE),
+      'IMG_9470.avif', 'application/octet-stream',
+    );
+    assert.equal(response.status, 200);
+
+    const body = await response.json() as {
+      attachments: Array<{ name: string; path: string; mimeType: string }>;
+    };
+    assert.equal(body.attachments[0].name, 'IMG_9470.jpg');
+    assert.equal(body.attachments[0].mimeType, 'image/jpeg');
+
+    const stored = await fs.readFile(path.join(assetsDir, path.basename(body.attachments[0].path)));
+    assert.equal(stored.subarray(0, 3).toString('hex'), 'ffd8ff');
+    assert.deepEqual(await readAssetsDir(assetsDir), [path.basename(body.attachments[0].path)]);
+  });
+});
+
 test('the image route still rejects a file that is not an image', async (t) => {
   await withAssetsServer(t, async (baseUrl, assetsDir) => {
     const response = await uploadTo(
@@ -129,7 +151,7 @@ test('the image route still rejects a file that is not an image', async (t) => {
 
     const body = await response.json() as { code: string; error: string };
     assert.equal(body.code, 'UPLOAD_INVALID_TYPE');
-    assert.match(body.error, /HEIC/);
+    assert.match(body.error, /HEIC and AVIF/);
     assert.deepEqual(await readAssetsDir(assetsDir), []);
   });
 });

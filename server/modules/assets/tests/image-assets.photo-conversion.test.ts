@@ -12,9 +12,11 @@ import {
   isAllowedImageUpload,
 } from '@/modules/assets/services/image-assets.service.js';
 
-// A 320x200 HEIC encoded from a gradient: 579 bytes, so the fixture stays small
-// while still exercising a real libheif decode.
-const HEIC_FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'sample-photo.heic');
+// 320x200 gradients, under 1 KB each, so the fixtures stay small while still
+// exercising the real decoders: libheif for HEIC, libvips for AVIF.
+const FIXTURES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
+const HEIC_FIXTURE = path.join(FIXTURES_DIR, 'sample-photo.heic');
+const AVIF_FIXTURE = path.join(FIXTURES_DIR, 'sample-photo.avif');
 
 // os.homedir() reads HOME on POSIX and USERPROFILE on Windows, so a test can
 // point the assets folder at a throwaway directory without touching the real
@@ -43,16 +45,19 @@ function restoreEnvVariable(name: 'HOME' | 'USERPROFILE', value: string | undefi
   process.env[name] = value;
 }
 
-test('isAllowedImageMimeType accepts HEIC and its sequence variants', () => {
+test('isAllowedImageMimeType accepts the convertible formats and their sequence variants', () => {
   assert.equal(isAllowedImageMimeType('image/heic'), true);
   assert.equal(isAllowedImageMimeType('image/heif'), true);
   assert.equal(isAllowedImageMimeType('image/heic-sequence'), true);
+  assert.equal(isAllowedImageMimeType('image/avif'), true);
+  assert.equal(isAllowedImageMimeType('image/avif-sequence'), true);
   assert.equal(isAllowedImageMimeType('image/tiff'), false);
 });
 
-test('isAllowedImageUpload accepts a HEIC filename declared as a binary stream', () => {
+test('isAllowedImageUpload accepts a convertible filename declared as a binary stream', () => {
   assert.equal(isAllowedImageUpload({ originalname: 'IMG_1234.HEIC', mimetype: 'application/octet-stream' }), true);
   assert.equal(isAllowedImageUpload({ originalname: 'IMG_1234.heif', mimetype: 'application/octet-stream' }), true);
+  assert.equal(isAllowedImageUpload({ originalname: 'IMG_1234.avif', mimetype: 'application/octet-stream' }), true);
   assert.equal(isAllowedImageUpload({ originalname: 'shot.png', mimetype: 'image/png' }), true);
   assert.equal(isAllowedImageUpload({ originalname: 'IMG_1234.HEIC', mimetype: 'image/heic' }), true);
   assert.equal(isAllowedImageUpload({ originalname: 'notes.txt', mimetype: 'text/plain' }), false);
@@ -85,6 +90,70 @@ test('buildConvertedImageRecords stores a HEIC photo as JPEG', async () => {
   });
 });
 
+test('buildConvertedImageRecords stores an AVIF photo as JPEG', async () => {
+  await withTempAssetsDir(async (assetsDir) => {
+    const storedName = '1796642528282-728998022-IMG_9470.avif';
+    await fs.copyFile(AVIF_FIXTURE, path.join(assetsDir, storedName));
+
+    const records = await buildConvertedImageRecords([{
+      originalname: 'IMG_9470.avif',
+      filename: storedName,
+      size: (await fs.stat(AVIF_FIXTURE)).size,
+      mimetype: 'image/avif',
+    }]);
+
+    assert.equal(records.length, 1);
+    assert.equal(records[0].name, 'IMG_9470.jpg');
+    assert.equal(records[0].mimeType, 'image/jpeg');
+    assert.equal(path.extname(records[0].path), '.jpg');
+
+    const stored = await fs.readFile(records[0].path);
+    assert.equal(stored.subarray(0, 3).toString('hex'), 'ffd8ff');
+    assert.equal(records[0].size, stored.length);
+    await assert.rejects(fs.access(path.join(assetsDir, storedName)));
+  });
+});
+
+test('buildConvertedImageRecords reads every ftyp brand, not just the major one', async () => {
+  await withTempAssetsDir(async (assetsDir) => {
+    // Some writers mark an AVIF with the generic `mif1` major brand and put the
+    // real `avif` brand in the compatible list; only the full list tells the
+    // two formats apart.
+    const bytes = Buffer.from(await fs.readFile(AVIF_FIXTURE));
+    bytes.write('mif1', 8, 'latin1');
+    const storedName = '1796642528282-728998022-IMG_9472.avif';
+    await fs.writeFile(path.join(assetsDir, storedName), bytes);
+
+    const records = await buildConvertedImageRecords([{
+      originalname: 'IMG_9472.avif',
+      filename: storedName,
+      size: bytes.length,
+      mimetype: 'application/octet-stream',
+    }]);
+
+    assert.equal(records[0].mimeType, 'image/jpeg');
+    assert.equal((await fs.readFile(records[0].path)).subarray(0, 3).toString('hex'), 'ffd8ff');
+  });
+});
+
+test('buildConvertedImageRecords picks the decoder from the brand, not the name', async () => {
+  await withTempAssetsDir(async (assetsDir) => {
+    // An AVIF photo the client labelled HEIC: the ftyp brand has to win.
+    const storedName = '1796642528282-728998022-IMG_9471.HEIC';
+    await fs.copyFile(AVIF_FIXTURE, path.join(assetsDir, storedName));
+
+    const records = await buildConvertedImageRecords([{
+      originalname: 'IMG_9471.HEIC',
+      filename: storedName,
+      size: (await fs.stat(AVIF_FIXTURE)).size,
+      mimetype: 'image/heic',
+    }]);
+
+    assert.equal(records[0].mimeType, 'image/jpeg');
+    assert.equal((await fs.readFile(records[0].path)).subarray(0, 3).toString('hex'), 'ffd8ff');
+  });
+});
+
 test('buildConvertedImageRecords converts a HEIC payload that masquerades as a binary file', async () => {
   await withTempAssetsDir(async (assetsDir) => {
     const storedName = '1796642528282-728998022-upload.bin';
@@ -102,7 +171,7 @@ test('buildConvertedImageRecords converts a HEIC payload that masquerades as a b
   });
 });
 
-test('buildConvertedImageRecords leaves non-HEIC files untouched', async () => {
+test('buildConvertedImageRecords leaves files in provider formats untouched', async () => {
   await withTempAssetsDir(async (assetsDir) => {
     const storedName = '1796642528282-728998022-notes.txt';
     await fs.writeFile(path.join(assetsDir, storedName), 'hello');

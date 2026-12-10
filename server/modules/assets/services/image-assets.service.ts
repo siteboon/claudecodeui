@@ -3,28 +3,40 @@ import path from 'node:path';
 
 import heicConvert from 'heic-convert';
 import mime from 'mime-types';
+import sharp from 'sharp';
 
 import { getGlobalImageAssetsDir, toPosixPath } from '@/shared/image-attachments.js';
 
-// iPhone photos: declared mime type, filename extension, and the ISO-BMFF
-// `ftyp` brands that identify a HEIC/HEIF still image whatever the client
-// declared. The extension list also covers `.hif`, which some cameras use.
-const HEIC_MIME_TYPES = new Set([
-  'image/heic',
-  'image/heic-sequence',
-  'image/heif',
-  'image/heif-sequence',
-]);
-const HEIC_FILE_EXTENSIONS = new Set(['.heic', '.heif', '.hif']);
+// Formats no provider accepts, and the decoder that handles each one. HEIC is
+// what iPhone cameras write; AVIF comes from Android cameras and web exports.
+type ConvertibleImageFormat = 'heic' | 'avif';
+
+// The ISO-BMFF `ftyp` brands are the final answer on what a file really is, so
+// they are checked before the declared mime type and the filename, which clients
+// get wrong (iOS sends HEIC as `application/octet-stream`, and a file can be
+// renamed). `mif1`/`msf1` are the generic HEIF brands that both HEIC and AVIF
+// carry, so the format-specific brand wins whenever the file lists one.
+const AVIF_FTYP_BRANDS = new Set(['avif', 'avis']);
 const HEIC_FTYP_BRANDS = new Set([
   'heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'hevm', 'hevs', 'mif1', 'msf1',
+]);
+const CONVERTIBLE_MIME_TYPES = new Map<string, ConvertibleImageFormat>([
+  ['image/heic', 'heic'], ['image/heic-sequence', 'heic'],
+  ['image/heif', 'heic'], ['image/heif-sequence', 'heic'],
+  ['image/avif', 'avif'], ['image/avif-sequence', 'avif'],
+]);
+const CONVERTIBLE_EXTENSIONS = new Map<string, ConvertibleImageFormat>([
+  ['.heic', 'heic'], ['.heif', 'heic'],
+  // `.hif` is what some cameras write for the same HEVC still image.
+  ['.hif', 'heic'],
+  ['.avif', 'avif'],
 ]);
 
 /**
  * Image mime types accepted for chat attachment uploads. SVG is allowed for
  * storage/preview even though some providers (Claude API) skip it at send time.
- * HEIC/HEIF is accepted as upload input only: those files are converted to JPEG
- * before they are stored, because no provider accepts HEIC.
+ * HEIC/HEIF and AVIF are accepted as upload input only: those files are
+ * converted to JPEG before they are stored, because no provider accepts them.
  */
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/jpeg',
@@ -32,15 +44,19 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/gif',
   'image/webp',
   'image/svg+xml',
-  ...HEIC_MIME_TYPES,
+  ...CONVERTIBLE_MIME_TYPES.keys(),
 ]);
 
 // The Claude API rejects images above 5 MB, which only a very large (24 MP and
-// up) iPhone still can reach at the default quality. The fallback pass shrinks
-// those; a photo that stays above the limit is no worse off than today.
-const HEIC_JPEG_QUALITY = 0.8;
-const HEIC_JPEG_FALLBACK_QUALITY = 0.6;
-const HEIC_JPEG_SIZE_LIMIT_BYTES = 4 * 1024 * 1024;
+// up) still can reach at the default quality. The fallback pass shrinks those;
+// a photo that stays above the limit is no worse off than today.
+// The `ftyp` box is a handful of brands in every real photo; anything longer is
+// malformed, so only this much is ever read from the file.
+const MAX_FTYP_BOX_BYTES = 256;
+
+const CONVERTED_JPEG_QUALITY = 0.8;
+const CONVERTED_JPEG_FALLBACK_QUALITY = 0.6;
+const CONVERTED_JPEG_SIZE_LIMIT_BYTES = 4 * 1024 * 1024;
 
 // Used only by this service and the assets routes via the barrel file.
 type StoredImageAsset = {
@@ -68,16 +84,16 @@ export function isAllowedImageMimeType(mimeType: string): boolean {
 /**
  * Upload filter for the image route. Browsers declare HEIC photos as
  * `image/heic` on iOS but as `application/octet-stream` elsewhere, so a
- * `.heic`/`.heif`/`.hif` filename is accepted too; the stored bytes are checked
- * against their `ftyp` brand before they are converted, so a renamed non-image
- * is never treated as a photo.
+ * convertible filename is accepted too; the stored bytes are checked against
+ * their `ftyp` brand before they are converted, so a renamed non-image is never
+ * treated as a photo.
  * Used by the assets routes through this service.
  */
 export function isAllowedImageUpload(file: { originalname: string; mimetype: string }): boolean {
   if (isAllowedImageMimeType(file.mimetype.toLowerCase())) {
     return true;
   }
-  return HEIC_FILE_EXTENSIONS.has(path.extname(file.originalname).toLowerCase());
+  return CONVERTIBLE_EXTENSIONS.has(path.extname(file.originalname).toLowerCase());
 }
 
 /** Creates the global `~/.cloudcli/assets` folder if needed and returns it. */
@@ -105,70 +121,151 @@ function replaceExtension(filename: string, extension: string): string {
 }
 
 /**
- * Detects an iPhone HEIC/HEIF upload. The declared mime type and the filename
- * are checked first; the stored bytes are the final answer, because clients send
- * HEIC as `application/octet-stream` and a renamed text file must not be treated
- * as a photo. Used by {@link buildConvertedImageRecords}.
+ * Reads the ISO-BMFF `ftyp` brands of a stored upload: the major brand followed
+ * by the compatible ones. The box is a length-prefixed list of four-character
+ * codes, and the whole thing is capped so a corrupt length cannot be used to
+ * read or allocate an arbitrary amount.
  */
-async function isHeicUpload(file: UploadedFile, absolutePath: string): Promise<boolean> {
-  if (HEIC_MIME_TYPES.has(file.mimetype.toLowerCase())) {
-    return true;
-  }
-  if (HEIC_FILE_EXTENSIONS.has(path.extname(file.originalname).toLowerCase())) {
-    return true;
-  }
-  if (HEIC_FILE_EXTENSIONS.has(path.extname(file.filename).toLowerCase())) {
-    return true;
-  }
-
+async function readFtypBrands(absolutePath: string): Promise<string[]> {
   try {
     const handle = await fs.open(absolutePath, 'r');
     try {
       const header = Buffer.alloc(12);
       const { bytesRead } = await handle.read(header, 0, header.length, 0);
       if (bytesRead < header.length || header.toString('latin1', 4, 8) !== 'ftyp') {
-        return false;
+        return [];
       }
-      return HEIC_FTYP_BRANDS.has(header.toString('latin1', 8, 12).trim().toLowerCase());
+
+      const declaredSize = header.readUInt32BE(0);
+      const boxSize = Math.min(Math.max(declaredSize, header.length), MAX_FTYP_BOX_BYTES);
+      const box = Buffer.alloc(boxSize);
+      header.copy(box);
+      if (boxSize > header.length) {
+        const { bytesRead: read } = await handle.read(box, header.length, boxSize - header.length, header.length);
+        if (read < boxSize - header.length) {
+          return [];
+        }
+      }
+
+      // Bytes 0-3 are the box length, 4-7 the box type, 8-11 the major brand,
+      // 12-15 the minor version (a number, not a brand), and the compatible
+      // brands follow. Anything that is not four printable characters is skipped.
+      const readBrand = (offset: number): string | null => {
+        if (offset + 4 > box.length) {
+          return null;
+        }
+        const brand = box.toString('latin1', offset, offset + 4);
+        return /^[\x20-\x7e]{4}$/.test(brand) ? brand.trim().toLowerCase() : null;
+      };
+
+      const brands: string[] = [];
+      const majorBrand = readBrand(8);
+      if (majorBrand) {
+        brands.push(majorBrand);
+      }
+      for (let offset = 16; offset + 4 <= box.length; offset += 4) {
+        const brand = readBrand(offset);
+        if (brand) {
+          brands.push(brand);
+        }
+      }
+      return brands;
     } finally {
       await handle.close();
     }
   } catch {
-    return false;
+    return [];
   }
 }
 
-/**
- * Converts HEIC bytes to JPEG. heic-convert is a WASM build of libheif, so this
- * needs no ImageMagick or other system binary on Linux, macOS or Windows.
- * libheif applies the HEIF rotation during the decode, so the JPEG is upright;
- * re-encoding also drops the EXIF block, including the GPS tags of the original.
- * The second pass exists only to keep an unusually large photo under the
- * provider image limit. Used by {@link buildConvertedImageRecords}.
- */
-async function convertHeicBufferToJpeg(buffer: Buffer): Promise<Buffer> {
-  const jpeg = Buffer.from(await heicConvert({
-    buffer, format: 'JPEG', quality: HEIC_JPEG_QUALITY,
-  }));
+/** Tells which convertible format a list of `ftyp` brands belongs to, if any. */
+function formatFromFtypBrands(brands: string[]): ConvertibleImageFormat | null {
+  if (brands.some((brand) => AVIF_FTYP_BRANDS.has(brand))) {
+    return 'avif';
+  }
+  if (brands.some((brand) => HEIC_FTYP_BRANDS.has(brand))) {
+    return 'heic';
+  }
+  return null;
+}
 
-  if (jpeg.length <= HEIC_JPEG_SIZE_LIMIT_BYTES) {
+/**
+ * Tells whether a stored upload is a format that has to be converted, and which
+ * decoder handles it. Used by {@link buildConvertedImageRecords}.
+ */
+async function detectConvertibleFormat(
+  file: UploadedFile,
+  absolutePath: string,
+): Promise<ConvertibleImageFormat | null> {
+  const byBrand = formatFromFtypBrands(await readFtypBrands(absolutePath));
+  if (byBrand) {
+    return byBrand;
+  }
+
+  const byMimeType = CONVERTIBLE_MIME_TYPES.get(file.mimetype.toLowerCase());
+  if (byMimeType) {
+    return byMimeType;
+  }
+
+  return CONVERTIBLE_EXTENSIONS.get(path.extname(file.originalname).toLowerCase())
+    ?? CONVERTIBLE_EXTENSIONS.get(path.extname(file.filename).toLowerCase())
+    ?? null;
+}
+
+/**
+ * Encodes the pixels of one convertible image as JPEG.
+ *
+ * Two decoders are in play because each covers what the other cannot: the WASM
+ * libheif build in heic-convert decodes HEVC (HEIC) but not AV1, and sharp's
+ * prebuilt libvips decodes AV1 (AVIF) but not HEVC. Neither needs a system
+ * ImageMagick binary, and both apply the container rotation, so the JPEG is
+ * upright. Re-encoding also drops the EXIF block, including the GPS tags of the
+ * original. Used by {@link convertToJpegBelowLimit}.
+ */
+async function encodeJpeg(
+  buffer: Buffer,
+  format: ConvertibleImageFormat,
+  quality: number,
+): Promise<Buffer> {
+  if (format === 'heic') {
+    return Buffer.from(await heicConvert({ buffer, format: 'JPEG', quality }));
+  }
+
+  return await sharp(buffer)
+    .rotate()
+    // AVIF can carry transparency; JPEG cannot, so compose it onto white
+    // instead of letting sharp's default black show through.
+    .flatten({ background: '#ffffff' })
+    .jpeg({ quality: Math.round(quality * 100) })
+    .toBuffer();
+}
+
+/**
+ * Converts one photo to JPEG, re-encoding at the lower quality only when the
+ * first pass lands above the provider image limit (see the constants above).
+ * Used by {@link buildConvertedImageRecords}.
+ */
+async function convertToJpegBelowLimit(
+  buffer: Buffer,
+  format: ConvertibleImageFormat,
+): Promise<Buffer> {
+  const jpeg = await encodeJpeg(buffer, format, CONVERTED_JPEG_QUALITY);
+  if (jpeg.length <= CONVERTED_JPEG_SIZE_LIMIT_BYTES) {
     return jpeg;
   }
 
-  return Buffer.from(await heicConvert({
-    buffer, format: 'JPEG', quality: HEIC_JPEG_FALLBACK_QUALITY,
-  }));
+  return await encodeJpeg(buffer, format, CONVERTED_JPEG_FALLBACK_QUALITY);
 }
 
 /**
- * Stores uploaded chat images, converting HEIC/HEIF photos to JPEG first.
+ * Stores uploaded chat images, converting HEIC/HEIF and AVIF photos to JPEG first.
  *
  * Every provider runtime the app talks to reads JPEG and none of them reads
- * HEIC (the Claude API skips it, Codex `local_image` and the Cursor/OpenCode
- * file tools cannot decode it), so the conversion belongs at the upload
- * boundary: past this point an iPhone photo is an ordinary image attachment.
- * A photo that fails to convert stays attached as a plain file, which is what
- * happened to every HEIC upload before this step existed.
+ * these formats (the Claude API skips them, Codex `local_image` and the
+ * Cursor/OpenCode file tools cannot decode them), so the conversion belongs at
+ * the upload boundary: past this point a phone photo is an ordinary image
+ * attachment. A photo that fails to convert stays attached as a plain file,
+ * which is what happened to every such upload before this step existed.
  * Used by the assets routes through this service.
  */
 export async function buildConvertedImageRecords(
@@ -179,14 +276,15 @@ export async function buildConvertedImageRecords(
 
   for (const file of files) {
     const sourcePath = path.join(assetsDir, file.filename);
-    if (!(await isHeicUpload(file, sourcePath))) {
+    const format = await detectConvertibleFormat(file, sourcePath);
+    if (!format) {
       records.push(recordForStoredFile(file, assetsDir));
       continue;
     }
 
     const jpegPath = path.join(assetsDir, replaceExtension(file.filename, '.jpg'));
     try {
-      const jpeg = await convertHeicBufferToJpeg(await fs.readFile(sourcePath));
+      const jpeg = await convertToJpegBelowLimit(await fs.readFile(sourcePath), format);
       await fs.writeFile(jpegPath, jpeg);
       await fs.rm(sourcePath, { force: true });
       records.push({
@@ -197,7 +295,7 @@ export async function buildConvertedImageRecords(
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.warn(`[Attachments] HEIC conversion failed for ${file.filename}: ${message}`);
+      console.warn(`[Attachments] ${format} conversion failed for ${file.filename}: ${message}`);
       await fs.rm(jpegPath, { force: true }).catch(() => undefined);
       records.push(recordForStoredFile(file, assetsDir));
     }
