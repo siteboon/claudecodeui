@@ -10,8 +10,8 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
-import type { LLMProvider, LocalEditReadPosition, NormalizedMessage, SideQuestion } from '@/shared/types';
-import { classifyResponse, getLocalEditReadPosition, getSessionReadSnapshot, reconcileSessionReadPositionAfterEdit } from '@/shared/utils';
+import type { LLMProvider, LocalEditReadPosition, NormalizedMessage, SessionReadPosition, SideQuestion } from '@/shared/types';
+import { classifyResponse, createCachedEditReadBoundary, getRetainedEditReadBoundary, getSessionReadSnapshot, reconcileSessionReadPositionAfterEdit } from '@/shared/utils';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
 import { removeOptimisticUserEchoes } from '@/modules/chat/utils/sessionMessageReconciliation';
@@ -55,11 +55,14 @@ export type SessionSlot = {
     previousReceipt: ReturnType<typeof getSessionReadSnapshot>;
     /** Lets this viewport continue from the surviving prefix until provider history is available. */
     localReadPosition?: LocalEditReadPosition;
+    projectReadBoundary?: ReturnType<typeof createCachedEditReadBoundary>;
     boundary?: HistoryEditBoundary;
     /** The loaded rows were cut at the exact edit anchor and can be read during the run. */
     localCut: boolean;
     ready: boolean;
   };
+  /** The current cut was applied; its complete surviving prefix can replace a temporary divider boundary. */
+  _reconciledHistoryEdit?: { readBoundary?: SessionReadPosition };
   status: SessionStatus;
   fetchedAt: number;
   total: number;
@@ -620,8 +623,9 @@ function replaceHistoryPage(
 /** Locates the surviving prefix using the provider's inclusive resume address. */
 function retainedHistoryAfterEdit(
   messages: NormalizedMessage[], boundary: HistoryEditBoundary | undefined,
-): NormalizedMessage[] {
-  if (!boundary?.throughId) return EMPTY;
+): NormalizedMessage[] | undefined {
+  if (!boundary) return;
+  if (boundary.throughId === null) return EMPTY;
   const { provider, throughId } = boundary;
   if (provider === 'claude') {
     // Each content block from the resumed assistant row adds a numeric suffix to its UUID.
@@ -631,11 +635,11 @@ function retainedHistoryAfterEdit(
         return messages.slice(0, i + 1);
       }
     }
-    return EMPTY;
+    return;
   }
   // Codex forks through an entire turn. Its user row carries that native turn ID.
   const index = messages.findIndex((row) => row.transcriptAnchorId === throughId);
-  if (index < 0) return EMPTY;
+  if (index < 0) return;
   const nextTurn = messages.findIndex((row, i) =>
     i > index && row.kind === 'text' && row.role === 'user' && !row.isSteeredMessage
     && !row.isLocalCommand && row.transcriptAnchorId !== throughId,
@@ -663,14 +667,16 @@ async function reconcileHistoryEdit(
   const editWasApplied = !page.messages.some((message) => message.transcriptAnchorId === edit.anchorId);
   if (editWasApplied) {
     const retained = retainedHistoryAfterEdit(page.messages, edit.boundary);
+    const retainedMessages = normalizedToChatMessages(retained ?? EMPTY, true);
     await reconcileSessionReadPositionAfterEdit(
       sessionId,
       normalizedToChatMessages(page.messages, true),
       edit.previousReceipt,
       () => slot._historyRevision === revision && canRequest(),
-      normalizedToChatMessages(retained, true),
+      retainedMessages,
     );
     if (!canRequest()) return false;
+    slot._reconciledHistoryEdit = { readBoundary: retained ? getRetainedEditReadBoundary(retainedMessages, true) : undefined };
   }
   if (!editWasApplied) {
     slot.realtimeMessages = slot.realtimeMessages.filter((message) => message.replacesAnchorId !== edit.anchorId);
@@ -879,6 +885,7 @@ export function useSessionStore() {
     const slot = getSlot(sessionId);
     // Even if the edit anchor is outside the cache, pre-edit pages may contain discarded rows.
     slot._historyRevision++;
+    slot._reconciledHistoryEdit = undefined;
 
     const cutIndex = slot.serverMessages.findIndex((message) => message.transcriptAnchorId === anchorId);
     const previousReceipt = getSessionReadSnapshot(sessionId);
@@ -893,10 +900,13 @@ export function useSessionStore() {
       return;
     }
 
-    if (previousReceipt.position) {
-      slot._pendingHistoryEdit.localReadPosition = getLocalEditReadPosition(
-        previousReceipt, normalizedToChatMessages(slot.serverMessages, true), anchorId, !slot.hasMore,
-      );
+    const projectReadBoundary = createCachedEditReadBoundary(
+      normalizedToChatMessages(slot.serverMessages, true), anchorId, !slot.hasMore,
+    );
+    slot._pendingHistoryEdit.projectReadBoundary = projectReadBoundary;
+    if (previousReceipt.position && previousReceipt.storedValue !== undefined) {
+      const retained = projectReadBoundary?.(previousReceipt.position);
+      if (retained) slot._pendingHistoryEdit.localReadPosition = { before: previousReceipt, retained };
     }
     slot.serverMessages = slot.serverMessages.slice(0, cutIndex);
     // Anything already streamed belonged to the turn being replaced — except

@@ -14,6 +14,8 @@ type NavigationOptions = {
   ready: boolean;
   hasMore: boolean;
   localEdit?: LocalEditReadPosition;
+  projectEditBoundary?: (position: SessionReadPosition) => SessionReadPosition | undefined;
+  reconciledEdit?: { readBoundary?: SessionReadPosition };
   historyRevision?: number;
   historyOffset?: number;
   canLoadOlder: boolean;
@@ -31,6 +33,7 @@ type NavigationOptions = {
 export function useUnreadResponseNavigation({
   sessionId, messages, containerRef, ready, hasMore, historyRevision, historyOffset, canLoadOlder, searchNavigation,
   scrolledUp, loadOlder, visibleMessageCount, widenWindow, onLanding, revealPending, initialHistoryFailed, localEdit,
+  projectEditBoundary, reconciledEdit,
 }: NavigationOptions) {
   // Each visit starts with a snapshot; scrolling or another tab may advance storage while this divider stays put.
   const visit = useMemo(() => ({
@@ -63,12 +66,35 @@ export function useUnreadResponseNavigation({
   }, [historyRevision, loadOlder, visit]);
   // A divider can also start during the visit if a response arrives while the reader is away from the tail.
   const [pinned, setPinned] = useState<{
-    visit: typeof visit; position: SessionReadPosition; localEdit?: LocalEditReadPosition;
+    visit: typeof visit;
+    position: SessionReadPosition;
+    edit?: { revision: number; original?: SessionReadPosition };
   } | null>(null);
-  const pinnedForVisit = pinned?.visit === visit && (!pinned.localEdit || pinned.localEdit === localEdit);
+  const visitPin = pinned?.visit === visit ? pinned : null;
+  let currentPin = visitPin;
+  if (currentPin?.edit && currentPin.edit.revision !== historyRevision) {
+    currentPin = null;
+  } else if (currentPin?.edit && !projectEditBoundary) {
+    // A rollback restores the old pin. A successful edit can bring older
+    // retained rows into view, even when the cached prefix was empty.
+    const position = reconciledEdit
+      ? reconciledEdit.readBoundary ?? (currentPin.position.responseId
+        && !readPositionNeedsOlderMessages(messages, currentPin.position) ? currentPin.position : undefined)
+      : currentPin.edit.original;
+    currentPin = position ? { visit, position } : null;
+  }
+  if (currentPin && !currentPin.edit && projectEditBoundary && historyRevision !== undefined) {
+    const position = projectEditBoundary(currentPin.position);
+    if (position) currentPin = { visit, position, edit: { revision: historyRevision, original: currentPin.position } };
+  }
+  useLayoutEffect(() => {
+    if (currentPin !== visitPin) setPinned(currentPin);
+  }, [currentPin, visitPin]);
+
+  const pinnedForVisit = currentPin !== null;
   const entry = visit.snapshot && projectLocalEditReadPosition(visit.snapshot, localEdit);
-  const boundary = pinnedForVisit ? pinned.position : !settled ? entry : null;
-  const needsHistory = Boolean(boundary && boundary !== localEdit?.retained
+  const boundary = currentPin?.position ?? (!settled ? entry : null);
+  const needsHistory = Boolean(boundary && !currentPin?.edit && boundary !== localEdit?.retained
     && hasMore && readPositionNeedsOlderMessages(messages, boundary));
   // Clocks can move backwards within a transcript. Resolve a time-only
   // boundary from the start in one request, without chaining older pages.
@@ -97,6 +123,11 @@ export function useUnreadResponseNavigation({
     if (searchNavigation) return;
     if (!ready || !sessionId || !containerRef.current) return;
     const container = containerRef.current;
+    const pinPosition = (position: SessionReadPosition) => {
+      const edit = localEdit && position === localEdit.retained && historyRevision !== undefined
+        ? { revision: historyRevision, original: localEdit.before.position ?? undefined } : undefined;
+      setPinned({ visit, position, edit });
+    };
     if (needsHistory && !settled) {
       if (!failedPage) requestUnreadPage();
       return;
@@ -118,7 +149,7 @@ export function useUnreadResponseNavigation({
         // Move only the transcript scroller, including inside the mobile shell.
         container.scrollTop += divider.getBoundingClientRect().top - container.getBoundingClientRect().top - 12;
         onLanding();
-        if (entry) setPinned({ visit, position: entry, localEdit: entry === localEdit?.retained ? localEdit : undefined });
+        if (entry) pinPosition(entry);
       } else if (!entry) {
         // Pre-visit history keeps the usual tail entry. Responses arriving
         // during the first load need their own focused viewport receipt.
@@ -129,7 +160,7 @@ export function useUnreadResponseNavigation({
     } else if (!pinnedForVisit && (scrolledUp || document.hidden || !document.hasFocus())) {
       const position = getSessionReadPosition(sessionId, messages, !hasMore, localEdit);
       if (position && findFirstUnreadResponse(messages, position, !hasMore) >= 0) {
-        setPinned({ visit, position, localEdit: position === localEdit?.retained ? localEdit : undefined });
+        pinPosition(position);
       }
     }
   }, [canLoadOlder, containerRef, entry, failedPage, finishedPage, hasMore, historyRevision, loadViewportHistory, localEdit, messages, needsHistory, onLanding, pinnedForVisit, ready, requestUnreadPage,

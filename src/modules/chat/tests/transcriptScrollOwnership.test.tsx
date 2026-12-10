@@ -723,7 +723,12 @@ describe('search jump ownership', () => {
   });
 });
 
-it.each(['retained', 'removed', 'partial history', 'another tab'] as const)(
+it.each([
+  'retained', 'removed', 'partial history', 'another tab',
+  'projects a settled divider through a cached edit',
+  'keeps an edit-time divider after successful reconciliation',
+  'restores the original divider after a failed rewind',
+] as const)(
   'shows and advances the unread divider when an edited run is waiting for an answer (%s receipt)',
   async (receipt) => {
     const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
@@ -735,12 +740,17 @@ it.each(['retained', 'removed', 'partial history', 'another tab'] as const)(
     const question = { ...row(6), role: 'assistant' as const, kind: 'tool_use' as const,
       toolName: 'AskUserQuestion', toolId: 'edited-question', toolInput: { questions: [{ question: 'Which file?' }] } };
     const removed = { ...row(3), responsePhase: 'final_answer' as const, responseId: 'removed' };
-    const partial = receipt === 'partial history';
-    const history = partial ? [oldPrompt, removed] : [row(0), retained, oldPrompt, removed];
+    const settled = receipt === 'projects a settled divider through a cached edit'
+      || receipt === 'restores the original divider after a failed rewind';
+    const reconciles = receipt === 'keeps an edit-time divider after successful reconciliation';
+    const restores = receipt === 'restores the original divider after a failed rewind';
+    const partial = receipt === 'partial history' || settled || reconciles;
+    const oldUnread = { ...removed, id: 'm-old-unread', responseId: 'old-unread', content: 'Old unread reply' };
+    const history = partial ? [oldPrompt, removed, ...(settled ? [oldUnread] : [])] : [row(0), retained, oldPrompt, removed];
     sessionMessages.mockResolvedValue({
       ok: true, json: async () => ({ data: { messages: history, total: 4, hasMore: partial } }),
     });
-    markResponsesRead(SESSION_A, normalizedToChatMessages(history, true), receipt === 'retained' ? 1 : history.length - 1);
+    markResponsesRead(SESSION_A, normalizedToChatMessages(history, true), receipt === 'retained' || partial ? 1 : history.length - 1);
     const session = { id: SESSION_A };
     const sendMessage = vi.fn();
     const resetStreamingState = vi.fn();
@@ -767,9 +777,14 @@ it.each(['retained', 'removed', 'partial history', 'another tab'] as const)(
     container.getBoundingClientRect = () => bounds;
     end.getBoundingClientRect = () => ({ ...bounds, top: 100, bottom: 101, height: 1 });
     (result.current.chat.scrollContainerRef as { current: HTMLDivElement | null }).current = container;
-    rerender({ active: false, processing: true });
+    if (settled) {
+      rerender({ active: true, processing: true });
+      expect(result.current.chat.chatMessages[result.current.chat.unreadIndex]?.responseId).toBe('old-unread');
+    } else {
+      rerender({ active: false, processing: true });
+    }
     act(() => {
-      result.current.store.truncateAt(SESSION_A, 'edit-target');
+      result.current.store.truncateAt(SESSION_A, 'edit-target', { provider: 'claude', throughId: retained.id });
       if (receipt !== 'retained') expect(getSessionReadPosition(SESSION_A)?.responseId).toBe('removed');
       if (receipt === 'another tab') {
         localStorage.setItem('cloudcli:session-read:v1:' + SESSION_A, JSON.stringify({
@@ -788,10 +803,27 @@ it.each(['retained', 'removed', 'partial history', 'another tab'] as const)(
       await act(async () => {});
       expect(result.current.chat.chatMessages[result.current.chat.unreadIndex]?.responseId).toBe('edited-reply');
       expect(result.current.store.getSessionSlot(SESSION_A)?._pendingHistoryEdit?.ready).toBe(false);
+      if (!restores) act(() => { window.dispatchEvent(new Event('focus')); });
       await act(async () => { await vi.advanceTimersByTimeAsync(32); });
       expect(getSessionReadPosition(SESSION_A)?.responseId).toBe(
-        receipt === 'another tab' ? 'unseen-response' : 'edited-reply',
+        restores ? 'removed' : receipt === 'another tab' ? 'unseen-response' : 'edited-reply',
       );
+      if (settled || reconciles) {
+        const persisted = restores ? [row(0), retained, ...history] : [
+          row(0), retained, { ...row(4), transcriptAnchorId: 'replacement-prompt' }, reply, question,
+        ];
+        sessionMessages.mockResolvedValue({
+          ok: true, json: async () => ({ data: { messages: persisted, total: persisted.length, hasMore: false } }),
+        });
+        await act(async () => {
+          result.current.store.finishHistoryEdit(SESSION_A);
+          await result.current.chat.requestLatestMessages(SESSION_A);
+        });
+        expect(result.current.store.getSessionSlot(SESSION_A)?._pendingHistoryEdit).toBeUndefined();
+        expect(result.current.chat.chatMessages[result.current.chat.unreadIndex]?.responseId)
+          .toBe(restores ? 'old-unread' : 'edited-reply');
+        return;
+      }
       if (receipt === 'another tab') return;
       rerender({ active: false, processing: true });
       rerender({ active: true, processing: true });

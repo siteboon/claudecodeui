@@ -816,28 +816,25 @@ export function readPositionNeedsOlderMessages(messages: ChatMessage[], position
 /** Keeps existing history unread after a jump opens an untracked transcript. */
 const EMPTY_JUMP_BASELINE_TIME = -Number.MAX_VALUE;
 
-/** Identifies a receipt in the cut suffix and projects it onto the surviving cached prefix. */
-export function getLocalEditReadPosition(
-  before: SessionReadSnapshot, messages: ChatMessage[], anchorId: string, fromHistoryStart: boolean,
-): LocalEditReadPosition | undefined {
-  const position = before.position;
-  if (!position || (!position.responseId && !position.turnId) || before.storedValue === undefined) return;
+/** Projects positions in the cut suffix onto the surviving cached prefix. */
+export function createCachedEditReadBoundary(messages: ChatMessage[], anchorId: string, fromHistoryStart: boolean) {
   const cut = messages.findIndex((row) => isTurnStart(row) && row.transcriptAnchorId === anchorId);
   if (cut < 0) return;
-  const responseIndex = position.responseId ? messages.findIndex((row) => row.readAnchorId === position.responseId
-    || (isUnreadResponse(row) && row.responseId === position.responseId)) : -1;
-  // A live response can have a different row ID from the stored response.
-  // Its native prompt still proves which side of the cut it belongs to.
-  const removedTurn = position.turnId && messages.slice(cut).some(
-    (row) => isTurnStart(row) && row.transcriptAnchorId === position.turnId,
-  );
-  if (responseIndex < cut && (responseIndex >= 0 || !removedTurn)) return;
-
-  const retained = messages.slice(0, cut);
-  return {
-    before,
-    retained: lastRetainedReadPosition(retained, fromHistoryStart) ?? { throughTime: EMPTY_JUMP_BASELINE_TIME },
+  const removedTurns = new Set(messages.slice(cut).filter(isTurnStart).map(row => row.transcriptAnchorId));
+  const retained = getRetainedEditReadBoundary(messages.slice(0, cut), fromHistoryStart);
+  return (position: SessionReadPosition) => {
+    const responseIndex = position.responseId ? messages.findIndex((row) => row.readAnchorId === position.responseId
+      || (isUnreadResponse(row) && row.responseId === position.responseId)) : -1;
+    // A live response can have a different row ID from the stored response.
+    // Its native prompt still proves which side of the cut it belongs to.
+    if (responseIndex >= 0) return responseIndex >= cut ? retained : undefined;
+    if (position.turnId && removedTurns.has(position.turnId)) return retained;
   };
+}
+
+/** Sets an edit's divider after the surviving responses, or before the first replacement. */
+export function getRetainedEditReadBoundary(messages: ChatMessage[], fromHistoryStart: boolean): SessionReadPosition {
+  return lastRetainedReadPosition(messages, fromHistoryStart) ?? { throughTime: EMPTY_JUMP_BASELINE_TIME };
 }
 
 /** Builds the cursor at the last eligible response in a surviving transcript prefix. */
