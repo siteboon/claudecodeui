@@ -4,7 +4,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 
 import { sessionsDb } from '@/modules/database/index.js';
-import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
+import type { IProviderSessionSynchronizer } from '@/shared/index.js';
 import {
   getOpenCodeDatabasePath,
   normalizeProviderTimestamp,
@@ -12,7 +12,7 @@ import {
   readJsonRecord,
   readOptionalString,
   unwrapJsonStringLiteral,
-} from '@/shared/utils.js';
+} from '@/shared/index.js';
 
 import { opencodeSideQuestionForks } from './opencode-side-question-forks.js';
 
@@ -45,11 +45,12 @@ type OpenCodeSessionRow = {
   time_created: number | null;
   time_updated: number | null;
   worktree: string | null;
+  fork_session_id: string | null;
 };
 
 type SynchronizeRowsResult = {
   processed: number;
-  firstSessionId: string | null;
+  sessionIds: string[];
 };
 
 type OpenCodeChildSessionRow = {
@@ -62,6 +63,7 @@ type OpenCodeChildSessionRow = {
 export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer {
   private readonly provider = 'opencode' as const;
   private childSessionsReconciled = false;
+  private pendingParentCursor = '';
 
   /**
    * Scans OpenCode's shared opencode.db and upserts active sessions into DB.
@@ -76,12 +78,16 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
    * Handles watcher changes for opencode.db.
    */
   async synchronizeFile(filePath: string): Promise<string | null> {
-    if (path.basename(filePath) !== 'opencode.db') {
-      return null;
+    return (await this.synchronizeFileBatch(filePath))[0] ?? null;
+  }
+
+  /** The orchestration service publishes every row imported from this shared store. */
+  async synchronizeFileBatch(filePath: string): Promise<string[]> {
+    if (!['opencode.db', 'opencode.db-wal'].includes(path.basename(filePath))) {
+      return [];
     }
 
-    const result = this.synchronizeRows(undefined, 1);
-    return result.firstSessionId;
+    return this.synchronizeRows(undefined, 1).sessionIds;
   }
 
   private synchronizeRows(
@@ -91,7 +97,7 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
   ): SynchronizeRowsResult {
     const dbPath = getOpenCodeDatabasePath();
     if (!fsSync.existsSync(dbPath)) {
-      return { processed: 0, firstSessionId: null };
+      return { processed: 0, sessionIds: [] };
     }
 
     const db = new Database(dbPath, { readonly: true, fileMustExist: true });
@@ -112,64 +118,69 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
       // registry filters above/below still cover every fork, so this one is
       // an extra layer where the column exists and simply absent where it
       // doesn't, rather than a query that throws and drops every session.
-      const agentFilterClause = this.hasAgentColumn(db)
+      const columns = db.prepare('PRAGMA table_info(session)').all() as { name: string }[];
+      const agentFilterClause = columns.some(({ name }) => name === 'agent')
         ? `AND (s.agent IS NULL OR (s.agent != '${SIDE_QUESTION_AGENT}' AND s.agent NOT GLOB '${SIDE_QUESTION_AGENT_GLOB}'))`
         : '';
-      const params = [
-        sinceMillis,
-        sinceMillis,
-        ...forkIdsClause.ids,
-        ...pendingForkClause.params,
-        ...(limit ? [limit] : []),
-      ];
-      const rows = db.prepare(`
-        SELECT
-          s.id AS id,
-          s.directory AS directory,
-          s.title AS title,
-          s.time_created AS time_created,
-          s.time_updated AS time_updated,
-          p.worktree AS worktree
-        FROM session s
-        LEFT JOIN project p ON p.id = s.project_id
-        WHERE s.time_archived IS NULL
-          AND s.parent_id IS NULL
-          AND (? IS NULL OR COALESCE(s.time_updated, s.time_created, 0) >= ?)
-          ${agentFilterClause}
-          ${forkIdsClause.sql}
-          ${pendingForkClause.sql}
+      // OpenCode v2 records the source of a fork separately from subagent parent_id.
+      const forkParentColumn = columns.some(({ name }) => name === 'fork_session_id')
+        ? 's.fork_session_id' : 'NULL';
+      // Reuse the exact visibility predicate for newest rows AND ancestor lookups:
+      // an excluded subagent/side question must never re-enter through lineage.
+      const select = `SELECT s.id, s.directory, s.title, s.time_created, s.time_updated,
+          p.worktree, ${forkParentColumn} AS fork_session_id
+        FROM session s LEFT JOIN project p ON p.id = s.project_id
+        WHERE s.time_archived IS NULL AND s.parent_id IS NULL
+          ${agentFilterClause} ${forkIdsClause.sql} ${pendingForkClause.sql}`;
+      const visibilityParams = [...forkIdsClause.ids, ...pendingForkClause.params];
+      const rows = db.prepare(`${select}
+        AND (? IS NULL OR COALESCE(s.time_updated, s.time_created, 0) >= ?)
         ORDER BY COALESCE(s.time_updated, s.time_created, 0) DESC, s.id DESC
         ${limitClause}
-      `).all(...params) as OpenCodeSessionRow[];
-
-      let processed = 0;
-      let firstSessionId: string | null = null;
-      for (const row of rows) {
-        const indexedSessionId = this.upsertSession(db, row);
-        if (!indexedSessionId) {
-          continue;
+      `).all(...visibilityParams, sinceMillis, sinceMillis, ...(limit ? [limit] : [])) as OpenCodeSessionRow[];
+      const readParent = db.prepare(`${select} AND s.id = ?`);
+      const queue = rows.map((row) => ({ row, bindPending: true }));
+      if (limit) {
+        // Keyset pagination prevents permanently missing/excluded parents from
+        // starving later IDs. Both the page and ancestor traversal are bounded.
+        let pending = sessionsDb.getPendingNativeForkParentIds(this.provider, this.pendingParentCursor, 32);
+        if (pending.length === 0) {
+          this.pendingParentCursor = '';
+          pending = sessionsDb.getPendingNativeForkParentIds(this.provider, '', 32);
         }
-
-        if (!firstSessionId) {
-          firstSessionId = indexedSessionId;
+        this.pendingParentCursor = pending.at(-1) ?? '';
+        for (const id of pending) {
+          const row = readParent.get(...visibilityParams, id) as OpenCodeSessionRow | undefined;
+          if (row) queue.push({ row, bindPending: false });
         }
-        processed += 1;
       }
 
-      return { processed, firstSessionId };
+      const sessionIds = new Set<string>();
+      const visited = new Set<string>();
+      // A malformed/cyclic chain cannot turn one WAL notification into a full scan.
+      const maxRows = limit ? 64 : Number.POSITIVE_INFINITY;
+      for (let index = 0; index < queue.length && visited.size < maxRows; index += 1) {
+        const { row, bindPending } = queue[index];
+        if (visited.has(row.id)) continue;
+        visited.add(row.id);
+        const indexedSessionId = this.upsertSession(db, row, bindPending);
+        if (!indexedSessionId) continue;
+        sessionIds.add(indexedSessionId);
+        const parentId = readOptionalString(row.fork_session_id);
+        if (parentId && !visited.has(parentId)) {
+          const parent = readParent.get(...visibilityParams, parentId) as OpenCodeSessionRow | undefined;
+          if (parent) queue.push({ row: parent, bindPending: false });
+        }
+      }
+
+      return { processed: sessionIds.size, sessionIds: [...sessionIds] };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.warn('[OpenCodeProvider] Failed to synchronize sessions:', message);
-      return { processed: 0, firstSessionId: null };
+      return { processed: 0, sessionIds: [] };
     } finally {
       db.close();
     }
-  }
-
-  /** Whether this opened `opencode.db` has a `session.agent` column (absent in older opencode). */
-  private hasAgentColumn(db: Database.Database): boolean {
-    const columns = db.prepare('PRAGMA table_info(session)').all() as { name: string }[];
-    return columns.some((column) => column.name === 'agent');
   }
 
   /** `AND s.id NOT IN (...)` for the registry's current ids, or no clause when it is empty. */
@@ -212,17 +223,25 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
     }
   }
 
-  private upsertSession(db: Database.Database, row: OpenCodeSessionRow): string | null {
+  private upsertSession(db: Database.Database, row: OpenCodeSessionRow, bindPending = true): string | null {
     const sessionId = readOptionalString(row.id);
     const projectPath = readOptionalString(row.directory) ?? readOptionalString(row.worktree);
     if (!sessionId || !projectPath) {
       return null;
     }
 
+    const retiredSessionId = sessionsDb.getSupersededSessionId(sessionId, this.provider);
+    if (retiredSessionId) {
+      const parentId = readOptionalString(row.fork_session_id);
+      if (parentId) sessionsDb.recordSupersededNativeForkParent(this.provider, sessionId, parentId);
+      return retiredSessionId;
+    }
+
     const fallbackTitle = 'Untitled OpenCode Session';
+    const nativeForkParentId = readOptionalString(row.fork_session_id);
     const pendingAppSession = sessionsDb.getSessionByProviderSessionId(sessionId)
       ?? sessionsDb.getSessionById(sessionId)
-      ?? sessionsDb.findLatestPendingAppSession(this.provider, projectPath);
+      ?? (nativeForkParentId || !bindPending ? null : sessionsDb.findLatestPendingAppSession(this.provider, projectPath));
     if (pendingAppSession && !pendingAppSession.provider_session_id) {
       // Slow networks can let the sqlite watcher index opencode.db before the
       // runtime reports its provider id back through the websocket mapping.
@@ -256,6 +275,7 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
       normalizeProviderTimestamp(row.time_created),
       normalizeProviderTimestamp(row.time_updated ?? row.time_created),
       null,
+      nativeForkParentId,
     );
   }
 

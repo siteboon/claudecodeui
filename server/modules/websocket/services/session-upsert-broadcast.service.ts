@@ -3,7 +3,7 @@ import path from 'node:path';
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { generateDisplayName } from '@/modules/projects/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/services/websocket-state.service.js';
-import type { SessionUpsertedEvent } from '@/shared/types.js';
+import type { SessionUpsertedEvent } from '@/shared/index.js';
 
 /**
  * The single producer of the `session_upserted` delta.
@@ -65,7 +65,7 @@ async function buildSessionUpsertedEvent(
   };
 }
 
-/** Announces one session. Used by the chat run registry when a run reports its provider-native id. */
+/** Announces one session. Used by Providers to refresh a session after clearing its context. */
 export async function broadcastSessionUpserted(sessionIdOrProviderSessionId: string): Promise<void> {
   const event = await buildSessionUpsertedEvent(sessionIdOrProviderSessionId);
   if (event) {
@@ -74,9 +74,8 @@ export async function broadcastSessionUpserted(sessionIdOrProviderSessionId: str
 }
 
 /**
- * Announces a batch of sessions. Used by the providers module's sessions
- * watcher, whose debounced flush can carry dozens of ids at once — the client
- * set is walked once for the whole batch rather than once per session.
+ * Announces session changes from chat mapping, provider scans, watchers,
+ * forks and edits. Walks the connected client set once for the whole batch.
  */
 export async function broadcastSessionUpsertedBatch(
   sessionIds: Iterable<string>,

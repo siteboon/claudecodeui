@@ -12,6 +12,23 @@ export { AppError, asyncHandler, createApiSuccessResponse, SIDE_QUESTION_ID_PATT
 export type { BackgroundTaskSummary, ClearedContextSegment, FetchHistoryOptions, FetchHistoryResult, NormalizedMessage, WorkflowAgentActivity } from './types.js';
 export { sliceTailPage } from './utils.js';
 
-// Session persistence uses canonical path normalization and fork/history metadata.
+// Session persistence and WebSocket share path normalization and session lineage metadata.
 export { normalizeProjectPath } from './utils.js';
-export type { SessionForkAncestor } from './types.js';
+export type { SessionForkAncestor, SessionUpsertedEvent } from './types.js';
+
+// Providers uses these contracts and helpers to index transcript and SQLite sessions.
+export type { IProviderSessionSynchronizer } from './interfaces.js';
+export type { ProviderFileSynchronizationResult, ProviderTranscriptSession, RealtimeClientConnection } from './types.js';
+export {
+  buildLookupMap,
+  extractFirstValidJsonlData,
+  findFilesRecursivelyCreatedAfter,
+  getOpenCodeDatabasePath,
+  normalizeProviderTimestamp,
+  normalizeSessionName,
+  readFileTimestamps,
+  readJsonRecord,
+  readObjectRecord,
+  readOptionalString,
+  unwrapJsonStringLiteral,
+} from './utils.js';
