@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { getConnection, projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
-import { findCodexHistoryDependents } from '@/modules/providers/list/codex/codex-sessions.provider.js';
+import { findCodexHistoryDependents, scanCodexHistoryForErasure } from '@/modules/providers/list/codex/codex-sessions.provider.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
@@ -138,8 +138,13 @@ function getRemovalSessions(sessionId: string, force: boolean): RemovalSession[]
 }
 
 function removalScope(sessions: readonly RemovalSession[], force: boolean): string {
-  const ids = sessions.map((session) => session.session_id).sort();
-  return createHash('sha256').update(JSON.stringify([force, ids])).digest('hex');
+  const transcripts = force ? getRemovalTranscripts(sessions) : new Map<string, TranscriptErasureTarget[]>();
+  const scope = sessions.map((session) => [
+    session.session_id,
+    (transcripts.get(session.session_id) ?? []).map(({ path, provider, providerSessionId }) =>
+      JSON.stringify([path, provider, providerSessionId])).sort(),
+  ]).sort(([a], [b]) => String(a).localeCompare(String(b)));
+  return createHash('sha256').update(JSON.stringify([force, scope])).digest('hex');
 }
 
 function getRemovalTranscripts(sessions: readonly RemovalSession[]): Map<string, TranscriptErasureTarget[]> {
@@ -155,6 +160,12 @@ function getRemovalTranscripts(sessions: readonly RemovalSession[]): Map<string,
       providerSessionId: transcript.provider_session_id,
     })),
   ]));
+}
+
+function hasRemovalActivity(sessions: readonly RemovalSession[]): boolean {
+  return sessions.some((session) => chatRunRegistry.isProcessing(session.session_id)
+    || (providerRegistry.resolveProvider(session.provider as LLMProvider).runtime.listBackgroundWork?.() ?? [])
+      .some((entry) => entry.sessionId === session.session_id));
 }
 
 function getRemovalResult(sessions: readonly RemovalSession[]): RemovedSessions {
@@ -969,7 +980,9 @@ export const sessionsService = {
   ): Promise<RemovedSessions & { sessionId: string; action: 'archived' | 'deleted'; deletedFromDisk: boolean }> {
     const force = Boolean(options.force);
     const branch = getRemovalSessions(sessionId, force);
-    if (options.includeDescendants && options.expectedScope !== removalScope(branch, force)) {
+    const validatePreview = options.includeDescendants || options.expectedScope !== undefined;
+    const originalScope = removalScope(validatePreview ? branch : branch.slice(0, 1), force);
+    if (validatePreview && options.expectedScope !== originalScope) {
       throw new AppError('The fork branch changed. Review the updated sessions before continuing.', {
         code: 'SESSION_REMOVAL_SCOPE_CHANGED', statusCode: 409,
       });
@@ -979,8 +992,8 @@ export const sessionsService = {
     const sessionIds = sessions.map((session) => session.session_id);
     const eraseTranscripts = force && Boolean(options.deletedFromDisk);
     const checkActivity = options.includeDescendants || eraseTranscripts;
-    if (sessionIds.some((id) => sessionsBeingRemoved.has(id) || forksInProgress.has(id)
-      || (checkActivity && chatRunRegistry.isProcessing(id)))) {
+    if (sessionIds.some((id) => sessionsBeingRemoved.has(id) || forksInProgress.has(id))
+      || (checkActivity && hasRemovalActivity(sessions))) {
       throw new AppError('Wait for the affected sessions to finish before continuing.', {
         code: 'SESSION_BUSY', statusCode: 409,
       });
@@ -1003,8 +1016,15 @@ export const sessionsService = {
       }
 
       const codexPaths = new Set(files.filter((file) => file.provider === 'codex').map((file) => file.path));
-      const dependents = await findCodexHistoryDependents(codexPaths, new Set(sessionIds), { includeNative: true });
-      const blockers = getRemovalBlockers(dependents, sessionIds, transcripts);
+      let history: Awaited<ReturnType<typeof scanCodexHistoryForErasure>>;
+      try {
+        history = await scanCodexHistoryForErasure(codexPaths, new Set(sessionIds));
+      } catch {
+        throw new AppError('Codex transcript dependencies could not be verified. Review and retry.', {
+          code: 'SESSION_HISTORY_UNVERIFIED', statusCode: 409,
+        });
+      }
+      const blockers = getRemovalBlockers(history.dependents, sessionIds, transcripts);
       if (blockers.length) {
         throw new AppError('Other Codex sessions reference transcripts that would be erased.', {
           code: 'SESSION_HISTORY_IN_USE', statusCode: 409, details: { blockers },
@@ -1014,22 +1034,27 @@ export const sessionsService = {
       const removed = getConnection().transaction(() => {
         const currentBranch = getRemovalSessions(sessionId, force);
         const currentSessions = options.includeDescendants ? currentBranch : currentBranch.slice(0, 1);
-        const scopeChanged = options.expectedScope !== undefined && options.expectedScope !== removalScope(currentBranch, force);
-        const pathsChanged = eraseTranscripts
-          && JSON.stringify(Array.from(getRemovalTranscripts(currentSessions).entries())) !== JSON.stringify(Array.from(transcripts.entries()));
-        if (scopeChanged || pathsChanged) {
+        if (removalScope(validatePreview ? currentBranch : currentSessions, force) !== originalScope) {
           throw new AppError('The fork branch or its transcripts changed. Review the updated sessions before continuing.', {
             code: 'SESSION_REMOVAL_SCOPE_CHANGED', statusCode: 409,
           });
         }
-        if (checkActivity && sessionIds.some((id) => chatRunRegistry.isProcessing(id))) {
+        if (checkActivity && hasRemovalActivity(currentSessions)) {
           throw new AppError('Wait for the affected sessions to finish before continuing.', {
             code: 'SESSION_BUSY', statusCode: 409,
+          });
+        }
+        if (eraseTranscripts && currentSessions.some((session) =>
+          (session.provider === 'codex' || session.provider === 'claude')
+          && session.provider_session_id && !session.jsonl_path)) {
+          throw new AppError('A native transcript has not been indexed. Retry once its storage is confirmed.', {
+            code: 'SESSION_TRANSCRIPT_STORAGE_UNVERIFIED', statusCode: 409,
           });
         }
         const result = getRemovalResult(currentSessions);
         if (force) {
           confirmTranscriptErasures(files, erasures);
+          history.confirm();
           sessionsDb.deleteSessions(result.sessionIds, erasures);
         } else {
           sessionsDb.archiveSessions(result.sessionIds);

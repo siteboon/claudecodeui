@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { sessionsDb } from '@/modules/database/index.js';
-import { findCodexHistoryDependents } from '@/modules/providers/list/codex/codex-sessions.provider.js';
+import { scanCodexHistoryForErasure } from '@/modules/providers/list/codex/codex-sessions.provider.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { AppError } from '@/shared/index.js';
 import type { PendingTranscriptErasure, TranscriptErasureTarget } from '@/shared/index.js';
@@ -31,9 +31,18 @@ export function prepareTranscriptErasures(targets: readonly TranscriptErasureTar
   const batchId = randomUUID();
   const uniqueTargets = new Map(targets.map((target) => [target.path, target]));
   return Array.from(uniqueTargets.values()).flatMap((target) => {
+    let directory: string;
+    try {
+      directory = directoryIdentity(target.path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      throw new AppError('Transcript storage is unavailable. Restore access before deleting the session.', {
+        code: 'SESSION_TRANSCRIPT_STORAGE_UNVERIFIED', statusCode: 409,
+      });
+    }
     const version = fileVersion(target.path);
     return version === null ? [] : [{
-      ...target, batchId, fileVersion: version, directoryIdentity: directoryIdentity(target.path),
+      ...target, batchId, fileVersion: version, directoryIdentity: directory,
     }];
   });
 }
@@ -85,17 +94,47 @@ async function eraseBatch(records: readonly PendingTranscriptErasure[]): Promise
     return false;
   }
   const codexPaths = new Set(records.filter((record) => record.provider === 'codex').map((record) => record.path));
-  const dependents = await findCodexHistoryDependents(codexPaths, new Set(), { includeNative: true });
-  if (dependents.size) return false;
+  const history = await scanCodexHistoryForErasure(codexPaths, new Set());
+  if (history.dependents.size) return false;
 
-  for (const record of records) {
-    const version = fileVersion(record.path);
-    if (directoryIdentity(record.path) !== record.directoryIdentity
-      || (version !== null && version !== record.fileVersion)) return false;
-    if (version !== null) fs.unlinkSync(record.path);
-    sessionsDb.completeTranscriptErasure(record.path, record.batchId);
+  const directories = new Map<string, number>();
+  const presentFiles = new Map<string, string>();
+  try {
+    for (const record of records) {
+      const version = fileVersion(record.path);
+      if (directoryIdentity(record.path) !== record.directoryIdentity
+        || (version !== null && version !== record.fileVersion)) return false;
+      if (version === null) continue;
+
+      // Linux can keep unlink bound to this directory even if the visible mount is replaced.
+      let erasePath = record.path;
+      if (process.platform === 'linux') {
+        const directory = path.dirname(record.path);
+        let fd = directories.get(directory);
+        if (fd === undefined) {
+          fd = fs.openSync(directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
+          directories.set(directory, fd);
+        }
+        const { dev, ino } = fs.fstatSync(fd, { bigint: true });
+        if (`${dev}:${ino}` !== record.directoryIdentity) return false;
+        erasePath = `/proc/self/fd/${fd}/${path.basename(record.path)}`;
+        if (fileVersion(erasePath) !== version) return false;
+      }
+      presentFiles.set(record.path, erasePath);
+    }
+
+    // Check the scanned inputs after checking target identity, with no await before unlink.
+    history.confirm();
+    for (const record of records) {
+      const erasePath = presentFiles.get(record.path);
+      if (erasePath) fs.unlinkSync(erasePath);
+      if (directoryIdentity(record.path) !== record.directoryIdentity) return false;
+      sessionsDb.completeTranscriptErasure(record.path, record.batchId);
+    }
+    return true;
+  } finally {
+    for (const fd of directories.values()) fs.closeSync(fd);
   }
-  return true;
 }
 
 /** Tries a committed removal immediately, or retries outstanding requests on a watcher tick. */

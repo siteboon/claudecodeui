@@ -913,20 +913,31 @@ export function useSidebarController({
     [paletteOps],
   );
 
-  const applySessionRemoval = useCallback(async ({ sessionIds, activeSessionIds, projectId }: SessionRemovalResult) => {
+  const reconcileRecentRemoval = useCallback(async (sessionIds: readonly string[]) => {
     const removed = new Set(sessionIds);
-    const active = new Set(activeSessionIds);
-    sessionIds.forEach((id) => onSessionDelete?.(id, active.has(id) ? projectId ?? undefined : undefined));
+    // Supersede outstanding pages before they can reinsert deleted rows. Let the
+    // post-removal response own the total instead of subtracting from a refreshed count.
     setRecentConversations((items) => items.filter((item) => !removed.has(item.sessionId)));
-    setRecentConversationsTotal((total) => Math.max(0, total - active.size));
-    await fetchArchivedSessions();
-  }, [fetchArchivedSessions, onSessionDelete]);
+    await fetchRecentConversationsPage(0, false);
+  }, [fetchRecentConversationsPage]);
+
+  const applySessionRemoval = useCallback(async ({ sessionIds, activeSessionIds, projectId }: SessionRemovalResult) => {
+    const active = new Set(activeSessionIds);
+    // Reconcile the project's count once for the entire branch, including off-page rows.
+    let projectRefreshRequested = false;
+    sessionIds.forEach((id) => {
+      const refreshProject = !projectRefreshRequested && active.has(id) && projectId;
+      onSessionDelete?.(id, refreshProject ? projectId : undefined);
+      if (refreshProject) projectRefreshRequested = true;
+    });
+    await Promise.all([reconcileRecentRemoval(sessionIds), fetchArchivedSessions()]);
+  }, [fetchArchivedSessions, onSessionDelete, reconcileRecentRemoval]);
 
   const removeSession = useCallback(async (session: PendingSessionRemoval, includeDescendants = false) => {
     const { sessionId, hardDelete, preview } = session;
     try {
-      const branchScope = includeDescendants ? preview?.scope : undefined;
-      const response = await api.deleteSession(sessionId, hardDelete, branchScope);
+      const confirmation = preview ? { expectedScope: preview.scope, includeDescendants } : undefined;
+      const response = await api.deleteSession(sessionId, hardDelete, confirmation);
       const { data } = await readApiJson<{ data: SessionRemovalResult }>(response);
       await applySessionRemoval(data);
     } catch (error) {
@@ -965,9 +976,16 @@ export function useSidebarController({
 
       const ready: PendingSessionRemoval = { ...pending, status: 'ready', preview };
       // Keep the one-click archive for a leaf. Only a branch needs a choice.
-      if (!hardDelete && preview.sessionCount === 1) {
-        setPendingDeletion(null);
-        await removeSession(ready);
+      if (!hardDelete && preview.sessionCount === 1 && !preview.singleBlockers.length) {
+        const submitting: PendingSessionRemoval = { ...ready, status: 'submitting' };
+        setPendingDeletion(submitting);
+        if (await removeSession(ready) === 'recheck') {
+          const refreshed = await api.sessionRemovalPreview(sessionId, hardDelete, { signal: request.signal });
+          const { data } = await readApiJson<{ data: SessionRemovalPreview }>(refreshed);
+          if (!request.signal.aborted) setPendingDeletion({ ...ready, preview: data });
+        } else {
+          setPendingDeletion((current) => current === submitting ? null : current);
+        }
       } else {
         setPendingDeletion(ready);
       }
@@ -1077,49 +1095,71 @@ export function useSidebarController({
     }
     sessionIds.forEach((sessionId) => deletingIds.add(sessionId));
 
-    // One request per id: the endpoint deletes a single session, and settling
-    // them all means one failure does not hide the sessions that did go.
-    const outcomes = await Promise.allSettled(
-      sessionIds.map(async (sessionId) => {
-        const response = await api.deleteSession(sessionId, hardDelete);
-        if (!response.ok) {
-          const errorText = await response.text();
-          throw new Error(`status ${response.status}: ${errorText}`);
+    const removeOne = async (sessionId: string) => {
+      const response = await api.deleteSession(sessionId, hardDelete);
+      if (response.ok) return { sessionIds: [sessionId], cleanupFailed: false };
+      try {
+        await readApiJson(response);
+      } catch (error) {
+        if (error instanceof ApiRequestError && error.code === 'SESSION_REMOVAL_CLEANUP_FAILED') {
+          const details = error.details as Partial<SessionRemovalResult> | undefined;
+          if (Array.isArray(details?.sessionIds) && details.sessionIds.includes(sessionId)) {
+            return { sessionIds: details.sessionIds, cleanupFailed: true };
+          }
         }
-        return sessionId;
-      }),
-    );
-    sessionIds.forEach((sessionId) => deletingIds.delete(sessionId));
-
-    const deletedSessionIds: string[] = [];
-    const failedSessionIds: string[] = [];
-    outcomes.forEach((outcome, index) => {
-      if (outcome.status === 'fulfilled') {
-        deletedSessionIds.push(outcome.value);
-      } else {
-        failedSessionIds.push(sessionIds[index]);
-        console.error('[Sidebar] Failed to delete session:', {
-          sessionId: sessionIds[index],
-          error: outcome.reason,
-        });
+        throw error;
       }
-    });
+      throw new Error(`Unexpected deletion response: ${response.status}`);
+    };
+
+    const deleted = new Set<string>();
+    const failed = new Map<string, unknown>();
+    let cleanupFailed = false;
+    let next = sessionIds;
+    try {
+      while (next.length) {
+        const outcomes = await Promise.allSettled(next.map(removeOne));
+        let committed = false;
+        outcomes.forEach((outcome, index) => {
+          const id = next[index];
+          if (outcome.status === 'rejected') {
+            failed.set(id, outcome.reason);
+            return;
+          }
+          committed = true;
+          failed.delete(id);
+          outcome.value.sessionIds.forEach((removedId) => deleted.add(removedId));
+          cleanupFailed ||= outcome.value.cleanupFailed;
+        });
+        // A selected Codex fork may have blocked removal of another selected
+        // session. Retry only once those reported blockers have actually committed.
+        next = committed ? [...failed].flatMap(([id, error]) => {
+          if (!(error instanceof ApiRequestError) || error.code !== 'SESSION_HISTORY_IN_USE') return [];
+          const details = error.details as { blockers?: Array<{ sessionId: string }> } | undefined;
+          const blockers = details?.blockers;
+          return Array.isArray(blockers) && blockers.length > 0 && blockers.every((item) => deleted.has(item.sessionId))
+            ? [id] : [];
+        }) : [];
+      }
+    } finally {
+      sessionIds.forEach((sessionId) => deletingIds.delete(sessionId));
+    }
+    const deletedSessionIds = [...deleted];
+    const failedSessionIds = [...failed.keys()];
+    for (const [sessionId, error] of failed) {
+      console.error('[Sidebar] Failed to delete session:', { sessionId, error });
+    }
 
     if (deletedSessionIds.length > 0) {
-      const deletedIdSet = new Set(deletedSessionIds);
-      deletedSessionIds.forEach((sessionId) => onSessionDelete?.(sessionId));
-      // Same bookkeeping as the single delete, batched: the recents feed is not
-      // refetched here, so the rows that just went are pruned from it by hand.
-      // Counted outside the updater so both updaters stay pure: React may run an
-      // updater twice, which would take the rows off the total twice.
-      const removed = recentConversations.filter((conversation) => deletedIdSet.has(conversation.sessionId)).length;
-      setRecentConversations((previous) =>
-        previous.filter((conversation) => !deletedIdSet.has(conversation.sessionId)),
-      );
-      if (removed > 0) {
-        setRecentConversationsTotal((total) => Math.max(0, total - removed));
-      }
-      await fetchArchivedSessions();
+      const [firstRemoved, ...remainingRemoved] = deletedSessionIds;
+      if (selectionProjectId) onSessionDelete?.(firstRemoved, selectionProjectId);
+      else onSessionDelete?.(firstRemoved);
+      remainingRemoved.forEach((sessionId) => onSessionDelete?.(sessionId));
+      await Promise.all([reconcileRecentRemoval(deletedSessionIds), fetchArchivedSessions()]);
+    }
+
+    if (cleanupFailed) {
+      alert(t('deleteConfirmation.removalCleanupFailed'));
     }
 
     if (failedSessionIds.length > 0) {
@@ -1137,7 +1177,7 @@ export function useSidebarController({
         }),
       );
     }
-  }, [activeSessions, backgroundSessionIds, fetchArchivedSessions, onSessionDelete, pendingDeletion, recentConversations, sessionSelection, t]);
+  }, [activeSessions, backgroundSessionIds, fetchArchivedSessions, onSessionDelete, pendingDeletion, reconcileRecentRemoval, sessionSelection, t]);
 
   const requestProjectDelete = useCallback(
     (project: Project) => {

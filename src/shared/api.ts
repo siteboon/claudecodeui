@@ -271,11 +271,11 @@ export const api = {
   // - hardDelete: remove the row and, by default, its persisted transcript file
   sessionRemovalPreview: (sessionId: string, hardDelete: boolean, options: ApiRequestOptions = {}) =>
     get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/removal${query({ force: hardDelete })}`, options),
-  deleteSession: (sessionId: string, hardDelete = false, branchScope?: string) =>
+  deleteSession: (sessionId: string, hardDelete = false, preview?: { expectedScope: string; includeDescendants: boolean }) =>
     del(`/api/providers/sessions/${encodeURIComponent(sessionId)}${query({
       force: hardDelete,
-      includeDescendants: Boolean(branchScope),
-      expectedScope: branchScope,
+      includeDescendants: preview?.includeDescendants ?? false,
+      expectedScope: preview?.expectedScope,
     })}`),
   getArchivedSessions: () => get('/api/providers/sessions/archived'),
   // Resolves one session (by app id or provider-native id) to its metadata and

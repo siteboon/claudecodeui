@@ -95,9 +95,13 @@ const normalizeSessionProvider = (session: ProjectSession): ProjectSession => ({
   __provider: getSessionProvider(session),
 });
 
+// Keep count membership on the same project snapshot as the total it describes.
+const SESSION_COUNT_IDS = Symbol('projectSessionCountIds');
+type CountedProject = Project & { [SESSION_COUNT_IDS]?: ReadonlySet<string> };
+
 const projectsHaveChanges = (
-  prevProjects: Project[],
-  nextProjects: Project[],
+  prevProjects: CountedProject[],
+  nextProjects: CountedProject[],
 ): boolean => {
   if (prevProjects.length !== nextProjects.length) {
     return true;
@@ -109,8 +113,13 @@ const projectsHaveChanges = (
       return true;
     }
 
+    const previousCounted = prevProject[SESSION_COUNT_IDS];
+    const nextCounted = nextProject[SESSION_COUNT_IDS];
+    const countMembershipChanged = previousCounted?.size !== nextCounted?.size
+      || Boolean(nextCounted && [...nextCounted].some((id) => !previousCounted?.has(id)));
     return (
-      nextProject.projectId !== prevProject.projectId ||
+      countMembershipChanged
+      || nextProject.projectId !== prevProject.projectId ||
       nextProject.displayName !== prevProject.displayName ||
       nextProject.fullPath !== prevProject.fullPath ||
       Boolean(nextProject.isStarred) !== Boolean(prevProject.isStarred) ||
@@ -206,12 +215,16 @@ const mergeExpandedSessionPages = (previousProjects: Project[], incomingProjects
 };
 
 const mergeProjectSessionPage = (
-  existingProject: Project,
+  existingProject: CountedProject,
   sessionsPage: ProjectSessionPage,
 ): Project => {
-  const mergedProject: Project = {
+  const mergedProject: CountedProject = {
     ...existingProject,
     sessions: mergeSessionProviderLists(existingProject.sessions ?? [], sessionsPage.sessions ?? []),
+    [SESSION_COUNT_IDS]: new Set([
+      ...(existingProject[SESSION_COUNT_IDS] ?? []),
+      ...(sessionsPage.sessions ?? []).map((session) => session.id),
+    ]),
   };
 
   const totalSessions = Number(sessionsPage.sessionMeta?.total ?? existingProject.sessionMeta?.total ?? 0);
@@ -252,7 +265,7 @@ const getSessionAliasIds = (event: SessionUpsertedEvent): Set<string> => {
  * watcher); new rows are prepended since the watcher only fires for sessions
  * with fresh activity. `sessionMeta.total` grows only on insert.
  */
-const upsertSessionIntoProject = (project: Project, event: SessionUpsertedEvent): Project => {
+const upsertSessionIntoProject = (project: CountedProject, event: SessionUpsertedEvent): Project => {
   const sessions = project.sessions ?? [];
   const aliasIds = getSessionAliasIds(event);
   const normalizedSession: ProjectSession = {
@@ -301,10 +314,20 @@ const upsertSessionIntoProject = (project: Project, event: SessionUpsertedEvent)
     inserted = true;
   }
 
-  const next: Project = { ...project, sessions: nextSessions };
+  const next: CountedProject = { ...project, sessions: nextSessions };
+  const previouslyCounted = project[SESSION_COUNT_IDS];
+  if (previouslyCounted && [...aliasIds].some((id) => id !== event.sessionId && previouslyCounted.has(id))) {
+    next[SESSION_COUNT_IDS] = new Set([
+      ...[...previouslyCounted].filter((id) => !aliasIds.has(id)),
+      event.sessionId,
+    ]);
+  }
   if (inserted) {
     const wasAncestor = sessions.some((session) => session.forkAncestors?.some((ancestor) => aliasIds.has(ancestor.id)));
     const total = Number(project.sessionMeta?.total ?? 0) + (wasAncestor ? 0 : 1);
+    if (!wasAncestor) {
+      next[SESSION_COUNT_IDS] = new Set([...(next[SESSION_COUNT_IDS] ?? []), event.sessionId]);
+    }
     next.sessionMeta = {
       ...project.sessionMeta,
       total,
@@ -326,12 +349,17 @@ const projectFromRegistration = (project: Project): Project => ({
   taskmaster: project.taskmaster,
 });
 
-const removeSessionFromProject = (project: Project, sessionIdToDelete: string, activeProjectId?: string): Project => {
+const removeSessionFromProject = (
+  project: CountedProject,
+  sessionIdToDelete: string,
+): Project => {
   const sessions = project.sessions ?? [];
   let changed = false;
+  let removedLoadedSession = false;
   const nextSessions = sessions.filter((session) => {
     if (session.id !== sessionIdToDelete) return true;
     changed = true;
+    removedLoadedSession = true;
     return false;
   }).map((session) => {
     const ancestors = session.forkAncestors;
@@ -339,15 +367,19 @@ const removeSessionFromProject = (project: Project, sessionIdToDelete: string, a
     changed = true;
     return { ...session, forkAncestors: ancestors.filter((ancestor) => ancestor.id !== sessionIdToDelete) };
   });
-  if (!changed && activeProjectId !== project.projectId) return project;
+  if (!changed) return project;
 
-  // A branch removal can affect active sessions outside the loaded pages.
-  const updatedProject: Project = {
+  // A refresh can already include the removal while keeping a cached next-page row.
+  // Subtract only when the row contributed to the current snapshot's count.
+  const counted = new Set(project[SESSION_COUNT_IDS]);
+  const decrement = removedLoadedSession && counted.delete(sessionIdToDelete) ? 1 : 0;
+  const updatedProject: CountedProject = {
     ...project,
     sessions: nextSessions,
+    [SESSION_COUNT_IDS]: counted,
   };
 
-  const totalSessions = Math.max(0, Number(project.sessionMeta?.total ?? 0) - 1);
+  const totalSessions = Math.max(0, Number(project.sessionMeta?.total ?? 0) - decrement);
   updatedProject.sessionMeta = {
     ...project.sessionMeta,
     total: totalSessions,
@@ -493,6 +525,16 @@ export function useProjectsState({
    * same payload — the workspace header and document title.
    */
   const projectsRequestIdRef = useRef(0);
+  // Pagination offsets belong to the applied project snapshot, independent of pending refreshes.
+  const projectsSnapshotVersion = useRef(0);
+  const recordFirstPages = useCallback((incoming: Project[]): CountedProject[] => {
+    const snapshot = incoming.map((project) => ({
+      ...project,
+      [SESSION_COUNT_IDS]: new Set((project.sessions ?? []).map((session) => session.id)),
+    }));
+    projectsSnapshotVersion.current++;
+    return snapshot;
+  }, []);
 
   useEffect(() => {
     sessionLookupRef.current = null;
@@ -546,12 +588,14 @@ export function useProjectsState({
         setIsLoadingProjects(true);
       }
       const response = await api.projects();
-      const projectData = (await response.json()) as Project[];
+      if (!response.ok) throw new Error(`Projects request failed (${response.status})`);
+      const incoming = (await response.json()) as Project[];
 
       if (projectsRequestIdRef.current !== requestId) {
         return;
       }
 
+      const projectData = recordFirstPages(incoming);
       setProjects((prevProjects) => {
         const projectsWithTaskMaster = mergeTaskMasterCache(projectData, prevProjects);
         const mergedProjects = mergeExpandedSessionPages(prevProjects, projectsWithTaskMaster);
@@ -601,7 +645,7 @@ export function useProjectsState({
         setIsLoadingProjects(false);
       }
     }
-  }, []);
+  }, [recordFirstPages]);
 
   const refreshProjectsSilently = useCallback(async () => {
     // Keep chat view stable while still syncing sidebar/session metadata in background.
@@ -1112,17 +1156,24 @@ export function useProjectsState({
         navigate('/');
       }
 
+      projectsSnapshotVersion.current++;
       setProjects((prevProjects) =>
-        prevProjects.map((project) => removeSessionFromProject(project, sessionIdToDelete, activeProjectId)),
+        prevProjects.map((project) => removeSessionFromProject(project, sessionIdToDelete)),
       );
+      // Reconcile off-page removals even if a refresh already applied their count.
+      if (activeProjectId) void refreshProjectsSilently();
     },
-    [clearSessionAttention, navigate],
+    [clearSessionAttention, navigate, refreshProjectsSilently],
   );
 
   const handleSidebarRefresh = useCallback(async () => {
+    const requestId = (projectsRequestIdRef.current += 1);
     try {
       const response = await api.projects();
-      const freshProjects = (await response.json()) as Project[];
+      if (!response.ok) throw new Error(`Projects request failed (${response.status})`);
+      const incoming = (await response.json()) as Project[];
+      if (projectsRequestIdRef.current !== requestId) return;
+      const freshProjects = recordFirstPages(incoming);
       const projectsWithTaskMaster = mergeTaskMasterCache(freshProjects, projects);
       const mergedProjects = mergeExpandedSessionPages(projects, projectsWithTaskMaster);
 
@@ -1161,13 +1212,17 @@ export function useProjectsState({
             : { ...refreshedSession, __provider: selectedSession.__provider };
 
         if (serialize(normalizedRefreshedSession) !== serialize(selectedSession)) {
-          setSelectedSession(normalizedRefreshedSession);
+          setSelectedSession((previous) => (
+            previous?.id === normalizedRefreshedSession.id ? normalizedRefreshedSession : previous
+          ));
         }
       }
     } catch (error) {
       console.error('Error refreshing sidebar:', error);
+    } finally {
+      if (projectsRequestIdRef.current === requestId) setIsLoadingProjects(false);
     }
-  }, [projects, selectedProject, selectedSession]);
+  }, [recordFirstPages, projects, selectedProject, selectedSession]);
 
   /**
    * Persists a new title for one session and writes it onto both local copies
@@ -1232,6 +1287,7 @@ export function useProjectsState({
       return;
     }
 
+    const snapshotVersion = projectsSnapshotVersion.current;
     const response = await api.projectSessions(projectId, {
       limit: 20,
       offset: loadedCount,
@@ -1250,7 +1306,7 @@ export function useProjectsState({
     }
 
     const sessionsPage = (await response.json()) as ProjectSessionPage;
-
+    if (snapshotVersion !== projectsSnapshotVersion.current) return;
     setProjects((previousProjects) =>
       previousProjects.map((candidate) => {
         if (candidate.projectId !== projectId) {

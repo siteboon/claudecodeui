@@ -20,7 +20,6 @@ import type {
 import {
   AppError,
   createNormalizedMessage,
-  extractFirstValidJsonlData,
   generateMessageId,
   readObjectRecord,
   sliceTailPage,
@@ -157,15 +156,37 @@ async function readCodexLiveTurnIds(filePath: string): Promise<string[]> {
   return turns.getLiveTurnIds();
 }
 
+type ObserveHistoryPath = (filePath: string) => Promise<void>;
+
+function readHistoryReference(payload: AnyRecord | null): { threadId: string; offset: number } | null {
+  if (payload?.history_base == null) return null;
+  const base = readObjectRecord(payload.history_base);
+  const threadId = readNonEmptyString(base?.thread_id);
+  const offset = base?.end_byte_offset;
+  if (!threadId || !/^[a-zA-Z0-9-]+$/.test(threadId)
+    || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) {
+    throw new AppError('Codex fork history has an invalid source boundary.', {
+      code: 'CODEX_HISTORY_SOURCE_INVALID', statusCode: 502,
+    });
+  }
+  return { threadId, offset };
+}
+
 /** Resolve reference-backed history without requiring the source to remain indexed. */
-async function findCodexHistorySource(filePath: string, threadId: string): Promise<string | null> {
+async function findCodexHistorySource(
+  filePath: string,
+  threadId: string,
+  observePath?: ObserveHistoryPath,
+): Promise<string | null> {
   const indexed = sessionsDb.getSessionByProviderSessionId(threadId);
   const recordedPath = (indexed?.provider === PROVIDER ? indexed.jsonl_path : null)
     ?? sessionsDb.getPendingTranscriptSource(PROVIDER, threadId);
   if (recordedPath) {
+    await observePath?.(recordedPath);
     try {
       if ((await fsp.stat(recordedPath)).isFile()) return recordedPath;
-    } catch {
+    } catch (error) {
+      if (observePath && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       // The native CLI can archive a rollout without updating the app row.
     }
   }
@@ -173,7 +194,7 @@ async function findCodexHistorySource(filePath: string, threadId: string): Promi
   const home = nativeStorageHome(filePath);
   if (home) {
     for (const storage of ['sessions', 'archived_sessions']) {
-      const found = await findFileWithSuffix(path.join(home, storage), `-${threadId}.jsonl`, 3);
+      const found = await findFileWithSuffix(path.join(home, storage), `-${threadId}.jsonl`, 3, observePath);
       if (found) return found;
     }
   }
@@ -187,90 +208,195 @@ function nativeStorageHome(filePath: string): string | null {
   return null;
 }
 
-async function collectNativeRollouts(directory: string, depth: number, paths: string[]): Promise<void> {
+async function collectNativeRollouts(
+  directory: string,
+  depth: number,
+  paths: Set<string>,
+  observePath: ObserveHistoryPath,
+): Promise<void> {
+  await observePath(directory);
   try {
     for (const entry of await fsp.readdir(directory, { withFileTypes: true })) {
       const entryPath = path.join(directory, entry.name);
-      if (entry.isDirectory() && depth > 0) await collectNativeRollouts(entryPath, depth - 1, paths);
-      if (entry.isFile() && entry.name.endsWith('.jsonl')) paths.push(entryPath);
+      if (entry.isDirectory() && depth > 0) await collectNativeRollouts(entryPath, depth - 1, paths, observePath);
+      if ((entry.isFile() || entry.isSymbolicLink()) && entry.name.endsWith('.jsonl')) paths.add(entryPath);
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
 }
 
-/**
- * Used by session removal to find indexed conversations whose native history
- * reaches a transcript that would be removed. Follow history_base (including
- * unindexed intermediates), since the app's fork tree and the native history
- * chain can differ and older copied forks have no history_base.
- */
+async function readHistorySource(
+  filePath: string,
+  boundary: number | undefined,
+  observePath?: ObserveHistoryPath,
+): Promise<{ path: string; offset: number } | null> {
+  const stream = fsSync.createReadStream(filePath, boundary === undefined ? {} : { end: boundary - 1 });
+  const lines = readline.createInterface({ input: stream, crlfDelay: Infinity });
+  try {
+    for await (const line of lines) {
+      let row: AnyRecord | null;
+      try { row = readObjectRecord(JSON.parse(line)); } catch { continue; }
+      if (row?.type !== 'session_meta') continue;
+      const reference = readHistoryReference(readObjectRecord(row.payload));
+      if (!reference) return null;
+      const source = await findCodexHistorySource(filePath, reference.threadId, observePath);
+      if (!source) throw new Error(`Unresolved Codex history source: ${reference.threadId}`);
+      return { path: source, offset: reference.offset };
+    }
+    return null;
+  } catch (error) {
+    if (observePath) throw error;
+    return null;
+  } finally {
+    lines.close();
+    stream.destroy();
+  }
+}
+
+/** The session-removal preview uses the same byte boundaries as the Codex history reader. */
 export async function findCodexHistoryDependents(
   transcriptPaths: ReadonlySet<string>,
   excludedSessionIds: ReadonlySet<string>,
-  options: { includeNative?: boolean } = {},
+  indexed?: ReturnType<typeof codexHistoryIndex>,
+  nativePaths: ReadonlySet<string> = new Set(),
+  observePath?: ObserveHistoryPath,
 ): Promise<Map<string, Set<string>>> {
   const dependents = new Map<string, Set<string>>();
-  if (transcriptPaths.size === 0) return dependents;
+  if (!transcriptPaths.size) return dependents;
 
-  const sourceByPath = new Map<string, Promise<string | null>>();
-  function readSource(filePath: string): Promise<string | null> {
-    const cached = sourceByPath.get(filePath);
-    if (cached) return cached;
-    const source = extractFirstValidJsonlData(filePath, (raw) => {
-      const row = readObjectRecord(raw);
-      if (row?.type !== 'session_meta') return null;
-      const base = readObjectRecord(readObjectRecord(row.payload)?.history_base);
-      return { threadId: readNonEmptyString(base?.thread_id), offset: base?.end_byte_offset };
-    }, options.includeNative ? (error) => {
+  async function canonicalPath(filePath: string): Promise<string | null> {
+    await observePath?.(filePath);
+    try {
+      return await fsp.realpath(filePath);
+    } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    } : undefined).then((meta) => meta?.threadId && /^[a-zA-Z0-9-]+$/.test(meta.threadId) &&
-      typeof meta.offset === 'number' && Number.isSafeInteger(meta.offset) && meta.offset >= 0
-      ? findCodexHistorySource(filePath, meta.threadId)
-      : null);
-    sourceByPath.set(filePath, source);
-    return source;
+      return null;
+    }
   }
 
-  const indexed = sessionsDb.getHistoryTranscriptPaths(PROVIDER);
-  const rows = indexed.filter((row) => !excludedSessionIds.has(row.session_id));
-  if (options.includeNative) {
-    const pendingPaths = sessionsDb.getPendingTranscriptErasures()
-      .filter((record) => record.provider === PROVIDER).map((record) => record.path);
-    const checkedPaths = new Set([...transcriptPaths, ...indexed.map((row) => path.resolve(row.jsonl_path))]);
-    const homes = new Set([...checkedPaths].map(nativeStorageHome).filter((home) => home !== null));
-    const nativePaths = [...pendingPaths];
-    for (const home of homes) {
-      for (const storage of ['sessions', 'archived_sessions']) {
-        await collectNativeRollouts(path.join(home, storage), 3, nativePaths);
-      }
-    }
-    for (const filePath of new Set(nativePaths)) {
-      if (!checkedPaths.has(filePath)) rows.push({ session_id: path.basename(filePath, '.jsonl'), jsonl_path: filePath });
-    }
+  const selected = new Map<string, Set<string>>();
+  for (const file of transcriptPaths) {
+    const canonical = await canonicalPath(file) ?? file;
+    const paths = selected.get(canonical) ?? new Set<string>();
+    paths.add(file);
+    selected.set(canonical, paths);
   }
-  // Only reference-backed files need their source resolved. Bound concurrent reads.
+  indexed ??= codexHistoryIndex();
+  const representedPaths = new Set([...transcriptPaths, ...indexed.map((row) => path.resolve(row.jsonl_path))]);
+  const rows = [
+    ...indexed.filter((row) => !excludedSessionIds.has(row.session_id)),
+    ...Array.from(nativePaths, (file) => ({ session_id: path.basename(file, '.jsonl'), jsonl_path: file }))
+      .filter((row) => !representedPaths.has(row.jsonl_path)),
+  ];
+  const cache = new Map<string, ReturnType<typeof readHistorySource>>();
   for (let offset = 0; offset < rows.length; offset += 12) {
     await Promise.all(rows.slice(offset, offset + 12).map(async (row) => {
-      let filePath = path.resolve(row.jsonl_path);
-      const visited = new Set([filePath]);
-      const sources = new Set(transcriptPaths.has(filePath) ? [filePath] : []);
-      while (visited.size < 128) {
-        const source = await readSource(filePath);
-        if (!source) break;
-        filePath = path.resolve(source);
-        if (visited.has(filePath)) break;
+      let filePath = await canonicalPath(row.jsonl_path);
+      if (!filePath) return; // Indexed rollouts can be missing independently of this removal.
+      const sources = new Set<string>();
+      const visited = new Set<string>();
+      let boundary: number | undefined;
+      while (filePath && !visited.has(filePath) && visited.size < 128) {
+        await observePath?.(filePath);
         visited.add(filePath);
-        if (transcriptPaths.has(filePath)) sources.add(filePath);
+        for (const source of selected.get(filePath) ?? []) sources.add(source);
+        if (boundary === 0) break;
+        const key = JSON.stringify([filePath, boundary]);
+        let read = cache.get(key);
+        if (!read) {
+          read = readHistorySource(filePath, boundary, observePath);
+          cache.set(key, read);
+        }
+        const reference = await read;
+        if (!reference) break;
+        filePath = await canonicalPath(reference.path);
+        if (!filePath && observePath) throw new Error('A referenced Codex transcript disappeared during removal.');
+        boundary = reference.offset;
       }
       if (sources.size) {
-        const existing = dependents.get(row.session_id);
-        if (existing) sources.forEach((source) => existing.add(source));
-        else dependents.set(row.session_id, sources);
+        const existing = dependents.get(row.session_id) ?? new Set<string>();
+        sources.forEach((source) => existing.add(source));
+        dependents.set(row.session_id, existing);
       }
     }));
   }
   return dependents;
+}
+
+function historyPathVersion(stats: fsSync.BigIntStats | undefined): string {
+  return stats ? [stats.dev, stats.ino, stats.ctimeNs, stats.mtimeNs, stats.size].join(':') : 'missing';
+}
+
+function codexHistoryIndex() {
+  return sessionsDb.getHistoryTranscriptPaths(PROVIDER).sort(
+    (a, b) => a.session_id.localeCompare(b.session_id) || a.jsonl_path.localeCompare(b.jsonl_path),
+  );
+}
+
+function pendingCodexPaths(): string[] {
+  return sessionsDb.getPendingTranscriptErasures().filter((record) => record.provider === PROVIDER)
+    .map((record) => record.path).sort();
+}
+
+/** Session removal and its erasure retry verify the same history inputs before committing or unlinking. */
+export async function scanCodexHistoryForErasure(
+  transcriptPaths: ReadonlySet<string>,
+  excludedSessionIds: ReadonlySet<string>,
+): Promise<{ dependents: Map<string, Set<string>>; confirm: () => void }> {
+  if (!transcriptPaths.size) return { dependents: new Map(), confirm: () => {} };
+  const pendingPaths = pendingCodexPaths();
+  const indexed = codexHistoryIndex();
+  const nativePaths = new Set(pendingPaths);
+  const observed = new Map<string, Promise<void>>();
+  const versions = new Map<string, string>();
+  const observePath = (filePath: string) => {
+    const previous = observed.get(filePath);
+    if (previous) return previous;
+    const observation = fsp.stat(filePath, { bigint: true }).then(
+      (stats) => { versions.set(filePath, historyPathVersion(stats)); },
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+        versions.set(filePath, historyPathVersion(undefined));
+      },
+    );
+    observed.set(filePath, observation);
+    return observation;
+  };
+  const homeInputs = [...transcriptPaths, ...indexed.map((row) => row.jsonl_path), ...pendingPaths];
+  const homes = new Set<string>();
+  const addNativeHome = (filePath: string) => {
+    const home = nativeStorageHome(path.resolve(filePath));
+    if (home) homes.add(home);
+  };
+  for (const filePath of new Set(homeInputs)) {
+    await observePath(filePath);
+    addNativeHome(filePath);
+    try {
+      addNativeHome(await fsp.realpath(filePath));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  for (const home of homes) {
+    for (const storage of ['sessions', 'archived_sessions']) {
+      await collectNativeRollouts(path.join(home, storage), 3, nativePaths, observePath);
+    }
+  }
+  const dependents = await findCodexHistoryDependents(transcriptPaths, excludedSessionIds, indexed, nativePaths, observePath);
+  return {
+    dependents,
+    confirm: () => {
+      if (JSON.stringify(codexHistoryIndex()) !== JSON.stringify(indexed)
+        || JSON.stringify(pendingCodexPaths()) !== JSON.stringify(pendingPaths)
+        || Array.from(versions).some(([filePath, version]) =>
+          historyPathVersion(fsSync.statSync(filePath, { bigint: true, throwIfNoEntry: false })) !== version)) {
+        throw new AppError('Codex history changed during removal. Review the sessions and try again.', {
+          code: 'SESSION_REMOVAL_SCOPE_CHANGED', statusCode: 409,
+        });
+      }
+    },
+  };
 }
 
 /**
@@ -312,17 +438,9 @@ async function* readCodexRolloutLines(
       }
       if (entry?.type === 'session_meta') {
         readMetadata = true;
-        const payload = readObjectRecord(entry.payload);
-        if (payload?.history_base != null) {
-          const base = readObjectRecord(payload.history_base);
-          const threadId = readNonEmptyString(base?.thread_id);
-          const offset = base?.end_byte_offset;
-          if (!threadId || !/^[a-zA-Z0-9-]+$/.test(threadId)
-            || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) {
-            throw new AppError('Codex fork history has an invalid source boundary.', {
-              code: 'CODEX_HISTORY_SOURCE_INVALID', statusCode: 502,
-            });
-          }
+        const reference = readHistoryReference(readObjectRecord(entry.payload));
+        if (reference) {
+          const { threadId, offset } = reference;
           const sourcePath = await findCodexHistorySource(canonicalPath, threadId);
           if (!sourcePath) {
             throw new AppError('The source transcript referenced by this Codex fork is unavailable.', {
@@ -1108,11 +1226,15 @@ async function findCodexSubagentRollout(
 }
 
 /** Depth-limited search for a file whose name ends with `suffix`. */
-async function findFileWithSuffix(directory: string, suffix: string, depth: number): Promise<string | null> {
+async function findFileWithSuffix(
+  directory: string, suffix: string, depth: number, observePath?: ObserveHistoryPath,
+): Promise<string | null> {
+  await observePath?.(directory);
   let entries;
   try {
     entries = await fsp.readdir(directory, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    if (observePath && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     return null;
   }
 
@@ -1132,7 +1254,7 @@ async function findFileWithSuffix(directory: string, suffix: string, depth: numb
   }
 
   for (const subdirectory of subdirectories) {
-    const match = await findFileWithSuffix(subdirectory, suffix, depth - 1);
+    const match = await findFileWithSuffix(subdirectory, suffix, depth - 1, observePath);
     if (match) {
       return match;
     }

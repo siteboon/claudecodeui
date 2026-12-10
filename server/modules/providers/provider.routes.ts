@@ -121,10 +121,6 @@ const parseOptionalBooleanQuery = (value: unknown, name: string): boolean | unde
   }
 
   const normalized = readOptionalQueryString(value);
-  if (!normalized) {
-    return undefined;
-  }
-
   if (normalized === 'true') {
     return true;
   }

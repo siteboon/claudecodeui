@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
 
 import type { PendingSessionRemoval } from '@/shared/types';
@@ -14,6 +14,11 @@ type SessionRemovalDialogProps = {
 
 /** Gives the sidebar's Projects, Conversations and Archive rows the same removal choices. */
 export function SessionRemovalDialog({ removal, onClose, onConfirm, onRetry, t }: SessionRemovalDialogProps) {
+  // Capture before child autofocus; cancellation unmounts this always-open dialog.
+  const opener = useRef(document.activeElement as HTMLElement | null);
+  useLayoutEffect(() => () => {
+    if (opener.current?.isConnected) opener.current.focus();
+  }, []);
   const titleId = useId();
   const descriptionId = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -45,7 +50,7 @@ export function SessionRemovalDialog({ removal, onClose, onConfirm, onRetry, t }
         role="alertdialog"
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
-        className="w-[calc(100%-2rem)] max-w-md overflow-hidden"
+        className="w-[calc(100%-2rem)] max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto"
       >
         <div className="space-y-3 p-5">
           <h2 id={titleId} className="text-base font-semibold">
