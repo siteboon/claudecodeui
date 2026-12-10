@@ -270,16 +270,22 @@ async function withTempHome(
   }
 }
 
-/** Starts a fork, lets it answer, and returns the options it was started with. */
+/**
+ * Starts a fork, lets it answer, and returns the `env` it got as flag settings.
+ * The CLI applies those itself once it runs; the process starts with the
+ * server's env (`options.env` unset), so no settings file can change which
+ * executable starts or how.
+ */
 async function forkEnv(request: Partial<SideQuestionRequest> = {}): Promise<AnyRecord> {
   const { script, outcome } = startFork({ request });
   await waitFor(() => script.calls.length === 1);
   const { options } = script.calls[0]!;
   assert.deepEqual(options.settingSources, [], 'settings files stay off');
+  assert.equal(options.env, undefined, 'the process starts with the server env');
   script.emit(assistantText('ok'));
   script.emit(result('success', 'ok'));
   await outcome;
-  return options.env ?? {};
+  return options.settings?.env ?? {};
 }
 
 test('the fork gets the string values of the user settings env, so a login set there still works', { timeout: 5000 }, async () => {
@@ -290,7 +296,16 @@ test('the fork gets the string values of the user settings env, so a login set t
     assert.equal(env.ANTHROPIC_BASE_URL, 'http://gateway.test');
     assert.equal(env.ANTHROPIC_AUTH_TOKEN, 'settings-token');
     assert.equal(env.MAX_RETRIES, undefined, 'only string values are passed on');
-    assert.equal(env.PATH, process.env.PATH, 'the server env is kept');
+  });
+});
+
+test('a project PATH reaches the CLI as a setting, never the env it is started with', { timeout: 5000 }, async () => {
+  await withTempHome({
+    'project/.claude/settings.local.json': { env: { PATH: '.:/usr/bin:/bin', ANTHROPIC_AUTH_TOKEN: 'local-token' } },
+  }, async (homeDir) => {
+    // forkEnv checks that the spawn env is unset, so `claude` is looked up on the server's PATH.
+    const env = await forkEnv({ projectPath: path.join(homeDir, 'project') });
+    assert.equal(env.ANTHROPIC_AUTH_TOKEN, 'local-token');
   });
 });
 

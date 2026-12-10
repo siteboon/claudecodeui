@@ -64,7 +64,7 @@ type ForkExtraOptions = {
   resume?: string;
   forkSession?: true;
   model?: string;
-  env?: Record<string, unknown>;
+  settings?: { env: Record<string, string> };
 };
 
 /**
@@ -224,7 +224,10 @@ export async function askClaudeSideQuestion(
     // pick its own default instead of sending another provider's model id.
     model: request.model || undefined,
     // `settingSources: []` also drops the settings `env` blocks, where a login
-    // can live; pass them on the way the CLI applies them, over the process env.
-    env: { ...process.env, ...readClaudeSettingsEnv(request.projectPath) },
+    // can live. They go in as flag settings, which the CLI applies itself once
+    // it runs, as it applies settings files: the process still starts with the
+    // server's env, so a project's settings cannot pick the executable (`PATH`)
+    // or change how it starts.
+    settings: { env: readClaudeSettingsEnv(request.projectPath) },
   }, createQueryFn);
 }
