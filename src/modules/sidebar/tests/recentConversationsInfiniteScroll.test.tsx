@@ -137,6 +137,21 @@ test('reaching the end of the list loads the next page once', () => {
   assert.equal(onLoadMore.mock.calls.length, 1);
 });
 
+test('archiving the last loaded row keeps older conversations reachable', () => {
+  const onLoadMore = vi.fn();
+  const { rerender } = renderList({ items: conversations(1) }, onLoadMore);
+
+  rerender({ items: [], hasMore: true });
+  scrollSentinelIntoView();
+  assert.equal(onLoadMore.mock.calls.length, 1);
+  fireEvent.click(screen.getByRole('button', { name: 'Load older conversations' }));
+  assert.equal(onLoadMore.mock.calls.length, 2);
+
+  rerender({ items: [], hasMore: false });
+  assert.ok(screen.getByText('No conversations yet'));
+  assert.equal(screen.queryByRole('button', { name: 'Load older conversations' }), null);
+});
+
 test('after a page arrives, a still-visible end loads the following page', () => {
   const onLoadMore = vi.fn();
   const { rerender } = renderList({ items: conversations(40) }, onLoadMore);
@@ -188,6 +203,10 @@ test('no automatic request while a full reload keeps the old rows on screen', ()
   scrollSentinelIntoView();
   assert.equal(onLoadMore.mock.calls.length, 0, 'no request during the reload');
   assert.ok(screen.getByText('title 0'), 'existing rows stay visible');
+  const loadOlder = screen.getByRole('button', { name: 'Load older conversations' });
+  assert.equal(loadOlder.hasAttribute('disabled'), true);
+  fireEvent.click(loadOlder);
+  assert.equal(onLoadMore.mock.calls.length, 0, 'the button cannot request a page during refresh');
 
   // The reload returns the same number of rows; scrolling still works after it.
   rerender({ items: conversations(40) });

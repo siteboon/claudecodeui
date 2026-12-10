@@ -8,7 +8,7 @@ import type { ServerEvent,
   LLMProvider,
   LoadingProgress,
   Project,
-  ProjectSession,IsSessionProcessing } from '@/shared/types';
+  ProjectSession, IsSessionProcessing, SubscribeToWorkspaceTitleRenames } from '@/shared/types';
 import { mergeProjectSelectionMetadata } from '@/modules/project-workspace/utils/projectSelectionMetadata';
 import { readSelectedProvider } from '@/shared/selectedProvider';
 
@@ -1168,6 +1168,14 @@ export function useProjectsState({
     }
   }, [projects, selectedProject, selectedSession]);
 
+  // A sidebar can capture its feed title when a workspace rename starts, then
+  // reconcile on confirmation without treating ordinary project reads as renames.
+  const workspaceTitleRenameListeners = useRef(new Set<Parameters<SubscribeToWorkspaceTitleRenames>[0]>());
+  const subscribeToWorkspaceTitleRenames = useCallback<SubscribeToWorkspaceTitleRenames>((begin) => {
+    workspaceTitleRenameListeners.current.add(begin);
+    return () => { workspaceTitleRenameListeners.current.delete(begin); };
+  }, []);
+
   /**
    * Persists a new title for one session and writes it onto both local copies
    * — the sidebar row in `projects` and the workspace header's `selectedSession`
@@ -1175,7 +1183,7 @@ export function useProjectsState({
    * does not broadcast a `session_upserted`, so nothing else would refresh the
    * header. Patching in place rather than refetching also keeps every session
    * page the sidebar has loaded past the first. The sidebar's Conversations
-   * list folds the new title in from `projects` itself.
+   * list receives the confirmed write separately.
    *
    * Resolves `false` when the backend refused the rename; transport errors
    * propagate so the caller can tell the two apart, as the sidebar does.
@@ -1186,12 +1194,14 @@ export function useProjectsState({
       return false;
     }
 
+    const confirmTitle = Array.from(workspaceTitleRenameListeners.current, (begin) => begin(sessionIdToRename, trimmed));
     const response = await api.renameSession(sessionIdToRename, trimmed);
     if (!response.ok) {
       console.error('[Workspace] Failed to rename session:', response.status);
       return false;
     }
 
+    confirmTitle.forEach((confirm) => confirm());
     setProjects((previousProjects) => {
       let changed = false;
       const nextProjects = previousProjects.map((project) => {
@@ -1293,6 +1303,7 @@ export function useProjectsState({
       isLoading: isLoadingProjects,
       loadingProgress,
       onRefresh: handleSidebarRefresh,
+      subscribeToWorkspaceTitleRenames,
       onShowSettings: () => setShowSettings(true),
       showSettings,
       settingsInitialTab,
@@ -1316,6 +1327,7 @@ export function useProjectsState({
       selectedProject,
       selectedSession,
       showSettings,
+      subscribeToWorkspaceTitleRenames,
     ],
   );
 

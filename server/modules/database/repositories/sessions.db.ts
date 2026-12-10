@@ -26,6 +26,7 @@ type SessionRow = {
 type RecentSessionsPage = {
   sessions: SessionRow[];
   total: number;
+  revision: number;
 };
 
 // The caller's transaction replaces a duplicate row; preserve pin ordering and
@@ -82,6 +83,12 @@ function normalizeSessionRows(rows: SessionRow[]): SessionRow[] {
 function normalizeProjectPathForProvider(provider: string, projectPath: string): string {
   void provider;
   return normalizeProjectPath(projectPath);
+}
+
+function readRecentSessionsRevision(db: ReturnType<typeof getConnection>): number {
+  const { revision } = db.prepare('SELECT revision FROM recent_sessions_revision WHERE id = 1')
+    .get() as { revision: number };
+  return revision;
 }
 
 export const sessionsDb = {
@@ -602,13 +609,16 @@ export const sessionsDb = {
     return row ?? null;
   },
 
-  updateSessionCustomName(sessionId: string, customName: string): void {
+  updateSessionCustomName(sessionId: string, customName: string): number {
     const db = getConnection();
-    db.prepare(
-      `UPDATE sessions
-       SET custom_name = ?
-       WHERE session_id = ?`
-    ).run(customName, sessionId);
+    return db.transaction(() => {
+      db.prepare(
+        `UPDATE sessions
+         SET custom_name = ?
+         WHERE session_id = ?`
+      ).run(customName, sessionId);
+      return readRecentSessionsRevision(db);
+    })();
   },
 
   getSessionById(sessionId: string): SessionRow | null {
@@ -742,30 +752,34 @@ export const sessionsDb = {
       sessions.isArchived = 0
       AND (projects.isArchived IS NULL OR projects.isArchived = 0)
     `;
-    const rows = db
-      .prepare(
-        `SELECT sessions.*
-         FROM sessions
-         LEFT JOIN projects ON projects.project_path = sessions.project_path
-         WHERE ${visibilityClause}
-         ORDER BY julianday(COALESCE(sessions.updated_at, sessions.created_at)) DESC,
-                  sessions.session_id DESC
-         LIMIT ? OFFSET ?`
-      )
-      .all(limit, offset) as SessionRow[];
-    const countRow = db
-      .prepare(
-        `SELECT COUNT(*) AS count
-         FROM sessions
-         LEFT JOIN projects ON projects.project_path = sessions.project_path
-         WHERE ${visibilityClause}`
-      )
-      .get() as { count: number } | undefined;
+    // Hold the same SQLite snapshot for the page, its count, and its revision.
+    return db.transaction(() => {
+      const rows = db
+        .prepare(
+          `SELECT sessions.*
+           FROM sessions
+           LEFT JOIN projects ON projects.project_path = sessions.project_path
+           WHERE ${visibilityClause}
+           ORDER BY julianday(COALESCE(sessions.updated_at, sessions.created_at)) DESC,
+                    sessions.session_id DESC
+           LIMIT ? OFFSET ?`
+        )
+        .all(limit, offset) as SessionRow[];
+      const page = db
+        .prepare(
+          `SELECT COUNT(*) AS total
+           FROM sessions
+           LEFT JOIN projects ON projects.project_path = sessions.project_path
+           WHERE ${visibilityClause}`
+        )
+        .get() as { total: number };
 
-    return {
-      sessions: normalizeSessionRows(rows),
-      total: Number(countRow?.count ?? 0),
-    };
+      return {
+        sessions: normalizeSessionRows(rows),
+        total: page.total,
+        revision: readRecentSessionsRevision(db),
+      };
+    })();
   },
 
   /**
