@@ -6,6 +6,20 @@ import mime from 'mime-types';
 
 import { getGlobalImageAssetsDir, toPosixPath } from '@/shared/image-attachments.js';
 
+// iPhone photos: declared mime type, filename extension, and the ISO-BMFF
+// `ftyp` brands that identify a HEIC/HEIF still image whatever the client
+// declared. The extension list also covers `.hif`, which some cameras use.
+const HEIC_MIME_TYPES = new Set([
+  'image/heic',
+  'image/heic-sequence',
+  'image/heif',
+  'image/heif-sequence',
+]);
+const HEIC_FILE_EXTENSIONS = new Set(['.heic', '.heif', '.hif']);
+const HEIC_FTYP_BRANDS = new Set([
+  'heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'hevm', 'hevs', 'mif1', 'msf1',
+]);
+
 /**
  * Image mime types accepted for chat attachment uploads. SVG is allowed for
  * storage/preview even though some providers (Claude API) skip it at send time.
@@ -18,28 +32,12 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/gif',
   'image/webp',
   'image/svg+xml',
-  'image/heic',
-  'image/heic-sequence',
-  'image/heif',
-  'image/heif-sequence',
+  ...HEIC_MIME_TYPES,
 ]);
 
-// iPhone photos: extension, declared mime type, and the ISO-BMFF `ftyp` brands
-// that identify a HEIC/HEIF still image regardless of what the client declared.
-const HEIC_FILE_EXTENSIONS = new Set(['.heic', '.heif', '.hif']);
-const HEIC_MIME_TYPES = new Set([
-  'image/heic',
-  'image/heic-sequence',
-  'image/heif',
-  'image/heif-sequence',
-]);
-const HEIC_FTYP_BRANDS = new Set([
-  'heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'hevm', 'hevs', 'mif1', 'msf1',
-]);
-
-// A converted photo is re-encoded at the lower quality only when the first pass
-// lands above the 5 MB per-image limit the Claude API enforces, which only
-// happens for very large (24 MP and up) iPhone stills.
+// The Claude API rejects images above 5 MB, which only a very large (24 MP and
+// up) iPhone still can reach at the default quality. The fallback pass shrinks
+// those; a photo that stays above the limit is no worse off than today.
 const HEIC_JPEG_QUALITY = 0.8;
 const HEIC_JPEG_FALLBACK_QUALITY = 0.6;
 const HEIC_JPEG_SIZE_LIMIT_BYTES = 4 * 1024 * 1024;
@@ -75,12 +73,11 @@ export function isAllowedImageMimeType(mimeType: string): boolean {
  * is never treated as a photo.
  * Used by the assets routes through this service.
  */
-export function isAllowedImageUpload(file: { originalname?: string; mimetype: string }): boolean {
+export function isAllowedImageUpload(file: { originalname: string; mimetype: string }): boolean {
   if (isAllowedImageMimeType(file.mimetype.toLowerCase())) {
     return true;
   }
-  const name = typeof file.originalname === 'string' ? file.originalname : '';
-  return HEIC_FILE_EXTENSIONS.has(path.extname(name).toLowerCase());
+  return HEIC_FILE_EXTENSIONS.has(path.extname(file.originalname).toLowerCase());
 }
 
 /** Creates the global `~/.cloudcli/assets` folder if needed and returns it. */
@@ -90,11 +87,11 @@ export async function ensureImageAssetsDir(): Promise<string> {
   return assetsDir;
 }
 
-/** Storage record for one uploaded file, shared by both routes through this service. */
-function recordForStoredFile(file: UploadedFile): StoredImageAsset {
+/** Storage record for one uploaded file, in the assets folder the caller resolved. */
+function recordForStoredFile(file: UploadedFile, assetsDir: string): StoredImageAsset {
   return {
     name: file.originalname,
-    path: toPosixPath(path.join(getGlobalImageAssetsDir(), file.filename)),
+    path: toPosixPath(path.join(assetsDir, file.filename)),
     size: file.size,
     mimeType: file.mimetype,
   };
@@ -143,9 +140,11 @@ async function isHeicUpload(file: UploadedFile, absolutePath: string): Promise<b
 
 /**
  * Converts HEIC bytes to JPEG. heic-convert is a WASM build of libheif, so this
- * needs no ImageMagick or other system binary on Linux, macOS or Windows. The
- * second pass exists only to keep an unusually large photo under the provider
- * image limit. Used by {@link buildConvertedImageRecords}.
+ * needs no ImageMagick or other system binary on Linux, macOS or Windows.
+ * libheif applies the HEIF rotation during the decode, so the JPEG is upright;
+ * re-encoding also drops the EXIF block, including the GPS tags of the original.
+ * The second pass exists only to keep an unusually large photo under the
+ * provider image limit. Used by {@link buildConvertedImageRecords}.
  */
 async function convertHeicBufferToJpeg(buffer: Buffer): Promise<Buffer> {
   const jpeg = Buffer.from(await heicConvert({
@@ -181,7 +180,7 @@ export async function buildConvertedImageRecords(
   for (const file of files) {
     const sourcePath = path.join(assetsDir, file.filename);
     if (!(await isHeicUpload(file, sourcePath))) {
-      records.push(recordForStoredFile(file));
+      records.push(recordForStoredFile(file, assetsDir));
       continue;
     }
 
@@ -200,7 +199,7 @@ export async function buildConvertedImageRecords(
       const message = error instanceof Error ? error.message : String(error);
       console.warn(`[Attachments] HEIC conversion failed for ${file.filename}: ${message}`);
       await fs.rm(jpegPath, { force: true }).catch(() => undefined);
-      records.push(recordForStoredFile(file));
+      records.push(recordForStoredFile(file, assetsDir));
     }
   }
 

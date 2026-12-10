@@ -2,6 +2,7 @@ import express from 'express';
 import multer from 'multer';
 
 import { createAssetUploadMiddleware, INVALID_IMAGE_TYPE } from '@/modules/assets/upload.middleware.js';
+import { asyncHandler } from '@/shared/utils.js';
 import {
   buildConvertedImageRecords,
   ensureImageAssetsDir,
@@ -52,14 +53,14 @@ const attachmentUpload = multer({
  */
 router.post('/images', createAssetUploadMiddleware(upload.array('images', IMAGE_UPLOAD_LIMITS.files), {
   kind: 'images', maxBytes: IMAGE_UPLOAD_LIMITS.fileSize, maxFiles: IMAGE_UPLOAD_LIMITS.files,
-}), async (req, res) => {
+}), asyncHandler(async (req, res) => {
   const files = Array.isArray(req.files) ? req.files : [];
   if (files.length === 0) {
     return res.status(400).json({ error: 'No image files provided' });
   }
 
   res.json({ images: await buildConvertedImageRecords(files) });
-});
+}));
 
 /**
  * Stores provider-neutral chat attachments. Files of any MIME type are
@@ -69,14 +70,14 @@ router.post('/images', createAssetUploadMiddleware(upload.array('images', IMAGE_
  */
 router.post('/files', createAssetUploadMiddleware(attachmentUpload.array('files', FILE_UPLOAD_LIMITS.files), {
   kind: 'files', maxBytes: FILE_UPLOAD_LIMITS.fileSize, maxFiles: FILE_UPLOAD_LIMITS.files,
-}), async (req, res) => {
+}), asyncHandler(async (req, res) => {
   const files = Array.isArray(req.files) ? req.files : [];
   if (files.length === 0) {
     return res.status(400).json({ error: 'No files provided' });
   }
 
   res.json({ attachments: await buildConvertedImageRecords(files) });
-});
+}));
 
 /**
  * Serves one stored image asset by filename. Only files directly inside the
