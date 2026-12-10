@@ -108,16 +108,20 @@ test('session_created is swallowed and persisted as the provider-id mapping', as
   });
 });
 
-test('canonical mapping updates fork lineage for an already connected client', async () => {
+async function assertConnectedForkLineage(replacesProviderSession: boolean): Promise<void> {
   await withIsolatedDatabase(async () => {
     const projectPath = '/workspace/demo';
+    const provider = replacesProviderSession ? 'claude' : 'codex';
     projectsDb.createProjectPath(projectPath, 'Demo');
-    sessionsDb.createAppSession('canonical-parent', 'codex', projectPath, 'Canonical parent');
-    sessionsDb.createSession('native-parent', 'codex', projectPath, 'Native parent');
-    sessionsDb.createSession('first-fork', 'codex', projectPath, 'First fork', undefined, undefined, null, 'native-parent');
-    sessionsDb.createSession('second-fork', 'codex', projectPath, 'Second fork', undefined, undefined, null, 'native-parent');
-    sessionsDb.createSession('nested-fork', 'codex', projectPath, 'Nested fork', undefined, undefined, null, 'first-fork');
-    sessionsDb.createSession('unrelated', 'codex', projectPath, 'Unrelated');
+    sessionsDb.createAppSession('canonical-parent', provider, projectPath, 'Canonical parent');
+    if (replacesProviderSession) {
+      sessionsDb.assignProviderSessionId('canonical-parent', 'previous-native-parent');
+    }
+    sessionsDb.createSession('native-parent', provider, projectPath, 'Native parent');
+    sessionsDb.createSession('first-fork', provider, projectPath, 'First fork', undefined, undefined, null, 'native-parent');
+    sessionsDb.createSession('second-fork', provider, projectPath, 'Second fork', undefined, undefined, null, 'native-parent');
+    sessionsDb.createSession('nested-fork', provider, projectPath, 'Nested fork', undefined, undefined, null, 'first-fork');
+    sessionsDb.createSession('unrelated', provider, projectPath, 'Unrelated');
     const linkedIds = sessionsDb.reconcileNativeForks();
     const connection = new FakeConnection();
     connectedClients.add(connection);
@@ -144,17 +148,19 @@ test('canonical mapping updates fork lineage for an already connected client', a
 
     const run = chatRunRegistry.startRun({
       appSessionId: 'canonical-parent',
-      provider: 'codex',
-      providerSessionId: null,
+      provider,
+      providerSessionId: replacesProviderSession ? 'previous-native-parent' : null,
       connection: null,
       userId: null,
     });
     assert.ok(run);
+    run.replacesProviderSession = replacesProviderSession;
     run.writer.setSessionId('native-parent');
     run.writer.setSessionId('native-parent');
     // With a named project, summary building needs only microtasks.
     await setImmediate();
 
+    assert.equal(sessionsDb.getSessionById('canonical-parent')?.provider_session_id, 'native-parent');
     const updatedIds = connection.frames.map((frame) => frame.sessionId);
     assert.equal(updatedIds[0], 'canonical-parent', 'announce the canonical parent before its forks');
     assert.deepEqual(updatedIds.slice(1).sort(), ['first-fork', 'nested-fork', 'second-fork']);
@@ -163,6 +169,14 @@ test('canonical mapping updates fork lineage for an already connected client', a
     assert.deepEqual(lineage('second-fork'), ['canonical-parent', ['canonical-parent']]);
     assert.deepEqual(lineage('nested-fork'), ['first-fork', ['first-fork', 'canonical-parent']]);
   });
+}
+
+test('canonical mapping updates fork lineage for an already connected client', async () => {
+  await assertConnectedForkLineage(false);
+});
+
+test('canonical mapping updates fork lineage after replacing the Claude transcript', async () => {
+  await assertConnectedForkLineage(true);
 });
 
 test('complete marks the run finished and duplicate completes are dropped', async () => {
