@@ -33,10 +33,15 @@ async function loadCapabilities(): Promise<Partial<Record<LLMProvider, ProviderC
   inFlightRequest = (async () => {
     try {
       const response = await api.providers.capabilities();
+      if (!response.ok) {
+        return {};
+      }
       const body = (await response.json()) as { success?: boolean; data?: { providers?: ProviderCapabilityRow[] } };
-      const rows = body.success && Array.isArray(body.data?.providers) ? body.data.providers : [];
+      if (!body.success || !Array.isArray(body.data?.providers)) {
+        return {};
+      }
       const byProvider: Partial<Record<LLMProvider, ProviderCapabilityRow>> = {};
-      for (const row of rows) {
+      for (const row of body.data.providers) {
         byProvider[row.provider] = row;
       }
       cachedCapabilities = byProvider;

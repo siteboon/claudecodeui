@@ -154,6 +154,33 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsSteering: false,
     supportsContextClearing: false,
   },
+  antigravity: {
+    provider: 'antigravity',
+    // agy supports plan (read-only), accept-edits, explicit bypassPermissions
+    // (--dangerously-skip-permissions), and default (no blanket bypass).
+    permissionModes: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
+    defaultPermissionMode: 'default',
+    // agy's print mode takes no attachment arguments, and this runtime does not
+    // forward upload paths into the prompt, so the composer hides attachments
+    // rather than accepting files that would never reach the model.
+    supportsImages: false,
+    supportsFiles: false,
+    supportsAbort: true,
+    // Print mode has no channel back for a permission prompt.
+    supportsPermissionRequests: false,
+    // agy reports per-turn usage on its result event, and the runtime forwards
+    // it as the composer's context-window reading.
+    supportsTokenUsage: true,
+    // agy publishes one id per effort tier; the adapter keeps the tiers apart
+    // from the family and recombines them, so effort is a real knob here.
+    supportsEffort: true,
+    effortLevels: ['low', 'medium', 'high', 'xhigh'],
+    supportsMessageEditing: false,
+    supportsSessionForking: true,
+    supportsSideQuestions: false,
+    supportsSteering: false,
+    supportsContextClearing: false,
+  },
 };
 
 /**
