@@ -294,6 +294,14 @@
     "forkFromHere": "Fork dari sini",
     "answeredBy": "Dijawab oleh {{model}}"
   },
+  "quote": {
+    "reply": "Kutip dalam balasan",
+    "replyInNewSession": "Kutip di sesi baru",
+    "copy": "Salin",
+    "menuLabel": "Tindakan teks terpilih",
+    "goToSource": "Buka pesan yang dikutip",
+    "untitledSource": "sesi sebelumnya"
+  },
   "export": {
     "trigger": "Ekspor percakapan",
     "heading": "Ekspor sebagai",
