@@ -88,6 +88,8 @@ export type ProviderRuntimeGateway = SideQuestionRuntime & {
   steer(provider: LLMProvider, sessionId: string, command: string, options: AnyRecord): Promise<boolean>;
   /** Whether a provider runtime still holds background work for the session after its turn ended. */
   hasBackgroundWork(sessionId: string): boolean;
+  /** Whether a new turn with these options would stop none of the session's background work. */
+  canTakeOver(provider: LLMProvider, sessionId: string, options: AnyRecord): boolean;
   resolveToolApproval(requestId: string, payload: ProviderPermissionDecision): void;
   getPendingApprovalsForSession(sessionId: string): unknown[];
 };
@@ -179,6 +181,53 @@ type ResolvedSendTarget = {
   session: NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
   provider: LLMProvider;
 };
+
+/** The options a provider runtime gets for a turn of this session. */
+function buildRuntimeOptions(
+  sessionId: string,
+  session: ResolvedSendTarget['session'],
+  clientOptions: AnyRecord,
+  extraRuntimeOptions: AnyRecord = {},
+): AnyRecord {
+  const uniqueAttachments = readVerifiedAttachments(clientOptions);
+
+  // The provider runtimes receive the stable app session id. When their
+  // CLI/SDK needs the provider-native id for resume, they resolve it from the
+  // session row themselves (sessionsService.resolveProviderSessionId).
+  // Brand-new sessions have no provider id yet, so the runtime starts fresh
+  // and announces one, which the gateway writer captures and maps back to the
+  // app session id.
+  return {
+    ...clientOptions,
+    ...extraRuntimeOptions,
+    // Attachments are re-validated server-side: only direct children of the
+    // global upload store may reach provider runtimes or their file tools.
+    attachments: uniqueAttachments,
+    images: uniqueAttachments.filter(isImageAttachmentDescriptor),
+    files: uniqueAttachments.filter((descriptor) => !isImageAttachmentDescriptor(descriptor)),
+    sessionId,
+    cwd: clientOptions.cwd ?? session.project_path ?? undefined,
+    projectPath: session.project_path ?? clientOptions.projectPath,
+  };
+}
+
+/**
+ * Whether a turn with these options could start on the session right now
+ * without stopping background work: none is held, or the held process takes it.
+ */
+export function canStartTurnWithoutStoppingWork(
+  sessionId: string,
+  clientOptions: AnyRecord,
+  runtime: ProviderRuntimeGateway,
+): boolean {
+  const session = sessionsDb.getSessionById(sessionId);
+  if (!session) {
+    return false;
+  }
+  return runtime.canTakeOver(
+    session.provider as LLMProvider, sessionId, buildRuntimeOptions(sessionId, session, clientOptions),
+  );
+}
 
 /**
  * Shared front half of `chat.send` and `chat.edit-send`: the session row and
@@ -273,26 +322,7 @@ async function dispatchRun(
   const clientOptions = (data.options ?? {}) as AnyRecord;
   const command = typeof data.content === 'string' ? data.content : '';
 
-  const uniqueAttachments = readVerifiedAttachments(clientOptions);
-
-  // The provider runtimes receive the stable app session id. When their
-  // CLI/SDK needs the provider-native id for resume, they resolve it from the
-  // session row themselves (sessionsService.resolveProviderSessionId).
-  // Brand-new sessions have no provider id yet, so the runtime starts fresh
-  // and announces one, which the gateway writer captures and maps back to the
-  // app session id.
-  const runtimeOptions: AnyRecord = {
-    ...clientOptions,
-    ...extraRuntimeOptions,
-    // Attachments are re-validated server-side: only direct children of the
-    // global upload store may reach provider runtimes or their file tools.
-    attachments: uniqueAttachments,
-    images: uniqueAttachments.filter(isImageAttachmentDescriptor),
-    files: uniqueAttachments.filter((descriptor) => !isImageAttachmentDescriptor(descriptor)),
-    sessionId,
-    cwd: clientOptions.cwd ?? session.project_path ?? undefined,
-    projectPath: session.project_path ?? clientOptions.projectPath,
-  };
+  const runtimeOptions = buildRuntimeOptions(sessionId, session, clientOptions, extraRuntimeOptions);
 
   let failure: string | null = null;
   try {

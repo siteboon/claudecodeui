@@ -177,6 +177,7 @@ test('a steer refused because the turn had ended is queued as the next turn, lea
   });
   await vi.waitFor(() => assert.equal(queued.get('session-1')?.content, 'one more thing'));
 
+  assert.equal(queued.get('session-1')?.options?.joinHeldWork, true, 'the server may send it past held work');
   assert.deepEqual(view.result.current.pendingSteers, []);
   assert.equal(view.result.current.queuedDraft?.content, 'one more thing');
   assert.equal(view.result.current.input, 'half-typed', 'the composer is not touched');
