@@ -1337,6 +1337,9 @@ type McpImportMode = 'form' | 'json';
 
 //----------------- PLUGINS ------------
 
+/** Where a plugin's UI can appear: 'tab' is a workspace tab, 'panel' is the collapsible side panel next to the chat. The plugin host passes it to the plugin as `context.surface`. */
+export type PluginSlot = 'tab' | 'panel';
+
 /** An installed CloudCLI plugin's manifest and runtime status (entry point, slot, permissions, enabled and server-running flags); always import this type explicitly from `@/shared/types`, because `Plugin` is also a DOM global and an unimported reference silently resolves to that instead. */
 export type Plugin = {
   name: string;
@@ -1346,7 +1349,10 @@ export type Plugin = {
   author: string;
   icon: string;
   type: 'react' | 'module';
-  slot: 'tab';
+  /** The first of `slots`, kept for clients that read a single slot. */
+  slot: PluginSlot;
+  /** Every surface the manifest asks for. Missing on responses from servers older than the side panel. */
+  slots?: PluginSlot[];
   entry: string;
   server: string | null;
   permissions: string[];

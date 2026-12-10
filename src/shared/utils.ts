@@ -3,7 +3,7 @@ import type { i18n as I18n } from 'i18next';
 import { twMerge } from 'tailwind-merge';
 
 import { PLUGIN_TRANSLATION_KEYS } from '@/shared/constants';
-import type { Plugin, Project, ProjectSession, QuickSettingsTab, SlashCommand } from '@/shared/types';
+import type { Plugin, PluginSlot, Project, ProjectSession, QuickSettingsTab, SlashCommand } from '@/shared/types';
 
 //----------------- DEPLOYMENT MODE ------------
 
@@ -280,6 +280,16 @@ export const getQuickSettingsTabId = (tab: QuickSettingsTab): string => `quick-s
 
 /** DOM id of the tabpanel a quick settings tab controls; pairs with `getQuickSettingsTabId`. */
 export const getQuickSettingsTabPanelId = (tab: QuickSettingsTab): string => `quick-settings-tabpanel-${tab}`;
+
+// ---------------------------
+
+//----------------- PLUGIN SLOTS ------------
+
+/** Whether a plugin asked for the given surface; used by the workspace tab bar and the plugin side panel to pick their plugins. Falls back to the single `slot` field, then to 'tab', for older plugin lists. */
+export function pluginHasSlot(plugin: Pick<Plugin, 'slot' | 'slots'>, slot: PluginSlot): boolean {
+  const slots = plugin.slots && plugin.slots.length > 0 ? plugin.slots : [plugin.slot ?? 'tab'];
+  return slots.includes(slot);
+}
 
 // ---------------------------
 

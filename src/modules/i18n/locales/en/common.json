@@ -431,5 +431,10 @@
     "taskRowNotLoaded": "Launched earlier in this conversation; click to load it",
     "taskOfAgent": "Launched by one of this session's agents"
   },
+  "pluginPanel": {
+    "toolbar": "Plugin panels",
+    "close": "Close panel",
+    "resize": "Resize plugin panel"
+  },
   "cancel": "Cancel"
 }

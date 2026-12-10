@@ -4,11 +4,12 @@ import { ChatInterface } from '@/modules/chat';
 import { FileTree } from '@/modules/file-tree';
 import { StandaloneShell } from '@/modules/standalone-shell';
 import { GitPanel } from '@/modules/git-panel';
-import { PluginTabContent } from '@/modules/plugins';
+import { PluginSidePanel, PluginTabContent, usePlugins } from '@/modules/plugins';
 import { BrowserUsePanel, useBrowserUseEnabled } from '@/modules/browser-use';
 import { usePaletteOpsRegister } from '@/modules/command-palette';
 import { TaskMasterPanel, useTaskMasterProjectSync, useTasksSettings } from '@/modules/task-master';
 import type { AppTab, DirectoryRevealRequest, Project, ProjectSession, SessionEstablishedContext, SessionNavigationOptions, SettingsMainTab } from '@/shared/types';
+import { pluginHasSlot } from '@/shared/utils';
 import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
 import { useFileOpenResolver } from '@/modules/project-workspace/hooks/useFileOpenResolver';
 import { EditorSidebar, useEditorSidebar } from '@/modules/code-editor';
@@ -75,6 +76,7 @@ function WorkspaceMain({
 
   const shouldShowTasksTab = Boolean(tasksEnabled && isTaskMasterInstalled);
   const shouldShowBrowserTab = browserUseEnabled;
+  const { plugins } = usePlugins();
 
   const {
     editingFile,
@@ -107,6 +109,18 @@ function WorkspaceMain({
       setActiveTab('chat');
     }
   }, [shouldShowBrowserTab, activeTab, setActiveTab]);
+
+  // A panel-only plugin gets a tab only on mobile. When the window grows past the mobile width
+  // while that tab is open, go back to the chat, where the plugin is in the side panel.
+  const activePlugin = activeTab.startsWith('plugin:')
+    ? plugins.find((p) => p.name === activeTab.replace('plugin:', ''))
+    : undefined;
+  const isPanelOnlyPluginTab = Boolean(activePlugin && !pluginHasSlot(activePlugin, 'tab'));
+  useEffect(() => {
+    if (!isMobile && isPanelOnlyPluginTab) {
+      setActiveTab('chat');
+    }
+  }, [isMobile, isPanelOnlyPluginTab, setActiveTab]);
 
   // Stable so React.memo(ChatInterface) can bail out: an inline arrow here made
   // every WorkspaceMain render re-render the whole chat tree, including during
@@ -234,6 +248,13 @@ function WorkspaceMain({
             </div>
           )}
         </div>
+
+        {/* Plugins that ask for the 'panel' slot sit beside the chat. Mobile shows them as tabs instead.
+            Like a plugin tab, the panel unmounts its plugin when the chat is not shown, so a plugin
+            that offers both slots never runs twice at once. */}
+        {!isMobile && activeTab === 'chat' && !editorExpanded && (
+          <PluginSidePanel selectedProject={selectedProject} selectedSession={selectedSession} />
+        )}
 
         <EditorSidebar
           editingFile={editingFile}
