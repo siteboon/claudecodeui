@@ -1,11 +1,18 @@
 import fsSync from 'node:fs';
+import type { Dirent } from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { setImmediate } from 'node:timers/promises';
+
+import TOML from '@iarna/toml';
+import Database from 'better-sqlite3';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { parseFilesInputTag, toImageAttachments } from '@/shared/image-attachments.js';
+import type { HistoryCacheDependencies } from '@/shared/index.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import { prepareTranscriptMessages } from '@/shared/message-unification.js';
 import type {
@@ -43,6 +50,7 @@ const SUBAGENT_LOOKUP_PARENT_LEVELS = 2;
  * every load costs far more than it shows.
  */
 const MAX_TRANSMITTED_SUBAGENT_ACTIVITIES = 200;
+const PROJECTION_READ_BATCH_SIZE = 128;
 
 type CodexHistoryResult = {
   messages: AnyRecord[];
@@ -137,7 +145,7 @@ function createCodexTurnTracker() {
  */
 async function readCodexLiveTurnIds(filePath: string): Promise<string[]> {
   const turns = createCodexTurnTracker();
-  for await (const line of readCodexRolloutLines(filePath)) {
+  for await (const { line } of readCodexRolloutLines(filePath)) {
     if (!line.trim()) {
       continue;
     }
@@ -157,9 +165,14 @@ async function readCodexLiveTurnIds(filePath: string): Promise<string[]> {
 }
 
 /** Resolve reference-backed history without requiring the source to remain indexed. */
-async function findCodexHistorySource(filePath: string, threadId: string): Promise<string | null> {
+async function findCodexHistorySource(
+  filePath: string,
+  threadId: string,
+  dependencies?: HistoryCacheDependencies,
+): Promise<string | null> {
   const indexed = sessionsDb.getSessionByProviderSessionId(threadId);
   if (indexed?.provider === PROVIDER && indexed.jsonl_path) {
+    await dependencies?.watch(indexed.jsonl_path);
     try {
       if ((await fsp.stat(indexed.jsonl_path)).isFile()) {
         return indexed.jsonl_path;
@@ -169,19 +182,8 @@ async function findCodexHistorySource(filePath: string, threadId: string): Promi
     }
   }
 
-  let directory = path.dirname(filePath);
-  while (path.dirname(directory) !== directory) {
-    if (path.basename(directory) === 'sessions' || path.basename(directory) === 'archived_sessions') {
-      const home = path.dirname(directory);
-      for (const storage of ['sessions', 'archived_sessions']) {
-        const found = await findFileWithSuffix(path.join(home, storage), `-${threadId}.jsonl`, 3);
-        if (found) return found;
-      }
-      break;
-    }
-    directory = path.dirname(directory);
-  }
-  return null;
+  const found = await findCodexRollouts(filePath, [threadId], dependencies, false);
+  return found.get(threadId) ?? null;
 }
 
 /**
@@ -192,9 +194,12 @@ async function findCodexHistorySource(filePath: string, threadId: string): Promi
  */
 async function* readCodexRolloutLines(
   filePath: string,
+  dependencies?: HistoryCacheDependencies,
   endByteOffset?: number,
   ancestors = new Set<string>(),
-): AsyncGenerator<string> {
+  inheritedEndOrdinal?: number | null,
+): AsyncGenerator<{ line: string; inheritedEndOrdinal?: number | null }> {
+  await dependencies?.watch(filePath);
   const canonicalPath = await fsp.realpath(filePath);
   if (ancestors.has(canonicalPath) || ancestors.size >= 128) {
     throw new AppError('Codex fork history contains a cyclic or excessively deep source chain.', {
@@ -234,16 +239,20 @@ async function* readCodexRolloutLines(
               code: 'CODEX_HISTORY_SOURCE_INVALID', statusCode: 502,
             });
           }
-          const sourcePath = await findCodexHistorySource(canonicalPath, threadId);
+          const sourcePath = await findCodexHistorySource(canonicalPath, threadId, dependencies);
           if (!sourcePath) {
             throw new AppError('The source transcript referenced by this Codex fork is unavailable.', {
               code: 'CODEX_HISTORY_SOURCE_UNAVAILABLE', statusCode: 502,
             });
           }
-          yield* readCodexRolloutLines(sourcePath, offset, nextAncestors);
+          const ordinal = base?.end_ordinal_exclusive;
+          // A byte-only reference can locate the durable event in the
+          // rollout, but cannot establish visibility of a projection row.
+          const endOrdinal = typeof ordinal === 'number' && Number.isSafeInteger(ordinal) && ordinal >= 0 ? ordinal : null;
+          yield* readCodexRolloutLines(sourcePath, dependencies, offset, nextAncestors, endOrdinal);
         }
       }
-      yield line;
+      yield { line, inheritedEndOrdinal };
     }
   } finally {
     lines.close();
@@ -963,12 +972,64 @@ function rewritePatchRows(
 
 // ─── Subagents ──────────────────────────────────────────────────────────────
 
+type CodexSpawnSource = {
+  threadId: string;
+  endOrdinal?: number | null;
+};
+
 type CodexSubagentRecord = {
   toolCallId: string;
   message: AnyRecord;
   agentPath?: string;
   agentThreadId?: string;
-  isComplete: boolean;
+  model?: string;
+  spawnSources: readonly CodexSpawnSource[];
+  legacyDelivery?: boolean;
+  legacyScope?: string;
+  position: number;
+};
+
+type CodexParentAnswer = {
+  author: string;
+  output: string;
+  message: AnyRecord;
+  legacyScope?: string;
+  position: number;
+};
+
+type CodexSubagentTurn = {
+  id: string;
+  status: SubagentInfo['status'];
+  outcome?: string;
+  finalItemId?: string;
+};
+
+type CodexSubagentActivity = {
+  entry: SubagentActivity;
+  itemId?: string;
+  cwd?: string;
+  turnId?: string;
+  finalAnswer?: boolean;
+  fromCanonicalItem?: true;
+  beforeCheckpoint?: boolean;
+  inProgress?: boolean;
+};
+
+type CodexProjectedSubagent = {
+  threadId: string;
+  agentPath?: string;
+  model?: string;
+  turn?: CodexSubagentTurn;
+  rolloutOffset?: number;
+  pendingAnswer?: { itemId: string; text: string };
+  fileChangeFallbacks: Map<string, 'empty' | 'malformed' | 'partial'>;
+  activity: CodexSubagentActivity[];
+  earlierActivity: Map<string, Pick<CodexSubagentActivity, 'entry' | 'turnId'>[]>;
+  activityCount: number;
+  backfill?: (
+    limit: number,
+    omit: (item: CodexSubagentActivity) => boolean,
+  ) => Promise<CodexSubagentActivity[]>;
 };
 
 function parseCodexSubagentMessage(payload: AnyRecord): {
@@ -990,74 +1051,625 @@ function parseCodexSubagentMessage(payload: AnyRecord): {
   };
 }
 
-/**
- * Codex names a spawned agent's rollout file `rollout-<timestamp>-<threadId>`
- * and writes it next to the parent's. Look there first, then widen to the
- * enclosing day/month directories so a run that crosses midnight still
- * resolves, and give up rather than walking the whole archive.
- */
-async function findCodexSubagentRollout(
-  parentFilePath: string,
-  agentThreadId: string,
-): Promise<string | null> {
-  const suffix = `-${agentThreadId}.jsonl`;
-  let directory = path.dirname(parentFilePath);
+function parseCodexHistoryRecord(json: string | null): AnyRecord | undefined {
+  try {
+    return json ? readObjectRecord(JSON.parse(json)) ?? undefined : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
-  for (let level = 0; level <= SUBAGENT_LOOKUP_PARENT_LEVELS; level += 1) {
-    const match = await findFileWithSuffix(directory, suffix, level === 0 ? 0 : level);
-    if (match) {
-      return match;
+function normalizeProjectedSubagentItem(item: AnyRecord, timestamp?: string): SubagentActivity[] {
+  if (item.type === 'agentMessage') {
+    const content = readNonEmptyString(item.text);
+    return content ? [{ kind: 'text', content, timestamp }] : [];
+  }
+
+  if (item.type === 'reasoning') {
+    const summary = Array.isArray(item.summary)
+      ? item.summary.filter((part: unknown) => typeof part === 'string' && part.trim()).join('\n')
+      : '';
+    return summary ? [{ kind: 'thinking', content: summary, timestamp }] : [];
+  }
+
+  const toolId = readNonEmptyString(item.id);
+  if (!toolId) {
+    return [];
+  }
+
+  const base = { kind: 'tool' as const, timestamp, toolId };
+  const isError = item.status === 'failed' || item.status === 'declined' || Boolean(item.error);
+  switch (item.type) {
+    case 'commandExecution':
+      return [{
+        ...base,
+        toolName: 'Bash',
+        toolInput: { command: item.command },
+        toolResult: item.status === 'inProgress' && item.aggregatedOutput == null ? null : {
+          content: typeof item.aggregatedOutput === 'string' ? item.aggregatedOutput : undefined,
+          isError: isError || (typeof item.exitCode === 'number' && item.exitCode !== 0),
+        },
+      }];
+    case 'fileChange':
+      return (Array.isArray(item.changes) ? item.changes : []).flatMap<SubagentActivity>((change: AnyRecord, index: number) => {
+        const filePath = readNonEmptyString(change?.path);
+        const diff = change?.diff;
+        const kind = typeof change?.kind === 'string' ? change.kind : change?.kind?.type;
+        if (!filePath || typeof diff !== 'string' || (kind !== 'add' && kind !== 'delete' && kind !== 'update')) {
+          return [];
+        }
+
+        const activity = {
+          ...base,
+          toolId: `${toolId}_${index}`,
+          toolResult: item.status === 'inProgress' ? null : { isError },
+        };
+        if (kind === 'add') {
+          return [{ ...activity, toolName: 'Write', toolInput: { file_path: filePath, content: diff } }];
+        }
+
+        const { oldText, newText } = kind === 'delete'
+          ? { oldText: diff, newText: '' }
+          : unifiedDiffToTexts(diff);
+        return [{
+          ...activity,
+          toolName: 'Edit',
+          toolInput: { file_path: filePath, old_string: oldText, new_string: newText },
+        }];
+      });
+    case 'webSearch':
+      return [{ ...base, toolName: 'WebSearch', toolInput: { query: item.query } }];
+    case 'mcpToolCall':
+      return [{
+        ...base,
+        toolName: item.server ? `mcp__${item.server}__${item.tool}` : (item.tool ?? 'MCP'),
+        toolInput: item.arguments,
+        toolResult: item.status === 'inProgress' ? null : {
+          content: readNonEmptyString(item.error?.message)
+            ?? (item.result == null ? undefined : JSON.stringify(item.result)),
+          isError,
+        },
+      }];
+    default:
+      return [];
+  }
+}
+
+function resolveSubagentPath(filePath: string, cwd?: string): string {
+  if (cwd) {
+    // Durable patch results use resolved paths even when the call used a
+    // relative one. Use the recorded platform's path syntax for both forms.
+    if (path.posix.isAbsolute(cwd)) filePath = path.posix.resolve(cwd, filePath);
+    else if (path.win32.isAbsolute(cwd)) filePath = path.win32.resolve(cwd, filePath);
+  }
+  return filePath;
+}
+
+function subagentFilePath(entry: SubagentActivity, cwd?: string): string | undefined {
+  const filePath = readNonEmptyString(readObjectRecord(entry.toolInput)?.file_path);
+  return filePath ? resolveSubagentPath(filePath, cwd) : undefined;
+}
+
+/** Correlates the same native item across JSONL and SQLite without collapsing repeated text. */
+function subagentActivityKey(
+  entry: SubagentActivity,
+  itemId: string | undefined,
+  cwd?: string,
+): string | undefined {
+  if (!itemId) {
+    return undefined;
+  }
+  // Wire calls use a display name, while projected MCP entries keep the protocol name.
+  const toolName = entry.toolName?.startsWith('mcp__') ? humanizeCodexToolName(entry.toolName) : entry.toolName;
+  return JSON.stringify([itemId, entry.kind, toolName, subagentFilePath(entry, cwd)]);
+}
+
+/** Read the SQLite location configured by the rollout's owning Codex home. */
+async function codexHistoryDatabaseHomes(
+  profileHome: string,
+  projectPath: string,
+  dependencies?: HistoryCacheDependencies,
+): Promise<string[]> {
+  const configPath = path.join(profileHome, 'config.toml');
+  await dependencies?.watch(configPath);
+  try {
+    const config = readObjectRecord(TOML.parse(await fsp.readFile(configPath, 'utf8')));
+    const configured = readNonEmptyString(config?.sqlite_home)?.trim();
+    if (configured) return [path.resolve(profileHome, configured)];
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code && code !== 'ENOENT' && code !== 'ENOTDIR') dependencies?.skip();
+    // A missing config still allows the environment default.
+  }
+
+  const environmentSqliteHome = process.env.CODEX_SQLITE_HOME?.trim();
+  if (environmentSqliteHome) {
+    const environmentCodexHome = process.env.CODEX_HOME?.trim() || path.join(os.homedir(), '.codex');
+    const activeProfile = await fsp.realpath(environmentCodexHome).catch(() => undefined);
+    const rolloutProfile = await fsp.realpath(profileHome).catch(() => undefined);
+    if (activeProfile && activeProfile === rolloutProfile) {
+      // SDK runs set the project cwd. The standalone app-server opens its
+      // shared store at startup, before receiving the thread's cwd.
+      return [...new Set([
+        path.resolve(projectPath || process.cwd(), environmentSqliteHome),
+        path.resolve(process.cwd(), environmentSqliteHome),
+      ])];
     }
+  }
+  return [profileHome];
+}
+
+/**
+ * Codex can project spawn events into SQLite without writing them to the parent
+ * rollout. Join on the parent thread and exact call id; task names can be reused.
+ * Open the database beside this rollout's sessions tree so profiles stay isolated.
+ */
+async function readProjectedSubagents(
+  parentFilePath: string,
+  parentThreadId: string,
+  projectPath: string,
+  records: ReadonlyMap<string, CodexSubagentRecord>,
+  retainedDatabases: Database.Database[],
+  dependencies?: HistoryCacheDependencies,
+): Promise<Map<string, CodexProjectedSubagent[]>> {
+  const histories = new Map<string, CodexProjectedSubagent[]>();
+  let directory = path.dirname(parentFilePath);
+  while (!['sessions', 'archived_sessions'].includes(path.basename(directory))) {
     const parent = path.dirname(directory);
     if (parent === directory) {
-      break;
+      return histories;
     }
     directory = parent;
   }
 
-  return null;
+  for (const sqliteHome of await codexHistoryDatabaseHomes(path.dirname(directory), projectPath, dependencies)) {
+    const databaseHistories = await readProjectedSubagentDatabase(sqliteHome, parentThreadId, records, retainedDatabases, dependencies);
+    for (const [callId, history] of databaseHistories) {
+      const candidates = histories.get(callId);
+      if (!candidates) histories.set(callId, [history]);
+      else if (candidates[0].threadId === history.threadId) candidates.push(history);
+    }
+  }
+  return histories;
 }
 
-/** Depth-limited search for a file whose name ends with `suffix`. */
-async function findFileWithSuffix(directory: string, suffix: string, depth: number): Promise<string | null> {
-  let entries;
+/** Read one owning database without correlating items across independent snapshots. */
+async function readProjectedSubagentDatabase(
+  sqliteHome: string,
+  parentThreadId: string,
+  records: ReadonlyMap<string, CodexSubagentRecord>,
+  retainedDatabases: Database.Database[],
+  dependencies?: HistoryCacheDependencies,
+): Promise<Map<string, CodexProjectedSubagent>> {
+  const histories = new Map<string, CodexProjectedSubagent>();
+  const databasePath = path.join(sqliteHome, 'thread_history_1.sqlite');
+  const databaseExists = await dependencies?.watch(databasePath);
+  // A WAL commit can leave the main file untouched. SQLite can create an
+  // empty WAL just by reading a database, before any writer has committed.
+  await dependencies?.watch(`${databasePath}-wal`, { emptyIsMissing: true });
+  // A rollback-journal transaction can finish by deleting only the journal.
+  await dependencies?.watch(`${databasePath}-journal`);
+  let database: Database.Database | undefined;
   try {
-    entries = await fsp.readdir(directory, { withFileTypes: true });
+    database = new Database(databasePath, {
+      readonly: true,
+      fileMustExist: true,
+      timeout: 100,
+    });
+    // SQLite's writer advances the durable checkpoint, turns and items in
+    // one transaction. Take one read snapshot of all three.
+    const projectionDatabase = database;
+    const projectionVersion = projectionDatabase.pragma('data_version', { simple: true });
+    database.exec('BEGIN');
+    const hasUpdatedOrdinal = database.prepare(
+      "SELECT 1 FROM pragma_table_info('thread_items') WHERE name = 'updated_at_ordinal'",
+    ).get();
+    const spawnOrdinalColumn = hasUpdatedOrdinal ? 'updated_at_ordinal' : 'NULL';
+    const spawnItems = database.prepare<[string], { item_id: string; item_json: string; updated_ordinal: number | null }>(`
+      SELECT item_id, item_json, ${spawnOrdinalColumn} AS updated_ordinal FROM thread_items
+      WHERE thread_id = ? AND item_type = 'subAgentActivity'
+    `);
+    const projectionState = database.prepare<[string], { next_rollout_byte_offset: number }>(`
+      SELECT next_rollout_byte_offset FROM thread_history_projection_state WHERE thread_id = ?
+    `);
+    // Older projection schemas can still identify explicit final-answer phases.
+    const hasFinalItemId = database.prepare(
+      "SELECT 1 FROM pragma_table_info('thread_turns') WHERE name = 'final_agent_item_id'",
+    ).get();
+    const finalItemColumn = hasFinalItemId ? 'final_agent_item_id' : 'NULL';
+    const latestTurn = database.prepare<[string], {
+      turn_id: string;
+      status: string;
+      error_json: string | null;
+      final_item_id: string | null;
+    }>(`
+      SELECT turn_id, status, error_json, ${finalItemColumn} AS final_item_id
+      FROM thread_turns AS current
+      WHERE current.thread_id = ? ORDER BY current.rollout_ordinal DESC LIMIT 1
+    `);
+    type ActivityRow = { turn_id: string; item_id: string; created_at_ms: number; item_json: string };
+    const activityItems = database.prepare<[string], ActivityRow>(`
+      SELECT turn_id, item_id, created_at_ms, item_json FROM thread_items
+      WHERE thread_id = ? AND item_type IN ('agentMessage', 'reasoning', 'commandExecution', 'fileChange', 'webSearch', 'mcpToolCall')
+      ORDER BY rollout_ordinal DESC
+    `);
+
+    const activityFromRow = (row: ActivityRow, item: AnyRecord): CodexSubagentActivity[] => {
+      const createdAt = new Date(row.created_at_ms);
+      const timestamp = Number.isNaN(createdAt.getTime()) ? undefined : createdAt.toISOString();
+      const finalAnswer = item.type === 'agentMessage' && typeof item.phase === 'string'
+        ? item.phase === 'final_answer' : undefined;
+      return normalizeProjectedSubagentItem(item, timestamp).reverse().map((entry) => ({
+        entry, itemId: readNonEmptyString(row.item_id), turnId: row.turn_id, finalAnswer,
+        inProgress: item.status === 'inProgress',
+      }));
+    };
+
+    const spawnsByThread = new Map<string, Map<string, { item: AnyRecord; updatedOrdinal: number | null }>>();
+    const spawnThreadIds = new Set([...records.values()].flatMap((record) => record.spawnSources.map(({ threadId }) => threadId)));
+    let rowsRead = 0;
+    for (const threadId of spawnThreadIds) {
+      const spawns = new Map<string, { item: AnyRecord; updatedOrdinal: number | null }>();
+      spawnsByThread.set(threadId, spawns);
+      for (const row of spawnItems.iterate(threadId)) {
+        if (++rowsRead % PROJECTION_READ_BATCH_SIZE === 0) {
+          await setImmediate();
+        }
+        const spawn = parseCodexHistoryRecord(row.item_json);
+        if (spawn?.kind === 'started' && records.has(row.item_id)) {
+          spawns.set(row.item_id, { item: spawn, updatedOrdinal: row.updated_ordinal });
+        }
+      }
+    }
+
+    for (const [callId, record] of records) {
+      const spawn = record.spawnSources
+        .map(({ threadId, endOrdinal }) => {
+          const projected = spawnsByThread.get(threadId)?.get(callId);
+          if (!projected || endOrdinal === null) return undefined;
+          // The last update describes the association in the current row.
+          // Its original ordinal may refer to an older version of that row.
+          const { item, updatedOrdinal } = projected;
+          if (endOrdinal !== undefined
+            && (updatedOrdinal === null || !Number.isSafeInteger(updatedOrdinal) || updatedOrdinal < 0
+              || updatedOrdinal >= endOrdinal)) return undefined;
+          return item;
+        })
+        .find((item) => {
+          const childId = readNonEmptyString(item?.agentThreadId);
+          return childId && (!record.agentThreadId || childId === record.agentThreadId);
+        });
+      const threadId = record.agentThreadId ?? readNonEmptyString(spawn?.agentThreadId);
+      if (!threadId || threadId === parentThreadId) {
+        continue;
+      }
+
+      const row = latestTurn.get(threadId);
+      const turn: CodexSubagentTurn | undefined = row && {
+        id: row.turn_id,
+        status: row.status === 'completed' ? 'completed'
+          : row.status === 'failed' ? 'failed'
+            : row.status === 'interrupted' ? 'stopped' : 'running',
+        outcome: readNonEmptyString(parseCodexHistoryRecord(row.error_json)?.message)?.trim() || undefined,
+        finalItemId: readNonEmptyString(row.final_item_id),
+      };
+      const activity: CodexSubagentActivity[] = [];
+      const earlierActivity: CodexProjectedSubagent['earlierActivity'] = new Map();
+      const fileChangeFallbacks: CodexProjectedSubagent['fileChangeFallbacks'] = new Map();
+      let pendingAnswer: CodexProjectedSubagent['pendingAnswer'];
+      let consumedFinalItem: string | undefined;
+      let activityCount = 0;
+      for (const row of activityItems.iterate(threadId)) {
+        // Preserve the exact count without monopolizing the request thread.
+        if (++rowsRead % PROJECTION_READ_BATCH_SIZE === 0) {
+          await setImmediate();
+        }
+        const item = parseCodexHistoryRecord(row.item_json);
+        if (!item) {
+          continue;
+        }
+        if (turn && row.turn_id === turn.id && item.type === 'agentMessage'
+          && (turn.finalItemId ? row.item_id === turn.finalItemId : item.phase === 'final_answer')) {
+          const text = readNonEmptyString(item.text);
+          if (turn.status === 'completed' && !turn.outcome && text) {
+            turn.outcome = text;
+            consumedFinalItem = row.item_id;
+            continue;
+          }
+          if (turn.status === 'running' && text) pendingAnswer ??= { itemId: row.item_id, text };
+        }
+        if (item.type === 'fileChange') {
+          const changes = item.changes;
+          if (!Array.isArray(changes) || changes.length === 0) {
+            fileChangeFallbacks.set(JSON.stringify([row.turn_id, row.item_id]), Array.isArray(changes) ? 'empty' : 'malformed');
+            continue;
+          }
+        }
+        const items = activityFromRow(row, item);
+        if (item.type === 'fileChange' && items.length < item.changes.length) {
+          fileChangeFallbacks.set(JSON.stringify([row.turn_id, row.item_id]), items.length ? 'partial' : 'malformed');
+        }
+        activityCount += items.length;
+        for (const item of items) {
+          const { entry, itemId } = item;
+          // Retain one extra row so removing the final answer during rollout
+          // reconciliation still leaves a full display tail.
+          if (activity.length < MAX_TRANSMITTED_SUBAGENT_ACTIVITIES + 1) {
+            activity.push({ ...item, entry: truncateSubagentActivity(entry) });
+          } else if (itemId) {
+            // Keep only the identity of items outside the display limit.
+            const filePath = readNonEmptyString(readObjectRecord(entry.toolInput)?.file_path);
+            const identity = { kind: entry.kind, toolName: entry.toolName,
+              toolInput: filePath ? { file_path: filePath } : undefined };
+            const saved = { entry: identity, turnId: row.turn_id };
+            const entries = earlierActivity.get(itemId);
+            if (entries) entries.push(saved);
+            else earlierActivity.set(itemId, [saved]);
+          }
+        }
+      }
+
+      const rolloutOffset = projectionState.get(threadId)?.next_rollout_byte_offset;
+      if (!spawn && !row && !activityCount && !fileChangeFallbacks.size && rolloutOffset === undefined) {
+        continue;
+      }
+      // Only a trimmed tail with projected file activity can lose display
+      // slots to a patch report. Retain the open connection for those cases.
+      const backfill: CodexProjectedSubagent['backfill'] = activityCount > activity.length
+        && activity.some(({ entry }) => subagentFilePath(entry) !== undefined)
+        ? async (limit, omit) => {
+          const entries: CodexSubagentActivity[] = [];
+          try {
+            if (projectionDatabase.pragma('data_version', { simple: true }) !== projectionVersion) {
+              dependencies?.skip();
+              return entries;
+            }
+            projectionDatabase.exec('BEGIN');
+            let projectedCount = 0;
+            for (const row of activityItems.iterate(threadId)) {
+              if (++rowsRead % PROJECTION_READ_BATCH_SIZE === 0) await setImmediate();
+              if (row.item_id === consumedFinalItem && row.turn_id === turn?.id) continue;
+              const item = parseCodexHistoryRecord(row.item_json);
+              if (!item) continue;
+              for (const projected of activityFromRow(row, item)) {
+                if (++projectedCount <= activity.length || omit(projected)) continue;
+                entries.push({ ...projected, entry: truncateSubagentActivity(projected.entry) });
+                if (entries.length === limit) break;
+              }
+              if (entries.length === limit) break;
+            }
+            projectionDatabase.exec('COMMIT');
+            // Never combine the cached ranking or count with a changed store.
+            if (projectionDatabase.pragma('data_version', { simple: true }) === projectionVersion) {
+              return entries.reverse();
+            }
+          } catch {
+            if (projectionDatabase.inTransaction) projectionDatabase.exec('ROLLBACK');
+          }
+          dependencies?.skip();
+          return [];
+        } : undefined;
+      histories.set(callId, {
+        threadId,
+        agentPath: readNonEmptyString(spawn?.agentPath),
+        model: readNonEmptyString(spawn?.model),
+        turn,
+        rolloutOffset,
+        pendingAnswer,
+        fileChangeFallbacks,
+        activity: activity.reverse(),
+        earlierActivity,
+        activityCount,
+        backfill,
+      });
+    }
+    database.exec('COMMIT');
+    // End the read transaction before awaiting rollout I/O. The connection's
+    // data_version lets backfill reject changes without blocking the writer.
+    if ([...histories.values()].some((history) => history.backfill)) {
+      retainedDatabases.push(database);
+      database = undefined;
+    }
   } catch {
-    return null;
+    if (databaseExists || database) dependencies?.skip();
+    // Do not return individual children from an incomplete SQLite snapshot.
+    histories.clear();
+  } finally {
+    database?.close();
   }
+  return histories;
+}
 
-  const subdirectories: string[] = [];
-  for (const entry of entries) {
-    if (entry.isDirectory()) {
-      subdirectories.push(path.join(directory, entry.name));
-      continue;
+/**
+ * Finds Codex rollouts by the native thread ID in their names. A child prefers
+ * the parent's date tree. Search the owning profile for any remaining IDs in
+ * one pass, including archived rollouts and later years.
+ */
+async function findCodexRollouts(
+  parentFilePath: string,
+  threadIds: Iterable<string>,
+  dependencies?: HistoryCacheDependencies,
+  searchNearby = true,
+): Promise<Map<string, string>> {
+  const remaining = new Set(threadIds);
+  const matches = new Map<string, string>();
+  if (remaining.size === 0) return matches;
+
+  const directories = new Map<string, Dirent[]>();
+  async function readDirectory(directory: string): Promise<Dirent[]> {
+    const previous = directories.get(directory);
+    if (previous) return previous;
+    await dependencies?.watch(directory);
+    let entries: Dirent[];
+    try {
+      entries = await fsp.readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') dependencies?.skip();
+      entries = [];
     }
-    if (entry.name.endsWith(suffix)) {
-      return path.join(directory, entry.name);
+    directories.set(directory, entries);
+    return entries;
+  }
+
+  async function search(directory: string, depth: number): Promise<void> {
+    if (remaining.size === 0) return;
+    const entries = await readDirectory(directory);
+    for (const entry of entries) {
+      // A link can point outside the owning profile and mask its real rollout.
+      if (!entry.isFile()) continue;
+      // Strip the native timestamp as a unit, so child names that share
+      // a suffix cannot both claim the same rollout.
+      const id = /^rollout-(?:\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-)?([a-zA-Z0-9-]+)\.jsonl$/
+        .exec(entry.name)?.[1];
+      if (id && remaining.delete(id)) matches.set(id, path.join(directory, entry.name));
+      if (remaining.size === 0) return;
+    }
+    if (depth > 0) {
+      for (const entry of entries) {
+        if (entry.isDirectory()) await search(path.join(directory, entry.name), depth - 1);
+        if (remaining.size === 0) return;
+      }
     }
   }
 
-  if (depth <= 0) {
-    return null;
+  const parentDirectory = path.dirname(parentFilePath);
+  let storage = parentDirectory;
+  while (!['sessions', 'archived_sessions'].includes(path.basename(storage))) {
+    const ancestor = path.dirname(storage);
+    if (ancestor === storage) break;
+    storage = ancestor;
   }
-
-  for (const subdirectory of subdirectories) {
-    const match = await findFileWithSuffix(subdirectory, suffix, depth - 1);
-    if (match) {
-      return match;
+  const hasProfile = path.dirname(storage) !== storage;
+  const profile = hasProfile ? path.dirname(storage) : undefined;
+  let canonicalProfile: string | undefined;
+  if (profile) {
+    await dependencies?.watch(profile);
+    canonicalProfile = await fsp.realpath(profile).catch(() => undefined);
+    if (!canonicalProfile) {
+      dependencies?.skip();
+      return matches;
     }
   }
 
-  return null;
+  const searchRoot = async (directory: string, depth: number) => {
+    if (remaining.size === 0) return;
+    await dependencies?.watch(directory);
+    if (canonicalProfile) {
+      const resolved = await fsp.realpath(directory).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') dependencies?.skip();
+        return undefined;
+      });
+      if (!resolved) return;
+      const relative = path.relative(canonicalProfile, resolved);
+      if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return;
+    }
+    await search(directory, depth);
+  };
+
+  if (searchNearby) {
+    let directory = parentDirectory;
+    for (let level = 0; level <= SUBAGENT_LOOKUP_PARENT_LEVELS; level += 1) {
+      await searchRoot(directory, level);
+      if (remaining.size === 0) return matches;
+      // A flat archive is itself a storage root. Climbing above it can
+      // enter another profile containing an older copy of the same ID.
+      if (!hasProfile || directory === storage) break;
+      directory = path.dirname(directory);
+    }
+  }
+
+  if (profile) {
+    for (const name of ['sessions', 'archived_sessions']) {
+      await searchRoot(path.join(profile, name), 3);
+    }
+  }
+  return matches;
 }
 
 type CodexSubagentTranscript = {
   activity: SubagentActivity[];
+  activityCount: number;
+  hasResumed?: boolean;
+  turn?: CodexSubagentTurn;
   nickname?: string;
   agentPath?: string;
   model?: string;
 };
+
+function observeCodexSubagentTurn(
+  previous: CodexSubagentTurn | undefined,
+  payload: AnyRecord,
+  id: string | undefined,
+): CodexSubagentTurn | undefined {
+  if (!id) {
+    return previous;
+  }
+  if (payload.type === 'task_started' || payload.type === 'turn_started') {
+    return { id, status: 'running' };
+  }
+  // A late terminal event can target the turn that the latest start replaced.
+  if (previous && previous.id !== id) {
+    return previous;
+  }
+  if (payload.type === 'turn_aborted') {
+    return { id, status: 'stopped' };
+  }
+  if (payload.type === 'task_complete' || payload.type === 'turn_complete') {
+    const error = readObjectRecord(payload.error);
+    const priorAnswer = previous?.status === 'completed' ? previous.outcome : undefined;
+    return {
+      id,
+      status: error ? 'failed' : 'completed',
+      outcome: error ? readNonEmptyString(error.message)?.trim()
+        : readNonEmptyString(payload.last_agent_message) ?? priorAnswer,
+    };
+  }
+  return previous;
+}
+
+/** Adapt durable core TurnItems to the same presentation as projected app-server items. */
+function normalizeCanonicalSubagentItem(item: AnyRecord, timestamp: string): SubagentActivity[] {
+  const type = readNonEmptyString(item.type);
+  if (!type) {
+    return [];
+  }
+  const normalized: AnyRecord = { ...item, type: type[0].toLowerCase() + type.slice(1) };
+  if (type === 'AgentMessage') {
+    const content: unknown[] = Array.isArray(item.content) ? item.content : [];
+    normalized.text = content.map((part) => readNonEmptyString(readObjectRecord(part)?.text) ?? '').join('');
+  } else if (type === 'Reasoning') {
+    normalized.summary = item.summary_text;
+  } else if (type === 'CommandExecution') {
+    if (Array.isArray(item.command)) {
+      // Keep argument boundaries legible without assuming a shell syntax for
+      // recorded commands from another platform.
+      normalized.command = item.command
+        .filter((part: unknown): part is string => typeof part === 'string')
+        .map((part: string) => /^[a-z0-9_@%+=:,./-]+$/i.test(part) ? part : JSON.stringify(part))
+        .join(' ');
+    }
+    normalized.exitCode = item.exit_code;
+    const streams = [item.stdout, item.stderr].filter((part): part is string => typeof part === 'string');
+    normalized.aggregatedOutput = item.aggregated_output ?? item.formatted_output
+      ?? (streams.length ? streams.filter(Boolean).join('\n') : undefined);
+  } else if (type === 'FileChange') {
+    normalized.changes = Object.entries(readObjectRecord(item.changes) ?? {})
+      .sort(([first], [second]) => first.localeCompare(second))
+      .flatMap(([filePath, change]) => {
+        const changeRecord = readObjectRecord(change);
+        return changeRecord ? [{
+          path: filePath,
+          kind: changeRecord.type,
+          diff: changeRecord.unified_diff ?? changeRecord.content,
+        }] : [];
+      });
+  }
+  if (normalized.status === 'in_progress') {
+    normalized.status = 'inProgress';
+  }
+  return normalizeProjectedSubagentItem(normalized, timestamp);
+}
 
 /**
  * Flattens a spawned agent's own rollout into the shared activity timeline.
@@ -1066,98 +1678,628 @@ type CodexSubagentTranscript = {
  * and patch calls go through the same translation and end up rendered by the
  * same components as the main thread's.
  */
-async function readCodexSubagentTranscript(filePath: string): Promise<CodexSubagentTranscript> {
-  const activity: SubagentActivity[] = [];
-  const transcript: CodexSubagentTranscript = { activity };
-  const pendingResults = new Map<string, SubagentActivity>();
+async function readCodexSubagentTranscript(
+  filePath: string,
+  projection: CodexProjectedSubagent | undefined,
+  size: number | undefined,
+): Promise<CodexSubagentTranscript> {
+  // Compare against the durable checkpoint, since parent delivery time does
+  // not identify a child turn and may reflect a delayed mailbox delivery.
+  const projectionBehind = size !== undefined && projection?.rolloutOffset !== undefined
+    && size > projection.rolloutOffset;
+  const useProjection = Boolean(projection?.activityCount);
+  const projectedTurn = projection?.turn;
+  const completedProjection = projectedTurn?.status === 'completed' && !projectedTurn.outcome
+    ? projectedTurn : undefined;
+  const recoveringAnswerTurn = projectedTurn?.status === 'running' ? projectedTurn : completedProjection;
+  let completionText: string | undefined;
+  let completionItemId: string | undefined;
+  let completionTurnId: string | undefined;
+  let completionInSuffix = false;
+  let coveredWireAnswer: { turnId: string; itemId?: string; content: string } | undefined;
+  const checkpoint = projectionBehind ? projection?.rolloutOffset : undefined;
+  const missingCheckpoint = Boolean(projectedTurn && projection?.rolloutOffset === undefined);
+  let sawProjectedTurn = false;
+  const transcript: CodexSubagentTranscript = { activity: [], activityCount: 0 };
+  const activity: CodexSubagentActivity[] = [];
+  const wireIndices = new Map<string, number | null>();
+  const canonicalIndices = new Map<string, number | null>();
+  const pendingResults = new Map<string, CodexSubagentActivity[]>();
+  const directPatches = new Map<string, CodexSubagentActivity[]>();
+  let execPatch: { callId: string; turnId: string; groups: CodexSubagentActivity[][] } | undefined;
+  const patchResults = new Map<SubagentActivity, {
+    event?: NonNullable<SubagentActivity['toolResult']>;
+    wire?: string;
+    unreported?: boolean;
+  }>();
+  const terminalWireResults = new Set<SubagentActivity>();
+  const projectedPatchFailures = new Map<string, NonNullable<SubagentActivity['toolResult']>>();
+  const completePatchReports = new Map<string, { itemId: string; turnId: string; cwd?: string; paths: Set<string> }>();
+  const earlierActivityKeys = new Map<string, Set<string | undefined>>();
+  let cwd: string | undefined;
+  let rolloutTurnId: string | undefined;
 
-  let fileStream;
-  try {
-    fileStream = fsSync.createReadStream(filePath);
-  } catch {
-    return transcript;
-  }
+  const earlierKeysFor = (itemId: string | undefined, itemCwd?: string, turnId?: string) => {
+    if (!itemId) return undefined;
+    const earlier = projection?.earlierActivity.get(itemId);
+    if (!earlier) return undefined;
+    const key = JSON.stringify([itemId, itemCwd, turnId]);
+    let keys = earlierActivityKeys.get(key);
+    if (!keys) {
+      keys = new Set(earlier.filter((row) => !turnId || row.turnId === turnId)
+        .map(({ entry }) => subagentActivityKey(entry, itemId, itemCwd)));
+      earlierActivityKeys.set(key, keys);
+    }
+    return keys;
+  };
 
-  const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
-
-  for await (const line of rl) {
-    if (!line.trim()) {
-      continue;
+  const addActivity = (
+    entry: SubagentActivity,
+    itemId: string | undefined,
+    details: Pick<CodexSubagentActivity, 'turnId' | 'finalAnswer' | 'fromCanonicalItem' | 'beforeCheckpoint'> = {},
+  ) => {
+    const key = subagentActivityKey(entry, itemId, cwd);
+    const canonical = details.fromCanonicalItem;
+    const item: CodexSubagentActivity = { entry, itemId, cwd, ...details };
+    const matchingIndices = canonical ? wireIndices : canonicalIndices;
+    const match = key ? matchingIndices.get(key) : undefined;
+    if (key && typeof match === 'number') {
+      const retained = activity[match];
+      if (!retained.turnId || !item.turnId || retained.turnId === item.turnId) {
+        const canonicalEntry = canonical ? item.entry : retained.entry;
+        const wireEntry = canonical ? retained.entry : item.entry;
+        if (canonicalEntry.toolInput === undefined || (canonicalEntry.toolName === 'Bash'
+          && typeof readObjectRecord(canonicalEntry.toolInput)?.command !== 'string')) {
+          canonicalEntry.toolInput = wireEntry.toolInput;
+        }
+        if (canonical) {
+          const wireResult = retained.entry.toolResult;
+          const canonicalResult = item.entry.toolResult;
+          if (wireResult) {
+            item.entry.toolResult = canonicalResult
+              ? { ...canonicalResult, content: canonicalResult.content ?? wireResult.content }
+              : wireResult;
+          }
+          // Keep the object already referenced by pendingResults and the
+          // terminal-result set, while updating its canonical fields.
+          Object.assign(retained.entry, item.entry);
+          retained.turnId ??= item.turnId;
+          retained.finalAnswer = item.finalAnswer ?? retained.finalAnswer;
+          retained.fromCanonicalItem = true;
+        } else {
+          retained.turnId ??= item.turnId;
+          retained.finalAnswer ??= item.finalAnswer;
+          retained.beforeCheckpoint = item.beforeCheckpoint;
+        }
+        matchingIndices.delete(key);
+        return retained;
+      }
     }
 
-    let entry: AnyRecord;
+    if (key) {
+      // An exec call can expand into several shell rows. Keep ambiguous
+      // siblings instead of treating them as repeat copies of one command.
+      const ownIndices = canonical ? canonicalIndices : wireIndices;
+      ownIndices.set(key, ownIndices.has(key) ? null : activity.length);
+    }
+    activity.push(item);
+    return item;
+  };
+
+  let projectedActivity = projection?.activity ?? [];
+  const projectedIndices = new Map<string, number[]>();
+  const indexProjectedActivities = () => {
+    projectedIndices.clear();
+    for (const [index, item] of projectedActivity.entries()) {
+      if (!item.itemId) continue;
+      const indices = projectedIndices.get(item.itemId);
+      if (indices) indices.push(index);
+      else projectedIndices.set(item.itemId, [index]);
+    }
+  };
+  indexProjectedActivities();
+
+  const projectedIndexFor = (item: CodexSubagentActivity): number | undefined => {
+    if (!item.itemId) return undefined;
+    const key = subagentActivityKey(item.entry, item.itemId, item.cwd);
+    return projectedIndices.get(item.itemId)?.find((index) =>
+      (!item.turnId || item.turnId === projectedActivity[index].turnId)
+      && subagentActivityKey(projectedActivity[index].entry, item.itemId, item.cwd) === key);
+  };
+
+  const matchesResultTurn = (target: CodexSubagentActivity, explicitTurnId: string | undefined): boolean => {
+    if (!explicitTurnId) return true;
+    const match = target.turnId ? undefined : projectedIndexFor(target);
+    const targetTurn = target.turnId ?? (match === undefined ? undefined : projectedActivity[match].turnId);
+    return !targetTurn || targetTurn === explicitTurnId;
+  };
+
+  // The prefix can contain tools SQLite does not render, such as update_plan,
+  // or the input for a tool whose output is first visible in the suffix.
+  const endOfSnapshot = size === undefined ? undefined : size - 1;
+  // Standalone activity rows do not establish turn or checkpoint coverage.
+  const hasProjectionCoverage = projection?.rolloutOffset !== undefined || Boolean(projectedTurn && useProjection);
+  const segments = checkpoint
+    ? [{ start: 0, end: checkpoint - 1, projected: true }, { start: checkpoint, end: endOfSnapshot, projected: false }]
+    : size === 0 ? [] : [{
+      start: 0, end: endOfSnapshot, projected: !projectionBehind && hasProjectionCoverage,
+    }];
+  for (const { start, end, projected } of segments) {
+    const stream = fsSync.createReadStream(filePath, { start, end });
+    const lines = readline.createInterface({ input: stream, crlfDelay: Infinity });
     try {
-      entry = JSON.parse(line) as AnyRecord;
-    } catch {
-      continue;
-    }
+      for await (const line of lines) {
+        const entry = parseCodexHistoryRecord(line);
+        const payload = readObjectRecord(entry?.payload);
+        if (!entry || !payload) {
+          continue;
+        }
 
-    const payload = readObjectRecord(entry.payload);
-    if (!payload) {
-      continue;
-    }
+        if (missingCheckpoint && projectedTurn && payload.turn_id === projectedTurn.id) {
+          sawProjectedTurn = true;
+        }
+        const readRolloutActivity = !useProjection || !projected || (missingCheckpoint && transcript.hasResumed);
+        if (entry.type === 'session_meta') {
+          // A resumed rollout can add a second, sparser session_meta.
+          transcript.nickname = readNonEmptyString(payload.agent_nickname) ?? transcript.nickname;
+          transcript.agentPath = readNonEmptyString(payload.agent_path) ?? transcript.agentPath;
+          cwd = readNonEmptyString(payload.cwd) ?? cwd;
+          continue;
+        }
+        if (entry.type === 'turn_context') {
+          transcript.model = readNonEmptyString(payload.model) ?? transcript.model;
+          cwd = readNonEmptyString(payload.cwd) ?? cwd;
+          rolloutTurnId = readNonEmptyString(payload.turn_id) ?? rolloutTurnId;
+          continue;
+        }
+        if (completedProjection && entry.type === 'event_msg'
+          && payload.turn_id === completedProjection.id
+          && (payload.type === 'task_complete' || payload.type === 'turn_complete')
+          && !readObjectRecord(payload.error)) {
+          completionText ??= readNonEmptyString(payload.last_agent_message);
+          completionTurnId = completedProjection.id;
+        }
+        if (entry.type === 'event_msg') {
+          if (payload.type === 'task_started' || payload.type === 'turn_started') {
+            rolloutTurnId = readNonEmptyString(payload.turn_id) ?? rolloutTurnId;
+          }
+          const previousTurn = transcript.turn ?? projectedTurn;
+          const explicitTurnId = readNonEmptyString(payload.turn_id);
+          const activeAbortTurnId = payload.type === 'turn_aborted' && previousTurn?.status === 'running'
+            && rolloutTurnId === previousTurn.id ? rolloutTurnId : undefined;
+          const eventTurnId = explicitTurnId ?? activeAbortTurnId;
+          // Without an offset, the same running turn can finish by exact ID.
+          // A different turn needs a start after the projected turn's anchor.
+          const completesProjectedTurn = missingCheckpoint && previousTurn?.status === 'running'
+            && previousTurn.id === projectedTurn?.id && eventTurnId === previousTurn.id
+            && (payload.type === 'task_complete' || payload.type === 'turn_complete' || payload.type === 'turn_aborted');
+          const resumedWithoutCheckpoint = sawProjectedTurn && eventTurnId !== projectedTurn?.id;
+          if (!projectedTurn || (!projected && projectionBehind) || completesProjectedTurn || resumedWithoutCheckpoint) {
+            const observed = observeCodexSubagentTurn(previousTurn, payload, eventTurnId);
+            if (observed !== previousTurn) {
+              if (previousTurn && observed?.id !== previousTurn.id) transcript.hasResumed = true;
+              transcript.turn = observed;
+            }
+          }
+          if (payload.type === 'patch_apply_end' && typeof payload.success === 'boolean') {
+            const callId = readNonEmptyString(payload.call_id);
+            if (callId) {
+              const isError = !payload.success;
+              const result = {
+                isError,
+                content: isError ? (readNonEmptyString(payload.stderr) ?? readNonEmptyString(payload.stdout) ?? 'Patch failed') : '',
+              };
+              const turnId = explicitTurnId ?? rolloutTurnId;
+              const direct = directPatches.get(JSON.stringify([turnId, callId]))
+                ?? directPatches.get(JSON.stringify([undefined, callId]));
+              const projectedFile = turnId && (
+                projectedIndices.get(callId)?.some((index) => {
+                  const item = projectedActivity[index];
+                  return item.turnId === turnId && subagentFilePath(item.entry) !== undefined;
+                })
+                || projection?.earlierActivity.get(callId)?.some((item) =>
+                  item.turnId === turnId && subagentFilePath(item.entry) !== undefined)
+              );
+              const changes = readObjectRecord(payload.changes);
+              let nested: CodexSubagentActivity[] | undefined;
+              // Code mode assigns a fresh exec UUID to each nested tool call.
+              // Multiple patch operations require an unambiguous path match.
+              if (!direct && execPatch && turnId === execPatch.turnId
+                && /^exec-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(callId)) {
+                const paths = new Set<string | undefined>(Object.keys(changes ?? {})
+                  .map((filePath) => resolveSubagentPath(filePath, cwd)));
+                const matches = execPatch.groups.filter((group) => group.some(({ entry }) =>
+                  paths.has(subagentFilePath(entry, cwd))));
+                nested = matches.length === 1 ? matches[0] : execPatch.groups.length === 1 ? execPatch.groups[0] : undefined;
+                if (nested) execPatch.groups.splice(execPatch.groups.indexOf(nested), 1);
+              }
+              const targets = direct ?? nested ?? [];
+              if (turnId && projectedFile && (readRolloutActivity || (missingCheckpoint && turnId === projectedTurn?.id))) {
+                const key = JSON.stringify([turnId, callId]);
+                if (isError) projectedPatchFailures.set(key, result);
+                else projectedPatchFailures.delete(key);
+              }
+              const timestamp = readNonEmptyString(entry.timestamp);
+              const applied = !isError && changes && (direct || nested || projectedFile)
+                ? normalizeCanonicalSubagentItem({ type: 'FileChange', id: callId, status: 'completed', changes },
+                  timestamp ?? new Date(0).toISOString()) : undefined;
+              // A complete report owns the file set for wire-only rows. Keep
+              // the call rows if the event omits or cannot represent the changes.
+              const reported = applied && applied.length > 0 && changes && applied.length === Object.keys(changes).length;
+              for (const target of targets) {
+                const patch = patchResults.get(target.entry)!;
+                patch.event = result;
+                patch.unreported = Boolean(reported);
+              }
+              if (reported) {
+                // Legacy events can omit the turn ID or changes. Only an
+                // anchored nonempty report can remove projected files.
+                if (turnId) {
+                  const paths = new Set(applied.map((entry) => subagentFilePath(entry, cwd))
+                    .filter((filePath): filePath is string => filePath !== undefined));
+                  completePatchReports.set(JSON.stringify([turnId, callId]), { itemId: callId, turnId, cwd, paths });
+                }
+                for (const change of applied) {
+                  const row = addActivity(change, callId, {
+                    turnId, fromCanonicalItem: true, beforeCheckpoint: !readRolloutActivity,
+                  });
+                  patchResults.set(row.entry, { event: result });
+                }
+              }
+            }
+          }
+          if (payload.type === 'item_completed') {
+            const item = readObjectRecord(payload.item);
+            if (!item) continue;
+            const itemId = readNonEmptyString(item.id);
+            const turnId = readNonEmptyString(payload.turn_id);
+            const knownTurn = (transcript.turn ?? projectedTurn)?.id;
+            const phase = item.type === 'AgentMessage' ? readNonEmptyString(item.phase) : undefined;
+            const finalAnswer = phase ? phase === 'final_answer' : undefined;
+            const answerTurn = recoveringAnswerTurn
+              ?? (!projectedTurn && !readRolloutActivity ? transcript.turn : undefined);
+            const recoversOutcome = turnId && turnId === answerTurn?.id
+              && item.type === 'AgentMessage'
+              && (answerTurn.finalItemId ? itemId === answerTurn.finalItemId : finalAnswer);
+            const fileChangeFallback = item.type === 'FileChange' && projection?.fileChangeFallbacks.get(JSON.stringify([turnId, itemId]));
+            // Empty patches are represented in SQLite even if the entire
+            // projection contains no rendered activity.
+            const replayTurn = missingCheckpoint ? turnId === knownTurn : readRolloutActivity;
+            const replayActivity = fileChangeFallback === 'malformed' || fileChangeFallback === 'partial'
+              || (replayTurn && !((projected || missingCheckpoint) && fileChangeFallback === 'empty'));
+            if (replayActivity || recoversOutcome) {
+              const timestamp = readNonEmptyString(entry.timestamp) ?? new Date(0).toISOString();
+              for (const normalized of normalizeCanonicalSubagentItem(item, timestamp)) {
+                if (recoversOutcome && normalized.content) {
+                  completionText = normalized.content;
+                  completionItemId = itemId;
+                  completionTurnId = turnId;
+                  completionInSuffix = projectionBehind && !projected;
+                }
+                if (replayActivity) {
+                  if (fileChangeFallback === 'partial') {
+                    // A surviving projected file may still use this array
+                    // index for a different file.
+                    normalized.toolId = `${normalized.toolId}_recovered`;
+                  }
+                  addActivity(normalized, itemId, {
+                    turnId, finalAnswer, fromCanonicalItem: true, beforeCheckpoint: !readRolloutActivity,
+                  });
+                }
+              }
+            }
+          }
+          continue;
+        }
 
-    if (entry.type === 'session_meta') {
-      // A resumed rollout writes a second, sparser session_meta; assigning
-      // unconditionally would erase the identity the first one carried.
-      transcript.nickname = readNonEmptyString(payload.agent_nickname) ?? transcript.nickname;
-      transcript.agentPath = readNonEmptyString(payload.agent_path) ?? transcript.agentPath;
-      continue;
-    }
-
-    if (entry.type === 'turn_context') {
-      transcript.model = readNonEmptyString(payload.model) ?? transcript.model;
-      continue;
-    }
-
-    if (entry.type !== 'response_item') {
-      continue;
-    }
-
-    const timestamp = typeof entry.timestamp === 'string' ? entry.timestamp : undefined;
-
-    if (payload.type === 'message' && payload.role === 'assistant') {
-      const content = extractCodexTextContent(payload.content).trim();
-      if (content) {
-        activity.push({ kind: 'text', content, timestamp });
+        if (entry.type !== 'response_item') {
+          continue;
+        }
+        const timestamp = readNonEmptyString(entry.timestamp);
+        const turnId = readNonEmptyString(payload.turn_id) ?? rolloutTurnId;
+        const knownTurn = (transcript.turn ?? projectedTurn)?.id;
+        const unrelatedTurn = missingCheckpoint && turnId && turnId !== knownTurn;
+        // Without an offset, a wire message needs an explicit or inherited
+        // rollout turn ID before it can supplement the projected activity.
+        const readWireActivity = missingCheckpoint ? turnId === knownTurn : readRolloutActivity;
+        const answerTurn = projectedTurn ? recoveringAnswerTurn : transcript.turn;
+        if (!readWireActivity && turnId && turnId === answerTurn?.id
+          && payload.type === 'message' && payload.role === 'assistant' && payload.phase === 'final_answer') {
+          const itemId = readNonEmptyString(payload.id);
+          const expectedId = answerTurn.finalItemId;
+          const content = extractCodexTextContent(payload.content).trim();
+          // The checkpoint can cover activity without supplying a turn row.
+          // Retain the marked answer for the exact turn observed in the rollout.
+          if (content && (!expectedId || itemId === expectedId || (!itemId && !coveredWireAnswer?.itemId))) {
+            coveredWireAnswer = { turnId, itemId, content };
+          }
+        }
+        if (readWireActivity && payload.type === 'message' && payload.role === 'assistant') {
+          const content = extractCodexTextContent(payload.content).trim();
+          if (content) {
+            const phase = readNonEmptyString(payload.phase);
+            addActivity({ kind: 'text', content, timestamp }, readNonEmptyString(payload.id), {
+              turnId: turnId ?? knownTurn,
+              finalAnswer: phase ? phase === 'final_answer' : undefined,
+              beforeCheckpoint: !readRolloutActivity,
+            });
+          }
+        } else if (readWireActivity && payload.type === 'reasoning') {
+          const summary = Array.isArray(payload.summary)
+            ? payload.summary.map((item: AnyRecord) => item?.text).filter(Boolean).join('\n')
+            : '';
+          if (summary.trim()) {
+            addActivity({ kind: 'thinking', content: summary, timestamp }, readNonEmptyString(payload.id), {
+              beforeCheckpoint: !readRolloutActivity,
+            });
+          }
+        } else if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
+          if (unrelatedTurn || (missingCheckpoint && !turnId)) continue;
+          const callId = readNonEmptyString(payload.call_id) ?? generateMessageId('codex-subagent-call');
+          if ((projected || missingCheckpoint) && payload.name === 'apply_patch'
+            && projection?.fileChangeFallbacks.get(JSON.stringify([turnId, callId])) === 'empty') continue;
+          const targets: CodexSubagentActivity[] = [];
+          const directTargets: CodexSubagentActivity[] = [];
+          const execGroups = new Map<number, CodexSubagentActivity[]>();
+          const earlier = projected ? earlierKeysFor(callId, cwd, turnId) : undefined;
+          for (const { execPatchIndex, ...child } of translateCodexToolCall(payload, callId)) {
+            const row = { ...child, timestamp };
+            // These projected rows are outside the displayed tail. Their
+            // identities already suppress the full replay, including results.
+            if (earlier?.has(subagentActivityKey(row, callId, cwd))) {
+              continue;
+            }
+            const retained = addActivity(row, callId, { turnId, beforeCheckpoint: !readRolloutActivity });
+            if (payload.name === 'apply_patch' || execPatchIndex !== undefined) {
+              if (!patchResults.has(retained.entry)) patchResults.set(retained.entry, {});
+            }
+            if (execPatchIndex !== undefined) {
+              const group = execGroups.get(execPatchIndex);
+              if (group) group.push(retained);
+              else execGroups.set(execPatchIndex, [retained]);
+            } else if (payload.name === 'apply_patch') {
+              directTargets.push(retained);
+            } else {
+              targets.push(retained);
+            }
+          }
+          if (payload.name === 'apply_patch') {
+            directPatches.set(JSON.stringify([turnId, callId]), directTargets);
+            pendingResults.set(callId, directTargets);
+          } else {
+            if (payload.name === 'exec') {
+              execPatch = turnId && execGroups.size ? { callId, turnId, groups: [...execGroups.values()] } : undefined;
+            }
+            pendingResults.set(callId, targets.slice(-1));
+          }
+        } else if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
+          const callId = readNonEmptyString(payload.call_id);
+          if (!callId || unrelatedTurn) continue;
+          if (execPatch?.callId === callId && execPatch.turnId === turnId) execPatch = undefined;
+          const targets = pendingResults.get(callId);
+          if (!targets?.length) continue;
+          const explicitTurnId = readNonEmptyString(payload.turn_id);
+          const output = extractCodexToolOutput(payload.output);
+          for (const target of targets) {
+            if (!matchesResultTurn(target, explicitTurnId)) continue;
+            const patch = patchResults.get(target.entry);
+            const recorded = target.fromCanonicalItem ? target.entry.toolResult : undefined;
+            if (patch) {
+              patch.wire = output;
+            } else if (target.entry.toolName === 'Bash') {
+              const cleaned = cleanCodexShellOutput(output);
+              if (cleaned.runningCellId) continue;
+              target.entry.toolResult = recorded
+                ? { ...recorded, content: recorded.content ?? cleaned.output }
+                : { content: cleaned.output, isError: cleaned.exitCode !== undefined && cleaned.exitCode !== 0 };
+              // A missing checkpoint can be bypassed only for a known turn
+              // with both the call and the terminal result anchored to it.
+              if (missingCheckpoint && turnId && turnId === knownTurn
+                && turnId === target.turnId && cleaned.exitCode !== undefined) {
+                terminalWireResults.add(target.entry);
+              }
+            } else {
+              // Wire output can supply a missing body. The canonical result
+              // owns the terminal status and any recorded error message.
+              target.entry.toolResult = recorded
+                ? { ...recorded, content: recorded.content ?? output }
+                : { content: output, isError: false };
+            }
+            if (projectionBehind && !projected) terminalWireResults.add(target.entry);
+          }
+        }
       }
-      continue;
-    }
-
-    if (payload.type === 'reasoning') {
-      const summary = Array.isArray(payload.summary)
-        ? payload.summary.map((item: AnyRecord) => item?.text).filter(Boolean).join('\n')
-        : '';
-      if (summary.trim()) {
-        activity.push({ kind: 'thinking', content: summary, timestamp });
-      }
-      continue;
-    }
-
-    if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
-      const callId = readNonEmptyString(payload.call_id) ?? generateMessageId('codex-subagent-call');
-      for (const child of translateCodexToolCall(payload, callId)) {
-        const record: SubagentActivity = { ...child, timestamp };
-        activity.push(record);
-        pendingResults.set(callId, record);
-      }
-      continue;
-    }
-
-    if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
-      const callId = readNonEmptyString(payload.call_id);
-      const target = callId ? pendingResults.get(callId) : undefined;
-      if (!target) {
-        continue;
-      }
-      const cleaned = cleanCodexShellOutput(extractCodexToolOutput(payload.output));
-      target.toolResult = {
-        content: cleaned.output,
-        isError: cleaned.exitCode !== undefined && cleaned.exitCode !== 0,
-      };
+    } finally {
+      lines.close();
+      stream.destroy();
     }
   }
 
+  const turn = transcript.turn ?? projectedTurn;
+  const pendingAnswer = turn?.id === projectedTurn?.id ? projection?.pendingAnswer : undefined;
+  const recoveredOutcome = turn?.id === completionTurnId ? completionText : undefined;
+  let finalItemId = turn?.id === projectedTurn?.id ? projectedTurn?.finalItemId ?? pendingAnswer?.itemId : undefined;
+  let legacyAnswerText: string | undefined;
+  if (recoveredOutcome) finalItemId ??= completionItemId;
+  if (turn?.status === 'completed') {
+    const coveredAnswer = coveredWireAnswer?.turnId === turn.id ? coveredWireAnswer : undefined;
+    const rolloutAnswer = transcript.turn?.outcome ?? recoveredOutcome ?? coveredAnswer?.content;
+    // Only an exact completed item beyond the checkpoint supersedes the preview.
+    const updatedAnswer = completionInSuffix && completionItemId && completionItemId === finalItemId
+      ? recoveredOutcome : undefined;
+    let outcome = turn.outcome ?? updatedAnswer ?? pendingAnswer?.text ?? recoveredOutcome;
+    let answerIndex = -1;
+    let lastTextIndex = -1;
+    let idlessFinalIndex = -1;
+    for (let index = activity.length - 1; index >= 0; index -= 1) {
+      const item = activity[index];
+      if (item.turnId !== turn.id || item.entry.kind !== 'text') continue;
+      if (lastTextIndex < 0) lastTextIndex = index;
+      if (finalItemId ? item.itemId === finalItemId : item.finalAnswer) {
+        answerIndex = index;
+        break;
+      }
+      if (idlessFinalIndex < 0 && !item.itemId && item.finalAnswer && !item.fromCanonicalItem) {
+        idlessFinalIndex = index;
+      }
+    }
+    // An explicitly final wire message can recover a missing projected item
+    // when neither the exact item nor the terminal event supplied its text.
+    if (answerIndex < 0 && !outcome) answerIndex = idlessFinalIndex;
+    const lastText = activity[lastTextIndex];
+    if (answerIndex < 0 && !finalItemId && lastText && !lastText.fromCanonicalItem
+      && lastText.finalAnswer === undefined && lastText.entry.content === outcome?.trim()) {
+      answerIndex = lastTextIndex;
+    }
+    if (answerIndex >= 0) {
+      const [answer] = activity.splice(answerIndex, 1);
+      finalItemId ??= answer.itemId;
+      outcome ??= answer.entry.content;
+    }
+    if (!outcome && coveredAnswer) {
+      outcome = coveredAnswer.content;
+      finalItemId ??= coveredAnswer.itemId;
+    }
+    // Older wire records may omit the ID of an explicitly marked final
+    // answer. The resolved text can identify that copy alongside an exact ID.
+    if (finalItemId && outcome) {
+      for (let index = activity.length - 1; index >= 0; index -= 1) {
+        const item = activity[index];
+        if (item.turnId === turn.id && !item.itemId && item.finalAnswer
+          && item.entry.content?.trim() === outcome.trim()) {
+          activity.splice(index, 1);
+        }
+      }
+    }
+    if (outcome && !turn.outcome) transcript.turn = { ...turn, outcome };
+    if (!finalItemId && answerIndex < 0 && rolloutAnswer && outcome === rolloutAnswer) {
+      legacyAnswerText = truncateSubagentActivity({ kind: 'text', content: rolloutAnswer }).content;
+    }
+  }
+
+  const omittedPatchFile = (entry: SubagentActivity, turnId?: string, itemId?: string): boolean => {
+    if (!turnId || !itemId) return false;
+    const report = completePatchReports.get(JSON.stringify([turnId, itemId]));
+    if (!report) return false;
+    const filePath = subagentFilePath(entry, report.cwd);
+    return filePath !== undefined && !report.paths.has(filePath);
+  };
+
+  if (completePatchReports.size && projection?.backfill) {
+    const omit = ({ entry, turnId, itemId }: CodexSubagentActivity) => omittedPatchFile(entry, turnId, itemId);
+    const limit = projectedActivity.filter(omit).length;
+    if (limit) {
+      const older = await projection.backfill(limit, omit);
+      if (older.length) {
+        projectedActivity = older.concat(projectedActivity);
+        indexProjectedActivities();
+      }
+    }
+  }
+
+  const merged = projectedActivity.map(({ entry }) => entry);
+  const prefixExtras: SubagentActivity[] = [];
+  const suffixExtras: SubagentActivity[] = [];
+  for (const item of activity) {
+    if (omittedPatchFile(item.entry, item.turnId, item.itemId)) continue;
+    const match = projectedIndexFor(item);
+    const patch = patchResults.get(item.entry);
+    if (patch?.unreported && match === undefined && !item.fromCanonicalItem) continue;
+    // A patch event owns the outcome even if a later wire output is just {}.
+    if (patch?.event) {
+      item.entry.toolResult = patch.event;
+    } else if (patch?.wire !== undefined && !item.entry.toolResult
+      && (match === undefined || !merged[match].toolResult)) {
+      item.entry.toolResult = { content: patch.wire, isError: false };
+    }
+    if (match === undefined) {
+      const key = subagentActivityKey(item.entry, item.itemId, item.cwd);
+      const earlierMatch = earlierKeysFor(item.itemId, item.cwd, item.turnId)?.has(key);
+      if (!earlierMatch) {
+        (item.beforeCheckpoint ? prefixExtras : suffixExtras).push(item.entry);
+      }
+    } else if (item.fromCanonicalItem && item.entry.toolResult !== null) {
+      const { toolInput, toolName, toolResult: result } = item.entry;
+      const prior = merged[match];
+      merged[match] = {
+        ...item.entry,
+        timestamp: prior.timestamp ?? item.entry.timestamp,
+        toolInput: toolInput === undefined || (toolName === 'Bash' && typeof readObjectRecord(toolInput)?.command !== 'string')
+          ? prior.toolInput : toolInput,
+        toolResult: result && { ...result, content: result.content ?? prior.toolResult?.content },
+      };
+    } else if (patch?.event) {
+      merged[match] = { ...merged[match], toolResult: patch.event };
+    } else if (item.entry.toolResult) {
+      const projectedItem = projectedActivity[match];
+      const terminalResult = terminalWireResults.has(item.entry)
+        && (!missingCheckpoint || item.turnId === projectedItem.turnId);
+      const needsAnchoredResult = missingCheckpoint && projectedItem.inProgress && item.entry.toolName === 'Bash';
+      const prior = merged[match].toolResult;
+      // Without an offset, the same turn must own the terminal result even
+      // when the projection has no partial output.
+      if (needsAnchoredResult ? terminalResult
+        : prior == null || (projectedItem.inProgress && terminalResult)) {
+        merged[match] = { ...merged[match], toolResult: item.entry.toolResult };
+      } else if (!projectedItem.inProgress && prior && prior.content === undefined
+        && item.entry.toolResult.content !== undefined) {
+        merged[match] = { ...merged[match], toolResult: { ...prior, content: item.entry.toolResult.content } };
+      }
+    }
+  }
+  let duplicate = -1;
+  if (turn?.status === 'completed' && (finalItemId || legacyAnswerText)) {
+    for (let index = projectedActivity.length - 1; index >= 0; index -= 1) {
+      const item = projectedActivity[index];
+      if (item.turnId !== turn.id || item.entry.kind !== 'text') continue;
+      if (finalItemId && item.itemId !== finalItemId) continue;
+      // Without an item ID, matching answer text can identify only the last
+      // text row of this turn, since earlier progress can use the same text.
+      if (finalItemId || (item.finalAnswer !== false && item.entry.content === legacyAnswerText)) {
+        duplicate = index;
+      }
+      break;
+    }
+  }
+  let removedPatchFiles = 0;
+  for (const { itemId, turnId } of completePatchReports.values()) {
+    const earlier = projection?.earlierActivity.get(itemId) ?? [];
+    removedPatchFiles += earlier.filter((row) => row.turnId === turnId && omittedPatchFile(row.entry, turnId, itemId)).length;
+  }
+  // The checkpoint orders undated prefix tools before the dated merge.
+  // Without a timestamp they cannot be placed beside a projected activity.
+  const datedPrefix: { entry: SubagentActivity; time: number }[] = [];
+  for (const entry of prefixExtras) {
+    const time = Date.parse(entry.timestamp ?? '');
+    if (Number.isFinite(time)) datedPrefix.push({ entry, time });
+    else transcript.activity.push(entry);
+  }
+  datedPrefix.sort((first, second) => first.time - second.time);
+  let prefixIndex = 0;
+  for (const [index, entry] of merged.entries()) {
+    if (index === duplicate) continue;
+    const projected = projectedActivity[index];
+    if (omittedPatchFile(entry, projected.turnId, projected.itemId)) {
+      removedPatchFiles += 1;
+      continue;
+    }
+    const time = Date.parse(entry.timestamp ?? '');
+    while (datedPrefix[prefixIndex]?.time < time) {
+      transcript.activity.push(datedPrefix[prefixIndex++].entry);
+    }
+    // A terminal patch report can outlive the call row in JSONL. Apply its
+    // failure only to still-pending projected files owned by that turn.
+    const failure = projected.inProgress && entry.toolResult == null && subagentFilePath(entry) !== undefined
+      ? projectedPatchFailures.get(JSON.stringify([projected.turnId, projected.itemId]))
+      : undefined;
+    transcript.activity.push(failure ? { ...entry, toolResult: failure } : entry);
+  }
+  transcript.activity = transcript.activity.concat(datedPrefix.slice(prefixIndex).map(({ entry }) => entry), suffixExtras);
+  // A final item projected before the terminal event may be outside the
+  // displayed tail, but the projection still counted it as activity.
+  const removedAnswer = duplicate >= 0 || (turn?.status === 'completed' && pendingAnswer !== undefined);
+  transcript.activityCount = (projection?.activityCount ?? 0)
+    + prefixExtras.length + suffixExtras.length - Number(removedAnswer) - removedPatchFiles;
   return transcript;
 }
 
@@ -1169,14 +2311,17 @@ async function readCodexSubagentTranscript(filePath: string): Promise<CodexSubag
  * Shared by the main thread and by subagent transcripts so a subagent's shell
  * command looks identical to the parent's.
  */
-function translateCodexToolCall(payload: AnyRecord, callId: string): SubagentActivity[] {
+function translateCodexToolCall(
+  payload: AnyRecord,
+  callId: string,
+): (SubagentActivity & { execPatchIndex?: number })[] {
   const name = readNonEmptyString(payload.name) ?? 'tool';
   const rawInput = payload.type === 'custom_tool_call' ? payload.input : payload.arguments;
 
   if (name === 'exec') {
     const operations = parseCodexExecScript(rawInput);
-    const rows: SubagentActivity[] = [];
-    for (const operation of operations) {
+    const rows: ReturnType<typeof translateCodexToolCall> = [];
+    for (const [index, operation] of operations.entries()) {
       if (operation.kind === 'shell') {
         rows.push({
           kind: 'tool',
@@ -1189,6 +2334,7 @@ function translateCodexToolCall(payload: AnyRecord, callId: string): SubagentAct
           rows.push({
             kind: 'tool',
             toolId: callId,
+            execPatchIndex: index,
             toolName: change.changeType === 'add' ? 'Write' : 'Edit',
             toolInput: {
               file_path: change.filePath,
@@ -1282,10 +2428,15 @@ const CODEX_COLLABORATION_CONTROL_TOOLS = new Set([
  * Reads one Codex rollout file and produces the compact per-message records
  * `normalizeHistoryEntry` turns into `NormalizedMessage`s.
  */
-async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryResult> {
-  const sessionFilePath = sessionsDb.getSessionById(sessionId)?.jsonl_path;
+async function getCodexSessionMessages(
+  sessionId: string,
+  dependencies?: HistoryCacheDependencies,
+): Promise<CodexHistoryResult> {
+  const session = sessionsDb.getSessionById(sessionId);
+  const sessionFilePath = session?.jsonl_path;
 
   if (!sessionFilePath) {
+    dependencies?.skip();
     console.warn(`Codex session file not found for session ${sessionId}`);
     return { messages: [], total: 0, hasMore: false };
   }
@@ -1319,7 +2470,12 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
   let runningExecCallId: string | null = null;
 
   const subagentsByCallId = new Map<string, CodexSubagentRecord>();
-  const subagentsByPath = new Map<string, CodexSubagentRecord>();
+  let spawnSources: CodexSpawnSource[] = session.provider_session_id ? [{ threadId: session.provider_session_id }] : [];
+  let nativeWorkingDirectory = session.project_path ?? '';
+  const parentAnswers: CodexParentAnswer[] = [];
+  const threadsWithForkLineage = new Set<string>();
+  let legacyScope: string | undefined = session.provider_session_id ?? sessionId;
+  let position = 0;
   const turns = createCodexTurnTracker();
   /** Turns whose prompt already carries the anchor, so only the first does. */
   const anchoredTurnIds = new Set<string>();
@@ -1333,7 +2489,8 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
     messages.push({ type: 'tool_result', timestamp, toolCallId: callId, output, isError });
   };
 
-  for await (const line of readCodexRolloutLines(sessionFilePath)) {
+  for await (const { line, inheritedEndOrdinal } of readCodexRolloutLines(sessionFilePath, dependencies)) {
+    position += 1;
     if (!line.trim()) {
       continue;
     }
@@ -1355,6 +2512,31 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
     // branches ends in a `continue`.
     turns.observe(entry.type, payload);
 
+    if (entry.type === 'session_meta') {
+      const threadId = readNonEmptyString(payload.id);
+      // Referenced rollouts replay each ancestor's session_meta before its
+      // inherited calls. Copied rollouts may need the original projection.
+      // Only a root rollout provides the complete path history. A byte-bound
+      // fork can replay that history, while a copied or resumed fork cannot
+      // prove that an earlier spawn using the same path is visible.
+      const hasForkLineage = payload.history_base != null || Boolean(payload.forked_from_id);
+      if (hasForkLineage && threadId) threadsWithForkLineage.add(threadId);
+      // Later metadata may omit the lineage when the same fork resumes.
+      legacyScope = hasForkLineage || (threadId && threadsWithForkLineage.has(threadId))
+        ? undefined : threadId ?? legacyScope;
+      const copiedFrom = payload.history_base == null ? readNonEmptyString(payload.forked_from_id) : undefined;
+      if (threadId) {
+        const endOrdinal = inheritedEndOrdinal === undefined && threadId !== session.provider_session_id
+          ? null : inheritedEndOrdinal;
+        spawnSources = [{ threadId, endOrdinal }];
+        if (copiedFrom && copiedFrom !== threadId) spawnSources.push({ threadId: copiedFrom, endOrdinal: null });
+        const recordedCwd = readNonEmptyString(payload.cwd);
+        if (threadId === session.provider_session_id && recordedCwd && path.isAbsolute(recordedCwd)) {
+          nativeWorkingDirectory = recordedCwd;
+        }
+      }
+    }
+
     // ── event_msg ──────────────────────────────────────────────────────────
     if (entry.type === 'event_msg') {
       if (payload.type === 'token_count' && payload.info) {
@@ -1366,17 +2548,17 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
         continue;
       }
 
-      if (payload.type === 'sub_agent_activity' && payload.kind === 'started') {
-        const eventId = readNonEmptyString(payload.event_id);
-        const agentPath = readNonEmptyString(payload.agent_path);
-        const agentThreadId = readNonEmptyString(payload.agent_thread_id);
-        const subagent = eventId ? subagentsByCallId.get(eventId) : undefined;
+      const completedItem = payload.type === 'item_completed' ? readObjectRecord(payload.item) : undefined;
+      const spawn = payload.type === 'sub_agent_activity' ? payload
+        : completedItem?.type === 'SubAgentActivity' ? completedItem : undefined;
+      if (spawn?.kind === 'started') {
+        const callId = readNonEmptyString(spawn.event_id ?? spawn.id);
+        const subagent = callId ? subagentsByCallId.get(callId) : undefined;
         if (subagent) {
-          subagent.agentThreadId = agentThreadId ?? subagent.agentThreadId;
-          if (agentPath) {
-            subagent.agentPath = agentPath;
-            subagentsByPath.set(agentPath, subagent);
-          }
+          subagent.agentThreadId = readNonEmptyString(spawn.agent_thread_id) ?? subagent.agentThreadId;
+          subagent.agentPath = readNonEmptyString(spawn.agent_path) ?? subagent.agentPath;
+          subagent.model = readNonEmptyString(spawn.model) ?? subagent.model;
+          subagent.legacyDelivery = payload.type === 'sub_agent_activity';
         }
         continue;
       }
@@ -1557,35 +2739,20 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
         continue;
       }
 
-      let subagent = subagentsByPath.get(agentMessage.author);
-      if (!subagent) {
-        // A resumed thread can replay an answer whose spawn call is not in this
-        // file. Synthesize the container so the answer still has a home.
-        const fallbackCallId = readNonEmptyString(payload.id) ?? generateMessageId('codex-subagent');
-        const taskName = agentMessage.author.split('/').filter(Boolean).pop() || 'agent';
-        const taskMessage: AnyRecord = {
-          uuid: fallbackCallId,
-          type: 'tool_use',
-          timestamp,
-          toolName: 'Task',
-          toolInput: JSON.stringify({ description: humanizeCodexToolName(taskName) }),
-          toolCallId: fallbackCallId,
-        };
-        messages.push(taskMessage);
-        subagent = { toolCallId: fallbackCallId, message: taskMessage, agentPath: agentMessage.author, isComplete: false };
-        subagentsByCallId.set(fallbackCallId, subagent);
-        subagentsByPath.set(agentMessage.author, subagent);
-      }
-
-      if (!subagent.isComplete) {
-        messages.push({
-          type: 'tool_result',
-          timestamp,
-          toolCallId: subagent.toolCallId,
-          output: agentMessage.result,
-        });
-        subagent.isComplete = true;
-      }
+      const message: AnyRecord = {
+        uuid: readNonEmptyString(payload.id) ?? generateMessageId('codex-subagent'),
+        timestamp,
+      };
+      // Resolve the row after discovering the spawn paths. Reserve its place
+      // now so the stable timestamp sort preserves the order of tied rows.
+      messages.push(message);
+      parentAnswers.push({
+        author: agentMessage.author,
+        output: agentMessage.result,
+        message,
+        legacyScope,
+        position,
+      });
       continue;
     }
 
@@ -1622,7 +2789,7 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
           toolCallId: callId,
         };
         messages.push(taskMessage);
-        subagentsByCallId.set(callId, { toolCallId: callId, message: taskMessage, isComplete: false });
+        subagentsByCallId.set(callId, { toolCallId: callId, message: taskMessage, spawnSources, legacyScope, position });
         ignoredToolCallIds.add(callId);
         continue;
       }
@@ -1827,9 +2994,9 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
       if (subagent) {
         try {
           const taskPath = readNonEmptyString((JSON.parse(rawOutput) as AnyRecord).task_name);
-          if (taskPath) {
+          if (taskPath && !subagent.agentPath) {
             subagent.agentPath = taskPath;
-            subagentsByPath.set(taskPath, subagent);
+            subagent.legacyDelivery ??= true;
           }
         } catch {
           // The sub_agent_activity event normally supplies the path.
@@ -1879,7 +3046,18 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
     }
   }
 
-  await attachCodexSubagentTranscripts(sessionFilePath, subagentsByCallId);
+  const retainedDatabases: Database.Database[] = [];
+  try {
+    const projected = session.provider_session_id && subagentsByCallId.size > 0
+      ? await readProjectedSubagents(
+        sessionFilePath, session.provider_session_id, nativeWorkingDirectory, subagentsByCallId, retainedDatabases, dependencies,
+      )
+      : new Map<string, CodexProjectedSubagent[]>();
+    const selected = await attachCodexSubagentTranscripts(sessionFilePath, subagentsByCallId, projected, messages, dependencies);
+    attachCodexParentAnswers(parentAnswers, subagentsByCallId, selected, messages);
+  } finally {
+    for (const database of retainedDatabases) database.close();
+  }
 
   // A rollback is recorded after the turns it retires, so a prompt can be
   // anchored and then retired later in the same file. Its rows still render —
@@ -1895,14 +3073,87 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
   return { messages, tokenUsage: tokenUsage ?? undefined };
 }
 
-/**
- * Loads each spawned agent's own rollout and hangs its timeline off the
- * `Task` row that started it.
- */
+function attachCodexParentAnswers(
+  answers: readonly CodexParentAnswer[],
+  records: ReadonlyMap<string, CodexSubagentRecord>,
+  projection: ReadonlyMap<string, CodexProjectedSubagent>,
+  messages: AnyRecord[],
+): void {
+  const firstSpawnByPath = new Map<string, { record: CodexSubagentRecord; secondPosition: number }>();
+  for (const record of records.values()) {
+    const agentPath = projection.get(record.toolCallId)?.agentPath ?? record.agentPath;
+    if (agentPath) {
+      const first = firstSpawnByPath.get(agentPath);
+      if (first) {
+        if (record.position < first.record.position) {
+          first.secondPosition = first.record.position;
+          first.record = record;
+        } else {
+          first.secondPosition = Math.min(first.secondPosition, record.position);
+        }
+      } else {
+        firstSpawnByPath.set(agentPath, { record, secondPosition: Infinity });
+      }
+    }
+  }
+
+  const orphanedPaths = new Set<string>();
+  for (const answer of answers) {
+    const firstSpawn = firstSpawnByPath.get(answer.author);
+    const record = firstSpawn?.record;
+    // The complete root history identifies the first spawn before path
+    // reuse, including when both rows were inherited from that same root.
+    if (firstSpawn && record?.legacyDelivery && record.position < answer.position
+      && answer.position < firstSpawn.secondPosition && answer.legacyScope !== undefined
+      && record.legacyScope === answer.legacyScope && !orphanedPaths.has(answer.author)) {
+      record.message.subagent.status = 'completed';
+      record.legacyDelivery = false;
+      Object.assign(answer.message, {
+        type: 'tool_result',
+        toolCallId: record.toolCallId,
+        output: answer.output,
+      });
+      continue;
+    }
+    // A path-only delivery cannot identify its child, even when its text
+    // matches a prior delivery or the visible child's recorded outcome.
+    if ((record && record.position < answer.position) || orphanedPaths.has(answer.author)) {
+      Object.assign(answer.message, {
+        type: 'assistant',
+        message: { role: 'assistant', content: `${answer.author}\n\n${answer.output}` },
+      });
+      continue;
+    }
+    // A resumed session can contain an answer whose spawn is absent.
+    const toolCallId = answer.message.uuid;
+    const taskName = answer.author.split('/').filter(Boolean).pop() || 'agent';
+    Object.assign(answer.message, {
+      type: 'tool_use',
+      toolName: 'Task',
+      toolInput: JSON.stringify({ description: humanizeCodexToolName(taskName) }),
+      toolCallId,
+      subagent: { id: toolCallId, name: taskName, description: taskName, status: 'completed' },
+    });
+    messages.push({ type: 'tool_result', toolCallId, timestamp: answer.message.timestamp, output: answer.output });
+    orphanedPaths.add(answer.author);
+  }
+}
+
+/** Loads each spawned agent's own timeline and outcome onto its Task row. */
 async function attachCodexSubagentTranscripts(
   parentFilePath: string,
-  subagentsByCallId: Map<string, CodexSubagentRecord>,
-): Promise<void> {
+  subagentsByCallId: ReadonlyMap<string, CodexSubagentRecord>,
+  projected: ReadonlyMap<string, readonly CodexProjectedSubagent[]>,
+  messages: AnyRecord[],
+  dependencies?: HistoryCacheDependencies,
+): Promise<ReadonlyMap<string, CodexProjectedSubagent>> {
+  const selected = new Map<string, CodexProjectedSubagent>();
+  const childThreadIds = new Set<string>();
+  for (const record of subagentsByCallId.values()) {
+    const id = projected.get(record.toolCallId)?.[0]?.threadId ?? record.agentThreadId;
+    if (id) childThreadIds.add(id);
+  }
+  const rollouts = await findCodexRollouts(parentFilePath, childThreadIds, dependencies);
   for (const record of subagentsByCallId.values()) {
     let parsedInput: AnyRecord = {};
     try {
@@ -1911,34 +3162,78 @@ async function attachCodexSubagentTranscripts(
       parsedInput = {};
     }
 
-    const agentName = record.agentPath?.split('/').filter(Boolean).pop();
-    // Codex has no agent-type concept the way Claude does, so `type` is left
-    // unset rather than filled with the provider's own name; the panel falls
-    // back to a neutral label.
-    const subagent: SubagentInfo = {
-      id: record.agentThreadId ?? record.toolCallId,
-      description: readNonEmptyString(parsedInput.description as string | undefined) ?? agentName,
-      status: record.isComplete ? 'completed' : 'running',
-    };
-
-    if (record.agentThreadId) {
-      const rolloutPath = await findCodexSubagentRollout(parentFilePath, record.agentThreadId);
-      if (rolloutPath) {
-        const transcript = await readCodexSubagentTranscript(rolloutPath);
-        if (transcript.activity.length > 0) {
-          record.message.subagentTools = transcript.activity
-            .slice(0, MAX_TRANSMITTED_SUBAGENT_ACTIVITIES)
-            .map(truncateSubagentActivity);
-          subagent.activityCount = transcript.activity.length;
-        }
-        subagent.name = transcript.nickname ?? agentName;
-        subagent.model = transcript.model;
+    const candidates = projected.get(record.toolCallId) ?? [];
+    const childThreadId = candidates[0]?.threadId ?? record.agentThreadId;
+    const rolloutPath = childThreadId ? rollouts.get(childThreadId) : undefined;
+    let size: number | undefined;
+    if (rolloutPath) {
+      await dependencies?.watch(rolloutPath);
+      if (candidates.some((candidate) => candidate.rolloutOffset !== undefined)) {
+        size = await fsp.stat(rolloutPath).then((stat) => stat.size, () => {
+          dependencies?.skip();
+          return undefined;
+        });
       }
     }
+    let history: CodexProjectedSubagent | undefined;
+    for (const candidate of candidates) {
+      const offset = candidate.rolloutOffset;
+      // An empty rollout offers no evidence to replace the projection. A
+      // nonempty replacement cannot be covered by a checkpoint beyond EOF.
+      if (size !== undefined && size > 0 && offset !== undefined && offset > size) continue;
+      const previousOffset = history?.rolloutOffset;
+      if (!history || (offset === undefined
+        ? previousOffset === undefined && !history.turn && candidate.turn
+        : previousOffset === undefined || offset > previousOffset)) {
+        history = candidate;
+      }
+    }
+    if (history) selected.set(record.toolCallId, history);
+    const transcript = rolloutPath
+      ? await readCodexSubagentTranscript(rolloutPath, history, size).catch(() => {
+        dependencies?.skip();
+        return undefined;
+      })
+      : undefined;
+    if (transcript?.agentPath && !record.agentPath?.startsWith('/')) {
+      record.agentPath = transcript.agentPath;
+    }
+    const turn = transcript?.turn ?? history?.turn;
+    record.legacyDelivery = Boolean(record.legacyDelivery && !turn && history?.rolloutOffset === undefined);
+    const agentName = (history?.agentPath ?? record.agentPath)?.split('/').filter(Boolean).pop();
+    const rolloutName = transcript?.agentPath?.split('/').filter(Boolean).pop();
+    const subagent: SubagentInfo = {
+      id: childThreadId ?? record.toolCallId,
+      name: transcript?.nickname ?? rolloutName ?? agentName,
+      description: readNonEmptyString(parsedInput.description) ?? agentName,
+      status: turn?.status ?? 'running',
+      model: history?.model ?? transcript?.model ?? record.model,
+    };
 
-    subagent.name = subagent.name ?? agentName;
+    if (transcript && (transcript.activity.length > 0 || history?.activityCount)) {
+      record.message.subagentTools = transcript.activity
+        .slice(-MAX_TRANSMITTED_SUBAGENT_ACTIVITIES)
+        .map(truncateSubagentActivity);
+      subagent.activityCount = transcript.activityCount;
+    } else if (history?.turn || history?.activityCount) {
+      record.message.subagentTools = history.activity.slice(-MAX_TRANSMITTED_SUBAGENT_ACTIVITIES).map(({ entry }) => entry);
+      subagent.activityCount = history.activityCount;
+    }
+
+    const failed = turn?.status === 'failed';
+    if (turn?.outcome || failed) {
+      messages.push({
+        type: 'tool_result',
+        timestamp: record.message.timestamp,
+        toolCallId: record.toolCallId,
+        output: turn?.outcome ?? '',
+        isError: failed,
+      });
+    }
+
     record.message.subagent = subagent;
   }
+  return selected;
 }
 
 /** The provider registry uses this reader for session history and message edits. */
@@ -2373,8 +3668,9 @@ export class CodexSessionsProvider implements IProviderSessions {
 
     let result: CodexHistoryResult;
     try {
-      result = await getCodexSessionMessages(sessionId);
+      result = await getCodexSessionMessages(sessionId, options.historyDependencies);
     } catch (error) {
+      options.historyDependencies?.skip();
       // A broken inherited snapshot must not masquerade as an empty thread.
       if (error instanceof AppError && error.code.startsWith('CODEX_HISTORY_SOURCE_')) {
         throw error;

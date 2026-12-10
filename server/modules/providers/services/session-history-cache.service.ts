@@ -1,6 +1,7 @@
+import type { BigIntStats } from 'node:fs';
 import fsp from 'node:fs/promises';
 
-import type { FetchHistoryResult } from '@/shared/types.js';
+import type { FetchHistoryResult, HistoryCacheDependencies } from '@/shared/index.js';
 
 /**
  * Full-transcript cache for session history reads.
@@ -12,8 +13,8 @@ import type { FetchHistoryResult } from '@/shared/types.js';
  * post-turn refresh. For a multi-megabyte JSONL that is most of a second of
  * CPU per request.
  *
- * Entries are keyed by app session id and validated with one `stat` per
- * request against the transcript file's identity (path + mtime + size), so
+ * Entries are keyed by app session id and validated against the transcript
+ * file's identity and version, so
  * only the first read after the file changes pays the parse. Anything that
  * rewrites history (a new turn, an edit, a rewind, a fork) touches the file
  * and invalidates naturally.
@@ -23,7 +24,10 @@ import type { FetchHistoryResult } from '@/shared/types.js';
  * status from that, so a session's entry is also dropped explicitly when its
  * process starts or ends (`invalidate`) — otherwise a page read while the
  * process was up would keep reporting `running` after it had gone, until the
- * next row happened to land in the file.
+ * next row happened to land in the file. A Codex subagent can start another
+ * turn or update its history without a parent file write. The Codex reader
+ * records the secondary files and directories used to build its result. A
+ * cache hit checks their metadata without reading the history again.
  *
  * Only history readers that read `jsonl_path` itself may use this cache —
  * callers pass `transcriptPath: null` for providers whose messages live
@@ -31,10 +35,16 @@ import type { FetchHistoryResult } from '@/shared/types.js';
  * caching entirely.
  */
 
+type DependencyVersion = {
+  version: string | null;
+  emptyIsMissing: boolean;
+};
+
 type CacheEntry = {
   transcriptPath: string;
-  mtimeMs: number;
-  /** File size in bytes; doubles as the entry's cost against the byte budget. */
+  version: string;
+  dependencies: ReadonlyMap<string, DependencyVersion>;
+  /** Parent transcript bytes plus the retained Codex child activity and outcomes. */
   size: number;
   full: FetchHistoryResult;
 };
@@ -44,24 +54,61 @@ type GetFullHistoryArgs = {
   /** Path of the file the provider's history reader actually parses, or null to bypass. */
   transcriptPath: string | null | undefined;
   /** Loads the complete transcript (`limit: null, offset: 0`) from the provider. */
-  loadFull: () => Promise<FetchHistoryResult>;
+  loadFull: (dependencies: HistoryCacheDependencies) => Promise<FetchHistoryResult>;
 };
 
 /**
  * A transcript entry's heap cost is roughly the file it was parsed from, so
  * the budget is expressed in file bytes. The newest entry is always retained
  * even when it alone exceeds the budget — evicting it would just re-parse the
- * same file on the next request.
+ * same file on the next request. A Codex entry whose child history puts
+ * it over budget is returned to the requester without retaining it.
  */
 const MAX_CACHED_TRANSCRIPT_FILE_BYTES = 256 * 1024 * 1024;
 const MAX_CACHE_ENTRIES = 8;
+const DEPENDENCY_CHECK_BATCH_SIZE = 8;
 
+function fileVersion(stat: BigIntStats): string {
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+}
+
+async function dependencyVersion(filePath: string, emptyIsMissing: boolean): Promise<string | null> {
+  try {
+    const stat = await fsp.stat(filePath, { bigint: true });
+    return emptyIsMissing && stat.size === 0n ? null : fileVersion(stat);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+    throw error;
+  }
+}
+
+async function dependenciesUnchanged(versions: CacheEntry['dependencies'], batchSize: number): Promise<boolean> {
+  try {
+    const batch: Promise<boolean>[] = [];
+    for (const [filePath, { version, emptyIsMissing }] of versions) {
+      batch.push(dependencyVersion(filePath, emptyIsMissing).then((actual) => actual === version));
+      if (batch.length === batchSize) {
+        if (!(await Promise.all(batch)).every(Boolean)) return false;
+        batch.length = 0;
+      }
+    }
+    return (await Promise.all(batch)).every(Boolean);
+  } catch {
+    return false;
+  }
+}
+
+/** Used by the sessions service and provider tests to reuse full transcript reads. */
 export function createSessionHistoryCache(
   maxTotalFileBytes = MAX_CACHED_TRANSCRIPT_FILE_BYTES,
   maxEntries = MAX_CACHE_ENTRIES,
 ) {
   const entries = new Map<string, CacheEntry>();
-  const pendingLoads = new Map<string, Promise<FetchHistoryResult>>();
+  const pendingLoads = new Map<string, Pick<CacheEntry, 'transcriptPath' | 'version' | 'dependencies'> & {
+    full: Promise<FetchHistoryResult>;
+    isCacheable: () => boolean;
+  }>();
 
   function evictOverBudget(): void {
     let totalBytes = 0;
@@ -88,61 +135,124 @@ export function createSessionHistoryCache(
         return null;
       }
 
-      let stat;
-      try {
-        stat = await fsp.stat(transcriptPath);
-      } catch {
-        entries.delete(sessionId);
-        return null;
-      }
-      if (!stat.isFile()) {
-        entries.delete(sessionId);
-        return null;
+      let stat: BigIntStats;
+      let version: string;
+      selectVersion: for (;;) {
+        try {
+          stat = await fsp.stat(transcriptPath, { bigint: true });
+        } catch {
+          entries.delete(sessionId);
+          return null;
+        }
+        if (!stat.isFile()) {
+          entries.delete(sessionId);
+          return null;
+        }
+
+        version = fileVersion(stat);
+        const cached = entries.get(sessionId);
+        if (
+          cached
+          && cached.transcriptPath === transcriptPath
+          && cached.version === version
+        ) {
+          const unchanged = await dependenciesUnchanged(cached.dependencies, DEPENDENCY_CHECK_BATCH_SIZE);
+          // A dependency check can race a parent write even on a cache miss.
+          // Reuse or replace the entry using the latest parent version.
+          if (await dependencyVersion(transcriptPath, false).catch(() => null) !== version) continue;
+          if (unchanged && entries.get(sessionId) === cached) {
+            entries.delete(sessionId);
+            entries.set(sessionId, cached);
+            return cached.full;
+          }
+        }
+
+        // One parse per transcript version. If the source changes during the
+        // parse, the next request sees a different parent or dependency version.
+        let pending = pendingLoads.get(sessionId);
+        while (pending?.transcriptPath === transcriptPath && pending.version === version) {
+          // A dependency observed before this request may have changed while
+          // the older parse was waiting for the rest of its inputs. Check the
+          // growing dependency map one at a time so later entries remain visible.
+          const unchanged = pending.isCacheable() && await dependenciesUnchanged(pending.dependencies, 1);
+          if (await dependencyVersion(transcriptPath, false).catch(() => null) !== version) {
+            continue selectVersion;
+          }
+          const latest = pendingLoads.get(sessionId);
+          const completed = entries.get(sessionId)?.dependencies === pending.dependencies;
+          // A provider can enter fallback while the dependency stats are in flight.
+          if (unchanged && pending.isCacheable() && (latest === pending || (!latest && completed))) {
+            return pending.full;
+          }
+          if (latest === pending) break;
+          pending = latest;
+        }
+        break;
       }
 
-      const cached = entries.get(sessionId);
-      if (
-        cached
-        && cached.transcriptPath === transcriptPath
-        && cached.mtimeMs === stat.mtimeMs
-        && cached.size === stat.size
-      ) {
-        // Re-insert to mark as most recently used.
-        entries.delete(sessionId);
-        entries.set(sessionId, cached);
-        return cached.full;
-      }
+      const versions = new Map<string, DependencyVersion>();
+      let cacheable = true;
+      let observedInputs = false;
+      const dependencies: HistoryCacheDependencies = {
+        async watch(filePath, { emptyIsMissing = false } = {}) {
+          observedInputs = true;
+          if (filePath === transcriptPath) return true;
+          const previous = versions.get(filePath);
+          if (previous) return previous.version !== null;
+          try {
+            const version = await dependencyVersion(filePath, emptyIsMissing);
+            versions.set(filePath, { version, emptyIsMissing });
+            return version !== null;
+          } catch {
+            cacheable = false;
+            return false;
+          }
+        },
+        skip() {
+          cacheable = false;
+        },
+      };
 
-      // Concurrent requests for the same session share one parse. The file may
-      // gain rows while the load runs; the pre-load stat is what the entry is
-      // keyed by, so the next request would see a changed stat and re-read.
-      const pending = pendingLoads.get(sessionId);
-      if (pending) {
-        return pending;
-      }
-
-      const load = loadFull().then((full) => {
-        entries.delete(sessionId);
-        entries.set(sessionId, {
-          transcriptPath,
-          mtimeMs: stat.mtimeMs,
-          size: stat.size,
-          full,
-        });
-        evictOverBudget();
+      const load = Promise.resolve().then(() => loadFull(dependencies)).then((full) => {
+        if (pendingLoads.get(sessionId)?.full === load) {
+          entries.delete(sessionId);
+          // A caller that does not wire Codex dependency tracking must
+          // continue to reload child-dependent results between requests.
+          if (cacheable && (observedInputs
+            || !full.messages.some((message) => message.provider === 'codex' && message.subagent))) {
+            let childBytes = 0;
+            for (const message of full.messages) {
+              if (message.provider !== 'codex') continue;
+              if (message.subagentTools?.length) {
+                childBytes += Buffer.byteLength(JSON.stringify(message.subagentTools));
+              }
+              if (message.subagent && message.toolName === 'Task' && message.toolResult?.content) {
+                childBytes += Buffer.byteLength(message.toolResult.content);
+              }
+            }
+            const size = Number(stat.size) + childBytes;
+            if (childBytes === 0 || size <= maxTotalFileBytes) {
+              entries.set(sessionId, { transcriptPath, version, size, dependencies: versions, full });
+              evictOverBudget();
+            }
+          }
+        }
         return full;
       });
-      pendingLoads.set(sessionId, load);
+      pendingLoads.set(sessionId, {
+        transcriptPath, version, dependencies: versions, full: load, isCacheable: () => cacheable,
+      });
       try {
         return await load;
       } finally {
-        pendingLoads.delete(sessionId);
+        if (pendingLoads.get(sessionId)?.full === load) pendingLoads.delete(sessionId);
       }
     },
 
     /** Forgets a session's entry so the next read re-parses its transcript. */
     invalidate(sessionId: string): void {
       entries.delete(sessionId);
+      pendingLoads.delete(sessionId);
     },
   };
 }
