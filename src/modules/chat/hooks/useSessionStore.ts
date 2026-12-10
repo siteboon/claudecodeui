@@ -54,6 +54,8 @@ export type SessionSlot = {
     previousRealtime: NormalizedMessage[];
     previousReceipt: ReturnType<typeof getSessionReadSnapshot>;
     boundary?: HistoryEditBoundary;
+    /** The loaded rows were cut at the exact edit anchor and can be read during the run. */
+    localCut: boolean;
     ready: boolean;
   };
   status: SessionStatus;
@@ -881,7 +883,7 @@ export function useSessionStore() {
     // history responses are allowed to replace the local truncated rows.
     slot._pendingHistoryEdit = {
       anchorId, previousRealtime: slot.realtimeMessages,
-      previousReceipt: getSessionReadSnapshot(sessionId), boundary, ready: false,
+      previousReceipt: getSessionReadSnapshot(sessionId), boundary, localCut: cutIndex >= 0, ready: false,
     };
     if (cutIndex < 0) {
       notify(sessionId);

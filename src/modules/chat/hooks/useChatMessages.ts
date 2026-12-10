@@ -273,6 +273,10 @@ function isPlanTool(tool: string | undefined): boolean {
   return tool === 'ExitPlanMode' || tool === 'exit_plan_mode';
 }
 
+function planReadAnchorId(toolId: string | undefined): string | undefined {
+  return toolId ? `plan:${toolId}` : undefined;
+}
+
 // Some providers send their question only to the composer. Extract the user-facing
 // text so the transcript can give it a read position while the input panel is open.
 function promptText(tool: string | undefined, raw: unknown): string | undefined {
@@ -585,6 +589,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[], turnComp
           toolName: msg.toolName,
           toolInput: typeof toolInput === 'string' ? toolInput : JSON.stringify(toolInput ?? '', null, 2),
           toolId: msg.toolId,
+          readAnchorId: msg.provider === 'claude' && isPlanTool(msg.toolName) ? planReadAnchorId(msg.toolId) : undefined,
           toolResult,
           toolStatus: typeof msg.status === 'string' ? msg.status : undefined,
           isSubagentContainer,
@@ -726,6 +731,11 @@ export function normalizedToChatMessages(messages: NormalizedMessage[], turnComp
         for (let index = converted.length - 1; index > currentTurnStart; index--) {
           const row = converted[index];
           if (!row.isToolUse || row.toolResult || row.responseKind || !isPlanTool(row.toolName)) continue;
+          if (request.toolId) {
+            if (row.toolId !== request.toolId) continue;
+            matchingIndex = index;
+            break;
+          }
           const currentPlan = planText(row.toolInput);
           if (!plan || currentPlan === plan) {
             matchingIndex = index;
@@ -745,6 +755,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[], turnComp
           converted.splice(after < 0 ? converted.length : after, 0, {
             type: 'assistant', content: '', timestamp: time, isToolUse: true, toolName: request.toolName,
             toolId: request.requestId, toolInput: fallbackInput, responseKind: 'question', responseId: request.requestId,
+            readAnchorId: planReadAnchorId(request.toolId),
           });
         }
         continue;

@@ -247,3 +247,51 @@ test('opens a completed multipart Cursor answer at its first text block', () => 
   expect(projected[unread + 1]?.responseId).toBe('second');
   expect(projected.find(message => message.content === 'progress')?.responseKind).toBeUndefined();
 });
+
+test.each([false, true])('a visible answer advances after plan approval while protecting an unseen receipt: %s', (otherTab) => {
+  const sessionId = `resolved-plan-${otherTab}`;
+  const prompt = row('prompt', { provider: 'claude', role: 'user', transcriptAnchorId: 'prompt-id' });
+  const plan = row('plan', { provider: 'claude', kind: 'tool_use', toolName: 'ExitPlanMode', toolId: 'native-plan',
+    timestamp: '2026-07-07T10:00:01Z', toolInput: { plan: 'Read the file' } });
+  const approval = { requestId: 'approval-request', toolName: 'ExitPlanMode', input: { plan: 'Read the file' } };
+  const final = row('final', { provider: 'claude', responsePhase: 'final_answer', responseId: 'final-answer',
+    timestamp: '2026-07-07T10:00:03Z' });
+  const active = normalizedToChatMessages([prompt, plan], false, [approval]);
+  markResponsesRead(sessionId, active, 1);
+  expect(active[1].responseId).toBe('approval-request');
+
+  if (otherTab) {
+    localStorage.setItem(`cloudcli:session-read:v1:${sessionId}`, JSON.stringify({
+      responseId: 'unseen-response', turnId: 'prompt-id', throughTime: Date.parse('2026-07-07T10:00:02Z'),
+    }));
+  }
+  const resolved = normalizedToChatMessages([prompt, plan, final], true);
+  expect(resolved[1].responseKind).toBeUndefined();
+  markResponsesRead(sessionId, resolved, 2, undefined, {
+    hasMore: false, visibleIndices: new Set([2]), isCurrent: () => true,
+  });
+  expect(getSessionReadPosition(sessionId)?.responseId).toBe(otherTab ? 'unseen-response' : 'final-answer');
+});
+
+test('a plan approval received before its tool row keeps a native receipt anchor', () => {
+  const sessionId = 'replayed-plan-approval';
+  const prompt = row('prompt', { provider: 'claude', role: 'user', transcriptAnchorId: 'prompt-id' });
+  const toolInput = { plan: 'Read the file' };
+  const toolId = 'native-plan';
+  const approval = { requestId: 'approval-request', toolName: 'ExitPlanMode', toolId, input: toolInput,
+    receivedAt: new Date('2026-07-07T10:00:01Z') };
+  const active = normalizedToChatMessages([prompt], false, [approval]);
+  markResponsesRead(sessionId, active, 1);
+  expect(active[1].responseId).toBe('approval-request');
+
+  const plan = row('plan', { provider: 'claude', kind: 'tool_use', toolName: 'ExitPlanMode', toolId, toolInput,
+    timestamp: '2026-07-07T10:00:01Z' });
+  const final = row('final', { provider: 'claude', responsePhase: 'final_answer', responseId: 'final-answer',
+    timestamp: '2026-07-07T10:00:03Z' });
+  const resolved = normalizedToChatMessages([prompt, plan, final], true);
+  expect(readPositionNeedsOlderMessages(resolved, getSessionReadPosition(sessionId)!)).toBe(false);
+  markResponsesRead(sessionId, resolved, 2, undefined, {
+    hasMore: false, visibleIndices: new Set([2]), isCurrent: () => true,
+  });
+  expect(getSessionReadPosition(sessionId)?.responseId).toBe('final-answer');
+});

@@ -718,6 +718,7 @@ function findReadAnchor(messages: ChatMessage[], position: SessionReadPosition, 
       ordinal = 0;
       continue;
     }
+    if (position.responseId && row.readAnchorId === position.responseId) return i;
     if (!isUnreadResponse(row)) continue;
     if (position.responseId && row.responseId === position.responseId) return i;
     // A saved stable response cannot be replaced by an anonymous lookalike.
@@ -983,12 +984,13 @@ function responseReadPosition(
   const throughTime = responseTime(message);
   const turn = precedingTurn(messages, index);
   const turnTime = turn ? responseTime(turn) : Number.NaN;
-  const prefix = fromHistoryStart && !message.responseId && !turn?.transcriptAnchorId
+  const responseId = message.readAnchorId ?? message.responseId;
+  const prefix = fromHistoryStart && !responseId && !turn?.transcriptAnchorId
     ? messages.slice(0, index + 1).filter(isReceiptIdentityRow) : null;
   return {
     throughTime,
     highWaterTime: previousTime > throughTime ? previousTime : undefined,
-    responseId: typeof message.responseId === 'string' ? message.responseId : undefined,
+    responseId: typeof responseId === 'string' ? responseId : undefined,
     fingerprint: responseFingerprint(message),
     turnFingerprint: turn ? textSignature(turn.content ?? '') : undefined,
     turnId: turn?.transcriptAnchorId,

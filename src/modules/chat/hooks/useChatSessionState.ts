@@ -668,16 +668,18 @@ export function useChatSessionState({
   }, [hasMoreMessages, historyVisit, isActive, isLoadingAllMessages, isNearBottom, loadAllPhase, loadOlderMessages]);
 
   const unreadSlot = activeSessionId ? sessionStore.getSessionSlot(activeSessionId) : null;
+  const unreadEdit = unreadSlot?._pendingHistoryEdit;
   const { unreadIndex, blockBottomFollow, cancelUnreadLanding, retryUnreadPage: retryOlderUnreadPage } = useUnreadResponseNavigation({
     sessionId: isActive ? activeSessionId : null,
     messages: chatMessages,
     containerRef: scrollContainerRef,
-    ready: Boolean(isActive && unreadSlot?.fetchedAt && unreadSlot.status !== 'loading' && !unreadSlot._pendingHistoryEdit
+    ready: Boolean(isActive && unreadSlot?.fetchedAt && unreadSlot.status !== 'loading'
+      && (!unreadEdit || (unreadEdit.localCut && !unreadEdit.ready))
       && !isLoadingSessionMessages && lastLoadedSessionKeyRef.current === `${activeSessionId}:${selectedProject?.projectId}`),
     hasMore: Boolean(unreadSlot?.hasMore),
     historyRevision: unreadSlot?._historyRevision,
     historyOffset: unreadSlot?.offset,
-    canLoadOlder: hasMoreMessages && !isLoadingAllMessages && !isLoadingMoreMessages
+    canLoadOlder: !unreadEdit && hasMoreMessages && !isLoadingAllMessages && !isLoadingMoreMessages
       && isLoadingMoreRef.current !== historyVisit,
     searchNavigation,
     revealPending: pendingReveal !== null && pendingReveal.sessionId === activeSessionId,

@@ -341,7 +341,7 @@ describe('truncateAt', () => {
     expect(getSessionReadPosition(sessionId)?.responseId).toBe('reply-still-present');
   });
 
-  it.each(['reopen', 'retry'] as const)('reconciles a finished off-page edit through %s after a failed fetch', async (method) => {
+  it.each(['reopen', 'retry', 'empty'] as const)('reconciles a finished off-page edit through %s after a failed fetch', async (method) => {
     const sessionId = `after-off-page-edit-${method}`;
     const obsolete = { ...HISTORY[3], responseId: 'obsolete-background-answer' };
     sessionMessages.mockResolvedValueOnce({
@@ -358,11 +358,12 @@ describe('truncateAt', () => {
     });
 
     // A failed refresh retains the cached receipt and the need to reconcile.
-    sessionMessages.mockRejectedValueOnce(new Error('temporary connection loss'));
+    sessionMessages.mockResolvedValueOnce({ ok: false, status: 500 });
     expect((await result.current.refreshLatestFromServer(sessionId)).deferred).toBe(true);
+    expect(result.current.getSessionSlot(sessionId)?._pendingHistoryEdit?.ready).toBe(true);
     expect(getSessionReadPosition(sessionId)?.responseId).toBe('obsolete-background-answer');
 
-    const newHistory = [row('5', 'Replacement prompt', 'replacement'), row('6', 'Replacement answer')];
+    const newHistory = method === 'empty' ? [] : [row('5', 'Replacement prompt', 'replacement'), row('6', 'Replacement answer')];
     sessionMessages.mockResolvedValueOnce({
       ok: true,
       json: async () => ({ data: { messages: newHistory, total: 2, hasMore: false } }),
@@ -373,6 +374,7 @@ describe('truncateAt', () => {
     });
     expect(sessionMessages.mock.lastCall?.[1]).toEqual({ limit: null, offset: 0 });
     expect(result.current.getMessages(sessionId)).toEqual(newHistory);
+    expect(result.current.getSessionSlot(sessionId)?._pendingHistoryEdit).toBeUndefined();
     expect(getSessionReadPosition(sessionId)).toEqual({ throughTime: 0 });
   });
 

@@ -409,6 +409,8 @@ export type ChatMessage = {
   responseKind?: ResponseKind;
   /** Stable provider row identifier, when supplied; generated client or history IDs are excluded. */
   responseId?: string;
+  /** Native plan identity that remains an anchor after the approval closes. */
+  readAnchorId?: string;
   type: string;
   content?: string;
   displayText?: string;
@@ -502,6 +504,8 @@ export type PermissionGrantResult = {
 export type PendingPermissionRequest = {
   requestId: string;
   toolName: string;
+  /** Native plan card identity, when supplied by the provider. */
+  toolId?: string;
   input?: unknown;
   context?: unknown;
   sessionId?: string | null;

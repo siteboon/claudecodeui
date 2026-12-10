@@ -143,10 +143,11 @@ test('a replayed plan renders approval controls using the request ID', () => {
     kind: 'chat_subscribed',
     sessionId: 'viewed-session',
     isProcessing: true,
-    pendingPermissions: [{ requestId: 'req-2', toolName: 'ExitPlanMode', input: plan, receivedAt: '2026-12-05T10:00:01Z' }],
+    pendingPermissions: [{ requestId: 'req-2', toolName: 'ExitPlanMode', toolId: 'tool-1', input: plan, receivedAt: '2026-12-05T10:00:01Z' }],
   } as unknown as ServerEvent);
   const pendingPermissionRequests = getPending();
   assert.equal(pendingPermissionRequests[0].sessionId, 'viewed-session');
+  assert.equal(pendingPermissionRequests[0].toolId, 'tool-1');
   const messages = normalizedToChatMessages([{
     id: 'other-plan', kind: 'tool_use', role: 'assistant', provider: 'claude',
     sessionId: 'viewed-session', timestamp: '2026-12-05T09:59:00Z',
@@ -161,6 +162,7 @@ test('a replayed plan renders approval controls using the request ID', () => {
   assert.equal(message.toolId, 'tool-1');
   assert.equal(message.responseKind, 'question');
   assert.equal(message.responseId, 'req-2');
+  assert.equal(message.readAnchorId, 'plan:tool-1');
   const handlePermissionDecision = vi.fn();
   const view = render(
     <PermissionContext.Provider value={{ pendingPermissionRequests, handlePermissionDecision }}>

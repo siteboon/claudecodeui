@@ -1440,7 +1440,7 @@ async function queryClaudeSDK(
     // auto-approves them and the model acts on a generated answer. Move these
     // tools to a PreToolUse hook (runs before the mode check) if we need them
     // to work in those modes.
-    sdkOptions.canUseTool = async (toolName: string, input: unknown, context?: { signal?: AbortSignal }) => {
+    sdkOptions.canUseTool = async (toolName: string, input: unknown, context?: { signal?: AbortSignal; toolUseID?: string }) => {
       const requiresInteraction = TOOLS_REQUIRING_INTERACTION.has(toolName);
 
       if (!requiresInteraction) {
@@ -1464,7 +1464,9 @@ async function queryClaudeSDK(
       }
 
       const requestId = createRequestId();
-      ws.send(createNormalizedMessage({ kind: 'permission_request', requestId, toolName, input, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+      // Plan receipts need the native card ID even if the permission arrives first.
+      const toolId = toolName === 'ExitPlanMode' ? context?.toolUseID : undefined;
+      ws.send(createNormalizedMessage({ kind: 'permission_request', requestId, toolName, toolId, input, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
       emitNotification(notificationEvent({
         provider: 'claude',
         sessionId: sessionId || capturedSessionId || null,
@@ -1484,6 +1486,7 @@ async function queryClaudeSDK(
           // approvals up directly; provider id only for legacy callers.
           _sessionId: sessionId || capturedSessionId || null,
           _toolName: toolName,
+          _toolId: toolId,
           _input: input,
           _receivedAt: new Date(),
         },
@@ -2068,6 +2071,7 @@ function getPendingApprovalsForSession(sessionId: string) {
       pending.push({
         requestId,
         toolName: resolver._toolName || 'UnknownTool',
+        toolId: resolver._toolId,
         input: resolver._input,
         context: resolver._context,
         sessionId,

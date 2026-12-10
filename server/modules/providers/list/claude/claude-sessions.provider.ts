@@ -21,6 +21,7 @@ import type {
 import { parseFilesInputTag } from '@/shared/image-attachments.js';
 import { prepareTranscriptMessages, truncateNestedOutput } from '@/shared/message-unification.js';
 import {
+  AppError,
   createNormalizedMessage,
   generateMessageId,
   isClaudeNonTurnMessageRow,
@@ -71,14 +72,6 @@ type ClaudeToolResult = {
   workflow?: WorkflowInfo;
   toolUseResult?: unknown;
 };
-
-type ClaudeHistoryResult =
-  | AnyRecord[]
-  | {
-    messages?: AnyRecord[];
-    total?: number;
-    hasMore?: boolean;
-  };
 
 type ClaudeHistoryMessagesResult =
   | AnyRecord[]
@@ -936,7 +929,7 @@ async function getSessionMessages(
     };
   } catch (error) {
     console.error(`Error reading messages for session ${sessionId}:`, error);
-    return limit === null ? [] : { messages: [], total: 0, hasMore: false };
+    throw new AppError('Could not read Claude session history.', { code: 'CLAUDE_HISTORY_READ_FAILED' });
   }
 }
 
@@ -1814,25 +1807,17 @@ export class ClaudeSessionsProvider implements IProviderSessions {
     const { limit = null, offset = 0 } = options;
     const providerSessionId = options.providerSessionId ?? sessionId;
 
-    let result: ClaudeHistoryResult;
-    try {
-      // Load full history first so `total` reflects frontend-normalized messages,
-      // not raw JSONL records.
-      result = await getSessionMessages(
-        sessionId,
-        providerSessionId,
-        null,
-        0,
-        this.getLiveRunStartTime,
-        options.transcriptPath,
-      );
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.warn(`[ClaudeProvider] Failed to load session ${sessionId}:`, message);
-      return { messages: [], total: 0, hasMore: false, offset: 0, limit: null };
-    }
-
-    const rawMessages = Array.isArray(result) ? result : (result.messages || []);
+    // Load full history first so `total` reflects frontend-normalized messages,
+    // not raw JSONL records.
+    const result = await getSessionMessages(
+      sessionId,
+      providerSessionId,
+      null,
+      0,
+      this.getLiveRunStartTime,
+      options.transcriptPath,
+    );
+    const rawMessages = Array.isArray(result) ? result : result.messages;
 
     const toolResultMap = new Map<string, ClaudeToolResult>();
     for (const raw of rawMessages) {

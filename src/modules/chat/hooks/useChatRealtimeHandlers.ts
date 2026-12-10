@@ -182,8 +182,12 @@ export function useChatRealtimeHandlers({
               );
               const rawTime = request.receivedAt;
               const receivedAt = rawTime instanceof Date ? rawTime : typeof rawTime === 'string' ? new Date(rawTime) : undefined;
-              return { ...request, sessionId: sid, receivedAt: receivedAt && Number.isFinite(receivedAt.getTime())
-                ? receivedAt : previous?.receivedAt ?? new Date() };
+              return {
+                ...request,
+                sessionId: sid,
+                toolId: typeof request.toolId === 'string' ? request.toolId : previous?.toolId,
+                receivedAt: receivedAt && Number.isFinite(receivedAt.getTime()) ? receivedAt : previous?.receivedAt ?? new Date(),
+              };
             });
             const hadActionablePermissionRequests = hasActionablePermissionRequests(previousPendingPermissionRequests);
             const hasPendingActionablePermissionRequests = hasActionablePermissionRequests(nextPendingPermissionRequests);
@@ -417,6 +421,7 @@ export function useChatRealtimeHandlers({
               const nextPendingPermissionRequests = [...previousPendingPermissionRequests, {
                 requestId: msg.requestId as string,
                 toolName: (msg.toolName as string) || 'UnknownTool',
+                toolId: typeof msg.toolId === 'string' ? msg.toolId : undefined,
                 input: msg.input,
                 context: msg.context,
                 sessionId: sid || null,
