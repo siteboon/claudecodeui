@@ -880,3 +880,38 @@ test('a queued steer goes over background work only when that stops none of it',
     assert.equal(asked.at(-1)?.model, 'model-1', 'judged with the options it would run with');
   });
 });
+
+test('a refused steer joined to a waiting message does not send it past background work', async () => {
+  const marked = { model: 'model-1', joinHeldWork: true };
+  const unmarked = { model: 'model-1' };
+  for (const [earlier, later] of [[unmarked, marked], [marked, unmarked], [unmarked, undefined], [marked, undefined]]) {
+    await withIsolatedDatabase(async (userId) => {
+      sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, { content: 'first', options: earlier, attachments: [] });
+      sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, { content: 'second', options: later, attachments: [] });
+
+      const runs: RunCall[] = [];
+      const runtime = Object.assign(createRuntime(runs, 'ok', [], () => true) as object, {
+        canTakeOver: () => true,
+      }) as never;
+
+      assert.equal(await dispatchQueuedMessages(runtime), 0);
+      assert.equal(runs.length, 0);
+    });
+  }
+});
+
+test('refused steers joined together still go over background work', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    for (const content of ['first', 'second']) {
+      sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, { content, options: { joinHeldWork: true }, attachments: [] });
+    }
+
+    const runs: RunCall[] = [];
+    const runtime = Object.assign(createRuntime(runs, 'ok', [], () => true) as object, {
+      canTakeOver: () => true,
+    }) as never;
+
+    assert.equal(await dispatchQueuedMessages(runtime), 1);
+    assert.equal(runs[0].command, 'first\n\nsecond');
+  });
+});
