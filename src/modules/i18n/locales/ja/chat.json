@@ -9,7 +9,9 @@
     "copied": "メッセージをコピーしました",
     "selectFormat": "コピー形式を選択",
     "copyAsMarkdown": "Markdownとしてコピー",
-    "copyAsText": "テキストとしてコピー"
+    "copyAsText": "テキストとしてコピー",
+    "markdownShort": "MD",
+    "textShort": "TXT"
   },
   "messageTypes": {
     "user": "U",
@@ -17,7 +19,8 @@
     "tool": "ツール",
     "claude": "Claude",
     "cursor": "Cursor",
-    "codex": "Codex"
+    "codex": "Codex",
+    "opencode": "OpenCode"
   },
   "tools": {
     "settings": "ツール設定",
@@ -56,16 +59,29 @@
     "updated": "更新",
     "deleted": "削除",
     "emptyFile": "空のファイル",
+    "moreLines_one": "… 他 {{count}} 行",
     "moreLines_other": "… 他 {{count}} 行",
+    "moreFiles_one": "… 他 {{count}} 個のファイルが変更されました",
     "moreFiles_other": "… 他 {{count}} 個のファイルが変更されました",
+    "filesNotShown_one": "{{count}} 個のファイルが変更されました（バイナリ、モードのみ、または大きすぎて表示できません）",
     "filesNotShown_other": "{{count}} 個のファイルが変更されました（バイナリ、モードのみ、または大きすぎて表示できません）",
+    "filesUnavailable_one": "{{count}} 個のファイルが変更されました（差分を取得できません）",
     "filesUnavailable_other": "{{count}} 個のファイルが変更されました（差分を取得できません）",
+    "filesChanged_one": "{{count}} 個のファイルが変更されました",
     "filesChanged_other": "{{count}} 個のファイルが変更されました",
+    "morePaths_one": "他 {{count}} 件",
     "morePaths_other": "他 {{count}} 件",
     "diffUnavailable": "（このコマンドのファイル差分は取得できません）",
     "partUnavailable": "（差分の一部を取得できません）",
     "skipped": "（この git コマンドではファイル差分をスキップしました）",
     "shared": "（このリポジトリで別のコマンドが同時に実行されました。どちらかによる変更が、どちらの結果にも表示される可能性があります）"
+  },
+  "interactive": {
+    "title": "対話型プロンプト",
+    "waiting": "CLI での応答を待っています",
+    "instruction": "Claude が実行されているターミナルで選択肢を選んでください。",
+    "selectedOption": "✓ Claude が選択肢 {{number}} を選びました",
+    "instructionDetail": "CLI では、矢印キーまたは数字の入力で、この選択肢を対話的に選びます。"
   },
   "thinking": {
     "title": "思考中...",
@@ -79,6 +95,29 @@
     "dismiss": "却下",
     "alwaysAllow": "常に許可",
     "alwaysAllowCovers": "「常に許可」の対象"
+  },
+  "mcpElicitation": {
+    "asks": "{{server}} から入力のお願いがあります",
+    "submit": "送信",
+    "decline": "拒否",
+    "openLink": "リンクを開く",
+    "unsafeUrl": "ここから開けるのは http と https のリンクだけです。",
+    "optional": "任意",
+    "choose": "選択…",
+    "required": "必須",
+    "notANumber": "数値を入力してください",
+    "notAnInteger": "整数を入力してください",
+    "tooSmall": "{{value}} 以上にしてください",
+    "tooLarge": "{{value}} 以下にしてください",
+    "tooShort": "{{count}} 文字以上にしてください",
+    "tooLong": "{{count}} 文字以下にしてください",
+    "tooFew": "{{count}} 個以上選んでください",
+    "tooMany": "{{count}} 個以下で選んでください",
+    "notAnEmail": "メールアドレスを入力してください",
+    "notAUri": "https://example.com のように、完全なアドレスを入力してください",
+    "notADate": "日付を入力してください",
+    "notADateTime": "日付と時刻を入力してください",
+    "notTheFormat": "有効な {{format}} ではありません"
   },
   "permissions": {
     "grant": "{{tool}}に権限を付与",
@@ -117,24 +156,54 @@
     },
     "technicalDetails": "技術的な詳細"
   },
+  "voice": {
+    "input": "音声入力",
+    "stopRecording": "録音を停止",
+    "transcribing": "文字起こし中…",
+    "speak": "読み上げ",
+    "stopSpeaking": "停止",
+    "loading": "読み込み中…"
+  },
   "input": {
     "placeholder": "/ でコマンド、@ でファイル指定、または {{provider}} に何でも聞いてください...",
     "placeholderDefault": "メッセージを入力...",
     "disabled": "入力無効",
     "attachFiles": "ファイルを添付",
+    "attachmentRejected": {
+      "title_one": "{{count}} 個のファイルを添付できませんでした",
+      "title_other": "{{count}} 個のファイルを添付できませんでした",
+      "tooLarge": "は {{maxSize}} MB を超えています",
+      "tooMany": "は {{maxCount}} ファイルの上限を超えています",
+      "dismiss": "閉じる"
+    },
     "attachImages": "画像を添付",
     "send": "送信",
     "stop": "停止",
     "hintText": {
       "ctrlEnter": "Ctrl+Enterで送信 • Shift+Enterで改行 • Tabでモード切替 • / でスラッシュコマンド",
       "enter": "Enterで送信 • Shift+Enterで改行 • Tabでモード切替 • / でスラッシュコマンド",
+      "queue": "Enter で次のメッセージをキューに追加",
       "appendQueued": "Enterでキュー内のメッセージに追加"
     },
     "clickToChangeMode": "クリックで権限モードを変更（または入力欄でTab）",
     "showAllCommands": "すべてのコマンドを表示",
+    "clearInput": "入力をクリア",
+    "scrollToBottom": "一番下へスクロール",
     "queue": {
+      "sendNext": "次のメッセージをキューに追加",
       "append": "キュー内のメッセージに追加",
-      "notCombinable": "メッセージをキューに追加できませんでした: スラッシュコマンドは単独で実行されるため、キュー内のメッセージと結合できません。キュー内のメッセージが送信された後に送信してください。"
+      "notCombinable": "メッセージをキューに追加できませんでした: スラッシュコマンドは単独で実行されるため、キュー内のメッセージと結合できません。キュー内のメッセージが送信された後に送信してください。",
+      "label": "キュー内",
+      "willSend": "これが終わったら送信されます",
+      "edit": "キュー内のメッセージを編集",
+      "delete": "キュー内のメッセージを削除"
+    },
+    "steer": {
+      "label": "方向修正",
+      "sending": "送信中…",
+      "willRead": "{{provider}} が次のツール呼び出しで読み取ります",
+      "attachments_one": "{{count}} 個のファイルを添付",
+      "attachments_other": "{{count}} 個のファイルを添付"
     },
     "routeSessionUnresolved": "この会話はまだ読み込み中です。少し待つか、サイドバーから開き直してから送信してください。"
   },
@@ -145,16 +214,26 @@
     "providerInfo": {
       "anthropic": "by Anthropic",
       "openai": "by OpenAI",
-      "cursorEditor": "AIコードエディタ"
+      "cursorEditor": "AIコードエディタ",
+      "google": "by Google"
     },
     "readyPrompt": {
       "claude": "{{model}}でClaudeを使用する準備ができました。下にメッセージを入力してください。",
       "cursor": "{{model}}でCursorを使用する準備ができました。下にメッセージを入力してください。",
       "codex": "{{model}}でCodexを使用する準備ができました。下にメッセージを入力してください。",
+      "opencode": "{{model}} で OpenCode を使う準備ができました。下にメッセージを入力してください。",
       "default": "上からプロバイダーを選択して開始してください"
     },
     "pressToSearch": "<kbd>{{shortcut}}</kbd> を押してセッション、ファイル、コミットを検索",
-    "chooseModelDescriptionCustomOnly": "{{providers, list}} では自分のモデルのみ表示されます"
+    "chooseModel": "モデルを選択",
+    "chooseModelDescription": "組み込みモデルとカスタムモデルを 1 つの一覧に表示",
+    "chooseModelDescriptionCustomOnly": "{{providers, list}} では自分のモデルのみ表示されます",
+    "addModel": "モデルを追加",
+    "searchModels": "モデルを検索...",
+    "manageModels": "モデルを管理",
+    "noModelsFound": "モデルが見つかりません。",
+    "loadingModels": "モデルを読み込んでいます…",
+    "clickToChange": "クリックしてモデルを変更"
   },
   "session": {
     "continue": {
@@ -169,7 +248,43 @@
       "showingOf": "{{total}}件中{{shown}}件を表示",
       "scrollToLoad": "上にスクロールしてさらに読み込む",
       "showingLast": "最新{{count}}件を表示（全{{total}}件）",
-      "loadEarlier": "過去のメッセージを読み込む"
+      "loadEarlier": "過去のメッセージを読み込む",
+      "loadAll": "すべてのメッセージを読み込む",
+      "loadingAll": "すべてのメッセージを読み込んでいます...",
+      "allLoaded": "すべてのメッセージを読み込みました",
+      "perfWarning": "すべてのメッセージを読み込んだため、スクロールが遅くなる場合があります。「一番下へスクロール」をクリックすると動作が戻ります。"
+    }
+  },
+  "sideQuestion": {
+    "label": "別枠の質問 · セッションには含まれません",
+    "pending": "別枠で回答中",
+    "failed": "別枠の質問に失敗しました。",
+    "dismiss": "閉じる",
+    "unsupported": "このプロバイダーは別枠の質問に答えられません。",
+    "noSession": "別枠の質問には既存のチャットが必要です。このチャットはまだ始まっていません。"
+  },
+  "sendMenu": {
+    "trigger": "送信オプション",
+    "queue": {
+      "label": "キューに追加",
+      "descriptionResponding": "このターンの終了後に送信",
+      "descriptionBackground": "バックグラウンド作業の終了後に送信"
+    },
+    "steer": {
+      "label": "方向修正",
+      "description": "このターンに送信し、次のツール呼び出しで読み取られます"
+    },
+    "sideQuestion": {
+      "label": "別枠の質問",
+      "description": "今すぐ別枠で質問します。セッションには伝わりません"
+    },
+    "stop": {
+      "label": "停止",
+      "description": "作成中の応答を終了"
+    },
+    "sendAnyway": {
+      "label": "そのまま送信",
+      "description": "今すぐ送信します。バックグラウンド作業は停止します"
     }
   },
   "shell": {
@@ -221,6 +336,22 @@
       "label": "{{time}} elapsed",
       "startingNow": "Starting now"
     },
+    "stop": "停止",
+    "backgroundWork": "バックグラウンド作業",
+    "backgroundTask": {
+      "workflow": "ワークフロー {{name}}",
+      "agent": "エージェント {{description}}",
+      "command": "コマンド {{description}}",
+      "count": "{{count}} 個のタスク",
+      "prompt": {
+        "title": "このセッションではバックグラウンド作業がまだ実行中です",
+        "description": "新しいメッセージを送ると新しいターンが始まり、その作業は停止します。まだ報告されていない内容は失われます。作業の終了後に送るには、メッセージをキューに追加してください。",
+        "cancel": "キャンセル",
+        "queue": "キューに追加",
+        "sendAnyway": "そのまま送信",
+        "sideQuestion": "別枠の質問"
+      }
+    },
     "controls": {
       "stopGeneration": "Stop Generation",
       "pressEscToStop": "Press Esc anytime to stop"
@@ -229,12 +360,23 @@
       "assistant": "Assistant"
     }
   },
+  "projectSelection": {
+    "startChatWithProvider": "プロジェクトを選択して {{provider}} とのチャットを始めましょう"
+  },
+  "tasks": {
+    "nextTaskPrompt": "次のタスクを開始"
+  },
   "message": {
     "editAndResend": "編集して再送信",
     "forkFromHere": "ここから分岐",
     "answeredBy": "{{model}} が回答"
   },
   "composer": {
+    "reasoning": "推論",
+    "model": "モデル",
+    "effortDefault": "デフォルト",
+    "loadingModels": "モデルを読み込んでいます…",
+    "modelMenu": "モデルと推論の強度を選択",
     "permissionHeading": "{{provider}} の操作をどのように承認しますか？",
     "permissionCycleHint": "入力欄でTabを押すとモードを切り替えられます",
     "permissionTriggerLabel": "{{mode}}：{{heading}}",
@@ -242,6 +384,15 @@
       "title": "以前のメッセージを置き換えています",
       "filesNotReverted": "変更済みのファイルは元に戻りません",
       "cancel": "キャンセル"
+    },
+    "commands": {
+      "help": "Claude Code のヘルプドキュメントを表示",
+      "models": "現在のプロバイダーで利用できるモデルを表示",
+      "clear": "このセッションのコンテキストをクリアし、履歴は保持",
+      "cost": "トークン使用量を表示",
+      "memory": "CLAUDE.md メモリファイルを開いて編集",
+      "config": "設定を開く",
+      "status": "システムの状態とバージョン情報を表示"
     }
   },
   "export": {
@@ -259,7 +410,8 @@
     "json": {
       "label": "JSON (.json)",
       "description": "全メッセージを未整形で。ツール連携向け。"
-    }
+    },
+    "includeSideQuestions": "別枠の質問を含める"
   },
   "schedule": {
     "trigger": "このメッセージを予約",
@@ -276,6 +428,70 @@
     "failed": "未送信 — {{reason}}",
     "cancel": "予約を取り消す",
     "dismiss": "失敗の通知を閉じる"
+  },
+  "misc": {
+    "copyToClipboard": "クリップボードにコピー",
+    "copyCommand": "コマンドをコピー",
+    "runningTask": "実行中のタスク",
+    "userAskedRevise": "ユーザーがプランの修正を求めました",
+    "typeAnswer": "回答を入力...",
+    "skipOne": "スキップ",
+    "skipAll": "すべてスキップ",
+    "exportChat": "チャットをエクスポート",
+    "closeImagePreview": "画像プレビューを閉じる",
+    "availableCommands": "利用できるコマンド",
+    "filterCommands": "コマンドを絞り込み...",
+    "closeModal": "コマンド結果のダイアログを閉じる",
+    "noDescription": "説明はありません。",
+    "modelChangeFailed": "現在モデルを変更できません。",
+    "choiceSavedHint": "選択はこのセッションに保存され、新しいチャットのデフォルトになります。",
+    "docsSearchSubtitle": "チャットを離れずに、組み込みコマンド、構文パターン、コマンドの使い方を検索できます。",
+    "enterModelInfo": "モデル名とモデル ID の両方を入力してください。",
+    "modelSaveFailed": "このモデルを保存できません。",
+    "modelDeleteFailed": "このモデルを削除できません。",
+    "cancelEditing": "編集をキャンセル",
+    "userDeniedTool": "ユーザーがツールの使用を拒否しました",
+    "showTokenUsage": "トークン使用量を表示",
+    "fallbackCommands": {
+      "models": "現在のプロバイダーで利用できるモデルを参照します。",
+      "cost": "現在のセッションのトークン使用量を確認します。",
+      "status": "ランタイム、バージョン、プロバイダー、環境の状態を確認します。",
+      "memory": "プロジェクトの CLAUDE.md メモリファイルを開きます。",
+      "config": "設定を開きます。",
+      "help": "コマンドのドキュメントと構文を表示します。"
+    },
+    "modalMeta": {
+      "helpEyebrow": "コマンドセンター",
+      "helpTitle": "ヘルプとショートカット",
+      "helpSubtitle": "チャットを離れずに、組み込みコマンド、構文パターン、コマンドの使い方を検索できます。",
+      "modelsEyebrow": "モデルの選択",
+      "modelsTitle": "モデルを選択",
+      "modelsSubtitle": "このプロバイダーで使うモデルを選びます。",
+      "costEyebrow": "セッションの計測",
+      "costTitle": "トークン使用量",
+      "costSubtitle": "このセッションの入力、出力、合計のトークン数です。",
+      "statusEyebrow": "ランタイムの状態",
+      "statusTitle": "システムの状態",
+      "statusSubtitle": "バージョン、プロバイダー、ランタイム、環境の詳細をまとめて表示します。",
+      "commandResult": "コマンドの結果"
+    },
+    "choiceSavedSession": "選択はこのセッションに保存され、新しいチャットのデフォルトになります。",
+    "choiceSavedDefault": "選択は新しいチャットのデフォルトのモデルになります。",
+    "tokensUsed_one": "{{count}} トークンを使用",
+    "tokensUsed_other": "{{count}} トークンを使用",
+    "compacted": "圧縮済み",
+    "contextCleared": "コンテキストをクリアしました",
+    "clearContext": "コンテキストをクリア",
+    "clearContextConfirm": "このセッションのコンテキストをクリアしますか？会話はここに残りますが、次のメッセージは最初からになります。",
+    "clearContextEmpty": "コンテキストはすでにクリアされています。",
+    "clearContextFailed": "コンテキストをクリアできませんでした：{{message}}",
+    "clearContextUnsupported": "このプロバイダーではコンテキストのクリアを利用できません。",
+    "compactionSummary": "全文の要約",
+    "expandImage": "{{name}} を拡大",
+    "tokensLabel_one": "トークン",
+    "tokensLabel_other": "トークン",
+    "escClosesModal": "Esc でダイアログを閉じます。",
+    "close": "閉じる"
   },
   "modelLibrary": {
     "effortLevels": "推論レベル",
