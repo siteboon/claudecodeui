@@ -1,0 +1,107 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Terminal } from '@xterm/xterm';
+
+import ShellFileUploadButton from '@/modules/shell/ShellFileUploadButton';
+import { api } from '@/shared/api';
+
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const openSocket = () => ({ readyState: WebSocket.OPEN as number }) as WebSocket;
+
+function setup() {
+  const terminal = { paste: vi.fn(), focus: vi.fn() };
+  const terminalRef = { current: terminal as unknown as Terminal | null };
+  const wsRef = { current: openSocket() as WebSocket | null };
+  const { container } = render(
+    <ShellFileUploadButton wsRef={wsRef} terminalRef={terminalRef} isConnected className="" iconClassName="" />,
+  );
+  const pick = () =>
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(['x'], 'notes.pdf', { type: 'application/pdf' })] },
+    });
+  return { terminal, terminalRef, wsRef, pick };
+}
+
+function deferUpload() {
+  let resolve!: (response: Response) => void;
+  vi.spyOn(api.assets, 'uploadFilesWithProgress').mockReturnValue(new Promise((done) => (resolve = done)));
+  return () => resolve(json({ attachments: [{ path: '/a/1.pdf' }] }));
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('ShellFileUploadButton', () => {
+  it('pastes each stored path, escaped and without submitting', async () => {
+    const paths = ['/a/1.png', '/my home/$x/2.pdf', 'C:/Users/J Doe/3.txt', "C:/Users/$O'Brien/4.txt", '//server/J Doe/5.txt'];
+    const upload = vi
+      .spyOn(api.assets, 'uploadFilesWithProgress')
+      .mockResolvedValue(json({ attachments: paths.map((path) => ({ path })) }));
+    const { terminal, pick } = setup();
+
+    pick();
+
+    await waitFor(() => expect(terminal.focus).toHaveBeenCalled());
+    expect(terminal.paste.mock.calls.flat().filter((text) => text !== ' ')).toEqual([
+      '/a/1.png',
+      '/my\\ home/\\$x/2.pdf',
+      "'C:/Users/J Doe/3.txt'",
+      "'C:/Users/$O''Brien/4.txt'",
+      "'//server/J Doe/5.txt'",
+    ]);
+    expect((upload.mock.calls[0][0].get('files') as File).name).toBe('notes.pdf');
+  });
+
+  it('shows the upload progress and then completion', async () => {
+    let report!: (percent: number) => void;
+    let resolve!: (response: Response) => void;
+    vi.spyOn(api.assets, 'uploadFilesWithProgress').mockImplementation((_data, onProgress) => {
+      report = onProgress;
+      return new Promise((done) => (resolve = done));
+    });
+    const { pick } = setup();
+
+    pick();
+    act(() => report(40));
+
+    expect(screen.getByRole('progressbar', { name: 'notes.pdf' }).getAttribute('aria-valuenow')).toBe('40');
+    expect(screen.getByRole('status').textContent).toContain('notes.pdf');
+    resolve(json({ attachments: [{ path: '/a/1.pdf' }] }));
+    await waitFor(() => expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100'));
+    expect(screen.getByRole('status').textContent).toContain('terminalShortcuts.uploadFileDone');
+  });
+
+  it('shows the server error and types nothing', async () => {
+    vi.spyOn(api.assets, 'uploadFilesWithProgress').mockResolvedValue(json({ error: 'too large' }, 413));
+    const { terminal, pick } = setup();
+
+    pick();
+
+    expect((await screen.findByRole('alert')).textContent).toContain('too large');
+    expect(terminal.paste).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the terminal was replaced', (s: ReturnType<typeof setup>) => (s.terminalRef.current = null)],
+    ['the session changed', (s: ReturnType<typeof setup>) => (s.wsRef.current = openSocket())],
+    [
+      'the connection closed',
+      (s: ReturnType<typeof setup>) => Object.assign(s.wsRef.current!, { readyState: WebSocket.CLOSED }),
+    ],
+  ])('reports instead of typing when %s during the upload', async (_name, change) => {
+    const finish = deferUpload();
+    const shell = setup();
+
+    shell.pick();
+    change(shell);
+    finish();
+
+    expect((await screen.findByRole('alert')).textContent).toBe('terminalShortcuts.uploadFileNotInserted');
+    expect(shell.terminal.paste).not.toHaveBeenCalled();
+  });
+});
