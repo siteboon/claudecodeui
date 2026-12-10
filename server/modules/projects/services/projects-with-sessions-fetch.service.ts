@@ -4,7 +4,7 @@ import path from 'node:path';
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { sessionSynchronizerService } from '@/modules/providers/index.js';
 import { WS_OPEN_STATE, connectedClients } from '@/modules/websocket/index.js';
-import type { RealtimeClientConnection, SessionForkAncestor } from '@/shared/types.js';
+import type { ChildSessionSummary, RealtimeClientConnection, SessionForkAncestor } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
 
 type SessionSummary = {
@@ -15,6 +15,15 @@ type SessionSummary = {
   lastActivity: string;
   forkedFromSessionId: string | null;
   forkAncestors: SessionForkAncestor[];
+  /**
+   * The active session this one is nested under (see
+   * `sessionsDb.getAttachedParentId`). Always null on an active project's
+   * session page, which leaves such children out and lists them in their
+   * parent's `childSessions` instead.
+   */
+  parentSessionId: string | null;
+  /** Active sessions this one started, possibly in other projects and providers. */
+  childSessions: ChildSessionSummary[];
 };
 
 type SessionRepositoryRow = {
@@ -24,6 +33,7 @@ type SessionRepositoryRow = {
   updated_at?: string | null;
   created_at?: string | null;
   forked_from_session_id?: string | null;
+  parent_session_id?: string | null;
 };
 
 export type ProjectListItem = {
@@ -37,6 +47,12 @@ export type ProjectListItem = {
     hasMore: boolean;
     total: number;
   };
+  /**
+   * Active sessions of this project that are listed under a parent session
+   * instead of here. The sidebar hides a project that has these and no
+   * sessions of its own.
+   */
+  childSessionCount: number;
 };
 
 export type ArchivedProjectListItem = ProjectListItem & {
@@ -120,8 +136,22 @@ function normalizeSessionPagination(options: SessionPaginationOptions = {}): { l
   };
 }
 
-function mapSessionRowToSummary(row: SessionRepositoryRow): SessionSummary {
-  return {
+type ProjectSessionRowsPage = {
+  rows: SessionRepositoryRow[];
+  total: number;
+  hasMore: boolean;
+};
+
+/**
+ * Maps page rows to summaries. `childSessions` is the child-tree map for
+ * these rows, passed in when the caller already read it for a whole project
+ * list; otherwise this reads it for these rows.
+ */
+function mapSessionRowsToSummaries(
+  rows: SessionRepositoryRow[],
+  childSessions: Map<string, ChildSessionSummary[]> = sessionsDb.getChildSessionsByParentIds(rows.map((row) => row.session_id)),
+): SessionSummary[] {
+  return rows.map((row) => ({
     id: row.session_id,
     provider: row.provider,
     summary: row.custom_name || '',
@@ -129,26 +159,32 @@ function mapSessionRowToSummary(row: SessionRepositoryRow): SessionSummary {
     lastActivity: row.updated_at ?? row.created_at ?? new Date().toISOString(),
     forkedFromSessionId: row.forked_from_session_id ?? null,
     forkAncestors: row.forked_from_session_id ? sessionsDb.getForkAncestors(row.session_id) : [],
-  };
+    parentSessionId: row.parent_session_id ? sessionsDb.getAttachedParentId(row.session_id) : null,
+    childSessions: childSessions.get(row.session_id) ?? [],
+  }));
 }
 
-function readProjectSessionsIncludingArchived(projectPath: string): ProjectSessionsPageResult {
+function readProjectSessionRowsIncludingArchived(projectPath: string): ProjectSessionRowsPage {
   const rows = sessionsDb.getSessionsByProjectPathIncludingArchived(projectPath) as SessionRepositoryRow[];
+  return { rows, total: rows.length, hasMore: false };
+}
 
-  return {
-    sessions: rows.map(mapSessionRowToSummary),
-    total: rows.length,
-    hasMore: false,
-  };
+/**
+ * Turns every project's page rows into summaries with one child-tree read
+ * for the whole list, so its cost does not grow with the number of projects.
+ */
+function mapProjectPagesToSummaries(pages: ProjectSessionRowsPage[]): SessionSummary[][] {
+  const childSessions = sessionsDb.getChildSessionsByParentIds(pages.flatMap((page) => page.rows.map((row) => row.session_id)));
+  return pages.map((page) => mapSessionRowsToSummaries(page.rows, childSessions));
 }
 
 /**
  * Reads one paginated project session slice from the DB and groups rows by provider.
  */
-function readProjectSessionsPageByPath(
+function readProjectSessionRowsPageByPath(
   projectPath: string,
   options: SessionPaginationOptions = {},
-): ProjectSessionsPageResult {
+): ProjectSessionRowsPage {
   const pagination = normalizeSessionPagination(options);
   const rows = sessionsDb.getSessionsByProjectPathPage(
     projectPath,
@@ -158,10 +194,18 @@ function readProjectSessionsPageByPath(
   const total = sessionsDb.countSessionsByProjectPath(projectPath);
 
   return {
-    sessions: rows.map(mapSessionRowToSummary),
+    rows,
     total,
     hasMore: pagination.offset + rows.length < total,
   };
+}
+
+function readProjectSessionsPageByPath(
+  projectPath: string,
+  options: SessionPaginationOptions = {},
+): ProjectSessionsPageResult {
+  const page = readProjectSessionRowsPageByPath(projectPath, options);
+  return { sessions: mapSessionRowsToSummaries(page.rows), total: page.total, hasMore: page.hasMore };
 }
 
 // Broadcast progress to all connected WebSocket clients.
@@ -196,7 +240,8 @@ export async function getProjectsWithSessions(
     isStarred?: number;
   }>;
   const totalProjects = projectRows.length;
-  const projects: ProjectListItem[] = [];
+  const projects: Array<Omit<ProjectListItem, 'sessions' | 'childSessionCount'>> = [];
+  const pages: ProjectSessionRowsPage[] = [];
   let processedProjects = 0;
 
   for (const row of projectRows) {
@@ -217,10 +262,11 @@ export async function getProjectsWithSessions(
         ? row.custom_project_name
         : await generateDisplayName(path.basename(projectPath) || projectPath, projectPath);
 
-    const sessionsPage = readProjectSessionsPageByPath(projectPath, {
+    const sessionsPage = readProjectSessionRowsPageByPath(projectPath, {
       limit: options.sessionsLimit,
       offset: options.sessionsOffset,
     });
+    pages.push(sessionsPage);
 
     projects.push({
       projectId,
@@ -228,7 +274,6 @@ export async function getProjectsWithSessions(
       displayName,
       fullPath: projectPath,
       isStarred: Boolean(row.isStarred),
-      sessions: sessionsPage.sessions,
       sessionMeta: {
         hasMore: sessionsPage.hasMore,
         total: sessionsPage.total,
@@ -236,13 +281,21 @@ export async function getProjectsWithSessions(
     });
   }
 
+  // Child trees and attached-child counts for every project at once.
+  const sessionsByProject = mapProjectPagesToSummaries(pages);
+  const childSessionCounts = sessionsDb.countAttachedChildSessionsByProjectPaths(projects.map((project) => project.path));
+
   broadcastProgress({
     phase: 'complete',
     current: totalProjects,
     total: totalProjects,
   });
 
-  return projects;
+  return projects.map((project, index) => ({
+    ...project,
+    sessions: sessionsByProject[index],
+    childSessionCount: childSessionCounts.get(project.path) ?? 0,
+  }));
 }
 
 /**
@@ -264,7 +317,8 @@ export async function getArchivedProjectsWithSessions(
     isStarred?: number;
   }>;
 
-  const archivedProjects: ArchivedProjectListItem[] = [];
+  const archivedProjects: Array<Omit<ArchivedProjectListItem, 'sessions'>> = [];
+  const pages: ProjectSessionRowsPage[] = [];
 
   for (const row of projectRows) {
     const displayName =
@@ -272,7 +326,8 @@ export async function getArchivedProjectsWithSessions(
         ? row.custom_project_name
         : await generateDisplayName(path.basename(row.project_path) || row.project_path, row.project_path);
 
-    const sessionsPage = readProjectSessionsIncludingArchived(row.project_path);
+    const sessionsPage = readProjectSessionRowsIncludingArchived(row.project_path);
+    pages.push(sessionsPage);
 
     archivedProjects.push({
       projectId: row.project_id,
@@ -281,15 +336,17 @@ export async function getArchivedProjectsWithSessions(
       fullPath: row.project_path,
       isStarred: Boolean(row.isStarred),
       isArchived: true,
-      sessions: sessionsPage.sessions,
       sessionMeta: {
         hasMore: sessionsPage.hasMore,
         total: sessionsPage.total,
       },
+      // An archived project lists every session it holds, children included.
+      childSessionCount: 0,
     });
   }
 
-  return archivedProjects;
+  const sessionsByProject = mapProjectPagesToSummaries(pages);
+  return archivedProjects.map((project, index) => ({ ...project, sessions: sessionsByProject[index] }));
 }
 
 /**
