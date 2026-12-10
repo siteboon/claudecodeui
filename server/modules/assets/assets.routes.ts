@@ -1,12 +1,12 @@
 import express from 'express';
 import multer from 'multer';
 
-import { createAssetUploadMiddleware } from '@/modules/assets/upload.middleware.js';
+import { createAssetUploadMiddleware, INVALID_IMAGE_TYPE } from '@/modules/assets/upload.middleware.js';
+import { asyncHandler } from '@/shared/utils.js';
 import {
-  buildStoredAttachmentRecords,
-  buildStoredImageRecords,
+  buildConvertedImageRecords,
   ensureImageAssetsDir,
-  isAllowedImageMimeType,
+  isAllowedImageUpload,
   openStoredAttachmentAsset,
 } from '@/modules/assets/services/image-assets.service.js';
 
@@ -32,10 +32,10 @@ const storage = multer.diskStorage({
 const upload = multer({
   storage,
   fileFilter: (req, file, cb) => {
-    if (isAllowedImageMimeType(file.mimetype)) {
+    if (isAllowedImageUpload(file)) {
       cb(null, true);
     } else {
-      cb(new Error('Invalid file type. Only JPEG, PNG, GIF, WebP, and SVG are allowed.'));
+      cb(new Error(INVALID_IMAGE_TYPE));
     }
   },
   limits: IMAGE_UPLOAD_LIMITS,
@@ -49,33 +49,35 @@ const attachmentUpload = multer({
 /**
  * Stores chat image attachments in the global `~/.cloudcli/assets` folder and
  * returns their absolute paths for use in provider prompts and chat history.
+ * HEIC/HEIF photos are converted to JPEG by the service before they are stored.
  */
 router.post('/images', createAssetUploadMiddleware(upload.array('images', IMAGE_UPLOAD_LIMITS.files), {
   kind: 'images', maxBytes: IMAGE_UPLOAD_LIMITS.fileSize, maxFiles: IMAGE_UPLOAD_LIMITS.files,
-}), (req, res) => {
+}), asyncHandler(async (req, res) => {
   const files = Array.isArray(req.files) ? req.files : [];
   if (files.length === 0) {
     return res.status(400).json({ error: 'No image files provided' });
   }
 
-  res.json({ images: buildStoredImageRecords(files) });
-});
+  res.json({ images: await buildConvertedImageRecords(files) });
+}));
 
 /**
  * Stores provider-neutral chat attachments. Files of any MIME type are
  * accepted because providers inspect them as data through their file-reading
- * tools; uploads are capped at 10 files and 10MB per file.
+ * tools; uploads are capped at 10 files and 10MB per file. HEIC/HEIF uploads
+ * are converted to JPEG so providers receive them as images.
  */
 router.post('/files', createAssetUploadMiddleware(attachmentUpload.array('files', FILE_UPLOAD_LIMITS.files), {
   kind: 'files', maxBytes: FILE_UPLOAD_LIMITS.fileSize, maxFiles: FILE_UPLOAD_LIMITS.files,
-}), (req, res) => {
+}), asyncHandler(async (req, res) => {
   const files = Array.isArray(req.files) ? req.files : [];
   if (files.length === 0) {
     return res.status(400).json({ error: 'No files provided' });
   }
 
-  res.json({ attachments: buildStoredAttachmentRecords(files) });
-});
+  res.json({ attachments: await buildConvertedImageRecords(files) });
+}));
 
 /**
  * Serves one stored image asset by filename. Only files directly inside the
