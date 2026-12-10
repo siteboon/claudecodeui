@@ -11,7 +11,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
 import type { LLMProvider, NormalizedMessage, SideQuestion } from '@/shared/types';
-import { classifyResponse, getSessionReadSnapshot, reconcileSessionReadPositionAfterEdit, rewindSessionReadPosition } from '@/shared/utils';
+import { classifyResponse, getSessionReadSnapshot, reconcileSessionReadPositionAfterEdit } from '@/shared/utils';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
 import { removeOptimisticUserEchoes } from '@/modules/chat/utils/sessionMessageReconciliation';
@@ -276,6 +276,7 @@ function isAssistantTextEchoedInSameTurnOnServer(
     .some((serverMessage) =>
       serverMessage.kind === 'text'
       && serverMessage.role === 'assistant'
+      && (!message.responsePhase || !serverMessage.responsePhase || message.responsePhase === serverMessage.responsePhase)
       && (serverMessage.content || '').trim() === assistantText,
     );
 }
@@ -305,6 +306,7 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
         && m.kind === 'text'
         && prev.role === 'assistant'
         && m.role === 'assistant'
+        && prev.responsePhase === m.responsePhase
       ) {
         const ms = (m.content || '').trim();
         if (ms.length > 0 && ms === (prev.content || '').trim()) {
@@ -886,7 +888,6 @@ export function useSessionStore() {
       return;
     }
 
-    rewindSessionReadPosition(sessionId, normalizedToChatMessages(slot.merged, true), anchorId, !slot.hasMore);
     slot.serverMessages = slot.serverMessages.slice(0, cutIndex);
     // Anything already streamed belonged to the turn being replaced — except
     // the replacement itself. The client that made the edit appends its

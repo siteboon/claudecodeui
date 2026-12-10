@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef } from 'react';
+import { memo, useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useDeviceSettings } from '@/shared/hooks/useDeviceSettings';
@@ -42,6 +42,9 @@ type TaskMasterSidebarContext = {
   mcpServerStatus: MCPServerStatus;
 };
 
+// Per-click identity must survive sidebar remounts while the chat remains mounted.
+let nextSearchRequestId = 0;
+
 /** Exported through the sidebar barrel; the project-workspace module renders it as the app's project and session navigation panel. */
 function Sidebar({
   projects,
@@ -63,8 +66,6 @@ function Sidebar({
   onCloseSettings,
   isMobile,
 }: SidebarProps) {
-  // Re-selecting the same search hit should trigger another intentional jump.
-  const searchRequestId = useRef(0);
   const { t } = useTranslation(['sidebar', 'common']);
   const { isPWA } = useDeviceSettings({ trackMobile: false });
   const { updateAvailable, restartRequired, latestVersion, currentVersion, releaseInfo, installMode } = useVersionCheck(
@@ -322,7 +323,7 @@ function Sidebar({
               const searchTarget = {
                 __searchTargetTimestamp: messageTimestamp || null,
                 __searchTargetSnippet: messageSnippet || null,
-                __searchTargetId: ++searchRequestId.current,
+                __searchTargetId: ++nextSearchRequestId,
               };
               const sessionObj = {
                 id: sessionId,

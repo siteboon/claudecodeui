@@ -171,3 +171,18 @@ test('a replayed plan renders approval controls using the request ID', () => {
   fireEvent.click(view.getByRole('button', { name: /Build/ }));
   assert.deepEqual(handlePermissionDecision.mock.calls, [['req-2', { allow: true }]]);
 });
+
+test('replayed permissions store a valid Date and preserve it on a malformed replay', () => {
+  const { dispatch, getPending } = renderHandlers();
+  const replay = (receivedAt: unknown) => dispatch({
+    kind: 'chat_subscribed',
+    sessionId: 'viewed-session',
+    isProcessing: true,
+    pendingPermissions: [{ requestId: 'req-open', toolName: 'Bash', input: {}, receivedAt }],
+  });
+  const timestamp = '2026-07-07T10:00:01.000Z';
+  replay(timestamp);
+  assert.deepEqual(getPending()[0].receivedAt, new Date(timestamp));
+  replay('invalid');
+  assert.deepEqual(getPending()[0].receivedAt, new Date(timestamp));
+});

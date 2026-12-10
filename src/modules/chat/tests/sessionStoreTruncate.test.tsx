@@ -151,10 +151,19 @@ describe('truncateAt', () => {
     markResponsesRead(sessionId, project(), 3);
     assert.equal(getSessionReadPosition(sessionId)?.responseId, '4');
 
-    act(() => {
-      result.current.truncateAt(sessionId, 'u2');
-      result.current.appendRealtime(sessionId, row('5', 'replacement prompt', 'replacement'));
-      result.current.appendRealtime(sessionId, { ...row('6', 'replacement reply'), responseId: '6' });
+    const afterEdit = [
+      HISTORY[0], { ...HISTORY[1], responseId: '2' },
+      row('5', 'replacement prompt', 'replacement'), { ...row('6', 'replacement reply'), responseId: '6' },
+    ];
+    sessionMessages.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: { messages: afterEdit, total: afterEdit.length, hasMore: false } }),
+    });
+    act(() => { result.current.truncateAt(sessionId, 'u2', { provider: 'claude', throughId: '2' }); });
+    assert.equal(getSessionReadPosition(sessionId)?.responseId, '4');
+    await act(async () => {
+      result.current.finishHistoryEdit(sessionId);
+      await result.current.refreshLatestFromServer(sessionId);
     });
     assert.equal(getSessionReadPosition(sessionId)?.responseId, '2');
     const replacement = project();
@@ -766,4 +775,45 @@ it('timestamps a Codex answer at completion when progress becomes an eligible re
   const answer = result.current.getMessages('session-1').find((message) => message.id === progress.id);
   assert.equal(answer?.responsePhase, 'final_answer');
   assert.equal(answer?.timestamp, final.timestamp);
+});
+
+it('keeps a final answer that repeats adjacent commentary', async () => {
+  const sessionId = 'session-1';
+  const commentary = { ...row('2', 'Done'), provider: 'codex', responsePhase: 'commentary' } as const;
+  const finalAnswer = { ...row('3', 'Done'), provider: 'codex', responsePhase: 'final_answer', responseId: 'answer' } as const;
+  const messages = [HISTORY[0], commentary, finalAnswer, { ...finalAnswer, id: '4' }];
+  sessionMessages.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({ data: { messages, total: messages.length, hasMore: false } }),
+  });
+  const { result } = await loadedStore();
+  const projected = normalizedToChatMessages(result.current.getMessages(sessionId), true);
+  assert.deepEqual(projected.map(message => [message.content, message.responseKind]),
+    [['first prompt', undefined], ['Done', undefined], ['Done', 'answer']]);
+});
+
+it.each([false, true])('keeps the read receipt through a failed cached edit, including independent progress: %s', async (otherTab) => {
+  const sessionId = 'session-1';
+  const key = 'cloudcli:session-read:v1:session-1';
+  localStorage.removeItem(key);
+  const messages = HISTORY.map(message => message.role === 'assistant' ? { ...message, responseId: message.id } : message);
+  sessionMessages.mockResolvedValue({
+    ok: true,
+    json: async () => ({ data: { messages, total: messages.length, hasMore: false } }),
+  });
+  const { result } = await loadedStore();
+  markResponsesRead(sessionId, normalizedToChatMessages(messages, true), 3);
+  const previous = localStorage.getItem(key);
+  assert.equal(getSessionReadPosition(sessionId)?.responseId, '4');
+  act(() => result.current.truncateAt(sessionId, 'u2'));
+  const duringEdit = localStorage.getItem(key);
+  if (otherTab) localStorage.setItem(key, JSON.stringify({ throughTime: 1767225605000, responseId: 'another-tab' }));
+  const beforeRefresh = localStorage.getItem(key);
+  await act(async () => {
+    result.current.finishHistoryEdit(sessionId);
+    await result.current.refreshLatestFromServer(sessionId);
+  });
+  assert.deepEqual(result.current.getMessages(sessionId).map(message => message.id), ['1', '2', '3', '4']);
+  assert.equal(duringEdit, previous);
+  assert.equal(localStorage.getItem(key), beforeRefresh);
 });

@@ -102,6 +102,7 @@ async function withGateway(
       {
         runtime: {
           hasRuntime: () => true,
+          abort: async () => false,
           run: async (runProvider: string, command: string, options: Record<string, unknown>) => {
             runs.push({ provider: runProvider, command, options });
             if (holdRun) {
@@ -353,5 +354,34 @@ test('a provider that has to branch to rewind is rewound before the run, not dur
     const truncation = socket.frames.find((frame) => frame.kind === 'history_truncated');
     assert.equal(truncation?.resumeThroughId, 'turn-a');
     assert.equal(truncatedBeforeRewind, true);
+  }, CODEX_TRANSCRIPT_ROWS);
+});
+
+test('a stop during a Codex rewind completes only after the rewind settles', async () => {
+  await withGateway('codex', async ({ socket, runs }) => {
+    const rewind = sessionsService.rewindSessionForEdit;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    sessionsService.rewindSessionForEdit = async () => pending;
+    try {
+      socket.emit('message', JSON.stringify({
+        type: 'chat.edit-send', sessionId: SESSION_ID, anchorId: 'turn-b', content: 'replacement',
+      }));
+      await settle();
+      assert.ok(socket.frames.some((frame) => frame.kind === 'history_truncated'));
+      socket.emit('message', JSON.stringify({ type: 'chat.abort', sessionId: SESSION_ID }));
+      await settle();
+      const completedBeforeRewind = socket.frames.some((frame) => frame.kind === 'complete');
+      release();
+      await settle();
+      assert.equal(completedBeforeRewind, false);
+      assert.equal(runs.length, 0);
+      const completed = socket.frames.filter((frame) => frame.kind === 'complete');
+      assert.equal(completed.length, 1);
+      assert.equal(completed[0].aborted, true);
+    } finally {
+      release();
+      sessionsService.rewindSessionForEdit = rewind;
+    }
   }, CODEX_TRANSCRIPT_ROWS);
 });

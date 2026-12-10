@@ -32,6 +32,7 @@ type UseProjectsStateArgs = {
  * which both the on-disk sessions watcher and the chat run registry go through.
  */
 type SessionUpsertedEvent = ServerEvent & {
+  forkCreated?: true;
   sessionId: string;
   providerSessionId?: string | null;
   provider: LLMProvider;
@@ -822,7 +823,7 @@ export function useProjectsState({
         && !isSessionProcessing(upsert.sessionId)
       ) {
         setExternalMessageUpdate((prev) => prev + 1);
-      } else {
+      } else if (upsert.forkCreated !== true) {
         markSessionAttention(upsert.sessionId, upsert);
       }
 

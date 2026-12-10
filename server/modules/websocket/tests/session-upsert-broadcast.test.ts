@@ -103,12 +103,18 @@ test('a fork broadcast carries its app-facing parent and off-page ancestors for 
     const connection = new FakeConnection();
     connectedClients.add(connection as never);
 
-    await broadcastSessionUpserted('child');
+    await broadcastSessionUpserted('child', { forkCreated: true });
     await broadcastSessionUpsertedBatch(['native-child']);
+    assert.equal(connection.frames[0].forkCreated, true);
+    assert.equal(connection.frames[1].forkCreated, true);
     const summary = connection.frames[0].session as { forkedFromSessionId: string; forkAncestors: { id: string }[] };
     assert.equal(summary.forkedFromSessionId, 'parent');
     assert.deepEqual(summary.forkAncestors.map((ancestor) => ancestor.id), ['parent']);
     assert.deepEqual(connection.frames[1].session, summary);
+    sessionsDb.createSession('native-child', 'claude', '/workspace/demo', 'Fork', undefined,
+      '2099-01-01T00:00:00.000Z', '/transcripts/child.jsonl');
+    await broadcastSessionUpsertedBatch(['native-child']);
+    assert.equal(connection.frames[2].forkCreated, undefined);
   });
 });
 

@@ -665,7 +665,7 @@ test('ordinary viewport progress preserves an unseen external receipt and retrie
   expect(JSON.parse(localStorage.getItem(key)!).responseId).toBe(next.responseId);
 });
 
-test('repairs a missing receipt at the first visible unread response once history is complete', () => {
+test('reanchors a missing receipt only after an edit is confirmed', async () => {
   const removed = { ...answer, responseId: 'removed', timestamp: 100_000 };
   const replacement = { ...question, responseId: 'replacement', timestamp: 105_000 };
   const history = [rows[0], replacement];
@@ -673,10 +673,13 @@ test('repairs a missing receipt at the first visible unread response once histor
   markResponsesRead(session, history, 1, undefined, { hasMore: true, isCurrent: () => true });
   expect(getSessionReadPosition(session)?.responseId).toBe('removed');
   markResponsesRead(session, history, 1, undefined, { hasMore: false, isCurrent: () => true });
+  expect(getSessionReadPosition(session)?.responseId).toBe('removed');
+  await reconcileSessionReadPositionAfterEdit(session, history, getSessionReadSnapshot(session), () => true);
+  markResponsesRead(session, history, 1, undefined, { hasMore: false, isCurrent: () => true });
   expect(getSessionReadPosition(session)?.responseId).toBe('replacement');
 });
 
-test('repairs a missing anchor when several unread endpoints are visible together', () => {
+test('reads contiguous visible endpoints after an edit removes the anchor', async () => {
   const removed = { ...answer, responseId: 'removed', timestamp: 100_000 };
   const first = { ...question, responseId: 'first-in-view', timestamp: 105_000 };
   const second = { ...answer, responseId: 'second-in-view', timestamp: 106_000 };
@@ -685,6 +688,7 @@ test('repairs a missing anchor when several unread endpoints are visible togethe
     hasMore: false, visibleIndices: new Set([1]), isCurrent: () => true,
   });
   expect(getSessionReadPosition(session)?.responseId).toBe('removed');
+  await reconcileSessionReadPositionAfterEdit(session, [first, second], getSessionReadSnapshot(session), () => true);
   markResponsesRead(session, [first, second], 1, undefined, {
     hasMore: false, visibleIndices: new Set([0, 1]), isCurrent: () => true,
   });
@@ -753,13 +757,14 @@ test('a native turn selects the saved occurrence even outside clock drift', () =
   expect(findFirstUnreadResponse(history, position, true)).toBe(2);
 });
 
-test('a timestamp-ineligible visible endpoint cannot discard progress from an earlier reply', () => {
+test('acknowledging an earlier-clock endpoint keeps the visible run’s high water', () => {
   startSessionReadTracking(session, 100);
   const history = [{ ...rows[0], timestamp: 80 }, { ...answer, timestamp: 110 }, { ...question, timestamp: 90 }];
   markResponsesRead(session, history, 2, undefined, {
     hasMore: false, visibleIndices: new Set([1, 2]), isCurrent: () => true,
   });
-  expect(getSessionReadPosition(session)?.throughTime).toBe(110);
+  expect(getSessionReadPosition(session)).toMatchObject({ throughTime: 90, highWaterTime: 110 });
+  expect(findFirstUnreadResponse(history, getSessionReadPosition(session)!, true)).toBe(-1);
 });
 
 test('keeps the receipt tab-local when the shared IndexedDB lock is unavailable', () => {
@@ -858,7 +863,7 @@ test('can replace another tab’s earlier baseline when the unsaved receipt is p
   expect(JSON.parse(localStorage.getItem(key)!).responseId).toBe('seen-next');
 });
 
-test('a missing stable anchor leaves another identified reply at the same clock unread', () => {
+test('a missing stable anchor leaves a same-time reply unread until an edit is confirmed', async () => {
   const read = { ...answer, responseId: 'old-at-tie' };
   const replacement = { ...answer, responseId: 'replacement-at-tie' };
   markResponsesRead(session, [read], 0);
@@ -866,14 +871,18 @@ test('a missing stable anchor leaves another identified reply at the same clock 
   markResponsesRead(session, [replacement], 0, undefined, {
     hasMore: false, visibleIndices: new Set([0]), isCurrent: () => true,
   });
+  expect(getSessionReadPosition(session)?.responseId).toBe('old-at-tie');
+  await reconcileSessionReadPositionAfterEdit(session, [replacement], getSessionReadSnapshot(session), () => true);
+  markResponsesRead(session, [replacement], 0, undefined, { hasMore: false, visibleIndices: new Set([0]), isCurrent: () => true });
   expect(getSessionReadPosition(session)?.responseId).toBe('replacement-at-tie');
 });
 
-test('a same-time replacement in an identified turn stays unread when its old text is gone', () => {
+test('a same-time replacement in an identified turn stays unread until the verified edit is read', async () => {
   const prompt = { ...rows[0], transcriptAnchorId: 'tied-edit', timestamp: 100 };
   markResponsesRead(session, [prompt, answer], 1);
   const replacement = { ...answer, content: 'Revised' };
   expect(findFirstUnreadResponse([prompt, replacement], getSessionReadPosition(session)!, true)).toBe(1);
+  await reconcileSessionReadPositionAfterEdit(session, [prompt, replacement], getSessionReadSnapshot(session), () => true);
   markResponsesRead(session, [prompt, replacement], 1, undefined, {
     hasMore: false, visibleIndices: new Set([1]), isCurrent: () => true,
   });
@@ -921,7 +930,7 @@ test('an unresolved anonymous receipt can be on a page beyond an older clock', (
   expect(findFirstUnreadResponse([{ ...live, timestamp: 90_000 }, { ...question, timestamp: 95_000 }, earlier, newer], position, true)).toBe(1);
 });
 
-test('complete history can acknowledge a replacement below the earlier high-water clock', () => {
+test('a verified edit allows reading its replacement below the earlier high-water clock', async () => {
   const first = { ...answer, responseId: 'earlier-clock-ahead', timestamp: 400 };
   const old = { ...answer, responseId: 'deleted-answer', timestamp: 380 };
   const replacement = { ...answer, responseId: 'replacement-answer', timestamp: 390 };
@@ -932,6 +941,7 @@ test('complete history can acknowledge a replacement below the earlier high-wate
   const history = [{ ...first, timestamp: 350 }, replacement];
   expect(findFirstUnreadResponse(history, position)).toBe(-1);
   expect(findFirstUnreadResponse(history, position, true)).toBe(1);
+  await reconcileSessionReadPositionAfterEdit(session, history, getSessionReadSnapshot(session), () => true, history.slice(0, 1));
   markResponsesRead(session, history, 1, undefined, {
     visibleIndices: new Set([1]), hasMore: false, isCurrent: () => true,
   });
@@ -976,7 +986,7 @@ test('preserves an earlier unattended baseline when another tab saves a later on
   expect(findFirstUnreadResponse([{ ...answer, timestamp: 150 }], position)).toBe(0);
 });
 
-test('repair cannot advance across a hidden response after the first replacement', () => {
+test('reading after an edit cannot advance across a hidden response', async () => {
   const repairSession = 'viewport-repair-below-clock';
   const deleted = { ...answer, responseId: 'deleted', timestamp: 100 };
   const history = [
@@ -987,6 +997,7 @@ test('repair cannot advance across a hidden response after the first replacement
   markResponsesRead(repairSession, [deleted], 0);
   expect(getSessionReadPosition(repairSession)?.responseId).toBe('deleted');
   expect(findFirstUnreadResponse(history, getSessionReadPosition(repairSession)!, true)).toBe(0);
+  await reconcileSessionReadPositionAfterEdit(repairSession, history, getSessionReadSnapshot(repairSession), () => true);
   markResponsesRead(repairSession, history, 2, undefined, {
     visibleIndices: new Set([0, 2]), hasMore: false, isCurrent: () => true,
   });
@@ -995,7 +1006,7 @@ test('repair cannot advance across a hidden response after the first replacement
   expect(findFirstUnreadResponse(history, repaired, true)).toBe(1);
 });
 
-test.each([false, true])('keeps time-only endpoint eligibility when the earlier-clock question is visible: %s', (visible) => {
+test.each([false, true])('acknowledges the earlier-clock question only when its endpoint is visible: %s', (visible) => {
   const id = 'out-of-order-time-only-baseline';
   const history = [
     { ...answer, responseId: 'first', timestamp: 110 },
@@ -1009,8 +1020,8 @@ test.each([false, true])('keeps time-only endpoint eligibility when the earlier-
   });
 
   const read = getSessionReadPosition(id)!;
-  expect(read.responseId).toBe('first');
-  expect(findFirstUnreadResponse(history, read, true)).toBe(1);
+  expect(read.responseId).toBe(visible ? 'earlier-clock' : 'first');
+  expect(findFirstUnreadResponse(history, read, true)).toBe(visible ? 2 : 1);
 });
 
 test('does not add high water from a failed unattended baseline', () => {
@@ -1075,4 +1086,16 @@ test('reconciliation waits for the receipt lock and preserves a concurrent tab u
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test('a stale complete page cannot replace a newer shared anchor at the same time', () => {
+  const earlier = { ...answer, responseId: 'stale-earlier', timestamp: 110 };
+  const later = { ...question, responseId: 'other-tab-later', timestamp: 110 };
+  const key = `cloudcli:session-read:v1:${session}`;
+  const otherTabReceipt = JSON.stringify({ responseId: later.responseId, throughTime: later.timestamp });
+  localStorage.setItem(key, otherTabReceipt);
+  markResponsesRead(session, [earlier], 0, undefined, {
+    hasMore: false, visibleIndices: new Set([0]), isCurrent: () => true,
+  });
+  expect(localStorage.getItem(key)).toBe(otherTabReceipt);
 });

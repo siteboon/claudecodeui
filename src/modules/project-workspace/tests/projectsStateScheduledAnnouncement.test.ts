@@ -212,3 +212,18 @@ test('a viewed provider alias carries its acknowledged response into the canonic
   assert.equal(carried?.responseId, answer.responseId);
   assert.equal(findFirstUnreadResponse([answer, unread], carried!), 1);
 });
+
+test('copied fork history stays untracked until the fork receives real activity', async () => {
+  const { result } = await renderProjectsState();
+  await waitFor(() => assert.equal(result.current.sidebarSharedProps.isLoading, false));
+  const id = 'new-fork';
+  const announce = { kind: 'session_upserted', sessionId: id, provider: 'claude', project,
+    session: { id, forkedFromSessionId: BACKGROUND_SESSION_ID, lastActivity: '2026-10-19T16:01:00.000Z' } };
+  emit({ ...announce, forkCreated: true });
+  assert.equal(result.current.sidebarSharedProps.attentionSessionIds.has(id), false);
+  assert.equal(getSessionReadPosition(id), null);
+  assert.ok(result.current.sidebarSharedProps.projects.flatMap(p => p.sessions ?? []).some(session => session.id === id));
+  emit(announce);
+  assert.equal(result.current.sidebarSharedProps.attentionSessionIds.has(id), true);
+  assert.equal(getSessionReadPosition(id)?.throughTime, 0);
+});

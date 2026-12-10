@@ -175,11 +175,15 @@ export function useChatRealtimeHandlers({
           const isViewedSession = sid === activeViewSessionId;
           if (isViewedSession && Array.isArray(msg.pendingPermissions)) {
             const previousPendingPermissionRequests = pendingPermissionRequestsRef.current;
-            const nextPendingPermissionRequests = (msg.pendingPermissions as PendingPermissionRequest[]).map((request) => {
+            const replayed = msg.pendingPermissions as Array<Omit<PendingPermissionRequest, 'receivedAt'> & { receivedAt?: unknown }>;
+            const nextPendingPermissionRequests = replayed.map((request) => {
               const previous = previousPendingPermissionRequests.find((pending) =>
                 pending.sessionId === sid && pending.requestId === request.requestId,
               );
-              return { ...request, sessionId: sid, receivedAt: request.receivedAt ?? previous?.receivedAt ?? new Date() };
+              const rawTime = request.receivedAt;
+              const receivedAt = rawTime instanceof Date ? rawTime : typeof rawTime === 'string' ? new Date(rawTime) : undefined;
+              return { ...request, sessionId: sid, receivedAt: receivedAt && Number.isFinite(receivedAt.getTime())
+                ? receivedAt : previous?.receivedAt ?? new Date() };
             });
             const hadActionablePermissionRequests = hasActionablePermissionRequests(previousPendingPermissionRequests);
             const hasPendingActionablePermissionRequests = hasActionablePermissionRequests(nextPendingPermissionRequests);

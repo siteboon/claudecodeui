@@ -676,6 +676,7 @@ export function useChatSessionState({
       && !isLoadingSessionMessages && lastLoadedSessionKeyRef.current === `${activeSessionId}:${selectedProject?.projectId}`),
     hasMore: Boolean(unreadSlot?.hasMore),
     historyRevision: unreadSlot?._historyRevision,
+    historyOffset: unreadSlot?.offset,
     canLoadOlder: hasMoreMessages && !isLoadingAllMessages && !isLoadingMoreMessages
       && isLoadingMoreRef.current !== historyVisit,
     searchNavigation,
@@ -1086,6 +1087,7 @@ export function useChatSessionState({
           scrollRestoreRevisionRef.current++;
           pendingScrollRestoreRef.current = null;
           row.scrollIntoView({ block: 'center', behavior: 'instant' });
+          cancelUnreadLanding();
           pendingInitialScrollRef.current = false;
           isUserScrolledUpRef.current = !isNearBottom();
           setIsUserScrolledUp(isUserScrolledUpRef.current);
@@ -1107,7 +1109,7 @@ export function useChatSessionState({
       cancelled = true;
       clearTimeout(scrollTimer);
     };
-  }, [activePendingQuestions, fetchSearchHistory, historyVisit, isActive, isNearBottom, isProcessing, readSearchMessages,
+  }, [activePendingQuestions, cancelUnreadLanding, fetchSearchHistory, historyVisit, isActive, isNearBottom, isProcessing, readSearchMessages,
     readSearchSlot, searchEdit, searchNavigation, searchProjectId, searchReady, searchRevision, searchSelection, searchWaitsForEdit, t]);
 
   // Initial token usage fetch for providers with file-backed usage data.

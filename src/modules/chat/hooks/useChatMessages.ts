@@ -316,25 +316,31 @@ export function normalizedToChatMessages(messages: NormalizedMessage[], turnComp
   const toolUseIdByTaskId = new Map<string, string>();
   /** Newest event folded per launch, so its cached projection knows to rebuild. */
   const lastTaskSourceByToolUseId = new Map<string, NormalizedMessage>();
-  // Some providers do not label prose. Only the last prose after tools finish
-  // can be their reply. A later user turn also establishes that boundary when
+  // Some providers do not label prose. Only the last prose group after tools
+  // finish can be their reply. A later user turn also establishes that boundary when
   // a reopened transcript no longer has its original completion events.
   const unphasedAnswers = new Set<NormalizedMessage>();
-  let pendingAnswer: NormalizedMessage | undefined;
+  let pendingAnswer: NormalizedMessage[] = [];
   for (const msg of messages) {
     if (!msg.parentToolUseId) {
       if (msg.kind === 'text' && msg.role === 'user') {
         if (!msg.isSteeredMessage && !msg.isLocalCommand && !parseTaskNotification(msg.content ?? '')) {
-          if (pendingAnswer) unphasedAnswers.add(pendingAnswer);
-          pendingAnswer = undefined;
+          for (const block of pendingAnswer) unphasedAnswers.add(block);
+          pendingAnswer = [];
         }
       } else if (msg.kind === 'text') {
         if (msg.content?.trim() || msg.images?.length || msg.files?.length) {
-          pendingAnswer = !msg.responsePhase && classifyResponse(msg, true) === 'answer' ? msg : undefined;
+          if (msg.responsePhase || classifyResponse(msg, true) !== 'answer') {
+            pendingAnswer = [];
+          } else if (msg.responseGroupId && pendingAnswer[0]?.responseGroupId === msg.responseGroupId) {
+            pendingAnswer.push(msg);
+          } else {
+            pendingAnswer = [msg];
+          }
         }
       } else if (msg.kind === 'tool_use' || msg.kind === 'tool_result' || msg.kind === 'thinking'
         || msg.kind === 'error' || msg.compact || msg.contextCleared) {
-        pendingAnswer = undefined;
+        pendingAnswer = [];
       }
     }
     if (msg.kind === 'task_status') {
@@ -414,7 +420,9 @@ export function normalizedToChatMessages(messages: NormalizedMessage[], turnComp
     }
   }
 
-  if (turnComplete && pendingAnswer) unphasedAnswers.add(pendingAnswer);
+  if (turnComplete) {
+    for (const block of pendingAnswer) unphasedAnswers.add(block);
+  }
 
   // Whether any row describes a compaction at all. Used only to suppress the
   // CLI's own one-word acknowledgement, which says strictly less than the row
@@ -528,6 +536,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[], turnComp
           const text = formatUsageLimitText(content);
           converted.push({
             type: 'assistant',
+            id: msg.responseId ? msg.id : undefined,
             content: text,
             timestamp: msg.timestamp,
             memoryCitations: msg.memoryCitations,

@@ -34,6 +34,9 @@ type ChatRun = {
    * conversation where it was.
    */
   replacesProviderSession: boolean;
+  /** Keeps abort completion behind the edit rewind that owns this run. */
+  preparingEdit: boolean;
+  stopRequestedDuringEdit: boolean;
   status: ChatRunStatus;
   lastSeq: number;
   events: NormalizedMessage[];
@@ -257,6 +260,8 @@ export const chatRunRegistry = {
       provider: input.provider,
       providerSessionId: input.providerSessionId,
       replacesProviderSession: false,
+      preparingEdit: false,
+      stopRequestedDuringEdit: false,
       status: 'running',
       lastSeq: 0,
       events: [],

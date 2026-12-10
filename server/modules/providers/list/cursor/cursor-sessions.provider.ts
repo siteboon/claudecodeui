@@ -564,6 +564,7 @@ export class CursorSessionsProvider implements IProviderSessions {
                 role,
                 content: normalizedPartText,
                 responseId: role === 'assistant' && blob.id ? `${baseId}_${partIdx}` : undefined,
+                responseGroupId: role === 'assistant' ? baseId : undefined,
                 images,
                 files,
                 sequence: blob.sequence,

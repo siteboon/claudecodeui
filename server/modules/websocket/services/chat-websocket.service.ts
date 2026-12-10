@@ -309,8 +309,14 @@ async function dispatchRun(
     // conversation here and a rewind for a run that was never admitted cannot
     // be taken back. Inside the try so a rewind that throws still releases the
     // run instead of leaving the session processing forever.
-    await beforeRun?.(run);
-    await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
+    if (beforeRun) {
+      run.preparingEdit = true;
+      await beforeRun(run);
+      run.preparingEdit = false;
+    }
+    if (!run.stopRequestedDuringEdit) {
+      await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
+    }
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
     console.error(`[Chat] Provider runtime "${provider}" failed`, { sessionId, error: failure });
@@ -320,7 +326,9 @@ async function dispatchRun(
     // "processing" forever on every connected client. Scoped to THIS run —
     // a queued message can start the session's next run before this promise
     // settles, and the session-keyed completeRun would kill that new run.
-    chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+    chatRunRegistry.completeRunIfCurrent(run, run.stopRequestedDuringEdit
+      ? { exitCode: failure ? 1 : 0, aborted: true }
+      : { exitCode: 1 });
   }
 
   return { started: true, error: failure };
@@ -677,6 +685,11 @@ async function handleChatAbort(
   const run = chatRunRegistry.getRun(sessionId);
   if (!run || run.status !== 'running') {
     sendProtocolError(ws, 'NO_ACTIVE_RUN', `Session "${sessionId}" has no active run.`, sessionId);
+    return;
+  }
+
+  if (run.preparingEdit) {
+    run.stopRequestedDuringEdit = true;
     return;
   }
 

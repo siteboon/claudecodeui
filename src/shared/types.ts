@@ -596,6 +596,8 @@ export type SideQuestionEvent = {
 export type NormalizedMessage = {
   /** Provider-supplied prose phase; unlabelled text needs a completed turn to distinguish a reply from narration. */
   responsePhase?: 'commentary' | 'final_answer';
+  /** Groups text blocks originally stored together in one provider reply. */
+  responseGroupId?: string;
   /** Identity of an assistant response that survives rebuilding the transcript; omitted for synthetic row IDs. */
   responseId?: string;
   id: string;

@@ -13,6 +13,7 @@ type NavigationOptions = {
   ready: boolean;
   hasMore: boolean;
   historyRevision?: number;
+  historyOffset?: number;
   canLoadOlder: boolean;
   searchNavigation: boolean;
   revealPending?: boolean;
@@ -26,7 +27,7 @@ type NavigationOptions = {
 
 /** Keeps the transcript's entry boundary fixed independently of subsequent viewport read receipts. */
 export function useUnreadResponseNavigation({
-  sessionId, messages, containerRef, ready, hasMore, historyRevision, canLoadOlder, searchNavigation,
+  sessionId, messages, containerRef, ready, hasMore, historyRevision, historyOffset, canLoadOlder, searchNavigation,
   scrolledUp, loadOlder, visibleMessageCount, widenWindow, onLanding, revealPending, initialHistoryFailed,
 }: NavigationOptions) {
   // Each visit starts with a snapshot; scrolling or another tab may advance storage while this divider stays put.
@@ -39,10 +40,11 @@ export function useUnreadResponseNavigation({
   // Search and reveal can land below an unread reply. Keep receipts contiguous on that visit.
   const jumpedVisit = useRef<typeof visit | null>(null);
   // A page can outlive a render or visit. Only its own visit can retry it.
-  const attemptedPage = useRef<{ visit: typeof visit; messages: ChatMessage[]; revision?: number; pending: boolean } | null>(null);
+  const attemptedPage = useRef<{ visit: typeof visit; offset?: number; revision?: number; pending: boolean } | null>(null);
   // Page completion wakes the next automatic load or exposes a retry on failure.
-  const [finishedPage, setFinishedPage] = useState<{ visit: typeof visit; revision?: number; loaded: boolean } | null>(null);
-  const failedPage = finishedPage?.visit === visit && finishedPage.revision === historyRevision && !finishedPage.loaded;
+  const [finishedPage, setFinishedPage] = useState<{ visit: typeof visit; offset?: number; revision?: number; loaded: boolean } | null>(null);
+  const failedPage = finishedPage?.visit === visit && finishedPage.revision === historyRevision
+    && finishedPage.offset === historyOffset && !finishedPage.loaded;
   const settled = settledVisit === visit;
   const viewportHistoryAttempt = useRef<{ visit: typeof visit; revision?: number } | null>(null);
   // The settled viewport offers a retry if it cannot load the receipt's history.
@@ -75,28 +77,28 @@ export function useUnreadResponseNavigation({
     if (!canLoadOlder || !container || !needsHistory || settled || searchNavigation) return;
     const previous = attemptedPage.current;
     if (previous?.visit === visit && previous.revision === historyRevision
-      && (previous.pending || (!retry && previous.messages === messages))) return;
-    const page = { visit, messages, revision: historyRevision, pending: true };
+      && (previous.pending || (!retry && previous.offset === historyOffset))) return;
+    const page = { visit, offset: historyOffset, revision: historyRevision, pending: true };
     attemptedPage.current = page;
     if (retry) setFinishedPage(null);
     void loadOlder(container, false, needsHistoryStart).catch(() => false).then((loaded) => {
       page.pending = false;
-      if (attemptedPage.current === page && blockBottomFollow.current) setFinishedPage({ visit, revision: historyRevision, loaded });
+      if (attemptedPage.current === page) setFinishedPage({ visit, offset: page.offset, revision: page.revision, loaded });
     });
-  }, [canLoadOlder, containerRef, historyRevision, loadOlder, messages, needsHistory, needsHistoryStart, searchNavigation, settled, visit]);
+  }, [canLoadOlder, containerRef, historyOffset, historyRevision, loadOlder, needsHistory, needsHistoryStart, searchNavigation, settled, visit]);
 
   useLayoutEffect(() => {
-    if (searchNavigation) {
-      // Search owns this visit's landing. Receipts resume once it has finished.
-      jumpedVisit.current = visit;
-      if (!settled) setSettledVisit(visit);
-      return;
-    }
+    if (searchNavigation) return;
     if (!ready || !sessionId || !containerRef.current) return;
     const container = containerRef.current;
     if (needsHistory && !settled) {
       if (!failedPage) requestUnreadPage();
       return;
+    }
+
+    if (settled && needsHistory && canLoadOlder) {
+      const previous = viewportHistoryAttempt.current;
+      if (previous?.visit !== visit || previous.revision !== historyRevision) loadViewportHistory(container);
     }
 
     if (!settled) {
@@ -122,7 +124,7 @@ export function useUnreadResponseNavigation({
       const position = getSessionReadPosition(sessionId, messages, !hasMore);
       if (position && findFirstUnreadResponse(messages, position, !hasMore) >= 0) setPinned({ visit, position });
     }
-  }, [containerRef, entry, failedPage, finishedPage, hasMore, messages, needsHistory, onLanding, pinned, ready, requestUnreadPage,
+  }, [canLoadOlder, containerRef, entry, failedPage, finishedPage, hasMore, historyRevision, loadViewportHistory, messages, needsHistory, onLanding, pinned, ready, requestUnreadPage,
     scrolledUp, searchNavigation, sessionId, settled, unreadIndex, visit, visibleMessageCount, widenWindow]);
 
   // Cancel the old frame in the same commit that updates the DOM indices.
@@ -195,7 +197,6 @@ export function useUnreadResponseNavigation({
   // An explicit row jump takes ownership even if older unread pages are in flight.
   const cancelUnreadLanding = useCallback(() => {
     jumpedVisit.current = visit;
-    if (!blockBottomFollow.current) return;
     setSettledVisit(visit);
     blockBottomFollow.current = false;
   }, [visit]);
@@ -205,7 +206,13 @@ export function useUnreadResponseNavigation({
   const retryUnreadPage = needsHistory && !settled && !searchNavigation && failedPage && canLoadOlder
     ? () => requestUnreadPage(true)
     : retryViewportHistory ? () => {
-      if (containerRef.current) loadViewportHistory(containerRef.current);
+      if (!sessionId || !containerRef.current) return;
+      const position = getSessionReadPosition(sessionId, messages);
+      if (needsHistory || (position && readPositionNeedsOlderMessages(messages, position))) {
+        loadViewportHistory(containerRef.current);
+      } else {
+        setViewportHistoryFailure(null);
+      }
     } : undefined;
 
   return { unreadIndex, blockBottomFollow, cancelUnreadLanding, retryUnreadPage };

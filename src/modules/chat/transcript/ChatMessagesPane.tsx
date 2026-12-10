@@ -201,6 +201,7 @@ function ChatMessagesPane({
             )}
             {chatMessages.length > 0 && (
               <ChatExportMenu
+                key={selectedSession?.id ?? currentSessionId}
                 messages={chatMessages}
                 sessionTitle={selectedSession?.summary || selectedSession?.title}
                 provider={provider}

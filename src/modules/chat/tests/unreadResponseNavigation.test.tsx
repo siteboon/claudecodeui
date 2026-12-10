@@ -22,14 +22,14 @@ function recordReadFromHistoryStart(messages: ChatMessage[], index: number) {
 }
 
 function Transcript({ messages = rows, more = false, search = false, scrolledUp = false, ready = true,
-  initialWindow = Number.MAX_SAFE_INTEGER, lazy = false, afterLayout }: {
-  messages?: ChatMessage[]; more?: boolean; search?: boolean; scrolledUp?: boolean; ready?: boolean; initialWindow?: number; lazy?: boolean; afterLayout?: () => void;
+  initialWindow = Number.MAX_SAFE_INTEGER, lazy = false, historyOffset = 0, afterLayout }: {
+  messages?: ChatMessage[]; more?: boolean; search?: boolean; scrolledUp?: boolean; ready?: boolean; historyOffset?: number; initialWindow?: number; lazy?: boolean; afterLayout?: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [visibleMessageCount, widenWindow] = useState(initialWindow);
   const start = Math.max(messages.length - visibleMessageCount, 0);
   const { unreadIndex, cancelUnreadLanding, retryUnreadPage } = useUnreadResponseNavigation({
-    sessionId: 's', messages, containerRef, ready, hasMore: more,
+    sessionId: 's', messages, containerRef, ready, hasMore: more, historyOffset,
     canLoadOlder: true, searchNavigation: search, scrolledUp, loadOlder, visibleMessageCount, widenWindow, onLanding,
   });
   useLayoutEffect(() => { afterLayout?.(); }, [afterLayout]);
@@ -160,6 +160,7 @@ it('resumes viewport receipts after search without leaving the search destinatio
   const view = render(<Transcript search />);
   act(() => { vi.advanceTimersByTime(32); });
   expect(getSessionReadPosition('s')?.throughTime).toBe(1);
+  act(() => { view.getByRole('button', { name: 'Reveal task' }).click(); });
   view.rerender(<Transcript />);
   act(() => { vi.advanceTimersByTime(32); });
   expect(getSessionReadPosition('s')?.throughTime).toBe(3);
@@ -316,6 +317,7 @@ it('keeps earlier unread replies unread when search jumps below them', () => {
   recordReadFromHistoryStart(rows, 0);
   visibleEnd = '3';
   const view = render(<Transcript search />);
+  act(() => { view.getByRole('button', { name: 'Reveal task' }).click(); });
   view.rerender(<Transcript />);
   act(() => { vi.advanceTimersByTime(32); });
   expect(getSessionReadPosition('s')?.throughTime).toBe(1);
@@ -332,6 +334,7 @@ it('advances after search through newly visible responses on several separate sc
   recordReadFromHistoryStart(messages, 0);
   visibleEnd = '3';
   const view = render(<Transcript messages={messages} search />);
+  act(() => { view.getByRole('button', { name: 'Reveal task' }).click(); });
   view.rerender(<Transcript messages={messages} />);
   act(() => { vi.advanceTimersByTime(32); });
   expect(getSessionReadPosition('s')?.responseId).toBe('search-scroll-0');
@@ -349,6 +352,7 @@ it('advances after search through newly visible responses on several separate sc
 it('keeps offscreen replies unread on the first visit from search', () => {
   visibleEnd = '3';
   const view = render(<Transcript search />);
+  act(() => { view.getByRole('button', { name: 'Reveal task' }).click(); });
   view.rerender(<Transcript />);
   act(() => { vi.advanceTimersByTime(32); });
   expect(findFirstUnreadResponse(rows, getSessionReadPosition('s')!)).toBe(0);
@@ -366,4 +370,60 @@ it('keeps earlier unread replies when a reveal lands below them on the loaded pa
     vi.advanceTimersByTime(32);
   });
   expect(getSessionReadPosition('s')?.throughTime).toBe(1);
+});
+
+it('returns to the first unread response after a search misses', () => {
+  recordReadFromHistoryStart(rows, 0);
+  const view = render(<Transcript search />);
+  expect(view.queryByRole('separator')).toBeNull();
+  view.rerender(<Transcript />);
+  expect(view.getByRole('separator').parentElement?.textContent).toContain('Which file?');
+  expect(onLanding).toHaveBeenCalledOnce();
+});
+
+it('tries the next page when manual pagination advances after an automatic failure', async () => {
+  const messages = rows.map((row, i) => ({ ...row, responseId: `paged-${i}` }));
+  recordReadFromHistoryStart(messages, 0);
+  loadOlder.mockResolvedValueOnce(false);
+  const view = render(<Transcript messages={messages.slice(3)} more historyOffset={1} />);
+  await act(async () => {});
+  expect(view.getByRole('button', { name: 'Retry history' })).toBeTruthy();
+  view.rerender(<Transcript messages={messages.slice(2)} more historyOffset={2} />);
+  await act(async () => {});
+  expect(loadOlder).toHaveBeenCalledTimes(2);
+  expect(view.queryByRole('button', { name: 'Retry history' })).toBeNull();
+});
+
+it('loads the pinned boundary of an offscreen arrival without moving or reading it', async () => {
+  const initial = [{ ...rows[0], timestamp: Date.now() - 100 }];
+  const next = [...initial, { ...rows[3], timestamp: Date.now() + 100 }];
+  const view = render(<Transcript messages={initial} more scrolledUp />);
+  const originalReceipt = getSessionReadPosition('s');
+  const pane = view.getByTestId('pane');
+  pane.scrollTop = 45;
+  view.rerender(<Transcript messages={next} more scrolledUp />);
+  await act(async () => {});
+  expect(loadOlder).toHaveBeenCalledExactlyOnceWith(pane, true, true);
+  view.rerender(<Transcript messages={next} scrolledUp />);
+  expect(view.getByRole('separator').parentElement?.textContent).toContain('The result');
+  expect(pane.scrollTop).toBe(45);
+  expect(onLanding).not.toHaveBeenCalled();
+  expect(getSessionReadPosition('s')).toEqual(originalReceipt);
+});
+
+it('skips a viewport retry when cross-tab progress gives the loaded page a stable anchor', async () => {
+  const messages = rows.map((row, i) => ({ ...row, responseId: `retry-${i}` }));
+  vi.setSystemTime(2);
+  const view = render(<Transcript messages={messages.slice(0, 1)} more />);
+  loadOlder.mockResolvedValueOnce(false);
+  visibleEnd = '2';
+  view.rerender(<Transcript messages={messages} more />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(32); });
+  const retry = view.getByRole('button', { name: 'Retry history' });
+  markResponsesRead('other-tab', messages, 0);
+  localStorage.setItem('cloudcli:session-read:v1:s', JSON.stringify(getSessionReadPosition('other-tab')));
+  expect(getSessionReadPosition('s')?.responseId).toBe('retry-0');
+  await act(async () => { retry.click(); });
+  expect(loadOlder).toHaveBeenCalledOnce();
+  expect(view.queryByRole('button', { name: 'Retry history' })).toBeNull();
 });

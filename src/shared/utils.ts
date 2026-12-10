@@ -816,6 +816,7 @@ export function markResponsesRead(
   updateSessionReadPosition(sessionId, (persist) => {
     if (viewport && !viewport.isCurrent()) return;
     let acknowledgedIndex = throughIndex;
+    let visibleBaseline: { firstTime: number; highWaterTime: number } | undefined;
     if (viewport?.visibleIndices) {
       const { position, storedValue, canRetry } = readSessionReadPosition(sessionId, messages, !viewport.hasMore);
       const current = position ?? { throughTime: EMPTY_JUMP_BASELINE_TIME };
@@ -831,48 +832,27 @@ export function markResponsesRead(
       const isUnread = unreadResponsePredicate(messages, current, !viewport.hasMore);
       const firstUnread = messages.findIndex(isUnread);
       if (firstUnread < 0) return deferReceipt();
-      const repairsMissingAnchor = !viewport.hasMore && hasResponseIdentity(current)
-        && findReadAnchor(messages, current, true) < 0;
       const timeOnly = !hasResponseIdentity(current);
       const limit = Math.min(throughIndex, messages.length - 1);
       let contiguousEnd = -1;
+      let visibleHighWater = -Infinity;
       for (let index = firstUnread; index <= limit; index++) {
         const row = messages[index];
         const eligibleByPosition = isUnread(row, index);
         // Once the cursor has a row, any later response can be unread even
         // when its clock predates the baseline. A hidden one blocks the run.
-        const followsNewAnchor = (repairsMissingAnchor || timeOnly) && index > firstUnread
+        const followsNewAnchor = timeOnly && index > firstUnread
           && isUnreadResponse(row) && Number.isFinite(responseTime(row));
         if (!eligibleByPosition && !followsNewAnchor) continue;
         if (!viewport.visibleIndices.has(index)) break;
-        if (eligibleByPosition || repairsMissingAnchor) contiguousEnd = index;
+        contiguousEnd = index;
+        visibleHighWater = Math.max(visibleHighWater, responseTime(row));
       }
       if (contiguousEnd < 0) return deferReceipt();
       acknowledgedIndex = contiguousEnd;
+      if (timeOnly) visibleBaseline = { firstTime: responseTime(messages[firstUnread]), highWaterTime: visibleHighWater };
     }
-    acknowledgeResponses(sessionId, messages, acknowledgedIndex, persist, jumpedFrom, viewport, observed);
-  });
-}
-
-/** Reanchors a receipt only when the transcript edit removed its identified response. */
-export function rewindSessionReadPosition(
-  sessionId: string, messages: ChatMessage[], editAnchor: string, fromHistoryStart = false,
-): void {
-  const cutIndex = messages.findIndex((row) => row.transcriptAnchorId === editAnchor);
-  if (cutIndex < 0) return;
-  updateSessionReadPosition(sessionId, (persist) => {
-    const { position, stored, storedValue, canRetry } = readSessionReadPosition(sessionId, messages, fromHistoryStart);
-    if (!position || (stored && stored !== position && !canRetry)
-      || findReadAnchor(messages, position, fromHistoryStart) < cutIndex) return;
-    for (let index = cutIndex - 1; index >= 0; index--) {
-      if (isUnreadResponse(messages[index]) && Number.isFinite(responseTime(messages[index]))) {
-        saveReadPosition(sessionId, responseReadPosition(messages, index, fromHistoryStart), storedValue, persist);
-        return;
-      }
-    }
-    // A partial page has no proof that the edit removed the first reply.
-    // Reconcile after the authoritative reload can see the surviving prefix.
-    if (fromHistoryStart) saveReadPosition(sessionId, { throughTime: 0 }, storedValue, persist);
+    acknowledgeResponses(sessionId, messages, acknowledgedIndex, persist, jumpedFrom, viewport, observed, visibleBaseline);
   });
 }
 
@@ -918,6 +898,7 @@ function acknowledgeResponses(
   jumpedFrom?: SessionReadSnapshot | null,
   viewport?: { hasMore: boolean; visibleIndices?: ReadonlySet<number> },
   observed?: SessionReadSnapshot,
+  visibleBaseline?: { firstTime: number; highWaterTime: number },
 ): void {
   const fromHistoryStart = viewport?.hasMore === false;
   const { position: previous, stored, storedValue, canRetry } =
@@ -943,6 +924,7 @@ function acknowledgeResponses(
   const message = messages[index];
   const throughTime = responseTime(message);
   const previousTime = previous?.highWaterTime ?? previous?.throughTime ?? -Infinity;
+  const validatedTime = visibleBaseline?.firstTime ?? throughTime;
   // Live events and persisted history can use different clocks. Once the
   // previous response is located, transcript order takes precedence.
   const turn = precedingTurn(messages, index);
@@ -965,31 +947,32 @@ function acknowledgeResponses(
       // transcript evidence that the retained receipt has passed the baseline.
       const baselineTime = stored.highWaterTime ?? stored.throughTime;
       const validatedBaseline = !jumpedFrom && viewport?.visibleIndices?.has(index)
-        && stored === previous && throughTime > baselineTime;
+        && stored === previous && validatedTime > baselineTime;
       if (!validatedBaseline && (previousIndex < 0 || responseTime(messages[previousIndex]) <= baselineTime)) return;
     }
   }
   const resolvesUnanchoredTie = sameJumpStart && previous && throughTime === previousTime
     && previousTime === previous.throughTime && hasUnanchoredFingerprint(previous);
-  if (previousIndex < 0 && !resolvesUnanchoredTie) {
-    // A complete transcript can replace a missing anchor at its first unread
-    // response, including tied anonymous rows whose old position was ambiguous.
-    const firstUnread = fromHistoryStart && previous && hasResponseIdentity(previous)
-      ? findFirstUnreadResponse(messages, previous, fromHistoryStart) : -1;
-    const repairsMissingAnchor = firstUnread >= 0
-      && (firstUnread === index || (firstUnread < index && viewport?.visibleIndices?.has(firstUnread)));
-    if (throughTime <= previousTime && !repairsMissingAnchor) return;
+  // A legacy anonymous signature has no reliable prefix. Once its tied
+  // content is visible in a complete transcript, save its first occurrence.
+  const resolvesLegacyTie = fromHistoryStart && previous && hasUnanchoredFingerprint(previous)
+    && previous.anonymousPage && previous.anonymousPage.fromHistoryStart !== true
+    && throughTime === previousTime && responseFingerprint(message) === previous.fingerprint;
+  if (previousIndex < 0 && !resolvesUnanchoredTie && !resolvesLegacyTie) {
+    if (validatedTime <= previousTime) return;
     if (previous && hasResponseIdentity(previous)) {
       const savedTurn = previous.turnId ? messages.findIndex((row) =>
         row.type === 'user' && row.transcriptAnchorId === previous.turnId,
       ) : -1;
       const laterTurn = savedTurn >= 0 && turn && messages.indexOf(turn) > savedTurn;
-      if (!laterTurn && !sameJumpStart && !repairsMissingAnchor
-        && (throughTime <= previousTime + MAX_LIVE_HISTORY_DRIFT_MS
-          || (!fromHistoryStart && readPositionNeedsOlderMessages(messages, previous)))) return;
+      // A complete-as-fetched page may be older than another tab's receipt.
+      // Only post-edit reconciliation can repair an anchor within clock drift.
+      if (!laterTurn && (validatedTime <= previousTime + MAX_LIVE_HISTORY_DRIFT_MS
+        || (!fromHistoryStart && readPositionNeedsOlderMessages(messages, previous)))) return;
     }
   }
-  saveReadPosition(sessionId, responseReadPosition(messages, index, fromHistoryStart, previousTime), storedValue, persist);
+  const highWaterTime = Math.max(previousTime, visibleBaseline?.highWaterTime ?? -Infinity);
+  saveReadPosition(sessionId, responseReadPosition(messages, index, fromHistoryStart, highWaterTime), storedValue, persist);
 }
 
 /** Creates a receipt for a validated response index and its transcript prefix. */

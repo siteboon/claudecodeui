@@ -98,9 +98,10 @@ test.each(['ExitPlanMode', 'exit_plan_mode'])('renders %s controls for the exact
   assert.equal(message.responseKind, 'question');
   assert.equal(message.responseId, 'permission-1');
   if (!synthetic) assert.equal(message.toolId, 'tool-1');
+  const competing = { ...pending, requestId: 'different-plan' };
   const handlePermissionDecision = vi.fn();
   const paint = (active: boolean) => createElement(PermissionContext.Provider,
-    { value: { pendingPermissionRequests: active ? [pending] : [], handlePermissionDecision } },
+    { value: { pendingPermissionRequests: active ? [competing, pending] : [], handlePermissionDecision } },
     ...normalizedToChatMessages(messages, false, active ? [pending] : []).map((row) =>
       createElement(MessageComponent, { key: row.toolId, message: row, prevMessage: null, createDiff: () => [], provider: 'claude' }),
     ));
@@ -231,4 +232,18 @@ test('a new approval with the same text leaves the already completed plan passiv
   expect(projected.find((message) => message.toolId === 'new-approval')).toMatchObject({
     responseKind: 'question', responseId: 'new-approval',
   });
+});
+
+test('opens a completed multipart Cursor answer at its first text block', () => {
+  const messages = [
+    { ...row('progress', { provider: 'cursor' }), responseGroupId: 'progress' },
+    row('reasoning', { provider: 'cursor', kind: 'thinking' }),
+    { ...row('first block', { provider: 'cursor', responseId: 'first' }), responseGroupId: 'blob' },
+    { ...row('second block', { provider: 'cursor', responseId: 'second' }), responseGroupId: 'blob' },
+  ];
+  const projected = normalizedToChatMessages(messages, true);
+  const unread = findFirstUnreadResponse(projected, { throughTime: 0 }, true);
+  expect(projected[unread]?.content).toBe('first block');
+  expect(projected[unread + 1]?.responseId).toBe('second');
+  expect(projected.find(message => message.content === 'progress')?.responseKind).toBeUndefined();
 });
