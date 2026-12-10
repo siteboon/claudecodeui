@@ -1171,14 +1171,17 @@ export function useProjectsState({
     try {
       const response = await api.projects();
       const freshProjects = (await response.json()) as Project[];
-      const projectsWithTaskMaster = mergeTaskMasterCache(freshProjects, projects);
-      const mergedProjects = replayUpsertsSince(upsertGeneration)(
-        mergeExpandedSessionPages(projects, projectsWithTaskMaster),
-      );
+      const replayUpserts = replayUpsertsSince(upsertGeneration);
+      const mergeInto = (base: Project[]) =>
+        replayUpserts(mergeExpandedSessionPages(base, mergeTaskMasterCache(freshProjects, base)));
+      // The selection below may read the list the refresh started from; the stored
+      // list merges into the latest one, whose rows already hold the logged upserts.
+      const mergedProjects = mergeInto(projects);
 
-      setProjects((prevProjects) =>
-        projectsHaveChanges(prevProjects, mergedProjects) ? mergedProjects : prevProjects,
-      );
+      setProjects((prevProjects) => {
+        const latestMerged = mergeInto(prevProjects);
+        return projectsHaveChanges(prevProjects, latestMerged) ? latestMerged : prevProjects;
+      });
 
       if (!selectedProject) {
         return;

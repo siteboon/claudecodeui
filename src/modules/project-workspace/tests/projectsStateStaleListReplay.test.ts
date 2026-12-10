@@ -210,3 +210,26 @@ test('a parent renamed while its fork upsert is logged keeps the new title after
   });
   assert.equal(ancestorsOfFork(result.current.projects)?.[0]?.summary, 'Parent renamed');
 });
+
+test('a sidebar refresh answered after an off-page session upsert does not count that session twice', async () => {
+  const { result } = await renderLoaded(buildProject('Original', true));
+  const slow = deferred<unknown>();
+  projectsResponse.mockReturnValueOnce(slow.promise);
+
+  let refresh!: Promise<void>;
+  act(() => {
+    refresh = result.current.handleSidebarRefresh();
+  });
+  act(() => emit({ ...renamedUpsert, sessionId: 'session-2', session: { id: 'session-2', summary: 'Off page' } }));
+
+  await act(async () => {
+    slow.resolve(respond([buildProject('Original', true)]));
+    await refresh;
+  });
+  const project = result.current.projects[0];
+  assert.equal(project?.sessions?.length, 2);
+  assert.deepEqual(
+    { total: project?.sessionMeta?.total, hasMore: project?.sessionMeta?.hasMore },
+    { total: 2, hasMore: false },
+  );
+});
