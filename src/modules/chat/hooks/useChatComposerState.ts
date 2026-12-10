@@ -1173,7 +1173,9 @@ export function useChatComposerState({
         content: steer.content,
         attachments: steer.attachments,
         uploadedAttachments: steer.uploadedAttachments,
-        options: buildSendOptions(steer.content),
+        // Background work may still hold the session: this one need not wait
+        // for it when the server can start it without stopping that work.
+        options: { ...buildSendOptions(steer.content), joinHeldWork: true },
       }, steer.sessionKey, { fromComposer: false });
     },
     [buildSendOptions, queueMessage, updatePendingSteers],

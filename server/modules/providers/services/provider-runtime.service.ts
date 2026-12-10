@@ -112,6 +112,14 @@ export function createProviderRuntimeService(
       return Boolean(await runtime.steer?.(sessionId, command, options));
     },
 
+    canTakeOver(providerName: LLMProvider, sessionId: string, options: AnyRecord): boolean {
+      const { runtime } = dependencies.resolveProvider(providerName);
+      // A runtime without a say of its own is safe only with no work listed.
+      return runtime.canTakeOver
+        ? runtime.canTakeOver(sessionId, options)
+        : !(runtime.listBackgroundWork?.() ?? []).some((entry) => entry.sessionId === sessionId);
+    },
+
     hasBackgroundWork(sessionId: string): boolean {
       return dependencies.listProviders().some((provider) =>
         (provider.runtime.listBackgroundWork?.() ?? []).some((entry) => entry.sessionId === sessionId));

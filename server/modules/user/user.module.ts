@@ -1,6 +1,7 @@
 import spawn from 'cross-spawn';
 
 import { sessionDraftsDb, userDb, userPreferencesDb } from '@/modules/database/index.js';
+import { requestQueuedDispatch } from '@/modules/scheduled-messages/index.js';
 
 import { createUserRouter } from './user.routes.js';
 import { createUserService } from './user.service.js';
@@ -53,7 +54,11 @@ const userService = createUserService({
     getDrafts: (userId) => sessionDraftsDb.getDrafts(userId),
     saveDraft: (userId, scope, draft) => sessionDraftsDb.saveDraft(userId, scope, draft),
     saveDraftText: (userId, scope, text) => sessionDraftsDb.saveDraftText(userId, scope, text),
-    appendQueuedMessage: (userId, scope, message) => sessionDraftsDb.appendQueuedMessage(userId, scope, message),
+    appendQueuedMessage: (userId, scope, message) => {
+      const stored = sessionDraftsDb.appendQueuedMessage(userId, scope, message);
+      requestQueuedDispatch(scope);
+      return stored;
+    },
     clearQueuedMessage: (userId, scope) => sessionDraftsDb.clearQueuedMessage(userId, scope),
     deleteDraft: (userId, scope) => sessionDraftsDb.deleteDraft(userId, scope),
   },
