@@ -18,7 +18,8 @@ const HEIC_FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fi
 
 // os.homedir() reads HOME on POSIX and USERPROFILE on Windows, so a test can
 // point the assets folder at a throwaway directory without touching the real
-// ~/.cloudcli.
+// ~/.cloudcli. Restoring an unset variable means deleting it: assigning
+// `undefined` would store the string "undefined".
 async function withTempAssetsDir<T>(run: (assetsDir: string) => Promise<T>): Promise<T> {
   const previousHome = process.env.HOME;
   const previousProfile = process.env.USERPROFILE;
@@ -28,10 +29,18 @@ async function withTempAssetsDir<T>(run: (assetsDir: string) => Promise<T>): Pro
   try {
     return await run(await ensureImageAssetsDir());
   } finally {
-    process.env.HOME = previousHome;
-    process.env.USERPROFILE = previousProfile;
+    restoreEnvVariable('HOME', previousHome);
+    restoreEnvVariable('USERPROFILE', previousProfile);
     await fs.rm(tempHome, { recursive: true, force: true });
   }
+}
+
+function restoreEnvVariable(name: 'HOME' | 'USERPROFILE', value: string | undefined): void {
+  if (value === undefined) {
+    delete process.env[name];
+    return;
+  }
+  process.env[name] = value;
 }
 
 test('isAllowedImageMimeType accepts HEIC and its sequence variants', () => {
