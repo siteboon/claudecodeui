@@ -269,8 +269,14 @@ export const api = {
   // Session deletion mirrors project deletion:
   // - default: archive only (`isArchived = 1`)
   // - hardDelete: remove the row and, by default, its persisted transcript file
-  deleteSession: (sessionId: string, hardDelete = false) =>
-    del(`/api/providers/sessions/${sessionId}${query({ force: hardDelete })}`),
+  sessionRemovalPreview: (sessionId: string, hardDelete: boolean, options: ApiRequestOptions = {}) =>
+    get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/removal${query({ force: hardDelete })}`, options),
+  deleteSession: (sessionId: string, hardDelete = false, preview?: { expectedScope: string; includeDescendants: boolean }) =>
+    del(`/api/providers/sessions/${encodeURIComponent(sessionId)}${query({
+      force: hardDelete,
+      includeDescendants: preview?.includeDescendants ?? false,
+      expectedScope: preview?.expectedScope,
+    })}`),
   getArchivedSessions: () => get('/api/providers/sessions/archived'),
   // Resolves one session (by app id or provider-native id) to its metadata and
   // owning project — used when a /session/<id> URL isn't in loaded payloads.

@@ -32,7 +32,7 @@ type SidebarSessionItemProps = {
   onSaveEditingSession: (projectName: string, sessionId: string, summary: string, provider: LLMProvider) => void;
   onProjectSelect: (project: Project) => void;
   onSessionSelect: (session: SessionWithProvider, projectName: string) => void;
-  onArchiveSession: (sessionId: string) => void;
+  onArchiveSession: (sessionId: string, sessionTitle: string) => void;
   onDeleteSession: (sessionId: string, sessionTitle: string) => void;
   /** Branches this session into an independent one; absent when its provider cannot. */
   onForkSession?: (session: SessionWithProvider) => void;
@@ -386,7 +386,7 @@ function SidebarSessionItem({
                       type="button"
                       onClick={() => {
                         setMobileOptionsOpen(false);
-                        onArchiveSession(session.id);
+                        onArchiveSession(session.id, sessionView.sessionName);
                       }}
                       className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-left text-foreground transition-colors active:bg-muted"
                     >

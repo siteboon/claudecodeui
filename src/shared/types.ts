@@ -1688,7 +1688,7 @@ export type SessionRowActions = {
   onCancelEditingSession: () => void;
   onSaveEditingSession: (projectId: string, sessionId: string, summary: string, provider: LLMProvider) => void;
   /** Archives the session straight away; it stays restorable from the archive. */
-  onArchiveSession: (sessionId: string) => void;
+  onArchiveSession: (sessionId: string, sessionTitle: string) => void;
   /** Asks to confirm, then deletes the session permanently. */
   onDeleteSession: (sessionId: string, sessionTitle: string) => void;
   /** Branches a session into an independent one. Rows hide it for providers that cannot. */
@@ -1798,6 +1798,25 @@ export type ActiveSidebarRename =
   | { target: 'project'; id: string; draft: string }
   | { target: 'session'; id: string; projectId: string; draft: string };
 
+/** Server-confirmed branch size and retained Codex sessions that depend on its files. */
+export type SessionRemovalPreview = {
+  sessionCount: number;
+  archivedDescendantCount: number;
+  scope: string;
+  singleBlockers: Array<{ sessionId: string; title: string }>;
+  branchBlockers: Array<{ sessionId: string; title: string }>;
+};
+
+/** The sidebar's preview and submission state for one archive or permanent-delete action. */
+export type PendingSessionRemoval = {
+  kind: 'session';
+  sessionId: string;
+  sessionTitle: string;
+  hardDelete: boolean;
+  preview: SessionRemovalPreview | null;
+  status: 'checking' | 'ready' | 'failed' | 'submitting';
+};
+
 /**
  * The sidebar's pending delete confirmation. One value rather than a pair of
  * nullable states, so a project dialog and a session dialog cannot both be
@@ -1807,7 +1826,7 @@ export type ActiveSidebarRename =
  */
 export type PendingSidebarDeletion =
   | { kind: 'project'; project: Project; sessionCount: number }
-  | { kind: 'session'; sessionId: string; sessionTitle: string }
+  | PendingSessionRemoval
   | { kind: 'sessions'; sessionIds: string[] };
 
 /**

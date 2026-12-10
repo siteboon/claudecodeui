@@ -121,10 +121,6 @@ const parseOptionalBooleanQuery = (value: unknown, name: string): boolean | unde
   }
 
   const normalized = readOptionalQueryString(value);
-  if (!normalized) {
-    return undefined;
-  }
-
   if (normalized === 'true') {
     return true;
   }
@@ -1067,6 +1063,16 @@ router.delete(
   }),
 );
 
+router.get(
+  '/sessions/:sessionId/removal',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const force = parseOptionalBooleanQuery(req.query.force, 'force') ?? false;
+    const preview = await sessionsService.getSessionRemovalPreview(sessionId, force);
+    res.set('Cache-Control', 'no-store').json(createApiSuccessResponse(preview));
+  }),
+);
+
 // Must stay registered after the static and session-specific routes so their
 // literals never match the generic `:sessionId` parameter.
 router.get(
@@ -1084,9 +1090,19 @@ router.delete(
     const sessionId = parseSessionId(req.params.sessionId);
     const force = parseOptionalBooleanQuery(req.query.force, 'force') ?? false;
     const deletedFromDisk = parseOptionalBooleanQuery(req.query.deletedFromDisk, 'deletedFromDisk') ?? force;
+    const includeDescendants = parseOptionalBooleanQuery(req.query.includeDescendants, 'includeDescendants') ?? false;
+    const expectedScope = req.query.expectedScope;
+    if ((includeDescendants || expectedScope !== undefined)
+      && (typeof expectedScope !== 'string' || !/^[a-f0-9]{64}$/.test(expectedScope))) {
+      throw new AppError('A valid fork branch scope is required.', {
+        code: 'INVALID_SESSION_REMOVAL_SCOPE', statusCode: 400,
+      });
+    }
     const result = await sessionsService.deleteOrArchiveSessionById(sessionId, {
       force,
       deletedFromDisk,
+      includeDescendants,
+      expectedScope: typeof expectedScope === 'string' ? expectedScope : undefined,
     });
     res.json(createApiSuccessResponse(result));
   }),
