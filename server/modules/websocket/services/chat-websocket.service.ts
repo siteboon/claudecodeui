@@ -658,11 +658,23 @@ async function handleChatSteer(
   }
 
   const run = chatRunRegistry.getRun(sessionId);
+  // A steer that names a model switches the running process to it, so it is
+  // recorded like a `chat.send` turn's: the runtime resolves a switch from the
+  // session's record, and reopening the session restores what it last ran with.
+  const steerModel = typeof clientOptions.model === 'string' ? clientOptions.model.trim() : '';
+  if (run?.status === 'running' && steerModel) {
+    try {
+      providerModelsService.recordSessionSelection(provider, sessionId, { model: steerModel });
+    } catch (error) {
+      console.error('Failed to record the session selection:', error);
+    }
+  }
   const steered = run?.status === 'running'
     ? await dependencies.runtime.steer(provider, sessionId, content, {
       images: attachments.filter(isImageAttachmentDescriptor),
       files: attachments.filter((descriptor) => !isImageAttachmentDescriptor(descriptor)),
       messageId,
+      ...(steerModel ? { model: steerModel } : {}),
     })
     : false;
 

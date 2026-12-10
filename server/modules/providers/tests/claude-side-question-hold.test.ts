@@ -370,8 +370,8 @@ test('a superseded run\'s late task-stopped notification does not release the ru
 
     // A new turn supersedes the held one directly: its process is let go at
     // once, and the map entry under the session key now belongs to it.
-    // Another model needs a process of its own; with the same options the held one would take the turn (claude-held-turn.test.ts).
-    const secondRun = queryClaudeSDK('continue', { sessionId: SESSION_ID, cwd, model: 'a-model-the-held-process-was-not-started-with' }, writer as never, makeContext(second.createQuery));
+    // Another permission mode needs a process of its own; with the same options the held one would take the turn (claude-held-turn.test.ts).
+    const secondRun = queryClaudeSDK('continue', { sessionId: SESSION_ID, cwd, permissionMode: 'plan' }, writer as never, makeContext(second.createQuery));
     await waitFor(() => first.script.released());
     assert.equal(first.script.released(), true, 'the superseded process is let go');
 

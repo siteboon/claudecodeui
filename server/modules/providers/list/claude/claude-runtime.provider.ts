@@ -102,6 +102,8 @@ type SteerRequest = {
   images?: unknown;
   files?: unknown;
   messageId: string;
+  /** The model the sender wants from here on; absent leaves the model as it is. */
+  model?: unknown;
 };
 
 type SteerInput = (request: SteerRequest) => Promise<boolean>;
@@ -568,12 +570,12 @@ function addSession(
 /**
  * The options a CLI process is started with and cannot be changed on. A turn
  * that asks for others needs a process of its own. Allowed tools are compared
- * separately, because adding one can be done on a live process.
+ * separately, because adding one can be done on a live process; so is the
+ * model, which the SDK switches on a live process (`Query.setModel`).
  */
 function launchSignature(options: AnyRecord): string {
   return JSON.stringify([
     options.cwd,
-    options.model,
     options.effort,
     options.permissionMode,
     options.enforcePermissionMode,
@@ -1376,18 +1378,62 @@ async function queryClaudeSDK(
   // still owns the activeSessions entry (or was superseded by a newer run).
   let queryInstance: ClaudeQuery | null = null;
 
+  // The model the CLI process answers with now. A later turn or a steered
+  // message that asks for another switches this process to it
+  // (`Query.setModel`) instead of starting a new one, so the work the process
+  // has running (background agents, commands) goes on. Resolved the way a
+  // launch resolves it, so a switch lands where a new process would have.
+  let liveModel: string | undefined;
+  // The effort the process was launched with, as resolved for its model, and
+  // the catalog that resolves it. The effort a model gets depends on the model
+  // (xhigh and ultracode exist only on some), so a turn whose effort would
+  // resolve differently for its model needs a process of its own.
+  let liveEffort: string | undefined;
+  let effortCatalog: ProviderModelsDefinition = CLAUDE_PREDEFINED_MODELS;
+  const effortFor = (turnOptions: AnyRecord) => resolveClaudeEffort(
+    turnOptions.model || CLAUDE_PREDEFINED_MODELS.DEFAULT,
+    turnOptions.effort,
+    effortCatalog,
+  );
+  const switchModel = async (requested: unknown): Promise<boolean> => {
+    if (typeof requested !== 'string') {
+      return true;
+    }
+    const wanted = (await context.resolveResumeModel(sessionId, requested)) || requested || CLAUDE_PREDEFINED_MODELS.DEFAULT;
+    if (wanted === liveModel) {
+      return true;
+    }
+    if (typeof queryInstance?.setModel !== 'function') {
+      console.warn('[Claude SDK] This SDK query cannot switch models; the process stays on', liveModel);
+      return false;
+    }
+    try {
+      await queryInstance.setModel(wanted === CLAUDE_PREDEFINED_MODELS.DEFAULT ? undefined : wanted);
+      liveModel = wanted;
+      return true;
+    } catch (error: any) {
+      console.warn('[Claude SDK] Could not switch the live process to another model:', error?.message || error);
+      return false;
+    }
+  };
+
   // Delivers a message into this run while its turn is going. Priority `next`
   // makes the CLI read it at the next tool-call boundary, without stopping the
   // turn; a turn that ends before one runs it as a follow-up turn instead.
   // Refused once the turn has been reported complete: the client then sends
   // it as an ordinary new turn.
-  const steerIntoTurn: SteerInput = async ({ command: steerCommand, images, files, messageId }) => {
+  const steerIntoTurn: SteerInput = async ({ command: steerCommand, images, files, messageId, model }) => {
     if (turnCompleteSent) {
       return false;
     }
     const [steerMessage] = await buildPromptMessages(steerCommand, images, files, options.cwd);
     // Reading attachments takes a moment; the turn may have ended meanwhile.
     if (turnCompleteSent || !steerMessage) {
+      return false;
+    }
+    // A failed switch still delivers the message, on the model already running.
+    await switchModel(model);
+    if (turnCompleteSent) {
       return false;
     }
     pendingSteerIds.add(messageId);
@@ -1414,6 +1460,7 @@ async function queryClaudeSDK(
       && !nextOptions.resumeAnchorId
       && !nextOptions.resumeFromScratch
       && launchSignature(nextOptions) === launchedWith
+      && effortFor(nextOptions) === liveEffort
       && launchedAllowedTools.every((tool) => nextOptions.toolsSettings?.allowedTools?.includes(tool));
     return takesIt ? entry : null;
   };
@@ -1425,7 +1472,14 @@ async function queryClaudeSDK(
       return null;
     }
     const [nextMessage] = await buildPromptMessages(nextCommand, nextOptions.images, nextOptions.files, nextOptions.cwd);
-    // Reading attachments takes a moment; the hold may have ended meanwhile.
+    if (!heldEntry(nextOptions)) {
+      return null;
+    }
+    // The turn's model, on this process. A refused switch keeps the turn here
+    // on the model already running: a new process would stop the work this
+    // one holds, which `canAdopt` told the caller would survive.
+    await switchModel(nextOptions.model ?? '');
+    // Reading attachments and switching take a moment; the hold may have ended meanwhile.
     const entry = heldEntry(nextOptions);
     const uuid = crypto.randomUUID();
     if (!entry || !nextMessage || !pushPromptMessage({ ...nextMessage, priority: 'next', uuid })) {
@@ -1496,6 +1550,9 @@ async function queryClaudeSDK(
       sdkOptions.mcpServers = mcpServers;
     }
     liveAllowedTools = sdkOptions.allowedTools;
+    liveModel = sdkOptions.model;
+    effortCatalog = effortModels;
+    liveEffort = effortFor({ model: sdkOptions.model, effort: options.effort });
 
     // Makes the CLI echo each message it reads from stdin, at the moment it
     // reads it. For a steered message that echo is the only word on when — and
@@ -2105,7 +2162,7 @@ async function steerClaudeSDKSession(sessionId: string, command: string, options
   const messageId = typeof options.messageId === 'string' && options.messageId
     ? options.messageId
     : crypto.randomUUID();
-  return session.steerInput({ command, images: options.images, files: options.files, messageId });
+  return session.steerInput({ command, images: options.images, files: options.files, messageId, model: options.model });
 }
 
 /**

@@ -32,6 +32,11 @@ type Process = {
   /** stdin length at each `backgroundTasks()` call. */
   backgrounded: number[];
   backgroundFails: boolean;
+  /** Each `setModel()` call's argument, in order. */
+  models: Array<string | undefined>;
+  setModelFails: boolean;
+  /** When set, the query has no `setModel` at all. */
+  setModelMissing: boolean;
   /** The options the process was started with; `canUseTool` is the live permission check. */
   options: AnyRecord;
 };
@@ -50,6 +55,9 @@ function createProcesses() {
       stopped: [],
       backgrounded: [],
       backgroundFails: false,
+      models: [],
+      setModelFails: false,
+      setModelMissing: false,
       options,
     };
     processes.push(proc);
@@ -69,7 +77,11 @@ function createProcesses() {
         yield next;
       }
     })();
-    return Object.assign(iterator, {
+    const setModel = async (model?: string) => {
+      if (proc.setModelFails) throw new Error('model switch refused');
+      proc.models.push(model);
+    };
+    const query = Object.assign(iterator, {
       interrupt: async () => {},
       stopTask: async (taskId: string) => { proc.stopped.push(taskId); },
       backgroundTasks: async () => {
@@ -78,6 +90,8 @@ function createProcesses() {
         return true;
       },
     });
+    Object.defineProperty(query, 'setModel', { get: () => (proc.setModelMissing ? undefined : setModel) });
+    return query;
   };
   return { createQuery, processes };
 }
@@ -260,7 +274,6 @@ test('a process that dies under a taken-over turn ends that run', async () => {
 const BASE_OPTIONS = { model: 'sonnet', toolsSettings: { allowedTools: ['Read'] } };
 
 for (const [name, change] of [
-  ['another model', { model: 'opus' }],
   ['another permission mode', { permissionMode: 'plan' }],
   ['an edited message', { resumeAnchorId: 'row-1' }],
   ['a withdrawn tool permission', { toolsSettings: { allowedTools: [] } }],
@@ -276,6 +289,127 @@ for (const [name, change] of [
     });
   });
 }
+
+test('another model switches the held process instead of replacing it', async () => {
+  await withSession(async ({ processes, send }) => {
+    const { proc } = await holdWithAgent(send, processes, BASE_OPTIONS);
+    send('next', { ...BASE_OPTIONS, model: 'opus' });
+
+    await waitFor(() => proc.stdin.length === 2);
+    assert.equal(processes.length, 1, 'no second process');
+    assert.deepEqual(proc.stopped, [], 'the agent is not stopped');
+    assert.deepEqual(proc.models, ['opus']);
+  });
+});
+
+test('switching back to the launch model switches the live process again', async () => {
+  await withSession(async ({ processes, send }) => {
+    const { proc } = await holdWithAgent(send, processes, BASE_OPTIONS);
+    const second = send('on opus', { ...BASE_OPTIONS, model: 'opus' });
+    await waitFor(() => proc.stdin.length === 2);
+    proc.emit(init());
+    proc.emit(echo(proc.stdin[1]));
+    proc.emit(result());
+    await waitFor(() => second.resolved());
+
+    send('back on sonnet', BASE_OPTIONS);
+    await waitFor(() => proc.stdin.length === 3);
+    assert.deepEqual(proc.models, ['opus', 'sonnet']);
+    assert.equal(processes.length, 1);
+  });
+});
+
+test('the same model asks for no switch', async () => {
+  await withSession(async ({ processes, send }) => {
+    const { proc } = await holdWithAgent(send, processes, BASE_OPTIONS);
+    send('next', BASE_OPTIONS);
+    await waitFor(() => proc.stdin.length === 2);
+    assert.deepEqual(proc.models, []);
+  });
+});
+
+test('a refused model switch keeps the turn on the held process and the agent running', async () => {
+  await withSession(async ({ processes, send }) => {
+    const { proc } = await holdWithAgent(send, processes, BASE_OPTIONS);
+    proc.setModelFails = true;
+    send('next', { ...BASE_OPTIONS, model: 'opus' });
+
+    await waitFor(() => proc.stdin.length === 2);
+    assert.equal(processes.length, 1, 'no second process');
+    assert.deepEqual(proc.stopped, [], 'the agent is not stopped');
+  });
+});
+
+test('a query without setModel counts as a refused switch, and a later turn tries again', async () => {
+  await withSession(async ({ processes, send }) => {
+    const { proc } = await holdWithAgent(send, processes, BASE_OPTIONS);
+    proc.setModelMissing = true;
+    const second = send('next', { ...BASE_OPTIONS, model: 'opus' });
+    await waitFor(() => proc.stdin.length === 2);
+    proc.emit(init());
+    proc.emit(echo(proc.stdin[1]));
+    proc.emit(result());
+    await waitFor(() => second.resolved());
+
+    proc.setModelMissing = false;
+    send('again', { ...BASE_OPTIONS, model: 'opus' });
+    await waitFor(() => proc.stdin.length === 3);
+    assert.deepEqual(proc.models, ['opus'], 'the process was never marked as switched');
+  });
+});
+
+test('a model whose effort would resolve differently still starts a new process', async () => {
+  await withSession(async ({ processes, send }) => {
+    // xhigh exists on sonnet and not on the default model, so the default model
+    // launched fresh would run without it.
+    const launched = { ...BASE_OPTIONS, effort: 'xhigh' };
+    const { proc } = await holdWithAgent(send, processes, launched);
+    send('next', { ...launched, model: 'default' });
+
+    await waitFor(() => processes.length === 2);
+    assert.deepEqual(proc.stopped, ['a1']);
+    assert.deepEqual(proc.models, []);
+  });
+});
+
+test('a model with the same resolved effort switches live', async () => {
+  await withSession(async ({ processes, send }) => {
+    const launched = { ...BASE_OPTIONS, effort: 'xhigh' };
+    const { proc } = await holdWithAgent(send, processes, launched);
+    send('next', { ...launched, model: 'opus' });
+
+    await waitFor(() => proc.stdin.length === 2);
+    assert.equal(processes.length, 1);
+    assert.deepEqual(proc.models, ['opus']);
+  });
+});
+
+test('a steered message that names another model switches the running turn', async () => {
+  await withSession(async ({ sessionId, processes, send }) => {
+    send('run a foreground agent', BASE_OPTIONS);
+    await waitFor(() => processes[0]?.stdin.length === 1);
+    processes[0].emit(init());
+    processes[0].emit(agentCall());
+    processes[0].emit(taskStarted());
+    await settle();
+
+    assert.equal(await steerClaudeSDKSession(sessionId, 'carry on, on opus', { messageId: STEER_ID, model: 'opus' }), true);
+    assert.deepEqual(processes[0].models, ['opus']);
+    await waitFor(() => processes[0].stdin.length === 2);
+  });
+});
+
+test('a steered message without a model leaves the model alone', async () => {
+  await withSession(async ({ sessionId, processes, send }) => {
+    send('run a foreground agent', BASE_OPTIONS);
+    await waitFor(() => processes[0]?.stdin.length === 1);
+    processes[0].emit(init());
+    await settle();
+
+    assert.equal(await steerClaudeSDKSession(sessionId, 'status?', { messageId: STEER_ID }), true);
+    assert.deepEqual(processes[0].models, []);
+  });
+});
 
 test('a tool permission added meanwhile does not cost the running agent', async () => {
   await withSession(async ({ processes, send }) => {
@@ -331,12 +465,13 @@ test('asked ahead, the held process says whether it would take a turn without co
     const options = { ...BASE_OPTIONS, cwd: processes[0].options.cwd, sessionId };
 
     assert.equal(canTakeOverClaudeSDKSession(sessionId, options), true);
-    assert.equal(canTakeOverClaudeSDKSession(sessionId, { ...options, model: 'another-model' }), false);
+    assert.equal(canTakeOverClaudeSDKSession(sessionId, { ...options, model: 'another-model' }), true, 'a model is switched live');
+    assert.equal(canTakeOverClaudeSDKSession(sessionId, { ...options, permissionMode: 'plan' }), false);
     assert.equal(canTakeOverClaudeSDKSession('no-such-session', options), true, 'no process, nothing to stop');
   });
 });
 
-test('work held without a task event counts too: another model may not start a turn unasked', async () => {
+test('work held without a task event counts too: another permission mode may not start a turn unasked', async () => {
   await withSession(async ({ sessionId, processes, send }) => {
     const first = send('watch the log', BASE_OPTIONS);
     await waitFor(() => processes[0]?.stdin.length === 1);
@@ -353,7 +488,7 @@ test('work held without a task event counts too: another model may not start a t
 
     const options = { ...BASE_OPTIONS, cwd: proc.options.cwd, sessionId };
     assert.equal(canTakeOverClaudeSDKSession(sessionId, options), true);
-    assert.equal(canTakeOverClaudeSDKSession(sessionId, { ...options, model: 'another-model' }), false);
+    assert.equal(canTakeOverClaudeSDKSession(sessionId, { ...options, permissionMode: 'plan' }), false);
   });
 });
 

@@ -255,9 +255,9 @@ test('an agent that ran in the foreground and settled before the result does not
 });
 
 // A next turn with the same launch options is taken onto the held process (see
-// claude-held-turn.test.ts). One that needs a different process — another model,
-// say — supersedes it, which is what the tests below pin down.
-const SWITCHED_MODEL = 'a-model-the-held-process-was-not-started-with';
+// claude-held-turn.test.ts). One that needs a different process — another
+// permission mode, say — supersedes it, which is what the tests below pin down.
+const SWITCHED = { permissionMode: 'plan' };
 
 test('a new turn that needs another process stops the tasks the held process still has going before letting it go', async () => {
   // Two runs on one session, each with its own scripted CLI: the first is
@@ -291,7 +291,7 @@ test('a new turn that needs another process stops the tasks the held process sti
     // superseded process would live on next to the new one for as long as
     // the agent runs. The stop has to reach it before stdin ends, because the
     // SDK drops control requests written to an ended stdin.
-    const secondRun = queryClaudeSDK('Continue', { sessionId: SESSION_ID, cwd, model: SWITCHED_MODEL }, writer as never, { ...context, createQuery: second.createQuery });
+    const secondRun = queryClaudeSDK('Continue', { sessionId: SESSION_ID, cwd, ...SWITCHED }, writer as never, { ...context, createQuery: second.createQuery });
     await settle();
     assert.deepEqual(first.script.stopped, ['a1'], 'the held process is told to stop its agent');
     assert.equal(first.script.released(), true, 'and is then let go');
@@ -342,7 +342,7 @@ test('a held process is still let go when stopping its tasks throws', async () =
     await waitFor(() => sent.some((message) => message.kind === 'complete'));
     assert.equal(first.script.released(), false, 'the first process is held for its agent');
 
-    const secondRun = queryClaudeSDK('Continue', { sessionId: SESSION_ID, cwd, model: SWITCHED_MODEL }, writer as never, { ...context, createQuery: second.createQuery });
+    const secondRun = queryClaudeSDK('Continue', { sessionId: SESSION_ID, cwd, ...SWITCHED }, writer as never, { ...context, createQuery: second.createQuery });
     await settle();
     assert.equal(first.script.released(), true, 'the held process is let go anyway');
 

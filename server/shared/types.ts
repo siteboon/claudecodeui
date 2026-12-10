@@ -938,6 +938,8 @@ export type ProviderRuntimeContext = {
     interrupt(): Promise<unknown>;
     stopTask?(taskId: string): Promise<void>;
     backgroundTasks?(toolUseId?: string): Promise<boolean>;
+    /** Switches the model of the live process (streaming input only); undefined is the default model. */
+    setModel?(model?: string): Promise<void>;
   };
 };
 
