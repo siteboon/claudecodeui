@@ -360,27 +360,35 @@ test('a provider that has to branch to rewind is rewound before the run, not dur
 test('a stop during a Codex rewind completes only after the rewind settles', async () => {
   await withGateway('codex', async ({ socket, runs }) => {
     const rewind = sessionsService.rewindSessionForEdit;
+    // Await the registered WebSocket handler rather than guessing when its
+    // async transcript lookup and edit setup will finish.
+    const receive = socket.listeners('message')[0] as (message: string) => Promise<void>;
+    let enteredRewind!: () => void;
+    const started = new Promise<void>((resolve) => { enteredRewind = resolve; });
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
-    sessionsService.rewindSessionForEdit = async () => pending;
+    sessionsService.rewindSessionForEdit = () => {
+      enteredRewind();
+      return pending;
+    };
+    const edit = receive(JSON.stringify({
+      type: 'chat.edit-send', sessionId: SESSION_ID, anchorId: 'turn-b', content: 'replacement',
+    }));
     try {
-      socket.emit('message', JSON.stringify({
-        type: 'chat.edit-send', sessionId: SESSION_ID, anchorId: 'turn-b', content: 'replacement',
-      }));
-      await settle();
+      const rewindStarted = await Promise.race([started.then(() => true), edit.then(() => false)]);
+      assert.equal(rewindStarted, true, 'the edit entered the provider rewind');
       assert.ok(socket.frames.some((frame) => frame.kind === 'history_truncated'));
-      socket.emit('message', JSON.stringify({ type: 'chat.abort', sessionId: SESSION_ID }));
-      await settle();
-      const completedBeforeRewind = socket.frames.some((frame) => frame.kind === 'complete');
+      await receive(JSON.stringify({ type: 'chat.abort', sessionId: SESSION_ID }));
+      assert.equal(socket.frames.some((frame) => frame.kind === 'complete'), false);
       release();
-      await settle();
-      assert.equal(completedBeforeRewind, false);
+      await edit;
       assert.equal(runs.length, 0);
       const completed = socket.frames.filter((frame) => frame.kind === 'complete');
       assert.equal(completed.length, 1);
       assert.equal(completed[0].aborted, true);
     } finally {
       release();
+      await edit;
       sessionsService.rewindSessionForEdit = rewind;
     }
   }, CODEX_TRANSCRIPT_ROWS);

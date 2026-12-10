@@ -10,8 +10,8 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
-import type { LLMProvider, NormalizedMessage, SideQuestion } from '@/shared/types';
-import { classifyResponse, getSessionReadSnapshot, reconcileSessionReadPositionAfterEdit } from '@/shared/utils';
+import type { LLMProvider, LocalEditReadPosition, NormalizedMessage, SideQuestion } from '@/shared/types';
+import { classifyResponse, getLocalEditReadPosition, getSessionReadSnapshot, reconcileSessionReadPositionAfterEdit } from '@/shared/utils';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
 import { removeOptimisticUserEchoes } from '@/modules/chat/utils/sessionMessageReconciliation';
@@ -53,6 +53,8 @@ export type SessionSlot = {
     anchorId: string;
     previousRealtime: NormalizedMessage[];
     previousReceipt: ReturnType<typeof getSessionReadSnapshot>;
+    /** Lets this viewport continue from the surviving prefix until provider history is available. */
+    localReadPosition?: LocalEditReadPosition;
     boundary?: HistoryEditBoundary;
     /** The loaded rows were cut at the exact edit anchor and can be read during the run. */
     localCut: boolean;
@@ -879,17 +881,23 @@ export function useSessionStore() {
     slot._historyRevision++;
 
     const cutIndex = slot.serverMessages.findIndex((message) => message.transcriptAnchorId === anchorId);
+    const previousReceipt = getSessionReadSnapshot(sessionId);
     // Even a known cut must wait for the provider to finish before new
     // history responses are allowed to replace the local truncated rows.
     slot._pendingHistoryEdit = {
       anchorId, previousRealtime: slot.realtimeMessages,
-      previousReceipt: getSessionReadSnapshot(sessionId), boundary, localCut: cutIndex >= 0, ready: false,
+      previousReceipt, boundary, localCut: cutIndex >= 0, ready: false,
     };
     if (cutIndex < 0) {
       notify(sessionId);
       return;
     }
 
+    if (previousReceipt.position) {
+      slot._pendingHistoryEdit.localReadPosition = getLocalEditReadPosition(
+        previousReceipt, normalizedToChatMessages(slot.serverMessages, true), anchorId, !slot.hasMore,
+      );
+    }
     slot.serverMessages = slot.serverMessages.slice(0, cutIndex);
     // Anything already streamed belonged to the turn being replaced — except
     // the replacement itself. The client that made the edit appends its

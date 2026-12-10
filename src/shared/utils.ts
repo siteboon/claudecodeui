@@ -3,7 +3,7 @@ import type { i18n as I18n } from 'i18next';
 import { twMerge } from 'tailwind-merge';
 
 import { MCP_ELICITATION_TOOL_NAME, PLUGIN_TRANSLATION_KEYS } from '@/shared/constants';
-import type { ChatMessage, Plugin, Project, ProjectSession, QuickSettingsTab, ResponseKind, ServerEvent, SessionReadPosition, SlashCommand } from '@/shared/types';
+import type { ChatMessage, LocalEditReadPosition, Plugin, Project, ProjectSession, QuickSettingsTab, ResponseKind, ServerEvent, SessionReadPosition, SessionReadSnapshot, SlashCommand } from '@/shared/types';
 
 //----------------- DEPLOYMENT MODE ------------
 
@@ -352,11 +352,6 @@ const unsavedReadPositions = new Map<string, {
 // An unattended visit can begin before its baseline acquires the storage lock.
 const pendingReadBaselines = new Map<string, SessionReadPosition>();
 
-type SessionReadSnapshot = {
-  position: SessionReadPosition | null;
-  storedValue: string | null | undefined;
-};
-
 /** Combines acknowledged clock bounds while keeping the chosen transcript anchor. */
 function retainReadHighWater(position: SessionReadPosition, other: SessionReadPosition): SessionReadPosition {
   const highWaterTime = other.highWaterTime ?? other.throughTime;
@@ -387,7 +382,9 @@ function readAnchorFollowsBaseline(
 }
 
 /** Reconciles unsaved progress with storage, leaving any write to the session-locked caller. */
-function readSessionReadPosition(sessionId: string, messages?: ChatMessage[], fromHistoryStart = false) {
+function readSessionReadPosition(
+  sessionId: string, messages?: ChatMessage[], fromHistoryStart = false, localEdit?: LocalEditReadPosition,
+) {
   const fallback = unsavedReadPositions.get(sessionId);
   let storedValue: string | null | undefined;
   let position = fallback?.position ?? pendingReadBaselines.get(sessionId) ?? null;
@@ -454,20 +451,35 @@ function readSessionReadPosition(sessionId: string, messages?: ChatMessage[], fr
   } catch {
     // Storage reads can fail independently of writes.
   }
-  return { position, stored, storedValue, canRetry };
+  if (localEdit && (!stored || stored === position || canRetry)) {
+    const projected = projectLocalEditReadPosition({ position, storedValue }, localEdit);
+    if (projected === localEdit.retained) {
+      // The stored cursor still names the cut suffix. Use the retained prefix
+      // for this viewport without retrying or persisting the provisional cursor.
+      return { position: projected, stored: null, storedValue, canRetry: false, localEditApplied: true };
+    }
+  }
+  return { position, stored, storedValue, canRetry, localEditApplied: false };
 }
 
 /** Gets the last acknowledged response, or the beginning of an unattended session update. */
 export function getSessionReadPosition(
-  sessionId: string, messages?: ChatMessage[], fromHistoryStart = false,
+  sessionId: string, messages?: ChatMessage[], fromHistoryStart = false, localEdit?: LocalEditReadPosition,
 ): SessionReadPosition | null {
-  return readSessionReadPosition(sessionId, messages, fromHistoryStart).position;
+  return readSessionReadPosition(sessionId, messages, fromHistoryStart, localEdit).position;
 }
 
 /** Captures a visit's effective cursor and the storage value against which it was read. */
 export function getSessionReadSnapshot(sessionId: string): SessionReadSnapshot {
   const { position, storedValue } = readSessionReadPosition(sessionId);
   return { position, storedValue };
+}
+
+/** Uses an edit's provisional cursor only for the receipt captured before the cut. */
+export function projectLocalEditReadPosition(snapshot: SessionReadSnapshot, edit?: LocalEditReadPosition) {
+  return edit && snapshot.storedValue !== undefined && snapshot.storedValue === edit.before.storedValue
+    && JSON.stringify(snapshot.position) === JSON.stringify(edit.before.position)
+    ? edit.retained : snapshot.position;
 }
 
 function hasResponseIdentity(position: SessionReadPosition): boolean {
@@ -804,13 +816,55 @@ export function readPositionNeedsOlderMessages(messages: ChatMessage[], position
 /** Keeps existing history unread after a jump opens an untracked transcript. */
 const EMPTY_JUMP_BASELINE_TIME = -Number.MAX_VALUE;
 
+/** Identifies a receipt in the cut suffix and projects it onto the surviving cached prefix. */
+export function getLocalEditReadPosition(
+  before: SessionReadSnapshot, messages: ChatMessage[], anchorId: string, fromHistoryStart: boolean,
+): LocalEditReadPosition | undefined {
+  const position = before.position;
+  if (!position || (!position.responseId && !position.turnId) || before.storedValue === undefined) return;
+  const cut = messages.findIndex((row) => isTurnStart(row) && row.transcriptAnchorId === anchorId);
+  if (cut < 0) return;
+  const responseIndex = position.responseId ? messages.findIndex((row) => row.readAnchorId === position.responseId
+    || (isUnreadResponse(row) && row.responseId === position.responseId)) : -1;
+  // A live response can have a different row ID from the stored response.
+  // Its native prompt still proves which side of the cut it belongs to.
+  const removedTurn = position.turnId && messages.slice(cut).some(
+    (row) => isTurnStart(row) && row.transcriptAnchorId === position.turnId,
+  );
+  if (responseIndex < cut && (responseIndex >= 0 || !removedTurn)) return;
+
+  const retained = messages.slice(0, cut);
+  return {
+    before,
+    retained: lastRetainedReadPosition(retained, fromHistoryStart) ?? { throughTime: EMPTY_JUMP_BASELINE_TIME },
+  };
+}
+
+/** Builds the cursor at the last eligible response in a surviving transcript prefix. */
+function lastRetainedReadPosition(messages: ChatMessage[], fromHistoryStart: boolean) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const row = messages[i];
+    if (isUnreadResponse(row) && Number.isFinite(responseTime(row))) {
+      return responseReadPosition(messages, i, fromHistoryStart);
+    }
+  }
+}
+
+/** Options for a receipt written from the active transcript viewport. */
+type ReadReceiptViewport = {
+  hasMore: boolean;
+  visibleIndices?: ReadonlySet<number>;
+  localEdit?: LocalEditReadPosition;
+  isCurrent: () => boolean;
+};
+
 /**
  * Monotonically acknowledges visible responses. On an ordinary first visit, the loaded tail establishes a baseline.
  * Pass the visit's entry cursor only after a deliberate jump that owns the viewport.
  */
 export function markResponsesRead(
   sessionId: string, messages: ChatMessage[], throughIndex: number, jumpedFrom?: SessionReadSnapshot | null,
-  viewport?: { visibleIndices?: ReadonlySet<number>; hasMore: boolean; isCurrent: () => boolean },
+  viewport?: ReadReceiptViewport,
 ): void {
   if (!sessionId) return;
   const observed = viewport?.visibleIndices ? getSessionReadSnapshot(sessionId) : undefined;
@@ -819,7 +873,9 @@ export function markResponsesRead(
     let acknowledgedIndex = throughIndex;
     let visibleBaseline: { firstTime: number; highWaterTime: number } | undefined;
     if (viewport?.visibleIndices) {
-      const { position, storedValue, canRetry } = readSessionReadPosition(sessionId, messages, !viewport.hasMore);
+      const { position, storedValue, canRetry, localEditApplied } = readSessionReadPosition(
+        sessionId, messages, !viewport.hasMore, viewport.localEdit,
+      );
       const current = position ?? { throughTime: EMPTY_JUMP_BASELINE_TIME };
       const deferReceipt = () => {
         if (position && canRetry) saveReadPosition(sessionId, position, storedValue, persist);
@@ -829,7 +885,7 @@ export function markResponsesRead(
           saveReadPosition(sessionId, current, storedValue, persist);
         }
       };
-      if (viewport.hasMore && readPositionNeedsOlderMessages(messages, current)) return deferReceipt();
+      if (!localEditApplied && viewport.hasMore && readPositionNeedsOlderMessages(messages, current)) return deferReceipt();
       const isUnread = unreadResponsePredicate(messages, current, !viewport.hasMore);
       const firstUnread = messages.findIndex(isUnread);
       if (firstUnread < 0) return deferReceipt();
@@ -878,16 +934,9 @@ export function reconcileSessionReadPositionAfterEdit(
       if (!unchanged) return;
       // Only provider identities can prove a missing receipt was removed.
       // An anonymous receipt may just have drifted beyond its matching window.
-      if (position.responseId || position.turnId) {
-        for (let i = retainedMessages.length - 1; i >= 0; i--) {
-          const row = retainedMessages[i];
-          if (isUnreadResponse(row) && Number.isFinite(responseTime(row))) {
-            saveReadPosition(sessionId, responseReadPosition(retainedMessages, i, true), storedValue, persist);
-            return;
-          }
-        }
-      }
-      saveReadPosition(sessionId, { throughTime: 0 }, storedValue, persist);
+      const retained = position.responseId || position.turnId
+        ? lastRetainedReadPosition(retainedMessages, true) : undefined;
+      saveReadPosition(sessionId, retained ?? { throughTime: 0 }, storedValue, persist);
     } finally {
       resolve();
     }
@@ -897,13 +946,13 @@ export function reconcileSessionReadPositionAfterEdit(
 function acknowledgeResponses(
   sessionId: string, messages: ChatMessage[], throughIndex: number, persist: boolean,
   jumpedFrom?: SessionReadSnapshot | null,
-  viewport?: { hasMore: boolean; visibleIndices?: ReadonlySet<number> },
+  viewport?: ReadReceiptViewport,
   observed?: SessionReadSnapshot,
   visibleBaseline?: { firstTime: number; highWaterTime: number },
 ): void {
   const fromHistoryStart = viewport?.hasMore === false;
   const { position: previous, stored, storedValue, canRetry } =
-    readSessionReadPosition(sessionId, messages, fromHistoryStart);
+    readSessionReadPosition(sessionId, messages, fromHistoryStart, viewport?.localEdit);
   if (!previous && storedValue === undefined && jumpedFrom !== undefined) return;
   const limit = Math.min(throughIndex, messages.length - 1);
   const previousIndex = previous ? findReadAnchor(messages, previous, fromHistoryStart) : -1;

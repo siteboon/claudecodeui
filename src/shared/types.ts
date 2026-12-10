@@ -401,6 +401,18 @@ export type SessionReadPosition = {
   };
 };
 
+/** Captures the effective receipt and the storage value it was read against. */
+export type SessionReadSnapshot = {
+  position: SessionReadPosition | null;
+  storedValue: string | null | undefined;
+};
+
+/** A provisional cursor for a cached edit whose old receipt belonged to the cut suffix. */
+export type LocalEditReadPosition = {
+  before: SessionReadSnapshot;
+  retained: SessionReadPosition;
+};
+
 /** One rendered entry in a chat transcript — user turn, assistant turn, tool call and result, local command output, or subagent container — and the shape the chat message list and message components consume. */
 export type ChatMessage = {
   /** User text injected within an active turn and excluded from read-cursor anchors. */

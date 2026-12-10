@@ -677,6 +677,7 @@ export function useChatSessionState({
       && (!unreadEdit || (unreadEdit.localCut && !unreadEdit.ready))
       && !isLoadingSessionMessages && lastLoadedSessionKeyRef.current === `${activeSessionId}:${selectedProject?.projectId}`),
     hasMore: Boolean(unreadSlot?.hasMore),
+    localEdit: unreadEdit?.localReadPosition,
     historyRevision: unreadSlot?._historyRevision,
     historyOffset: unreadSlot?.offset,
     canLoadOlder: !unreadEdit && hasMoreMessages && !isLoadingAllMessages && !isLoadingMoreMessages

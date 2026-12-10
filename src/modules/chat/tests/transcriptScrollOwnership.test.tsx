@@ -723,69 +723,83 @@ describe('search jump ownership', () => {
   });
 });
 
-it('shows and advances the unread divider when an edited run is waiting for an answer', async () => {
-  const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
-  const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
-  const row = (index: number) => buildMessage(index, `2026-01-01T00:00:0${index}.000Z`);
-  const retained = { ...row(1), responsePhase: 'final_answer' as const, responseId: 'retained' };
-  const oldPrompt = { ...row(2), transcriptAnchorId: 'edit-target' };
-  const reply = { ...row(5), responsePhase: 'final_answer' as const, responseId: 'edited-reply' };
-  const question = { ...row(6), role: 'assistant' as const, kind: 'tool_use' as const,
-    toolName: 'AskUserQuestion', toolId: 'edited-question', toolInput: { questions: [{ question: 'Which file?' }] } };
-  const history = [row(0), retained, oldPrompt, row(3)];
-  sessionMessages.mockResolvedValue({
-    ok: true, json: async () => ({ data: { messages: history, total: history.length, hasMore: false } }),
-  });
-  markResponsesRead(SESSION_A, normalizedToChatMessages(history, true), 1);
-  const session = { id: SESSION_A };
-  const sendMessage = vi.fn();
-  const resetStreamingState = vi.fn();
-  const statusCheckSentAtRef = { current: new Map<string, number>() };
-  const lastSeqRef = { current: new Map<string, number>() };
-  const waiting = new Map([[SESSION_A, { statusText: null, canInterrupt: true, startedAt: Date.now() }]]);
-  const { result, rerender } = renderHook(({ active, processing }) => {
-    const store = useSessionStore();
-    const chat = useChatSessionState({
-      isActive: active, selectedProject: project, selectedSession: session, ws: null,
-      processingSessions: processing ? waiting : undefined,
-      sendMessage, resetStreamingState, statusCheckSentAtRef, lastSeqRef, sessionStore: store,
+it.each(['retained', 'removed', 'partial history', 'another tab'] as const)(
+  'shows and advances the unread divider when an edited run is waiting for an answer (%s receipt)',
+  async (receipt) => {
+    const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
+    const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
+    const row = (index: number) => buildMessage(index, `2026-01-01T00:00:0${index}.000Z`);
+    const retained = { ...row(1), responsePhase: 'final_answer' as const, responseId: 'retained' };
+    const oldPrompt = { ...row(2), transcriptAnchorId: 'edit-target' };
+    const reply = { ...row(5), responsePhase: 'final_answer' as const, responseId: 'edited-reply' };
+    const question = { ...row(6), role: 'assistant' as const, kind: 'tool_use' as const,
+      toolName: 'AskUserQuestion', toolId: 'edited-question', toolInput: { questions: [{ question: 'Which file?' }] } };
+    const removed = { ...row(3), responsePhase: 'final_answer' as const, responseId: 'removed' };
+    const partial = receipt === 'partial history';
+    const history = partial ? [oldPrompt, removed] : [row(0), retained, oldPrompt, removed];
+    sessionMessages.mockResolvedValue({
+      ok: true, json: async () => ({ data: { messages: history, total: 4, hasMore: partial } }),
     });
-    return { chat, store };
-  }, { initialProps: { active: true, processing: false } });
-  await act(async () => {});
-  const container = createContainer(600, 300).element;
-  const divider = document.createElement('div');
-  divider.dataset.unreadDivider = '';
-  const end = document.createElement('div');
-  end.dataset.responseEnd = '3';
-  container.append(divider, end);
-  const bounds = { top: 0, bottom: 300, width: 500, height: 300 } as DOMRect;
-  container.getBoundingClientRect = () => bounds;
-  end.getBoundingClientRect = () => ({ ...bounds, top: 100, bottom: 101, height: 1 });
-  (result.current.chat.scrollContainerRef as { current: HTMLDivElement | null }).current = container;
-  rerender({ active: false, processing: true });
-  act(() => {
-    result.current.store.truncateAt(SESSION_A, 'edit-target');
-    result.current.store.appendRealtime(SESSION_A, { ...row(4), transcriptAnchorId: 'replacement-prompt' });
-    result.current.store.appendRealtime(SESSION_A, reply);
-    result.current.store.appendRealtime(SESSION_A, question);
-  });
-  const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
-  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => window.setTimeout(() => cb(0), 16));
-  vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id));
-  try {
-    rerender({ active: true, processing: true });
+    markResponsesRead(SESSION_A, normalizedToChatMessages(history, true), receipt === 'retained' ? 1 : history.length - 1);
+    const session = { id: SESSION_A };
+    const sendMessage = vi.fn();
+    const resetStreamingState = vi.fn();
+    const statusCheckSentAtRef = { current: new Map<string, number>() };
+    const lastSeqRef = { current: new Map<string, number>() };
+    const waiting = new Map([[SESSION_A, { statusText: null, canInterrupt: true, startedAt: Date.now() }]]);
+    const { result, rerender } = renderHook(({ active, processing }) => {
+      const store = useSessionStore();
+      const chat = useChatSessionState({
+        isActive: active, selectedProject: project, selectedSession: session, ws: null,
+        processingSessions: processing ? waiting : undefined,
+        sendMessage, resetStreamingState, statusCheckSentAtRef, lastSeqRef, sessionStore: store,
+      });
+      return { chat, store };
+    }, { initialProps: { active: true, processing: false } });
     await act(async () => {});
-    expect(result.current.chat.chatMessages[result.current.chat.unreadIndex]?.responseId).toBe('edited-reply');
-    expect(result.current.store.getSessionSlot(SESSION_A)?._pendingHistoryEdit?.ready).toBe(false);
-    await act(async () => { await vi.advanceTimersByTimeAsync(32); });
-    expect(getSessionReadPosition(SESSION_A)?.responseId).toBe('edited-reply');
+    const container = createContainer(600, 300).element;
+    const divider = document.createElement('div');
+    divider.dataset.unreadDivider = '';
+    const end = document.createElement('div');
+    end.dataset.responseEnd = partial ? '1' : '3';
+    container.append(divider, end);
+    const bounds = { top: 0, bottom: 300, width: 500, height: 300 } as DOMRect;
+    container.getBoundingClientRect = () => bounds;
+    end.getBoundingClientRect = () => ({ ...bounds, top: 100, bottom: 101, height: 1 });
+    (result.current.chat.scrollContainerRef as { current: HTMLDivElement | null }).current = container;
     rerender({ active: false, processing: true });
-    rerender({ active: true, processing: true });
-    await act(async () => {});
-    expect(result.current.chat.chatMessages[result.current.chat.unreadIndex]?.responseId).toBe('edited-question');
-    expect(sessionMessages).toHaveBeenCalledTimes(1);
-  } finally {
-    focus.mockRestore();
-  }
-});
+    act(() => {
+      result.current.store.truncateAt(SESSION_A, 'edit-target');
+      if (receipt !== 'retained') expect(getSessionReadPosition(SESSION_A)?.responseId).toBe('removed');
+      if (receipt === 'another tab') {
+        localStorage.setItem('cloudcli:session-read:v1:' + SESSION_A, JSON.stringify({
+          throughTime: Date.parse(row(4).timestamp), responseId: 'unseen-response',
+        }));
+      }
+      result.current.store.appendRealtime(SESSION_A, { ...row(4), transcriptAnchorId: 'replacement-prompt' });
+      result.current.store.appendRealtime(SESSION_A, reply);
+      result.current.store.appendRealtime(SESSION_A, question);
+    });
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => window.setTimeout(() => cb(0), 16));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id));
+    try {
+      rerender({ active: true, processing: true });
+      await act(async () => {});
+      expect(result.current.chat.chatMessages[result.current.chat.unreadIndex]?.responseId).toBe('edited-reply');
+      expect(result.current.store.getSessionSlot(SESSION_A)?._pendingHistoryEdit?.ready).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(32); });
+      expect(getSessionReadPosition(SESSION_A)?.responseId).toBe(
+        receipt === 'another tab' ? 'unseen-response' : 'edited-reply',
+      );
+      if (receipt === 'another tab') return;
+      rerender({ active: false, processing: true });
+      rerender({ active: true, processing: true });
+      await act(async () => {});
+      expect(result.current.chat.chatMessages[result.current.chat.unreadIndex]?.responseId).toBe('edited-question');
+      expect(sessionMessages).toHaveBeenCalledTimes(1);
+    } finally {
+      focus.mockRestore();
+    }
+  },
+);

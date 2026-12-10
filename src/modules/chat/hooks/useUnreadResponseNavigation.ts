@@ -1,9 +1,10 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 
-import type { ChatMessage, SessionReadPosition } from '@/shared/types';
+import type { ChatMessage, LocalEditReadPosition, SessionReadPosition } from '@/shared/types';
 import {
-  findFirstUnreadResponse, getSessionReadPosition, getSessionReadSnapshot, markResponsesRead, readPositionNeedsOlderMessages, startSessionReadTracking,
+  findFirstUnreadResponse, getSessionReadPosition, getSessionReadSnapshot, markResponsesRead,
+  projectLocalEditReadPosition, readPositionNeedsOlderMessages, startSessionReadTracking,
 } from '@/shared/utils';
 
 type NavigationOptions = {
@@ -12,6 +13,7 @@ type NavigationOptions = {
   containerRef: RefObject<HTMLDivElement>;
   ready: boolean;
   hasMore: boolean;
+  localEdit?: LocalEditReadPosition;
   historyRevision?: number;
   historyOffset?: number;
   canLoadOlder: boolean;
@@ -28,7 +30,7 @@ type NavigationOptions = {
 /** Keeps the transcript's entry boundary fixed independently of subsequent viewport read receipts. */
 export function useUnreadResponseNavigation({
   sessionId, messages, containerRef, ready, hasMore, historyRevision, historyOffset, canLoadOlder, searchNavigation,
-  scrolledUp, loadOlder, visibleMessageCount, widenWindow, onLanding, revealPending, initialHistoryFailed,
+  scrolledUp, loadOlder, visibleMessageCount, widenWindow, onLanding, revealPending, initialHistoryFailed, localEdit,
 }: NavigationOptions) {
   // Each visit starts with a snapshot; scrolling or another tab may advance storage while this divider stays put.
   const visit = useMemo(() => ({
@@ -60,10 +62,14 @@ export function useUnreadResponseNavigation({
     });
   }, [historyRevision, loadOlder, visit]);
   // A divider can also start during the visit if a response arrives while the reader is away from the tail.
-  const [pinned, setPinned] = useState<{ visit: typeof visit; position: SessionReadPosition } | null>(null);
-  const entry = visit.snapshot?.position;
-  const boundary = pinned?.visit === visit ? pinned.position : !settled ? entry : null;
-  const needsHistory = Boolean(boundary && hasMore && readPositionNeedsOlderMessages(messages, boundary));
+  const [pinned, setPinned] = useState<{
+    visit: typeof visit; position: SessionReadPosition; localEdit?: LocalEditReadPosition;
+  } | null>(null);
+  const pinnedForVisit = pinned?.visit === visit && (!pinned.localEdit || pinned.localEdit === localEdit);
+  const entry = visit.snapshot && projectLocalEditReadPosition(visit.snapshot, localEdit);
+  const boundary = pinnedForVisit ? pinned.position : !settled ? entry : null;
+  const needsHistory = Boolean(boundary && boundary !== localEdit?.retained
+    && hasMore && readPositionNeedsOlderMessages(messages, boundary));
   // Clocks can move backwards within a transcript. Resolve a time-only
   // boundary from the start in one request, without chaining older pages.
   const needsHistoryStart = Boolean(boundary && !boundary.responseId && !boundary.fingerprint);
@@ -112,7 +118,7 @@ export function useUnreadResponseNavigation({
         // Move only the transcript scroller, including inside the mobile shell.
         container.scrollTop += divider.getBoundingClientRect().top - container.getBoundingClientRect().top - 12;
         onLanding();
-        if (entry) setPinned({ visit, position: entry });
+        if (entry) setPinned({ visit, position: entry, localEdit: entry === localEdit?.retained ? localEdit : undefined });
       } else if (!entry) {
         // Pre-visit history keeps the usual tail entry. Responses arriving
         // during the first load need their own focused viewport receipt.
@@ -120,11 +126,13 @@ export function useUnreadResponseNavigation({
       }
       setSettledVisit(visit);
       blockBottomFollow.current = false;
-    } else if (pinned?.visit !== visit && (scrolledUp || document.hidden || !document.hasFocus())) {
-      const position = getSessionReadPosition(sessionId, messages, !hasMore);
-      if (position && findFirstUnreadResponse(messages, position, !hasMore) >= 0) setPinned({ visit, position });
+    } else if (!pinnedForVisit && (scrolledUp || document.hidden || !document.hasFocus())) {
+      const position = getSessionReadPosition(sessionId, messages, !hasMore, localEdit);
+      if (position && findFirstUnreadResponse(messages, position, !hasMore) >= 0) {
+        setPinned({ visit, position, localEdit: position === localEdit?.retained ? localEdit : undefined });
+      }
     }
-  }, [canLoadOlder, containerRef, entry, failedPage, finishedPage, hasMore, historyRevision, loadViewportHistory, messages, needsHistory, onLanding, pinned, ready, requestUnreadPage,
+  }, [canLoadOlder, containerRef, entry, failedPage, finishedPage, hasMore, historyRevision, loadViewportHistory, localEdit, messages, needsHistory, onLanding, pinnedForVisit, ready, requestUnreadPage,
     scrolledUp, searchNavigation, sessionId, settled, unreadIndex, visit, visibleMessageCount, widenWindow]);
 
   // Cancel the old frame in the same commit that updates the DOM indices.
@@ -166,7 +174,7 @@ export function useUnreadResponseNavigation({
           }
         }
         markResponsesRead(sessionId, messages, throughIndex, jumpedVisit.current === visit ? visit.snapshot : undefined,
-          { visibleIndices, hasMore, isCurrent: () => observing });
+          { visibleIndices, hasMore, localEdit, isCurrent: () => observing });
       }
     };
     const schedule = () => { if (observing && !frame) frame = requestAnimationFrame(checkViewport); };
@@ -191,7 +199,7 @@ export function useUnreadResponseNavigation({
       window.removeEventListener('resize', schedule);
       document.removeEventListener('visibilitychange', schedule);
     };
-  }, [canLoadOlder, containerRef, hasMore, historyRevision, loadViewportHistory, messages, ready,
+  }, [canLoadOlder, containerRef, hasMore, historyRevision, loadViewportHistory, localEdit, messages, ready,
     revealPending, searchNavigation, sessionId, settled, unreadIndex, visit]);
 
   // An explicit row jump takes ownership even if older unread pages are in flight.
