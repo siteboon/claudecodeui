@@ -5,6 +5,7 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import type { Project, ProjectSession } from '@/shared/types';
 import { resetUserPreferences } from '@/shared/userSettings';
+import { writeSelectedProvider } from '@/shared/selectedProvider';
 
 /**
  * A new chat starts from the selection of its project's latest session, an
@@ -61,7 +62,18 @@ vi.mock('@/shared/api', () => ({
               DEFAULT: 'sonnet',
             },
           }
-          : null,
+          : provider === 'antigravity'
+            ? { models: {
+              OPTIONS: [
+                { value: 'gemini-4-neon', label: 'Neon', effort: { values: [{ value: 'high', modelId: 'gemini-4-neon-high' }] } },
+                { value: 'gemini-4-hydrogen', label: 'Hydrogen', effort: { values: [
+                  { value: 'low', modelId: 'gemini-4-hydrogen-low' },
+                  { value: 'high', modelId: 'gemini-4-hydrogen-high' },
+                ] } },
+              ],
+              DEFAULT: 'gemini-4-neon',
+            } }
+            : null,
       }),
       capabilities: async () => backend.okJson({ success: true, data: null }),
       sessionActiveModel: async () => {
@@ -653,4 +665,43 @@ test('a send that answers after an existing session was opened leaves that sessi
   assert.equal(result.current.currentProviderModel, 'opus');
   assert.equal(result.current.currentProviderEffort, 'low');
   assert.equal(result.current.permissionMode, 'plan');
+});
+
+test('a browser default saved as a native AGY level keeps its family and original level', async () => {
+  writeSelectedProvider('antigravity');
+  localStorage.setItem('antigravity-model', 'gemini-4-hydrogen-low');
+  backend.project = null;
+  const { result } = await renderProviderState(null);
+  await waitFor(() => {
+    assert.equal(result.current.provider, 'antigravity');
+    assert.equal(result.current.currentProviderModel, 'gemini-4-hydrogen');
+    assert.equal(result.current.providerModels.antigravity, 'gemini-4-hydrogen');
+    assert.equal(result.current.currentProviderEffort, 'low');
+  });
+  assert.equal(localStorage.getItem('antigravity-model'), 'gemini-4-hydrogen-low');
+});
+
+test('a new AGY chat restores its project model family and recorded effort', async () => {
+  writeSelectedProvider('antigravity');
+  backend.project = { model: 'gemini-4-hydrogen-high', effort: 'low', permissionMode: null };
+  const { result } = await renderProviderState(null);
+  await waitFor(() => {
+    assert.equal(result.current.currentProviderModel, 'gemini-4-hydrogen');
+    assert.equal(result.current.currentProviderEffort, 'low');
+  });
+  assert.deepEqual(result.current.currentProviderEffortOptions.map((effort) => effort.value), ['low', 'high']);
+});
+
+test('opening an AGY session restores a legacy variant and allows choosing the native default', async () => {
+  backend.row = { model: 'gemini-4-hydrogen-low', effort: null, permissionMode: null };
+  backend.project = { model: 'gemini-4-hydrogen', effort: 'high', permissionMode: null };
+  const { result } = await renderProviderState({ id: 'agy-session', __provider: 'antigravity' } as ProjectSession);
+  await waitFor(() => {
+    assert.equal(result.current.currentProviderModel, 'gemini-4-hydrogen');
+    assert.equal(result.current.currentProviderEffort, 'low');
+  });
+  await act(async () => { await result.current.selectProviderEffort('antigravity', 'default'); });
+  assert.equal(result.current.currentProviderModel, 'gemini-4-hydrogen');
+  assert.equal(result.current.currentProviderEffort, 'default');
+  assert.equal(backend.row.effort, 'default');
 });

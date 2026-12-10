@@ -135,6 +135,7 @@ const createTestService = (options: {
   // Returning undefined models an adapter that found nothing for the session.
   activeModel?: (provider: LLMProvider, sessionId?: string) => string | undefined;
   onCatalogRead?: (provider: LLMProvider) => void;
+  predefined?: ProviderModelsDefinition;
 } = {}) => {
   const catalog = options.catalog ?? createCatalogStore();
   const sessions = options.sessions ?? createSessionStore();
@@ -147,7 +148,7 @@ const createTestService = (options: {
       models: {
         getSupportedModels: async () => {
           options.onCatalogRead?.(provider);
-          return createModels(`${provider}-default`);
+          return options.predefined ?? createModels(`${provider}-default`);
         },
         getCurrentActiveModel: async (sessionId): Promise<ProviderCurrentActiveModel> => {
           const model = options.activeModel?.(provider, sessionId);
@@ -174,6 +175,26 @@ test('provider catalogs merge source-controlled defaults with custom persistence
     isCustom: false,
   });
   assert.deepEqual(catalog.rows.get('codex'), undefined);
+});
+
+test('a native effort variant keeps its built-in ID when the picker lists only its family', async () => {
+  const { service, catalog } = createTestService({ predefined: {
+    OPTIONS: [{
+      value: 'gemini-hydrogen',
+      label: 'Hydrogen',
+      effort: { values: [{ value: 'low', modelId: 'gemini-hydrogen-low' }] },
+    }],
+    DEFAULT: 'gemini-hydrogen',
+  } });
+  await assert.rejects(
+    () => service.createCustomModel('antigravity', { model: 'Duplicate', id: 'gemini-hydrogen-low' }),
+    (error) => error instanceof AppError && error.code === 'MODEL_ID_ALREADY_EXISTS',
+  );
+  catalog.createCustomProviderModel('antigravity', { model: 'Existing', id: 'gemini-hydrogen-low' });
+  const visible = await service.getProviderModels('antigravity');
+  assert.deepEqual(visible.OPTIONS.map(({ value }) => value), ['gemini-hydrogen']);
+  const customOnly = await service.setCustomModelsOnly('antigravity', true);
+  assert.deepEqual(customOnly.OPTIONS.map(({ value }) => value), ['gemini-hydrogen-low']);
 });
 
 test('the custom-models-only flag is off by default and leaves the merged catalog unchanged', async () => {
@@ -422,6 +443,7 @@ test('allowed effort levels come from the provider, not from the built-in models
     codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
     cursor: [],
     opencode: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'thinking'],
+    antigravity: ['low', 'medium', 'high', 'xhigh', 'max'],
   };
   for (const [provider, levels] of Object.entries(expectedLevels) as Array<[LLMProvider, string[]]>) {
     assert.deepEqual((await service.getProviderModels(provider)).EFFORT_LEVELS, levels, provider);
