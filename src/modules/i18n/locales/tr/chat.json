@@ -377,6 +377,14 @@
     "forkFromHere": "Buradan çatalla",
     "answeredBy": "{{model}} tarafından yanıtlandı"
   },
+  "quote": {
+    "reply": "Yanıtta alıntıla",
+    "replyInNewSession": "Yeni oturumda alıntıla",
+    "copy": "Kopyala",
+    "menuLabel": "Seçili metin eylemleri",
+    "goToSource": "Alıntılanan mesaja git",
+    "untitledSource": "önceki oturum"
+  },
   "export": {
     "trigger": "Sohbeti dışa aktar",
     "heading": "Şu biçimde dışa aktar",
