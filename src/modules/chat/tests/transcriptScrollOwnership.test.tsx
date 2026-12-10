@@ -418,7 +418,9 @@ describe('search jump ownership', () => {
         <ChatMessagesPane {...result.current} selectedProject={project} selectedSession={session}
           sessionMessagesCount={messages.length} provider="claude"
           providerModels={{ claude: '', codex: '', cursor: '', opencode: '' }} setProvider={noop}
-          providerModelActions={{ create: saveModel, update: saveModel, remove: saveModel, setCustomModelsOnly: saveModel }}
+          providerModelActions={{
+            create: saveModel, update: saveModel, remove: saveModel, setCustomModelsOnly: saveModel, refresh: saveModel,
+          }}
           setProviderModel={noop} providerModelCatalog={{}} providerModelsLoading={false}
           textareaRef={createRef<HTMLTextAreaElement>()} tasksEnabled={false} isTaskMasterInstalled={false}
           onWheel={noop} onTouchMove={noop} setInput={noop} sendMessage={noop}
