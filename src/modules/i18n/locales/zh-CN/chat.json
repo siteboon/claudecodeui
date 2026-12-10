@@ -215,6 +215,7 @@
       "sessionMessages": "正在加载会话消息..."
     },
     "messages": {
+      "newMessages": "新消息",
       "showingOf": "显示 {{shown}} / {{total}} 条消息",
       "scrollToLoad": "向上滚动以加载更多",
       "showingLast": "显示最近 {{count}} 条消息（共 {{total}} 条）",

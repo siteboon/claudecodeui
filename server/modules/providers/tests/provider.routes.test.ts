@@ -12,7 +12,7 @@ import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/datab
 import providerRouter from '@/modules/providers/provider.routes.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import type { IProvider } from '@/shared/interfaces.js';
-import type { BackgroundTaskSummary, WorkflowAgentActivity } from '@/shared/types.js';
+import type { BackgroundTaskSummary, FetchHistoryResult, WorkflowAgentActivity } from '@/shared/types.js';
 import { AppError, IS_PLATFORM } from '@/shared/utils.js';
 
 async function withProviderServer(
@@ -682,5 +682,31 @@ test('the workflow agent route reads an agent\'s timeline and status from its ru
     const missing = await missingResponse.json() as { error: { code: string } };
     assert.equal(missingResponse.status, 404);
     assert.equal(missing.error.code, 'WORKFLOW_AGENT_NOT_FOUND');
+  });
+});
+
+test('Claude history distinguishes a failed transcript read from an empty successful read', async () => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    const sessionId = 'claude-history-recovery';
+    const transcriptPath = path.join(path.dirname(workspacePath), 'claude-history-recovery.jsonl');
+    sessionsDb.createSession(sessionId, 'claude', workspacePath, 'Edited conversation',
+      undefined, undefined, transcriptPath);
+    const url = `${baseUrl}/api/providers/sessions/${sessionId}/messages`;
+
+    const failed = await fetch(url);
+    assert.equal(failed.status, 500);
+    assert.deepEqual(await failed.json(), {
+      success: false,
+      error: { code: 'CLAUDE_HISTORY_READ_FAILED', message: 'Could not read Claude session history.' },
+    });
+
+    await writeFile(transcriptPath, '');
+    const empty = await fetch(url);
+    assert.equal(empty.status, 200);
+    const body = await empty.json() as { success: boolean; data: FetchHistoryResult };
+    assert.equal(body.success, true);
+    assert.deepEqual(body.data.messages, []);
+    assert.equal(body.data.total, 0);
+    assert.equal(body.data.hasMore, false);
   });
 });

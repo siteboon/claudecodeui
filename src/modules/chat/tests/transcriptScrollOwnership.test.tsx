@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
 
-import { act, renderHook } from '@testing-library/react';
+import { createRef } from 'react';
+import { act, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type * as SharedApiModule from '@/shared/api';
+import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
+import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
+import { getMessageKeys } from '@/modules/chat/utils/messageKeys';
+import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
 import type { NormalizedMessage, Project, ProjectSession } from '@/shared/types';
+import { getSessionReadPosition, markResponsesRead, startSessionReadTracking } from '@/shared/utils';
 
 /**
  * The transcript's scroll position is written from five places coordinated by
@@ -12,13 +19,22 @@ import type { NormalizedMessage, Project, ProjectSession } from '@/shared/types'
  * on fake timers rather than by clicking.
  */
 
-vi.mock('@/shared/api', () => ({
-  api: {
-    providers: {
-      sessionTokenUsage: () => Promise.resolve({ ok: false, json: async () => ({}) }),
+const sessionMessages = vi.fn();
+
+vi.mock('@/shared/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof SharedApiModule>();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      providers: {
+        ...actual.api.providers,
+        sessionMessages: (...args: unknown[]) => sessionMessages(...args),
+        sessionTokenUsage: () => Promise.resolve({ ok: false, json: async () => ({}) }),
+      },
     },
-  },
-}));
+  };
+});
 
 const SESSION_A = 'session-a';
 const SESSION_B = 'session-b';
@@ -68,14 +84,15 @@ function createStore(messagesBySession: Map<string, NormalizedMessage[]>) {
   // instead of re-fetching on every render.
   const slotFor = (sessionId: string) => ({
     fetchedAt: 1,
-    status: 'idle' as const,
+    merged: messagesBySession.get(sessionId) ?? [],
+    status: 'idle' as 'idle' | 'loading' | 'error',
     total: messagesBySession.get(sessionId)?.length ?? 0,
     hasMore: false,
     offset: messagesBySession.get(sessionId)?.length ?? 0,
   });
 
   return {
-    fetchFromServer: vi.fn(async (sessionId: string) => slotFor(sessionId)),
+    fetchFromServer: vi.fn(async (sessionId: string, _options?: { limit?: number | null; signal?: AbortSignal }) => slotFor(sessionId)),
     fetchMore: vi.fn(async (sessionId: string) => ({ slot: slotFor(sessionId), prependedCount: 0 })),
     appendRealtime: vi.fn(),
     refreshLatestFromServer: vi.fn(async (sessionId: string) => ({
@@ -94,29 +111,37 @@ function createStore(messagesBySession: Map<string, NormalizedMessage[]>) {
 }
 
 async function renderChatSessionState(options: {
-  session: ProjectSession;
+  session: ProjectSession | null;
   store: ReturnType<typeof createStore>;
 }) {
   const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
+  const sendMessage = vi.fn();
+  const resetStreamingState = vi.fn();
+  const statusCheckSentAtRef = { current: new Map<string, number>() };
+  const lastSeqRef = { current: new Map<string, number>() };
+
+  const initialProps: { session: ProjectSession | null; trigger?: number; selectedProject?: Project; active?: boolean } = { session: options.session };
 
   return renderHook(
-    ({ session }: { session: ProjectSession }) =>
+    ({ session, trigger, selectedProject = project, active = true }: typeof initialProps) =>
       useChatSessionState({
-        isActive: true,
-        selectedProject: project,
+        isActive: active,
+        selectedProject,
         selectedSession: session,
+        newSessionTrigger: trigger,
         ws: null,
-        sendMessage: vi.fn(),
-        resetStreamingState: vi.fn(),
-        statusCheckSentAtRef: { current: new Map() },
-        lastSeqRef: { current: new Map() },
+        sendMessage,
+        resetStreamingState,
+        statusCheckSentAtRef,
+        lastSeqRef,
         sessionStore: options.store as never,
       }),
-    { initialProps: { session: options.session } },
+    { initialProps },
   );
 }
 
 beforeEach(() => {
+  sessionMessages.mockReset();
   vi.useFakeTimers();
   // The initial-scroll effect is a separate writer that re-scrolls to the
   // bottom every animation frame until the height settles. It would satisfy an
@@ -203,7 +228,448 @@ describe('deferred scroll-to-bottom', () => {
   });
 });
 
+it('clears initial-history loading on New Session and ignores a late response', async () => {
+  const store = createStore(new Map());
+  const slot = store.getSessionSlot(SESSION_A);
+  let resolvePage!: (response: typeof slot) => void;
+  store.fetchFromServer.mockImplementationOnce(() => new Promise(resolve => { resolvePage = resolve; }));
+  const view = await renderChatSessionState({ session: { id: SESSION_A }, store });
+  expect(view.result.current.isLoadingSessionMessages).toBe(true);
+
+  view.rerender({ session: null, trigger: 1 });
+  expect(view.result.current.isLoadingSessionMessages).toBe(false);
+  await act(async () => { resolvePage({ ...slot, hasMore: true, total: 99 }); });
+  expect(view.result.current.hasMoreMessages).toBe(false);
+  expect(view.result.current.totalMessages).toBe(0);
+});
+
+it('finishes a pending initial page after metadata refresh for the same project', async () => {
+  const store = createStore(new Map());
+  const slot = store.getSessionSlot(SESSION_A);
+  let resolvePage!: (response: typeof slot) => void;
+  store.fetchFromServer.mockImplementationOnce(() => new Promise(resolve => { resolvePage = resolve; }));
+  const view = await renderChatSessionState({ session: { id: SESSION_A }, store });
+
+  view.rerender({ session: { id: SESSION_A }, selectedProject: { ...project } });
+  expect(store.fetchFromServer).toHaveBeenCalledOnce();
+  await act(async () => { resolvePage({ ...slot, hasMore: true, total: 99 }); });
+  expect(view.result.current.isLoadingSessionMessages).toBe(false);
+  expect(view.result.current.hasMoreMessages).toBe(true);
+  expect(view.result.current.totalMessages).toBe(99);
+});
+
+it('retries an initial page invalidated by an edit while the visit is still active', async () => {
+  const store = createStore(new Map());
+  const slot = store.getSessionSlot(SESSION_A);
+  let release!: (response: null) => void;
+  store.fetchFromServer.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }) as never);
+  store.fetchFromServer.mockResolvedValueOnce({ ...slot, total: 3 });
+  const view = await renderChatSessionState({ session: { id: SESSION_A }, store });
+  expect(view.result.current.isLoadingSessionMessages).toBe(true);
+  await act(async () => { release(null); });
+  expect(store.fetchFromServer).toHaveBeenCalledTimes(2);
+  expect(view.result.current.isLoadingSessionMessages).toBe(false);
+  expect(view.result.current.totalMessages).toBe(3);
+});
+
+it('ignores an older-page response from a previous visit to the same session', async () => {
+  const store = createStore(new Map());
+  const slot = store.getSessionSlot(SESSION_A);
+  store.fetchFromServer.mockResolvedValue({ ...slot, hasMore: true, total: 8 });
+  let resolveOlder!: (response: { slot: typeof slot; prependedCount: number }) => void;
+  store.fetchMore.mockImplementationOnce(() => new Promise(resolve => { resolveOlder = resolve; }));
+  const view = await renderChatSessionState({ session: { id: SESSION_A }, store });
+  await act(async () => {});
+  const container = createContainer(500, 400);
+  container.element.scrollTop = 5;
+  (view.result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+  act(() => { void view.result.current.handleScroll(); });
+  expect(store.fetchMore).toHaveBeenCalledOnce();
+
+  view.rerender({ session: { id: SESSION_B } });
+  view.rerender({ session: { id: SESSION_A } });
+  await act(async () => { resolveOlder({ slot: { ...slot, total: 99 }, prependedCount: 1 }); });
+  expect(view.result.current.totalMessages).toBe(8);
+  expect(view.result.current.hasMoreMessages).toBe(true);
+});
+
+describe('Load all ownership', () => {
+  it('clears a full-history HTTP 503 and leaves older pages available', async () => {
+    const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
+    const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
+    const early = buildMessage(0, '2026-01-01T00:00:01.000Z');
+    const late = buildMessage(1, '2026-01-01T00:00:02.000Z');
+    const page = (messages: NormalizedMessage[], hasMore: boolean) => ({
+      ok: true, json: async () => ({ data: { messages, total: 2, hasMore } }),
+    });
+    sessionMessages.mockResolvedValueOnce(page([late], true))
+      .mockResolvedValueOnce({ ok: false, status: 503 })
+      .mockResolvedValueOnce(page([early], false));
+    const session = { id: SESSION_A };
+    const sendMessage = vi.fn();
+    const resetStreamingState = vi.fn();
+    const statusCheckSentAtRef = { current: new Map<string, number>() };
+    const lastSeqRef = { current: new Map<string, number>() };
+    const { result } = renderHook(() => {
+      const store = useSessionStore();
+      return useChatSessionState({ isActive: true, selectedProject: project, selectedSession: session, ws: null,
+        sendMessage, resetStreamingState, statusCheckSentAtRef, lastSeqRef, sessionStore: store });
+    });
+    await act(async () => {});
+    await act(async () => result.current.loadAllMessages());
+    expect(result.current.showLoadAllOverlay).toBe(false);
+    expect(result.current.isLoadingAllMessages).toBe(false);
+    expect(result.current.allMessagesLoaded).toBe(false);
+    expect(result.current.hasMoreMessages).toBe(true);
+
+    const { element } = createContainer(500, 400);
+    element.scrollTop = 5;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = element;
+    await act(async () => result.current.handleScroll());
+    expect(sessionMessages).toHaveBeenLastCalledWith(SESSION_A, expect.objectContaining({ offset: 1 }), expect.anything());
+    expect(result.current.chatMessages.map(message => message.content)).toEqual([early.content, late.content]);
+  });
+
+  it('honors the Load all click while an older page is pending', async () => {
+    const store = createStore(new Map());
+    const slot = { ...store.getSessionSlot(SESSION_A), total: 8, hasMore: true };
+    store.fetchFromServer.mockResolvedValueOnce(slot);
+    const view = await renderChatSessionState({ session: { id: SESSION_A }, store });
+    await act(async () => {});
+    const { element } = createContainer(500, 400);
+    element.scrollTop = 5;
+    (view.result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = element;
+    let finishOlder!: (response: { slot: typeof slot; prependedCount: number }) => void;
+    const older = new Promise<{ slot: typeof slot; prependedCount: number }>(
+      (resolve) => { finishOlder = resolve; },
+    );
+    store.fetchMore.mockReturnValueOnce(older);
+    store.fetchFromServer.mockImplementationOnce(async () => {
+      await older;
+      return { ...slot, hasMore: false };
+    });
+    act(() => { void view.result.current.handleScroll(); });
+    expect(view.result.current.showLoadAllOverlay).toBe(true);
+    act(() => { void view.result.current.loadAllMessages(); });
+    expect(view.result.current.isLoadingAllMessages).toBe(true);
+    await act(async () => { finishOlder({ slot, prependedCount: 1 }); });
+    expect(store.fetchFromServer).toHaveBeenCalledTimes(2);
+    expect(view.result.current.loadAllJustFinished).toBe(true);
+    expect(view.result.current.hasMoreMessages).toBe(false);
+  });
+
+  it('discards a full-history load on tab switch and keeps the next visit in control', async () => {
+    const store = createStore(new Map());
+    const slot = { ...store.getSessionSlot(SESSION_A), total: 8, hasMore: true };
+    store.fetchFromServer.mockResolvedValue(slot);
+    store.getSessionSlot.mockReturnValue(slot);
+    const session = { id: SESSION_A };
+    const view = await renderChatSessionState({ session, store });
+    await act(async () => {});
+    let finishOld!: (response: typeof slot) => void;
+    store.fetchFromServer.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }));
+    act(() => { void view.result.current.loadAllMessages(); });
+    expect(view.result.current.showLoadAllOverlay).toBe(true);
+    expect(view.result.current.isLoadingAllMessages).toBe(true);
+    expect(view.result.current.allMessagesLoaded).toBe(false);
+
+    view.rerender({ session, active: false });
+    expect(view.result.current.showLoadAllOverlay).toBe(false);
+    view.rerender({ session, active: true });
+    expect(view.result.current.isLoadingAllMessages).toBe(false);
+    expect(view.result.current.hasMoreMessages).toBe(true);
+
+    let finishCurrent!: (response: typeof slot) => void;
+    store.fetchFromServer.mockImplementationOnce(() => new Promise(resolve => { finishCurrent = resolve; }));
+    act(() => { void view.result.current.loadAllMessages(); });
+    await act(async () => { finishOld({ ...slot, total: 99, hasMore: false }); });
+    expect(view.result.current.isLoadingAllMessages).toBe(true);
+    expect(view.result.current.totalMessages).toBe(8);
+    await act(async () => { finishCurrent({ ...slot, hasMore: false }); });
+    expect(view.result.current.isLoadingAllMessages).toBe(false);
+    expect(view.result.current.loadAllJustFinished).toBe(true);
+    expect(view.result.current.hasMoreMessages).toBe(false);
+  });
+});
+
 describe('search jump ownership', () => {
+  it.each([false, true])('lands on the selected row or its own collapsed group: %s', async (collapsed) => {
+    const timestamp = '2026-01-01T00:00:01.000Z';
+    const first = buildMessage(5, timestamp);
+    const target = collapsed ? {
+      ...buildMessage(3, timestamp), kind: 'tool_use' as const, toolName: 'Read', toolId: 'second-read',
+      toolInput: '{"file_path":"/src/selected-file.ts"}', content: '',
+    } : { ...buildMessage(1, timestamp), content: 'The selected search result' };
+    const groupStart = {
+      ...target, id: 'group-start', timestamp: '2026-01-01T00:00:00.000Z',
+      toolId: 'first-read', toolInput: '{"file_path":"/src/first-file.ts"}',
+    };
+    const messages = collapsed ? [first, groupStart, target] : [first, target];
+    const store = createStore(new Map([[SESSION_A, messages]]));
+    const session = {
+      id: SESSION_A, __searchTargetSnippet: collapsed ? '/src/selected-file.ts' : target.content,
+      __searchTargetTimestamp: timestamp, __searchTargetId: 8,
+    };
+    const { result } = await renderChatSessionState({ session, store });
+    const noop = () => undefined;
+    const saveModel = async () => undefined;
+    const pane = render(
+      <UiPreferencesProvider>
+        <ChatMessagesPane {...result.current} selectedProject={project} selectedSession={session}
+          sessionMessagesCount={messages.length} provider="claude"
+          providerModels={{ claude: '', codex: '', cursor: '', opencode: '' }} setProvider={noop}
+          providerModelActions={{
+            create: saveModel, update: saveModel, remove: saveModel, setCustomModelsOnly: saveModel, refresh: saveModel,
+          }}
+          setProviderModel={noop} providerModelCatalog={{}} providerModelsLoading={false}
+          textareaRef={createRef<HTMLTextAreaElement>()} tasksEnabled={false} isTaskMasterInstalled={false}
+          onWheel={noop} onTouchMove={noop} setInput={noop} sendMessage={noop}
+          onGrantToolPermission={() => ({ success: true })}
+        />
+      </UiPreferencesProvider>,
+    );
+    const [unrelated, destination] = pane.container.querySelectorAll<HTMLElement>(
+      '[data-transcript-content] [data-message-timestamp]:not(.chat-message)',
+    );
+    expect(unrelated.dataset.messageTimestamp).toBe(timestamp);
+    expect(destination.dataset.messageTimestamp).toBe(collapsed ? groupStart.timestamp : target.timestamp);
+    if (collapsed) expect(destination.querySelector('button[aria-expanded="false"]')).toBeTruthy();
+    unrelated.scrollIntoView = vi.fn();
+    destination.scrollIntoView = vi.fn();
+    await act(async () => {});
+    await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
+
+    expect(unrelated.scrollIntoView).not.toHaveBeenCalled();
+    expect(destination.scrollIntoView).toHaveBeenCalledOnce();
+    expect(destination.scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'instant' });
+    expect(destination.classList.contains('search-highlight-flash')).toBe(true);
+  });
+
+  it('finishes an unsuccessful history search once even if its request sets the slot back to loading', async () => {
+    const store = createStore(new Map());
+    const slot = { ...store.getSessionSlot(SESSION_A), fetchedAt: 0, status: 'error' as 'loading' | 'error' };
+    store.getSessionSlot.mockReturnValue(slot);
+    let finishSearch!: (response: typeof slot) => void;
+    store.fetchFromServer.mockImplementationOnce(async () => slot)
+      .mockImplementationOnce(() => {
+        slot.status = 'loading';
+        return new Promise(resolve => { finishSearch = resolve; });
+      });
+    const session = { id: SESSION_A, __searchTargetSnippet: 'A missing search hit', __searchTargetId: 1 };
+    const view = await renderChatSessionState({ session, store });
+    await act(async () => {});
+    expect(store.fetchFromServer.mock.calls.filter(([,options]) => options?.limit === null)).toHaveLength(1);
+
+    view.rerender({ session: { ...session } });
+    await act(async () => {
+      slot.status = 'error';
+      finishSearch(slot);
+    });
+    view.rerender({ session: { ...session } });
+    await act(async () => {});
+    expect(store.fetchFromServer.mock.calls.filter(([,options]) => options?.limit === null)).toHaveLength(1);
+  });
+
+  it('returns to normal entry scrolling when the matched search row is gone', async () => {
+    const store = createStore(new Map([[SESSION_A, [buildMessage(0, '2026-01-01T00:00:00.000Z')]]]));
+    const slot = store.getSessionSlot(SESSION_A);
+    let finishSearch!: (history: typeof slot) => void;
+    store.fetchFromServer.mockResolvedValueOnce(slot)
+      .mockImplementationOnce(() => new Promise(resolve => { finishSearch = resolve; }));
+    const session = { id: SESSION_A, __searchTargetSnippet: 'Deleted match', __searchTargetId: 4 };
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => setTimeout(() => run(0), 16));
+    const { result } = await renderChatSessionState({ session, store });
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    await act(async () => {});
+    expect(store.fetchFromServer).toHaveBeenCalledWith(SESSION_A, expect.objectContaining({ limit: null }));
+    await act(async () => { finishSearch(slot); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(container.writes).toContain(5000);
+  });
+
+  it('requires a complete history read before permitting transcript export', async () => {
+    const messages = new Map([[SESSION_A, [buildMessage(0, '2026-01-01T00:00:00.000Z')]]]);
+    const store = createStore(messages);
+    const pending = { ...store.getSessionSlot(SESSION_A), hasMore: true, _pendingHistoryEdit: { ready: false } };
+    const { result } = await renderChatSessionState({ session: { id: SESSION_A } as ProjectSession, store });
+    await act(async () => {});
+    store.fetchFromServer.mockResolvedValueOnce(pending);
+    await expect(result.current.loadFullTranscript()).rejects.toThrow('Complete transcript is not available');
+    expect(await result.current.loadFullTranscript()).toHaveLength(1);
+  });
+
+  it('keeps a search target pending while an off-page edit blocks a history read', async () => {
+    const timestamp = '2026-01-01T00:00:04.000Z';
+    const target = buildMessage(4, timestamp);
+    const messages = new Map<string, NormalizedMessage[]>();
+    const store = createStore(messages);
+    const pending = { ...store.getSessionSlot(SESSION_A), _pendingHistoryEdit: { ready: false } };
+    store.getSessionSlot.mockReturnValue(pending);
+    const session = { id: SESSION_A, __searchTargetSnippet: target.content,
+      __searchTargetTimestamp: timestamp, __searchTargetId: 3 };
+    const { result, rerender } = await renderChatSessionState({ session, store });
+    await act(async () => {});
+    expect(store.fetchFromServer.mock.calls.filter(([, options]) => options?.limit === null)).toHaveLength(0);
+
+    const container = createContainer(5000, 500);
+    const row = document.createElement('div');
+    row.dataset.messageTimestamp = timestamp;
+    const projected = normalizedToChatMessages([target], true);
+    row.dataset.messageKey = getMessageKeys(projected).get(projected[0])!;
+    row.scrollIntoView = vi.fn();
+    container.element.appendChild(row);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    messages.set(SESSION_A, [target]);
+    store.getSessionSlot.mockReturnValue({ ...pending, total: 1, offset: 1, _pendingHistoryEdit: undefined } as ReturnType<typeof store.getSessionSlot>);
+    rerender({ session });
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(store.fetchFromServer.mock.calls.filter(([, options]) => options?.limit === null)).toHaveLength(1);
+    expect(row.scrollIntoView).toHaveBeenCalledOnce();
+  });
+
+  it('resumes search with the real store after a failed off-page history refresh', async () => {
+    const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
+    const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
+    const timestamp = '2026-01-01T00:00:01.000Z';
+    const retained = buildMessage(1, timestamp);
+    const page = (messages: NormalizedMessage[], hasMore = false) => ({
+      ok: true, json: async () => ({ data: { messages, hasMore, total: hasMore ? 3 : messages.length } }),
+    });
+    sessionMessages.mockResolvedValueOnce(page([buildMessage(2, '2026-01-01T00:00:02.000Z')], true));
+    const sendMessage = vi.fn();
+    const resetStreamingState = vi.fn();
+    const statusCheckSentAtRef = { current: new Map<string, number>() };
+    const lastSeqRef = { current: new Map<string, number>() };
+    const initialProps = { session: { id: SESSION_A } as ProjectSession };
+    const { result, rerender } = renderHook(({ session }: typeof initialProps) => {
+      const store = useSessionStore();
+      const chat = useChatSessionState({
+        isActive: true, selectedProject: project, selectedSession: session, ws: null,
+        sendMessage, resetStreamingState, statusCheckSentAtRef, lastSeqRef, sessionStore: store,
+      });
+      return { chat, store };
+    }, { initialProps });
+    const container = createContainer(5000, 500);
+    const row = document.createElement('div');
+    row.dataset.messageTimestamp = timestamp;
+    const projected = normalizedToChatMessages([retained], true);
+    row.dataset.messageKey = getMessageKeys(projected).get(projected[0])!;
+    row.scrollIntoView = vi.fn();
+    container.element.appendChild(row);
+    (result.current.chat.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    await act(async () => {});
+    act(() => result.current.store.truncateAt(SESSION_A, 'uncached-edit'));
+    rerender({ session: { id: SESSION_A, __searchTargetSnippet: retained.content,
+      __searchTargetTimestamp: timestamp, __searchTargetId: 6 } });
+    expect(sessionMessages).toHaveBeenCalledTimes(1);
+
+    sessionMessages.mockResolvedValueOnce({ ok: false, status: 503 }).mockResolvedValueOnce({ ok: false, status: 503 });
+    sessionMessages.mockResolvedValue(page([retained]));
+    await act(async () => {
+      result.current.store.finishHistoryEdit(SESSION_A);
+      await result.current.chat.requestLatestMessages(SESSION_A);
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(result.current.store.getSessionSlot(SESSION_A)?._pendingHistoryEdit).toBeUndefined();
+    expect(row.scrollIntoView).toHaveBeenCalledOnce();
+    expect(sessionMessages.mock.calls.slice(1).every(([, options]) => options.limit === null)).toBe(true);
+  });
+
+  it('waits for a failed edit to restore a search hit after Load all', async () => {
+    const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
+    const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
+    const timestamp = '2026-01-01T00:00:05.000Z';
+    const original = [
+      { ...buildMessage(0, '2026-01-01T00:00:02.000Z'), transcriptAnchorId: 'edit-this' },
+      { ...buildMessage(1, timestamp), content: 'Restored answer to the original prompt' },
+    ];
+    const history = { ok: true, json: async () => ({ data: { messages: original, hasMore: false, total: 2 } }) };
+    sessionMessages.mockResolvedValue(history);
+    const sendMessage = vi.fn();
+    const resetStreamingState = vi.fn();
+    const statusCheckSentAtRef = { current: new Map<string, number>() };
+    const lastSeqRef = { current: new Map<string, number>() };
+    const { result, rerender } = renderHook(({ session }: { session: ProjectSession }) => {
+      const store = useSessionStore();
+      const chat = useChatSessionState({ isActive: true, selectedProject: project, selectedSession: session, ws: null,
+        sendMessage, resetStreamingState, statusCheckSentAtRef, lastSeqRef, sessionStore: store });
+      return { chat, store };
+    }, { initialProps: { session: { id: SESSION_A } as ProjectSession } });
+    const container = createContainer(5000, 500);
+    const [first, target] = normalizedToChatMessages(original, true);
+    const row = document.createElement('div');
+    row.dataset.messageKey = getMessageKeys([first, target]).get(target)!;
+    row.scrollIntoView = vi.fn();
+    container.element.appendChild(row);
+    (result.current.chat.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    await act(async () => {});
+    await act(async () => { await result.current.chat.loadAllMessages(); });
+    expect(result.current.chat.allMessagesLoaded).toBe(true);
+
+    act(() => result.current.store.truncateAt(SESSION_A, 'edit-this'));
+    rerender({ session: { id: SESSION_A, __searchTargetSnippet: original[1].content, __searchTargetId: 9 } });
+    let restore!: (value: typeof history) => void;
+    sessionMessages.mockImplementationOnce(() => new Promise(resolve => { restore = resolve; }));
+    await act(async () => { result.current.store.finishHistoryEdit(SESSION_A); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(row.scrollIntoView).not.toHaveBeenCalled();
+    await act(async () => { restore(history); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(row.scrollIntoView).toHaveBeenCalledOnce();
+  });
+
+  it('records the visible response after search and keeps a metadata refresh from repeating the jump', async () => {
+    const timestamp = '2026-01-01T00:00:01.000Z';
+    const answer = { ...buildMessage(1, timestamp), responsePhase: 'final_answer' } as const;
+    const store = createStore(new Map([[SESSION_A, [answer]]]));
+    const session = { id: SESSION_A, __searchTargetSnippet: answer.content, __searchTargetTimestamp: timestamp,
+      __searchTargetId: 1 };
+    startSessionReadTracking(SESSION_A, Date.parse(timestamp) - 1000);
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => setTimeout(() => run(0), 16));
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    try {
+      const { result, rerender, unmount } = await renderChatSessionState({ session, store });
+      const container = createContainer(5000, 500);
+      const row = document.createElement('div');
+      row.dataset.messageTimestamp = timestamp;
+      const projected = normalizedToChatMessages([answer], true);
+      row.dataset.messageKey = getMessageKeys(projected).get(projected[0])!;
+      const end = document.createElement('span');
+      end.dataset.responseEnd = '0';
+      row.appendChild(end);
+      container.element.appendChild(row);
+      (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+      let landed = false;
+      row.scrollIntoView = vi.fn(() => { landed = true; });
+      container.element.getBoundingClientRect = () => new DOMRect(0, 0, 500, 300);
+      end.getBoundingClientRect = () => new DOMRect(0, landed ? 120 : 600, 500, 1);
+
+      // Finish the initial page request and let React start search before
+      // advancing the timer that waits for its target row.
+      await act(async () => {});
+      expect(store.fetchFromServer).toHaveBeenCalledWith(SESSION_A, expect.objectContaining({ limit: null }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      act(() => { vi.advanceTimersByTime(32); });
+      expect(row.scrollIntoView).toHaveBeenCalledOnce();
+      expect(result.current.unreadIndex).toBe(-1);
+      expect(getSessionReadPosition(SESSION_A)?.throughTime).toBe(Date.parse(timestamp));
+
+      await act(async () => {
+        rerender({ session: { ...session, summary: 'Refreshed metadata' } });
+        await vi.advanceTimersByTimeAsync(250);
+      });
+      expect(row.scrollIntoView).toHaveBeenCalledOnce();
+
+      rerender({ session: { ...session, __searchTargetId: 2 } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(row.scrollIntoView).toHaveBeenCalledTimes(2);
+      unmount();
+    } finally {
+      focus.mockRestore();
+    }
+  });
+
   it('does not follow the user into the next session', { timeout: 20_000 }, async () => {
     const messages = new Map<string, NormalizedMessage[]>([
       [SESSION_A, [buildMessage(0, '2026-01-01T00:00:00.000Z')]],
@@ -219,13 +685,11 @@ describe('search jump ownership', () => {
     const { result, rerender } = await renderChatSessionState({ session: searchSession, store });
 
     const container = createContainer(5000, 500);
-    // The row session B renders. The jump requested against session A resolves
-    // by timestamp, and on its last retry it accepts the nearest row it can
-    // find — which, after the switch, is this one.
+    // Keep a matching row in the DOM after switching sessions to verify the
+    // old jump is canceled even when its target remains addressable.
     const sessionBRow = document.createElement('div');
-    sessionBRow.setAttribute('data-message-timestamp', '2026-01-01T00:00:05.000Z');
-    container.element.appendChild(sessionBRow);
-
+    const projected = normalizedToChatMessages(messages.get(SESSION_A)!, true);
+    sessionBRow.dataset.messageKey = getMessageKeys(projected).get(projected[0])!;
     (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
     const scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView;
@@ -238,6 +702,7 @@ describe('search jump ownership', () => {
     // The user gives up waiting and opens a different session.
     await act(async () => {
       rerender({ session: { id: SESSION_B } as ProjectSession });
+      container.element.appendChild(sessionBRow);
     });
 
     // Let the whole retry budget elapse (20 retries, 150ms apart).
@@ -257,3 +722,116 @@ describe('search jump ownership', () => {
     );
   });
 });
+
+it.each([
+  'retained', 'removed', 'partial history', 'another tab',
+  'projects a settled divider through a cached edit',
+  'keeps an edit-time divider after successful reconciliation',
+  'restores the original divider after a failed rewind',
+] as const)(
+  'shows and advances the unread divider when an edited run is waiting for an answer (%s receipt)',
+  async (receipt) => {
+    const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
+    const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
+    const row = (index: number) => buildMessage(index, `2026-01-01T00:00:0${index}.000Z`);
+    const retained = { ...row(1), responsePhase: 'final_answer' as const, responseId: 'retained' };
+    const oldPrompt = { ...row(2), transcriptAnchorId: 'edit-target' };
+    const reply = { ...row(5), responsePhase: 'final_answer' as const, responseId: 'edited-reply' };
+    const question = { ...row(6), role: 'assistant' as const, kind: 'tool_use' as const,
+      toolName: 'AskUserQuestion', toolId: 'edited-question', toolInput: { questions: [{ question: 'Which file?' }] } };
+    const removed = { ...row(3), responsePhase: 'final_answer' as const, responseId: 'removed' };
+    const settled = receipt === 'projects a settled divider through a cached edit'
+      || receipt === 'restores the original divider after a failed rewind';
+    const reconciles = receipt === 'keeps an edit-time divider after successful reconciliation';
+    const restores = receipt === 'restores the original divider after a failed rewind';
+    const partial = receipt === 'partial history' || settled || reconciles;
+    const oldUnread = { ...removed, id: 'm-old-unread', responseId: 'old-unread', content: 'Old unread reply' };
+    const history = partial ? [oldPrompt, removed, ...(settled ? [oldUnread] : [])] : [row(0), retained, oldPrompt, removed];
+    sessionMessages.mockResolvedValue({
+      ok: true, json: async () => ({ data: { messages: history, total: 4, hasMore: partial } }),
+    });
+    markResponsesRead(SESSION_A, normalizedToChatMessages(history, true), receipt === 'retained' || partial ? 1 : history.length - 1);
+    const session = { id: SESSION_A };
+    const sendMessage = vi.fn();
+    const resetStreamingState = vi.fn();
+    const statusCheckSentAtRef = { current: new Map<string, number>() };
+    const lastSeqRef = { current: new Map<string, number>() };
+    const waiting = new Map([[SESSION_A, { statusText: null, canInterrupt: true, startedAt: Date.now() }]]);
+    const { result, rerender } = renderHook(({ active, processing }) => {
+      const store = useSessionStore();
+      const chat = useChatSessionState({
+        isActive: active, selectedProject: project, selectedSession: session, ws: null,
+        processingSessions: processing ? waiting : undefined,
+        sendMessage, resetStreamingState, statusCheckSentAtRef, lastSeqRef, sessionStore: store,
+      });
+      return { chat, store };
+    }, { initialProps: { active: true, processing: false } });
+    await act(async () => {});
+    const container = createContainer(600, 300).element;
+    const divider = document.createElement('div');
+    divider.dataset.unreadDivider = '';
+    const end = document.createElement('div');
+    end.dataset.responseEnd = partial ? '1' : '3';
+    container.append(divider, end);
+    const bounds = { top: 0, bottom: 300, width: 500, height: 300 } as DOMRect;
+    container.getBoundingClientRect = () => bounds;
+    end.getBoundingClientRect = () => ({ ...bounds, top: 100, bottom: 101, height: 1 });
+    (result.current.chat.scrollContainerRef as { current: HTMLDivElement | null }).current = container;
+    if (settled) {
+      rerender({ active: true, processing: true });
+      expect(result.current.chat.chatMessages[result.current.chat.unreadIndex]?.responseId).toBe('old-unread');
+    } else {
+      rerender({ active: false, processing: true });
+    }
+    act(() => {
+      result.current.store.truncateAt(SESSION_A, 'edit-target', { provider: 'claude', throughId: retained.id });
+      if (receipt !== 'retained') expect(getSessionReadPosition(SESSION_A)?.responseId).toBe('removed');
+      if (receipt === 'another tab') {
+        localStorage.setItem('cloudcli:session-read:v1:' + SESSION_A, JSON.stringify({
+          throughTime: Date.parse(row(4).timestamp), responseId: 'unseen-response',
+        }));
+      }
+      result.current.store.appendRealtime(SESSION_A, { ...row(4), transcriptAnchorId: 'replacement-prompt' });
+      result.current.store.appendRealtime(SESSION_A, reply);
+      result.current.store.appendRealtime(SESSION_A, question);
+    });
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => window.setTimeout(() => cb(0), 16));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id));
+    try {
+      rerender({ active: true, processing: true });
+      await act(async () => {});
+      expect(result.current.chat.chatMessages[result.current.chat.unreadIndex]?.responseId).toBe('edited-reply');
+      expect(result.current.store.getSessionSlot(SESSION_A)?._pendingHistoryEdit?.ready).toBe(false);
+      if (!restores) act(() => { window.dispatchEvent(new Event('focus')); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(32); });
+      expect(getSessionReadPosition(SESSION_A)?.responseId).toBe(
+        restores ? 'removed' : receipt === 'another tab' ? 'unseen-response' : 'edited-reply',
+      );
+      if (settled || reconciles) {
+        const persisted = restores ? [row(0), retained, ...history] : [
+          row(0), retained, { ...row(4), transcriptAnchorId: 'replacement-prompt' }, reply, question,
+        ];
+        sessionMessages.mockResolvedValue({
+          ok: true, json: async () => ({ data: { messages: persisted, total: persisted.length, hasMore: false } }),
+        });
+        await act(async () => {
+          result.current.store.finishHistoryEdit(SESSION_A);
+          await result.current.chat.requestLatestMessages(SESSION_A);
+        });
+        expect(result.current.store.getSessionSlot(SESSION_A)?._pendingHistoryEdit).toBeUndefined();
+        expect(result.current.chat.chatMessages[result.current.chat.unreadIndex]?.responseId)
+          .toBe(restores ? 'old-unread' : 'edited-reply');
+        return;
+      }
+      if (receipt === 'another tab') return;
+      rerender({ active: false, processing: true });
+      rerender({ active: true, processing: true });
+      await act(async () => {});
+      expect(result.current.chat.chatMessages[result.current.chat.unreadIndex]?.responseId).toBe('edited-question');
+      expect(sessionMessages).toHaveBeenCalledTimes(1);
+    } finally {
+      focus.mockRestore();
+    }
+  },
+);

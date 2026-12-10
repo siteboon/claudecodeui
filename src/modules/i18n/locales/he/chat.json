@@ -205,6 +205,7 @@
       "sessionMessages": "טוען את הודעות הסשן…"
     },
     "messages": {
+      "newMessages": "הודעות חדשות",
       "showingOf": "מוצגות {{shown}} מתוך {{total}} הודעות",
       "scrollToLoad": "גלילה למעלה לטעינת הודעות נוספות",
       "showingLast_one": "מוצגת ההודעה האחרונה (סך הכול {{total}})",

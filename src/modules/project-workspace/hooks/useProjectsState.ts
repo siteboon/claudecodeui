@@ -11,6 +11,7 @@ import type { ServerEvent,
   ProjectSession,IsSessionProcessing } from '@/shared/types';
 import { mergeProjectSelectionMetadata } from '@/modules/project-workspace/utils/projectSelectionMetadata';
 import { readSelectedProvider } from '@/shared/selectedProvider';
+import { carrySessionReadPosition, getSessionReadPosition, startSessionReadTracking } from '@/shared/utils';
 
 type UseProjectsStateArgs = {
   sessionId?: string;
@@ -31,6 +32,7 @@ type UseProjectsStateArgs = {
  * which both the on-disk sessions watcher and the chat run registry go through.
  */
 type SessionUpsertedEvent = ServerEvent & {
+  forkCreated?: true;
   sessionId: string;
   providerSessionId?: string | null;
   provider: LLMProvider;
@@ -497,15 +499,19 @@ export function useProjectsState({
     sessionLookupRef.current = null;
   }, [sessionId]);
 
-  const markSessionAttention = useCallback((targetSessionId?: string | null) => {
+  const markSessionAttention = useCallback((targetSessionId: string, upsert?: SessionUpsertedEvent) => {
     if (!targetSessionId) {
       return;
     }
 
     const viewedSessionId = selectedSessionRef.current?.id ?? sessionId ?? null;
-    if (targetSessionId === viewedSessionId) {
+    if (viewedSessionId && (targetSessionId === viewedSessionId || (upsert && getSessionAliasIds(upsert).has(viewedSessionId)))) {
       return;
     }
+
+    // A project refresh can already include the file write this event announces.
+    // Only the reader's receipt establishes that a response has been seen.
+    if (!getSessionReadPosition(targetSessionId)) startSessionReadTracking(targetSessionId, 0);
 
     setAttentionSessionIds((previous) => {
       if (previous.has(targetSessionId)) {
@@ -817,8 +823,8 @@ export function useProjectsState({
         && !isSessionProcessing(upsert.sessionId)
       ) {
         setExternalMessageUpdate((prev) => prev + 1);
-      } else {
-        markSessionAttention(upsert.sessionId);
+      } else if (upsert.forkCreated !== true) {
+        markSessionAttention(upsert.sessionId, upsert);
       }
 
       setProjects((previousProjects) => {
@@ -876,6 +882,9 @@ export function useProjectsState({
           : null;
       if (!aliasedSelectedSessionId) {
         return;
+      }
+      if (currentSelectedSession?.id === aliasedSelectedSessionId || sessionId === aliasedSelectedSessionId) {
+        carrySessionReadPosition(aliasedSelectedSessionId, upsert.sessionId);
       }
 
       const normalizedSelectedSession: ProjectSession = {
@@ -1208,11 +1217,9 @@ export function useProjectsState({
       if (previousSession?.id !== sessionIdToRename || previousSession.summary === trimmed) {
         return previousSession;
       }
-      // A session opened from a Conversations search hit carries the one-shot
-      // jump target the chat reads off every new `selectedSession` identity.
-      // Leave it behind, or the rename would scroll the transcript back to the
-      // matched message and flash the search highlight again.
-      const { __searchTargetSnippet: _snippet, __searchTargetTimestamp: _timestamp, ...session } = previousSession;
+      // Renaming carries no new search navigation intent.
+      const { __searchTargetSnippet: _snippet, __searchTargetTimestamp: _timestamp, __searchTargetId: _searchId,
+        ...session } = previousSession;
       return { ...session, summary: trimmed };
     });
 

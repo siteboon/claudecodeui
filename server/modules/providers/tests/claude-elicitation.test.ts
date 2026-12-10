@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import type { ElicitationRequest, ElicitationResult } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, ElicitationRequest, ElicitationResult } from '@anthropic-ai/claude-agent-sdk';
 
 import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-sessions.provider.js';
 import { CLAUDE_PREDEFINED_MODELS } from '@/modules/providers/list/claude/claude-models.provider.js';
@@ -29,18 +29,21 @@ const SESSION_ID = 'app-elicitation-session';
 type OnElicitation = (request: ElicitationRequest, options: { signal: AbortSignal; requestId: string }) => Promise<ElicitationResult>;
 
 async function withRun(
-  runTest: (context: { onElicitation: OnElicitation; sent: NormalizedMessage[] }) => Promise<void>,
+  runTest: (context: { onElicitation: OnElicitation; canUseTool: CanUseTool; sent: NormalizedMessage[] }) => Promise<void>,
 ): Promise<void> {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'claude-elicitation-'));
   const sent: NormalizedMessage[] = [];
   const writer = { send: (message: NormalizedMessage) => { sent.push(message); }, userId: null };
   const sessions = new ClaudeSessionsProvider({ getLiveRunStartTime: () => null });
   let captured: OnElicitation | null = null;
+  let canUseTool: CanUseTool | undefined;
   let finish: () => void = () => {};
   const finished = new Promise<void>((resolve) => { finish = resolve; });
 
   const createQuery: NonNullable<ProviderRuntimeContext['createQuery']> = ({ options }) => {
-    captured = (options as { onElicitation?: OnElicitation }).onElicitation ?? null;
+    const callbacks = options as { onElicitation?: OnElicitation; canUseTool?: CanUseTool };
+    captured = callbacks.onElicitation ?? null;
+    canUseTool = callbacks.canUseTool;
     // Holds the run open until the test is done, and yields nothing: only the
     // options passed in matter here.
     const iterator = (async function* () {
@@ -65,7 +68,8 @@ async function withRun(
       await new Promise((resolve) => { setTimeout(resolve, 10); });
     }
     assert.ok(captured, 'queryClaudeSDK passed no onElicitation to the SDK');
-    await runTest({ onElicitation: captured, sent });
+    assert.ok(canUseTool, 'queryClaudeSDK passed no canUseTool to the SDK');
+    await runTest({ onElicitation: captured, canUseTool, sent });
     finish();
     await done;
   } finally {
@@ -201,4 +205,25 @@ test('an unattended run sets no callback, so the SDK declines at once instead of
   const attendedBypass = await startedWith({ unattended: false, permissionMode: 'bypassPermissions' });
   assert.equal(attendedBypass.permissionMode, 'bypassPermissions');
   assert.equal(typeof attendedBypass.onElicitation, 'function');
+});
+
+test('a Claude plan permission keeps the same native tool ID in the live event and pending replay', async () => {
+  await withRun(async ({ canUseTool, sent }) => {
+    const controller = new AbortController();
+    const pending = canUseTool('ExitPlanMode', { plan: 'Read the file' }, {
+      signal: controller.signal, toolUseID: 'native-plan', requestId: 'ctl-plan',
+    });
+    try {
+      const request = sent.find((message) => message.kind === 'permission_request');
+      assert.ok(request?.requestId);
+      assert.equal(request.toolId, 'native-plan');
+      const replay = getPendingApprovalsForSession(SESSION_ID).find((entry) => entry.requestId === request.requestId);
+      assert.equal(replay?.toolId, request.toolId);
+      resolveToolApproval(request.requestId, { allow: true });
+      assert.equal((await pending)?.behavior, 'allow');
+    } finally {
+      controller.abort();
+      await pending;
+    }
+  });
 });

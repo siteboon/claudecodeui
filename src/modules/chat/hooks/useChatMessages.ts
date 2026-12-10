@@ -3,7 +3,9 @@
  * Converts NormalizedMessage[] from the session store into ChatMessage[] for the UI.
  */
 
-import type { ChatMessage, LiveTaskStatus, NormalizedMessage, SubagentActivity } from '@/shared/types';
+import type { ChatMessage, LiveTaskStatus, NormalizedMessage, PendingPermissionRequest, ResponseKind, SubagentActivity } from '@/shared/types';
+import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
+import { classifyResponse } from '@/shared/utils';
 import { formatUsageLimitText } from '@/modules/chat/utils/chatFormatting';
 import { parseToolPayload } from '@/modules/chat/utils/messageTransforms';
 
@@ -45,6 +47,8 @@ function foldLiveQuestionAnswers(toolInput: unknown, result: ToolResultSource): 
 }
 
 type CachedMessageProjection = {
+  /** Unphased prose becomes an answer when its turn ends. */
+  responseKind?: ResponseKind;
   /** A tool-use row also depends on a separately received tool-result row. */
   toolResultSource: ToolResultSource;
   /** A live subagent container also depends on the newest row folded into its timeline. */
@@ -254,7 +258,46 @@ function foldTaskStatus(
   lastTaskSourceByToolUseId.set(toolUseId, msg);
 }
 
-export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMessage[] {
+function planText(input: unknown): string | undefined {
+  try {
+    const value: unknown = typeof input === 'string' ? JSON.parse(input) : input;
+    if (value && typeof value === 'object' && 'plan' in value && typeof value.plan === 'string') {
+      return value.plan.trim() || undefined;
+    }
+  } catch {
+    // A malformed payload must not interrupt transcript rendering.
+  }
+}
+
+function isPlanTool(tool: string | undefined): boolean {
+  return tool === 'ExitPlanMode' || tool === 'exit_plan_mode';
+}
+
+function planReadAnchorId(toolId: string | undefined): string | undefined {
+  return toolId ? `plan:${toolId}` : undefined;
+}
+
+// Some providers send their question only to the composer. Extract the user-facing
+// text so the transcript can give it a read position while the input panel is open.
+function promptText(tool: string | undefined, raw: unknown): string | undefined {
+  let input = raw;
+  if (typeof raw === 'string') {
+    try { input = JSON.parse(raw); } catch { return; }
+  }
+  if (!input || typeof input !== 'object') return;
+  if (tool === MCP_ELICITATION_TOOL_NAME) {
+    if ('mode' in input && input.mode === 'url') return;
+    return 'message' in input && typeof input.message === 'string' ? input.message.trim() : undefined;
+  }
+  if (tool !== 'AskUserQuestion' && tool !== 'request_user_input' && tool !== 'request_user_input_async') return;
+  if (!('questions' in input) || !Array.isArray(input.questions)) return;
+  return input.questions.flatMap((q: unknown) =>
+    q && typeof q === 'object' && 'question' in q && typeof q.question === 'string' ? [q.question.trim()] : [],
+  ).filter(Boolean).join('\n\n');
+}
+
+/** Chat renders finalized answers and input requests as possible unread boundaries. */
+export function normalizedToChatMessages(messages: NormalizedMessage[], turnComplete = false, pendingQuestions?: PendingPermissionRequest[]): ChatMessage[] {
   const converted: ChatMessage[] = [];
 
   // First pass: collect tool results for attachment, and fold live subagent
@@ -277,7 +320,33 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
   const toolUseIdByTaskId = new Map<string, string>();
   /** Newest event folded per launch, so its cached projection knows to rebuild. */
   const lastTaskSourceByToolUseId = new Map<string, NormalizedMessage>();
+  // Some providers do not label prose. Only the last prose group after tools
+  // finish can be their reply. A later user turn also establishes that boundary when
+  // a reopened transcript no longer has its original completion events.
+  const unphasedAnswers = new Set<NormalizedMessage>();
+  let pendingAnswer: NormalizedMessage[] = [];
   for (const msg of messages) {
+    if (!msg.parentToolUseId) {
+      if (msg.kind === 'text' && msg.role === 'user') {
+        if (!msg.isSteeredMessage && !msg.isLocalCommand && !parseTaskNotification(msg.content ?? '')) {
+          for (const block of pendingAnswer) unphasedAnswers.add(block);
+          pendingAnswer = [];
+        }
+      } else if (msg.kind === 'text') {
+        if (msg.content?.trim() || msg.images?.length || msg.files?.length) {
+          if (msg.responsePhase || classifyResponse(msg, true) !== 'answer') {
+            pendingAnswer = [];
+          } else if (msg.responseGroupId && pendingAnswer[0]?.responseGroupId === msg.responseGroupId) {
+            pendingAnswer.push(msg);
+          } else {
+            pendingAnswer = [msg];
+          }
+        }
+      } else if (msg.kind === 'tool_use' || msg.kind === 'tool_result' || msg.kind === 'thinking'
+        || msg.kind === 'error' || msg.compact || msg.contextCleared) {
+        pendingAnswer = [];
+      }
+    }
     if (msg.kind === 'task_status') {
       foldTaskStatus(msg, liveTasksByToolUseId, toolUseIdByTaskId, lastTaskSourceByToolUseId);
       continue;
@@ -355,6 +424,10 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
     }
   }
 
+  if (turnComplete) {
+    for (const block of pendingAnswer) unphasedAnswers.add(block);
+  }
+
   // Whether any row describes a compaction at all. Used only to suppress the
   // CLI's own one-word acknowledgement, which says strictly less than the row
   // beside it — but is all there is when no such row exists.
@@ -380,6 +453,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
       ? lastTaskSourceByToolUseId.get(msg.toolId) ?? null
       : null;
     const cachedProjection = projectionCache.get(msg);
+    const responseKind = classifyResponse(msg, unphasedAnswers.has(msg));
 
     // A tool-use projection must be rebuilt when a matching result arrives,
     // even though the original tool-use record itself is unchanged. The same
@@ -389,6 +463,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
       cachedProjection?.toolResultSource === toolResultSource
       && cachedProjection.subagentActivitySource === subagentActivitySource
       && cachedProjection.taskStatusSource === taskStatusSource
+      && cachedProjection.responseKind === responseKind
     ) {
       converted.push(...cachedProjection.messages);
       continue;
@@ -396,6 +471,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
 
     const convertedStart = converted.length;
     const sharedMetadata = {
+      ...(responseKind ? { responseKind, responseId: msg.responseId ?? msg.toolId } : {}),
       displayText: msg.displayText,
       commandName: msg.commandName,
       commandMessage: msg.commandMessage,
@@ -406,6 +482,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
       // Carried through so a rendered user bubble can address its own
       // transcript row when the user edits or forks from it.
       transcriptAnchorId: msg.transcriptAnchorId,
+      isSteeredMessage: msg.isSteeredMessage,
       compact: msg.compact,
       contextCleared: msg.contextCleared,
       // Set by the provider only on an assistant reply, and only when it knows
@@ -463,6 +540,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
           const text = formatUsageLimitText(content);
           converted.push({
             type: 'assistant',
+            id: msg.responseId ? msg.id : undefined,
             content: text,
             timestamp: msg.timestamp,
             memoryCitations: msg.memoryCitations,
@@ -511,6 +589,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
           toolName: msg.toolName,
           toolInput: typeof toolInput === 'string' ? toolInput : JSON.stringify(toolInput ?? '', null, 2),
           toolId: msg.toolId,
+          readAnchorId: msg.provider === 'claude' && isPlanTool(msg.toolName) ? planReadAnchorId(msg.toolId) : undefined,
           toolResult,
           toolStatus: typeof msg.status === 'string' ? msg.status : undefined,
           isSubagentContainer,
@@ -619,6 +698,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
     }
 
     projectionCache.set(msg, {
+      responseKind,
       toolResultSource,
       subagentActivitySource,
       taskStatusSource,
@@ -628,5 +708,67 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
     });
   }
 
+  if (pendingQuestions?.length) {
+    const nativeQuestions = new Set<string>();
+    let currentTurnStart = -1;
+    for (let index = converted.length - 1; index >= 0; index--) {
+      const row = converted[index];
+      if (row.type === 'user' && !row.isSteeredMessage && !row.isLocalCommand && !row.sideQuestion) {
+        currentTurnStart = index;
+        break;
+      }
+      const text = row.responseKind === 'question' && !row.toolResult ? promptText(row.toolName, row.toolInput) : undefined;
+      if (text) nativeQuestions.add(text);
+    }
+    for (const request of pendingQuestions) {
+      if (isPlanTool(request.toolName)) {
+        const plan = planText(request.input);
+        const fallbackInput = JSON.stringify({ plan });
+        // A permission replay can arrive before its tool row, or independently
+        // of it. Match an unfinished card in this turn before filling that gap.
+        let matchingIndex = -1;
+        let incompleteIndex = -1;
+        for (let index = converted.length - 1; index > currentTurnStart; index--) {
+          const row = converted[index];
+          if (!row.isToolUse || row.toolResult || row.responseKind || !isPlanTool(row.toolName)) continue;
+          if (request.toolId) {
+            if (row.toolId !== request.toolId) continue;
+            matchingIndex = index;
+            break;
+          }
+          const currentPlan = planText(row.toolInput);
+          if (!plan || currentPlan === plan) {
+            matchingIndex = index;
+            break;
+          }
+          if (!currentPlan && incompleteIndex === -1) incompleteIndex = index;
+        }
+        const index = matchingIndex >= 0 ? matchingIndex : incompleteIndex;
+        if (index >= 0) {
+          const row = converted[index];
+          converted[index] = { ...row, responseKind: 'question', responseId: request.requestId,
+            toolInput: planText(row.toolInput) ? row.toolInput : fallbackInput };
+        } else {
+          const receivedAt = request.receivedAt ? new Date(request.receivedAt).getTime() : Number.NaN;
+          const time = Number.isFinite(receivedAt) ? receivedAt : Date.now();
+          const after = converted.findIndex((message) => new Date(message.timestamp).getTime() > time);
+          converted.splice(after < 0 ? converted.length : after, 0, {
+            type: 'assistant', content: '', timestamp: time, isToolUse: true, toolName: request.toolName,
+            toolId: request.requestId, toolInput: fallbackInput, responseKind: 'question', responseId: request.requestId,
+            readAnchorId: planReadAnchorId(request.toolId),
+          });
+        }
+        continue;
+      }
+      const content = promptText(request.toolName, request.input);
+      if (!content || nativeQuestions.has(content) || !request.receivedAt) continue;
+      const time = new Date(request.receivedAt).getTime();
+      if (!Number.isFinite(time)) continue;
+      const row: ChatMessage = { type: 'assistant', content, timestamp: time, responseKind: 'question',
+        responseId: request.requestId };
+      const after = converted.findIndex((message) => new Date(message.timestamp).getTime() > time);
+      converted.splice(after < 0 ? converted.length : after, 0, row);
+    }
+  }
   return converted;
 }

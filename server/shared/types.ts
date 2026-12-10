@@ -494,6 +494,8 @@ export type SessionUpsertedProject = {
  */
 export type SessionUpsertedEvent = {
   kind: 'session_upserted';
+  /** Creation of a fork copies already-existing history and does not signal new activity. */
+  forkCreated?: true;
   sessionId: string;
   providerSessionId: string | null;
   provider: LLMProvider;
@@ -588,7 +590,15 @@ export type CompactionInfo = {
 };
 
 export type NormalizedMessage = {
+  /** Provider-supplied prose phase; unlabelled text needs a completed turn to distinguish a reply from narration. */
+  responsePhase?: 'commentary' | 'final_answer';
+  /** Groups text blocks originally stored together in one provider reply. */
+  responseGroupId?: string;
+  /** Identity of an assistant response that survives rebuilding the transcript; omitted for synthetic row IDs. */
+  responseId?: string;
   id: string;
+  /** A Claude prompt read within a running turn, rather than starting another one. */
+  isSteeredMessage?: boolean;
   /**
    * The provider's own identifier for the transcript row this message came
    * from, when the provider has stable per-row identity (today: Claude's

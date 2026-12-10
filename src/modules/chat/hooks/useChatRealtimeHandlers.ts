@@ -144,7 +144,12 @@ export function useChatRealtimeHandlers({
           // session drops the superseded turns before the replacement streams
           // in, so a second tab does not end up showing the question twice.
           if (sid && typeof msg.anchorId === 'string') {
-            sessionStore.truncateAt(sid, msg.anchorId);
+            const { provider, resumeThroughId } = msg;
+            const boundary = (provider === 'claude' || provider === 'codex')
+              && (typeof resumeThroughId === 'string' || resumeThroughId === null)
+              ? { provider, throughId: resumeThroughId } as const
+              : undefined;
+            sessionStore.truncateAt(sid, msg.anchorId, boundary);
           }
           return;
         }
@@ -159,15 +164,32 @@ export function useChatRealtimeHandlers({
           } else {
             // Idle ack: ignore it if a newer request started after the
             // subscribe was sent — the ack describes the older state.
-            onSessionIdle?.(sid, {
-              ifStartedBefore: statusCheckSentAtRef.current.get(sid),
-            });
+            const subscribedAt = statusCheckSentAtRef.current.get(sid);
+            onSessionIdle?.(sid, { ifStartedBefore: subscribedAt });
+            if (msg.isProcessing === false && typeof msg.historyRevision === 'number'
+              && sessionStore.finishHistoryEdit(sid, msg.historyRevision) && sid === activeViewSessionId) {
+              void requestLatestMessages(sid, isActiveRef.current);
+            }
           }
 
           const isViewedSession = sid === activeViewSessionId;
           if (isViewedSession && Array.isArray(msg.pendingPermissions)) {
-            const nextPendingPermissionRequests = msg.pendingPermissions as PendingPermissionRequest[];
-            const hadActionablePermissionRequests = hasActionablePermissionRequests(pendingPermissionRequestsRef.current);
+            const previousPendingPermissionRequests = pendingPermissionRequestsRef.current;
+            const replayed = msg.pendingPermissions as Array<Omit<PendingPermissionRequest, 'receivedAt'> & { receivedAt?: unknown }>;
+            const nextPendingPermissionRequests = replayed.map((request) => {
+              const previous = previousPendingPermissionRequests.find((pending) =>
+                pending.sessionId === sid && pending.requestId === request.requestId,
+              );
+              const rawTime = request.receivedAt;
+              const receivedAt = rawTime instanceof Date ? rawTime : typeof rawTime === 'string' ? new Date(rawTime) : undefined;
+              return {
+                ...request,
+                sessionId: sid,
+                toolId: typeof request.toolId === 'string' ? request.toolId : previous?.toolId,
+                receivedAt: receivedAt && Number.isFinite(receivedAt.getTime()) ? receivedAt : previous?.receivedAt ?? new Date(),
+              };
+            });
+            const hadActionablePermissionRequests = hasActionablePermissionRequests(previousPendingPermissionRequests);
             const hasPendingActionablePermissionRequests = hasActionablePermissionRequests(nextPendingPermissionRequests);
 
             pendingPermissionRequestsRef.current = nextPendingPermissionRequests;
@@ -359,9 +381,11 @@ export function useChatRealtimeHandlers({
             setPendingPermissionRequests([]);
           }
 
+          const needsEditRefresh = sid ? sessionStore.finishHistoryEdit(sid) : false;
           if (msg.aborted) {
-            // Abort was requested — the complete event confirms it. No
-            // further UI action is needed beyond clearing the entry above.
+            if (sid && needsEditRefresh && sid === activeViewSessionId) {
+              void requestLatestMessages(sid, isActiveRef.current);
+            }
             break;
           }
 
@@ -397,10 +421,11 @@ export function useChatRealtimeHandlers({
               const nextPendingPermissionRequests = [...previousPendingPermissionRequests, {
                 requestId: msg.requestId as string,
                 toolName: (msg.toolName as string) || 'UnknownTool',
+                toolId: typeof msg.toolId === 'string' ? msg.toolId : undefined,
                 input: msg.input,
                 context: msg.context,
                 sessionId: sid || null,
-                receivedAt: new Date(),
+                receivedAt: typeof msg.timestamp === 'string' ? new Date(msg.timestamp) : new Date(),
               }];
 
               pendingPermissionRequestsRef.current = nextPendingPermissionRequests;

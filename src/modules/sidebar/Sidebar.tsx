@@ -42,6 +42,9 @@ type TaskMasterSidebarContext = {
   mcpServerStatus: MCPServerStatus;
 };
 
+// Per-click identity must survive sidebar remounts while the chat remains mounted.
+let nextSearchRequestId = 0;
+
 /** Exported through the sidebar barrel; the project-workspace module renders it as the app's project and session navigation panel. */
 function Sidebar({
   projects,
@@ -317,7 +320,11 @@ function Sidebar({
               // to the session so the user can open it from the URL.
               const resolvedProvider = (provider || 'claude') as LLMProvider;
               const project = projectId ? projects.find(p => p.projectId === projectId) : null;
-              const searchTarget = { __searchTargetTimestamp: messageTimestamp || null, __searchTargetSnippet: messageSnippet || null };
+              const searchTarget = {
+                __searchTargetTimestamp: messageTimestamp || null,
+                __searchTargetSnippet: messageSnippet || null,
+                __searchTargetId: ++nextSearchRequestId,
+              };
               const sessionObj = {
                 id: sessionId,
                 __provider: resolvedProvider,

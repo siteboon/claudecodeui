@@ -307,6 +307,9 @@ export type QueueItemStatus = 'completed' | 'in_progress' | 'pending';
 /** Permission preset a provider runs a turn under ('default', 'acceptEdits', 'auto', 'bypassPermissions' or 'plan'), chosen in the composer and sent with each message; the backend capability matrix decides which values a given provider accepts. */
 export type PermissionMode = 'default' | 'acceptEdits' | 'auto' | 'bypassPermissions' | 'plan';
 
+/** A transcript row the reader can resume at: the assistant's answer or a request for user input. */
+export type ResponseKind = 'answer' | 'question';
+
 /** A non-image file attached to a chat message, described by its path in the server-managed attachment store plus display metadata so it can be listed and downloaded. */
 export type ChatAttachment = {
   /** Absolute path inside the server-managed chat attachment store. */
@@ -373,8 +376,53 @@ export type SubagentInfo = {
   activityCount?: number;
 };
 
+/** Browser-local progress through one session. A response identity disambiguates tied timestamps and reconnects live rows to stored history. */
+export type SessionReadPosition = {
+  throughTime: number;
+  /** Latest acknowledged timestamp across live/history clock differences; guards against stale partial pages. */
+  highWaterTime?: number;
+  responseId?: string;
+  fingerprint?: string;
+  turnFingerprint?: string;
+  /** Identity and original clock of the preceding user prompt, when available. */
+  turnId?: string;
+  turnTime?: number;
+  /** Occurrence among responses with the same fingerprint after the preceding prompt. */
+  turnResponseOrdinal?: number;
+  /** Identifies an anonymous response by a prefix measured from the start of history. */
+  anonymousPage?: {
+    fromHistoryStart: true;
+    /** Position and length count prompts and responses only when set. */
+    identityRowsOnly?: true;
+    signature: string;
+    clockIndependentSignature?: string;
+    index: number;
+    length: number;
+  };
+};
+
+/** Captures the effective receipt and the storage value it was read against. */
+export type SessionReadSnapshot = {
+  position: SessionReadPosition | null;
+  storedValue: string | null | undefined;
+};
+
+/** A provisional cursor for a cached edit whose old receipt belonged to the cut suffix. */
+export type LocalEditReadPosition = {
+  before: SessionReadSnapshot;
+  retained: SessionReadPosition;
+};
+
 /** One rendered entry in a chat transcript — user turn, assistant turn, tool call and result, local command output, or subagent container — and the shape the chat message list and message components consume. */
 export type ChatMessage = {
+  /** User text injected within an active turn and excluded from read-cursor anchors. */
+  isSteeredMessage?: boolean;
+  /** Present only on a response the reader can resume at, after provider and turn classification. */
+  responseKind?: ResponseKind;
+  /** Stable provider row identifier, when supplied; generated client or history IDs are excluded. */
+  responseId?: string;
+  /** Native plan identity that remains an anchor after the approval closes. */
+  readAnchorId?: string;
   type: string;
   content?: string;
   displayText?: string;
@@ -468,6 +516,8 @@ export type PermissionGrantResult = {
 export type PendingPermissionRequest = {
   requestId: string;
   toolName: string;
+  /** Native plan card identity, when supplied by the provider. */
+  toolId?: string;
   input?: unknown;
   context?: unknown;
   sessionId?: string | null;
@@ -560,7 +610,15 @@ export type SideQuestionEvent = {
 
 /** A provider-agnostic transcript event as normalized by the backend adapters, with all kind-specific fields kept flat; it is the shape the session store holds and that chat converts into ChatMessage for rendering, so treat it as the wire contract rather than a view model. */
 export type NormalizedMessage = {
+  /** Provider-supplied prose phase; unlabelled text needs a completed turn to distinguish a reply from narration. */
+  responsePhase?: 'commentary' | 'final_answer';
+  /** Groups text blocks originally stored together in one provider reply. */
+  responseGroupId?: string;
+  /** Identity of an assistant response that survives rebuilding the transcript; omitted for synthetic row IDs. */
+  responseId?: string;
   id: string;
+  /** A Claude prompt read within a running turn, rather than starting another one. */
+  isSteeredMessage?: boolean;
   /**
    * The provider's own id for the transcript row behind this message, when the
    * provider has stable per-row identity (today: Claude). Sent back as the
