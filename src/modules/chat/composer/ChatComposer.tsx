@@ -60,8 +60,6 @@ type ChatComposerProps = {
   handleGrantToolPermission: (suggestion: { entry: string; toolName: string }) => { success: boolean };
   activity: SessionActivity | null;
   isLoading: boolean;
-  /** True while this chat is awaiting attachment upload or brand-new session allocation before sending. */
-  isSubmitting?: boolean;
   onAbortSession: () => void;
   /** Whether the viewed session can currently be interrupted; threaded to the send menu's Stop row, which otherwise looks actionable while `onAbortSession` already no-ops. Defaults to true so existing callers and tests, which never had a non-interruptible turn, keep working. */
   canAbortSession?: boolean;
@@ -153,7 +151,6 @@ export default function ChatComposer({
   handleGrantToolPermission,
   activity,
   isLoading,
-  isSubmitting = false,
   onAbortSession,
   canAbortSession = true,
   permissionMode,
@@ -292,9 +289,6 @@ export default function ChatComposer({
   const hasQueuedDraft = Boolean(queuedDraft);
   const hasAnyInput = Boolean(input.trim() || attachedFiles.length > 0);
   const canQueueDraft = isLoading && hasAnyInput;
-  const submittingLabel = attachedFiles.length > 0
-    ? t('input.uploading', { defaultValue: 'Uploading attachments...' })
-    : t('input.sending', { defaultValue: 'Sending...' });
   const submitHint = canQueueDraft
     ? hasQueuedDraft
       ? t('input.hintText.appendQueued', { defaultValue: 'Enter to add to the queued message' })
@@ -304,11 +298,8 @@ export default function ChatComposer({
       : t('input.hintText.enter');
   // With an empty composer during a turn the green button is the one-tap Stop,
   // so it says so to screen readers as it did before the send menu existed.
-  const submitAriaLabel = isSubmitting
-    ? submittingLabel
-    : isLoading && !hasAnyInput && !isRecording && !isTranscribing
-      ? t('input.stop')
-      : t('input.send');
+  const submitAriaLabel =
+    isLoading && !hasAnyInput && !isRecording && !isTranscribing ? t('input.stop') : t('input.send');
 
   return (
     <div className="chat-composer-shell relative flex-shrink-0 px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6">
@@ -579,17 +570,7 @@ export default function ChatComposer({
               providerLabel={providerLabel}
             />
 
-            {isSubmitting && (
-              <span
-                role="status"
-                aria-live="polite"
-                className="text-xs text-muted-foreground"
-              >
-                {submittingLabel}
-              </span>
-            )}
-
-            {(isLoading || activity?.background) && hasAnyInput && !isRecording && !isTranscribing && !isSubmitting ? (
+            {(isLoading || activity?.background) && hasAnyInput && !isRecording && !isTranscribing ? (
               // The caret-trigger menu only replaces the plain button when there is
               // something to send: an empty composer during a turn keeps the
               // one-tap ■ Stop below, and an empty composer during background
@@ -613,7 +594,7 @@ export default function ChatComposer({
             ) : (
               <PromptInputSubmit
                 onClick={
-                  isTranscribing || isSubmitting
+                  isTranscribing
                     ? undefined
                     : isLoading && !isRecording
                       ? onAbortSession
@@ -625,10 +606,10 @@ export default function ChatComposer({
                         : undefined
                 }
                 disabled={
-                  // Transcribing and submitting show the same spinner as a running turn,
-                  // but neither is an abortable turn: disable the button so a tap cannot
-                  // reach `onAbortSession` or fire a duplicate submit.
-                  isTranscribing || isSubmitting
+                  // Transcribing shows the same spinner as a running turn, but it
+                  // is not a turn: disable the button so a tap cannot reach
+                  // `onAbortSession` and end an unrelated in-flight turn.
+                  isTranscribing
                     ? true
                     : isLoading
                       // With an empty composer this button is the one-tap Stop
@@ -641,11 +622,10 @@ export default function ChatComposer({
                         : !hasAnyInput
                 }
                 aria-label={submitAriaLabel}
-                aria-busy={isSubmitting || undefined}
                 title={submitAriaLabel}
                 className="h-10 w-10 sm:h-10 sm:w-10"
               >
-                {isTranscribing || isSubmitting ? (
+                {isTranscribing ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : undefined}
               </PromptInputSubmit>

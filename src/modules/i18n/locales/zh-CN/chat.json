@@ -141,8 +141,6 @@
     "attachFiles": "附加文件",
     "attachImages": "附加图片",
     "send": "发送",
-    "sending": "正在发送…",
-    "uploading": "正在上传附件…",
     "stop": "停止",
     "hintText": {
       "ctrlEnter": "Ctrl+Enter 发送 • Shift+Enter 换行 • Tab 切换模式 • / 斜杠命令",

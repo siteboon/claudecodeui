@@ -4,7 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { antigravityRuntime } from '@/modules/providers/list/antigravity/antigravity-runtime.provider.js';
+import {
+  antigravityRuntime,
+  buildAntigravityPermissionArgs,
+} from '@/modules/providers/list/antigravity/antigravity-runtime.provider.js';
 import { antigravitySessions } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import type { NormalizedMessage, ProviderRuntimeContext } from '@/shared/index.js';
 
@@ -90,4 +93,15 @@ for (const line of lines) {
     }
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('buildAntigravityPermissionArgs requires explicit opt-in before passing --dangerously-skip-permissions', () => {
+  assert.deepEqual(buildAntigravityPermissionArgs(undefined, false), []);
+  assert.deepEqual(buildAntigravityPermissionArgs('default', false), []);
+  assert.deepEqual(buildAntigravityPermissionArgs('plan', false), ['--mode', 'plan']);
+  assert.deepEqual(buildAntigravityPermissionArgs('plan', true), ['--mode', 'plan']);
+  assert.deepEqual(buildAntigravityPermissionArgs('acceptEdits', false), ['--mode', 'accept-edits']);
+  assert.deepEqual(buildAntigravityPermissionArgs('acceptEdits', true), ['--dangerously-skip-permissions']);
+  assert.deepEqual(buildAntigravityPermissionArgs('bypassPermissions', false), ['--dangerously-skip-permissions']);
+  assert.deepEqual(buildAntigravityPermissionArgs('default', true), ['--dangerously-skip-permissions']);
 });

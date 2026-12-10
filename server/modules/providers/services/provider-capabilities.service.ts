@@ -156,10 +156,9 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
   },
   antigravity: {
     provider: 'antigravity',
-    // agy accepts `--mode plan` for read-only runs; every other mode is the
-    // unrestricted profile print mode needs, since nobody can answer an
-    // interactive permission prompt there.
-    permissionModes: ['default', 'acceptEdits', 'plan'],
+    // agy supports plan (read-only), accept-edits, explicit bypassPermissions
+    // (--dangerously-skip-permissions), and default (no blanket bypass).
+    permissionModes: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
     defaultPermissionMode: 'default',
     // agy's print mode takes no attachment arguments, and this runtime does not
     // forward upload paths into the prompt, so the composer hides attachments

@@ -1585,13 +1585,11 @@ export function useChatComposerState({
   );
 
   // Chat scopes with a submit still awaiting its upload or, for a brand-new
-  // chat, its session id. The ref guards synchronous double-submits, while the
-  // mirrored state drives the composer's disabled/spinner feedback so the user
-  // sees the upload or send is already in flight instead of clicking repeatedly.
+  // chat, its session id. The composer does not change until that returns (the
+  // text stays, send stays enabled), so on a slow server the user submits
+  // again — and each extra submit of a new chat allocated its own session and
+  // sent it the same first message.
   const submittingScopesRef = useRef(new Set<string>());
-  // Tracks which chat scopes currently have a submit awaiting upload or session
-  // allocation so ChatComposer can show a disabled spinner until it settles.
-  const [submittingScopes, setSubmittingScopes] = useState<ReadonlySet<string>>(() => new Set());
 
   const handleSubmit = useCallback(
     async (
@@ -1606,28 +1604,14 @@ export function useChatComposerState({
         return;
       }
       submittingScopesRef.current.add(scope);
-      setSubmittingScopes((previous) => {
-        if (previous.has(scope)) return previous;
-        const next = new Set(previous);
-        next.add(scope);
-        return next;
-      });
       try {
         await submitMessage(event, queuedSubmission, submitOptions);
       } finally {
         submittingScopesRef.current.delete(scope);
-        setSubmittingScopes((previous) => {
-          if (!previous.has(scope)) return previous;
-          const next = new Set(previous);
-          next.delete(scope);
-          return next;
-        });
       }
     },
     [submitMessage],
   );
-
-  const isSubmitting = submittingScopes.has(draftScope ?? '');
 
   // The send menu's entry point: side question never becomes a turn, so it never goes
   // through `submitMessage`; Queue and Send anyway answer the background-work
@@ -2041,7 +2025,6 @@ export function useChatComposerState({
     isDragActive,
     openAttachmentPicker: open,
     handleSubmit,
-    isSubmitting,
     handleSendMenuChoice,
     backgroundSendPrompt,
     resolveBackgroundSendPrompt,

@@ -102,23 +102,6 @@ export function useChatRealtimeHandlers({
   // notification sound before React finishes a rerender.
   const pendingPermissionRequestsRef = useRef(pendingPermissionRequests);
 
-  // Per-session streaming text buffers so concurrent or background sessions
-  // coalesce their own `stream_delta` chunks without cross-contaminating each
-  // other or leaking unmerged fragment rows into the session store.
-  const streamBuffersRef = useRef<Map<string, { text: string; timer: number | null; provider: LLMProvider }>>(new Map());
-
-  useEffect(() => {
-    const buffers = streamBuffersRef.current;
-    return () => {
-      for (const entry of buffers.values()) {
-        if (entry.timer !== null) {
-          clearTimeout(entry.timer);
-        }
-      }
-      buffers.clear();
-    };
-  }, []);
-
   useEffect(() => {
     pendingPermissionRequestsRef.current = pendingPermissionRequests;
   }, [pendingPermissionRequests]);
@@ -151,39 +134,6 @@ export function useChatRealtimeHandlers({
         }
       }
 
-      const flushSessionStream = (targetSessionId: string, finalize: boolean) => {
-        const entry = streamBuffersRef.current.get(targetSessionId);
-        if (entry) {
-          if (entry.timer !== null) {
-            clearTimeout(entry.timer);
-            entry.timer = null;
-          }
-          streamBuffersRef.current.delete(targetSessionId);
-          if (entry.text) {
-            sessionStore.updateStreaming(targetSessionId, entry.text, entry.provider);
-          }
-        }
-        if (finalize) {
-          sessionStore.finalizeStreaming(targetSessionId);
-        }
-        if (targetSessionId === activeViewSessionIdRef.current) {
-          accumulatedStreamRef.current = '';
-        }
-      };
-
-      const clearSessionStreamBuffer = (targetSessionId: string) => {
-        const entry = streamBuffersRef.current.get(targetSessionId);
-        if (entry) {
-          if (entry.timer !== null) {
-            clearTimeout(entry.timer);
-          }
-          streamBuffersRef.current.delete(targetSessionId);
-        }
-        if (targetSessionId === activeViewSessionIdRef.current) {
-          accumulatedStreamRef.current = '';
-        }
-      };
-
       switch (msg.kind) {
         case 'websocket_reconnected':
           onWebSocketReconnect?.();
@@ -194,7 +144,6 @@ export function useChatRealtimeHandlers({
           // session drops the superseded turns before the replacement streams
           // in, so a second tab does not end up showing the question twice.
           if (sid && typeof msg.anchorId === 'string') {
-            clearSessionStreamBuffer(sid);
             sessionStore.truncateAt(sid, msg.anchorId);
           }
           return;
@@ -325,41 +274,38 @@ export function useChatRealtimeHandlers({
       /*  Provider NormalizedMessage handling                            */
       /* -------------------------------------------------------------- */
 
-      // --- Streaming: buffer per session so active and background runs coalesce cleanly ---
+      // --- Streaming: buffer for performance ---
       if (msg.kind === 'stream_delta') {
         const text = (msg.content as string) || '';
-        if (!text || !sid) return;
-        const msgProvider = (msg.provider as LLMProvider) || provider;
-        let entry = streamBuffersRef.current.get(sid);
-        if (!entry) {
-          entry = { text: '', timer: null, provider: msgProvider };
-          streamBuffersRef.current.set(sid, entry);
-        } else {
-          entry.provider = msgProvider;
-        }
-        entry.text += text;
-        if (sid === activeViewSessionId) {
-          accumulatedStreamRef.current = entry.text;
-        }
-        if (entry.timer === null) {
-          const targetSessionId = sid;
-          const timerId = window.setTimeout(() => {
-            const current = streamBuffersRef.current.get(targetSessionId);
-            if (!current) return;
-            current.timer = null;
-            if (current.text) {
-              sessionStore.updateStreaming(targetSessionId, current.text, current.provider);
+        if (!text) return;
+        accumulatedStreamRef.current += text;
+        if (!streamTimerRef.current) {
+          streamTimerRef.current = window.setTimeout(() => {
+            streamTimerRef.current = null;
+            if (sid) {
+              sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
             }
           }, 100);
-          entry.timer = timerId;
+        }
+        // Also route to store for non-active sessions
+        if (sid && sid !== activeViewSessionId) {
+          sessionStore.appendRealtime(sid, msg as unknown as NormalizedMessage);
         }
         return;
       }
 
       if (msg.kind === 'stream_end') {
-        if (sid) {
-          flushSessionStream(sid, true);
+        if (streamTimerRef.current) {
+          clearTimeout(streamTimerRef.current);
+          streamTimerRef.current = null;
         }
+        if (sid) {
+          if (accumulatedStreamRef.current) {
+            sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
+          }
+          sessionStore.finalizeStreaming(sid);
+        }
+        accumulatedStreamRef.current = '';
         return;
       }
 
@@ -385,10 +331,16 @@ export function useChatRealtimeHandlers({
       // --- UI side effects for specific kinds ---
       switch (msg.kind) {
         case 'complete': {
-          // Flush any remaining streaming state for this session only.
-          if (sid) {
-            flushSessionStream(sid, true);
+          // Flush any remaining streaming state
+          if (streamTimerRef.current) {
+            clearTimeout(streamTimerRef.current);
+            streamTimerRef.current = null;
           }
+          if (sid && accumulatedStreamRef.current) {
+            sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
+            sessionStore.finalizeStreaming(sid);
+          }
+          accumulatedStreamRef.current = '';
 
           // `complete` is the unified terminal event — every provider run ends
           // with exactly one, regardless of success, failure, or abort. The

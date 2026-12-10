@@ -278,7 +278,6 @@ function ChatInterface({
     isDragActive,
     openAttachmentPicker,
     handleSubmit,
-    isSubmitting,
     handleSendMenuChoice,
     backgroundSendPrompt,
     resolveBackgroundSendPrompt,
@@ -601,7 +600,6 @@ function ChatInterface({
           handleGrantToolPermission={handleGrantToolPermission}
           activity={sessionActivity}
           isLoading={isProcessing}
-          isSubmitting={isSubmitting}
           onAbortSession={handleAbortSession}
           canAbortSession={canAbortSession}
           permissionMode={permissionMode}

@@ -94,7 +94,7 @@ export function resolveAgyBinary(): string {
 }
 
 /** agy's documented permission modes, mapped onto the app's composer values. */
-function buildPermissionArgs(permissionMode: unknown, skipPermissions: unknown): string[] {
+export function buildAntigravityPermissionArgs(permissionMode: unknown, skipPermissions: unknown): string[] {
   const mode = typeof permissionMode === 'string' ? permissionMode : 'default';
   if (mode === 'plan') {
     // Read-only run: agy refuses edits and commands on its own, so the
@@ -107,10 +107,9 @@ function buildPermissionArgs(permissionMode: unknown, skipPermissions: unknown):
   if (skipPermissions === true || mode === 'bypassPermissions') {
     return ['--dangerously-skip-permissions'];
   }
-  // Print mode has no one to answer a permission prompt; agy would auto-deny
-  // every tool call and finish with nothing to say. Unattended runs therefore
-  // use the same unrestricted profile agy-staff defaults to.
-  return ['--dangerously-skip-permissions'];
+  // Default mode must never silently bypass permissions; leave permission
+  // policy to agy's own non-bypass defaults unless the user explicitly opts in.
+  return [];
 }
 
 type StepState = {
@@ -169,7 +168,7 @@ export const antigravityRuntime: IProviderRuntime = {
     if (providerSessionId) {
       args.push('--conversation', providerSessionId);
     }
-    args.push(...buildPermissionArgs(options.permissionMode, options.skipPermissions));
+    args.push(...buildAntigravityPermissionArgs(options.permissionMode, options.skipPermissions));
 
     const child = crossSpawn(resolveAgyBinary(), args, {
       cwd,

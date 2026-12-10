@@ -178,8 +178,6 @@
     },
     "attachImages": "Attach images",
     "send": "Send",
-    "sending": "Sending...",
-    "uploading": "Uploading attachments...",
     "stop": "Stop",
     "hintText": {
       "ctrlEnter": "Ctrl+Enter to send • Shift+Enter for new line • Tab to change modes • / for slash commands",

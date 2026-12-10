@@ -278,13 +278,6 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
           continue;
         }
       }
-      if (prev.kind === 'text' && prev.role === 'assistant' && m.kind === 'stream_delta') {
-        const ps = (prev.content || '').trim();
-        const ms = (m.content || '').trim();
-        if (ms.length > 0 && ps === ms) {
-          continue;
-        }
-      }
       if (
         prev.kind === 'text'
         && m.kind === 'text'
@@ -293,9 +286,6 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
       ) {
         const ms = (m.content || '').trim();
         if (ms.length > 0 && ms === (prev.content || '').trim()) {
-          if (!prev.model && m.model) {
-            out[out.length - 1] = m;
-          }
           continue;
         }
       }
@@ -768,34 +758,6 @@ export function useSessionStore() {
 
   const appendRealtime = useCallback((sessionId: string, msg: NormalizedMessage) => {
     const slot = getSlot(sessionId);
-    if (msg.kind === 'stream_delta') {
-      const delta = msg.content || '';
-      if (!delta) return;
-      const streamId = `__streaming_${sessionId}`;
-      const idx = slot.realtimeMessages.findIndex(m => m.id === streamId);
-      const mergedStream: NormalizedMessage = {
-        id: streamId,
-        sessionId,
-        timestamp: msg.timestamp || new Date().toISOString(),
-        provider: msg.provider,
-        kind: 'stream_delta',
-        content: idx >= 0 ? `${slot.realtimeMessages[idx].content || ''}${delta}` : delta,
-      };
-      if (idx >= 0) {
-        slot.realtimeMessages = [...slot.realtimeMessages];
-        slot.realtimeMessages[idx] = mergedStream;
-      } else {
-        let updated = [...slot.realtimeMessages, mergedStream];
-        if (updated.length > MAX_REALTIME_MESSAGES) {
-          updated = updated.slice(-MAX_REALTIME_MESSAGES);
-        }
-        slot.realtimeMessages = updated;
-      }
-      recomputeMergedIfNeeded(slot);
-      notify(sessionId);
-      return;
-    }
-
     const normalizedMessage =
       msg.sessionId === sessionId
         ? msg

@@ -1,3 +1,7 @@
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
 import crossSpawn from 'cross-spawn';
 
 import { resolveAgyBinary } from '@/modules/providers/list/antigravity/antigravity-runtime.provider.js';
@@ -19,6 +23,151 @@ const CLI_TIMEOUT_MS = 20_000;
 
 const SUPPORTED_SCOPES: McpScope[] = ['user'];
 const SUPPORTED_TRANSPORTS: McpTransport[] = ['stdio', 'http'];
+
+/** Path to agy's structured MCP config file (`~/.gemini/config/mcp_config.json`). */
+export function getAntigravityMcpConfigPath(): string {
+  return process.env.ANTIGRAVITY_MCP_CONFIG_PATH?.trim()
+    || path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json');
+}
+
+/**
+ * Splits a CLI command line into tokens while respecting single/double quotes
+ * and backslash escapes. Used only as a fallback when `mcp_config.json` is
+ * unavailable and we must parse `agy mcp list` table output.
+ */
+export function splitCommandTokens(input: string): string[] {
+  const trimmed = input.trim();
+  const tokens: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | null = null;
+
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < trimmed.length && (trimmed[i + 1] === '"' || trimmed[i + 1] === '\\')) {
+        current += trimmed[i + 1];
+        i += 1;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === '\\' && i + 1 < trimmed.length && /[\s"'\\]/.test(trimmed[i + 1])) {
+      current += trimmed[i + 1];
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (current.length > 0) {
+        tokens.push(current);
+        current = '';
+      }
+      continue;
+    }
+    current += ch;
+  }
+
+  if (current.length > 0) {
+    tokens.push(current);
+  }
+  return tokens;
+}
+
+function readStringMap(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter((entry): entry is [string, string] => typeof entry[1] === 'string');
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+/**
+ * Reads structured MCP server definitions from agy's `mcp_config.json`,
+ * preserving exact argument boundaries (including spaces in paths/args),
+ * environment variables, and HTTP headers. Returns null when the file does not
+ * exist or is not valid JSON so callers can fall back to `agy mcp list`.
+ */
+async function readStructuredConfigServers(): Promise<Record<string, ProviderMcpServer> | null> {
+  let raw: string;
+  try {
+    raw = await fsp.readFile(getAntigravityMcpConfigPath(), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return null;
+    }
+    return null;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return null;
+  }
+  const mcpServers = (parsed as Record<string, unknown>).mcpServers;
+  if (!mcpServers || typeof mcpServers !== 'object' || Array.isArray(mcpServers)) {
+    return {};
+  }
+
+  const servers: Record<string, ProviderMcpServer> = {};
+  for (const [name, rawEntry] of Object.entries(mcpServers as Record<string, unknown>)) {
+    if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+      continue;
+    }
+    const entry = rawEntry as Record<string, unknown>;
+    const url = typeof entry.serverUrl === 'string' && entry.serverUrl.trim()
+      ? entry.serverUrl.trim()
+      : (typeof entry.url === 'string' && entry.url.trim() ? entry.url.trim() : undefined);
+
+    if (url) {
+      servers[name] = {
+        provider: PROVIDER,
+        name,
+        scope: 'user',
+        transport: 'http',
+        url,
+        headers: readStringMap(entry.headers),
+      };
+      continue;
+    }
+
+    const command = typeof entry.command === 'string' && entry.command.trim()
+      ? entry.command.trim()
+      : undefined;
+    if (!command) {
+      continue;
+    }
+
+    const args = Array.isArray(entry.args)
+      ? entry.args.filter((item): item is string => typeof item === 'string')
+      : [];
+
+    servers[name] = {
+      provider: PROVIDER,
+      name,
+      scope: 'user',
+      transport: 'stdio',
+      command,
+      args,
+      env: readStringMap(entry.env),
+    };
+  }
+
+  return servers;
+}
 
 /**
  * MCP adapter for Antigravity.
@@ -89,6 +238,13 @@ export class AntigravityMcpProvider extends McpProvider {
   }
 
   private async readCliServers(): Promise<Record<string, ProviderMcpServer>> {
+    // Prefer agy's structured mcp_config.json so executable paths and arguments
+    // containing spaces keep their exact boundaries without table-splitting loss.
+    const fromConfig = await readStructuredConfigServers();
+    if (fromConfig !== null) {
+      return fromConfig;
+    }
+
     const { code, stdout, stderr } = await this.runAgy(['mcp', 'list']);
     if (code !== 0) {
       throw new AppError(
@@ -115,6 +271,7 @@ export class AntigravityMcpProvider extends McpProvider {
       const [name, type, _status, ...rest] = columns;
       const target = rest.join('  ').trim();
       const transport: McpTransport = type.toLowerCase() === 'http' ? 'http' : 'stdio';
+      const tokens = transport === 'stdio' ? splitCommandTokens(target) : [];
       servers[name] = {
         provider: PROVIDER,
         name,
@@ -122,7 +279,7 @@ export class AntigravityMcpProvider extends McpProvider {
         transport,
         ...(transport === 'http'
           ? { url: target }
-          : { command: target.split(/\s+/)[0], args: target.split(/\s+/).slice(1) }),
+          : { command: tokens[0], args: tokens.slice(1) }),
       };
     }
     return servers;

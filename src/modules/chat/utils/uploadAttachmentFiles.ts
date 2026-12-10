@@ -1,13 +1,11 @@
 import { api, readApiErrorMessage } from '@/shared/api';
-import { compressImageAttachment } from '@/modules/chat/utils/compressImageAttachment';
 
 /** Used by the chat composer to upload files with a correlation ID and readable failures. */
 export async function uploadAttachmentFiles(files: File[], requestId: string): Promise<unknown[]> {
   if (files.length === 0) return [];
 
-  const preparedFiles = await Promise.all(files.map((file) => compressImageAttachment(file)));
   const formData = new FormData();
-  preparedFiles.forEach((file) => formData.append('files', file));
+  files.forEach((file) => formData.append('files', file));
   const failure = (message: string, phase: string, status?: number, reference = requestId) => {
     // Do not log filenames, file data, auth headers or raw fetch/parser errors.
     console.warn({ event: 'attachment_upload_failed', requestId: reference, phase, status });

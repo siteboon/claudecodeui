@@ -306,36 +306,3 @@ test('supportsSideQuestions false leaves the side-question button out of the bac
     .filter((name) => name !== '');
   assert.deepEqual(names, ['Cancel', 'Queue', 'Send anyway']);
 });
-
-test('isSubmitting with attachments disables the submit button and shows uploading status', () => {
-  const originalCreate = URL.createObjectURL;
-  const originalRevoke = URL.revokeObjectURL;
-  URL.createObjectURL = vi.fn(() => 'blob:mock-preview');
-  URL.revokeObjectURL = vi.fn();
-  try {
-    const file = new File(['png-bytes'], 'shot.png', { type: 'image/png' });
-    const { unmount } = render(
-      <UiPreferencesProvider><ChatComposer {...props({ isSubmitting: true, attachedFiles: [file] })} /></UiPreferencesProvider>,
-    );
-
-    const button = screen.getByRole('button', { name: 'Uploading attachments...' });
-    assert.equal((button as HTMLButtonElement).disabled, true);
-    assert.equal(button.getAttribute('aria-busy'), 'true');
-    assert.equal(screen.getByRole('status').textContent, 'Uploading attachments...');
-    unmount();
-  } finally {
-    URL.createObjectURL = originalCreate;
-    URL.revokeObjectURL = originalRevoke;
-  }
-});
-
-test('isSubmitting while a turn is running hides the send menu and disables submit without aborting', () => {
-  const onAbortSession = vi.fn();
-  render(<UiPreferencesProvider><ChatComposer {...props({ isLoading: true, isSubmitting: true, onAbortSession })} /></UiPreferencesProvider>);
-
-  assert.equal(screen.queryByRole('button', { name: 'Send options' }), null);
-  const button = screen.getByRole('button', { name: 'Sending...' });
-  assert.equal((button as HTMLButtonElement).disabled, true);
-  fireEvent.click(button);
-  assert.equal(onAbortSession.mock.calls.length, 0);
-});
