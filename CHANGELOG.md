@@ -3,6 +3,22 @@
 All notable changes to CloudCLI UI will be documented in this file.
 
 
+## [1.37.13](https://github.com/siteboon/claudecodeui/compare/v1.37.12...v1.37.13) (2026-12-10)
+
+### New Features
+
+* **chat:** quote part of a reply into the composer or a new session ([#1966](https://github.com/siteboon/claudecodeui/issues/1966)) ([438cdbe](https://github.com/siteboon/claudecodeui/commit/438cdbe6f30e29e7c877f4b5a97a09882f975d77))
+* **i18n:** complete Japanese translation and add Japanese git namespace ([#1943](https://github.com/siteboon/claudecodeui/issues/1943)) ([29736fb](https://github.com/siteboon/claudecodeui/commit/29736fbb2002655a1cfc6a367a962e87ce3ac28f)), closes [#1768](https://github.com/siteboon/claudecodeui/issues/1768)
+* **opencode:** add MiniMax M4 to the OpenCode Go catalog ([#1933](https://github.com/siteboon/claudecodeui/issues/1933)) ([c975dbd](https://github.com/siteboon/claudecodeui/commit/c975dbd57731179caac8cc0862862328cca7ce50))
+* **providers:** list Amazon Bedrock's models in the Claude and Codex pickers ([#1930](https://github.com/siteboon/claudecodeui/issues/1930)) ([92add90](https://github.com/siteboon/claudecodeui/commit/92add9091948d9b1b91f7d6b781f83673ef20714))
+
+### Bug Fixes
+
+* **chat:** display text from wrapped MCP results ([#1938](https://github.com/siteboon/claudecodeui/issues/1938)) ([34348f9](https://github.com/siteboon/claudecodeui/commit/34348f94e44d7701a8fae6654a6db9df51f8e09b))
+* **chat:** move a Claude session to its new transcript after a first-prompt edit ([#1956](https://github.com/siteboon/claudecodeui/issues/1956)) ([3371f03](https://github.com/siteboon/claudecodeui/commit/3371f0307976412dc3e6f7430499554b2aa30091))
+* **chat:** show AskUserQuestion answers as they arrive ([#1947](https://github.com/siteboon/claudecodeui/issues/1947)) ([724671c](https://github.com/siteboon/claudecodeui/commit/724671cb22c7b310a6b13e88ea23915a5144555a))
+* **version:** ignore pre-release suffixes when checking for updates ([#1927](https://github.com/siteboon/claudecodeui/issues/1927)) ([0872dda](https://github.com/siteboon/claudecodeui/commit/0872dda7c20bb1b0f77f2a88a400d572e2149095))
+
 ## [1.37.12](https://github.com/siteboon/claudecodeui/compare/v1.37.11...v1.37.12) (2026-12-07)
 
 ### New Features
