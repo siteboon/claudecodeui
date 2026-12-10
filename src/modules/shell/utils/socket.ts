@@ -16,6 +16,9 @@ type ShellInitMessage = {
   // The app theme at launch, so the server can start a CLI in the colour scheme
   // the terminal is painted in.
   colorScheme?: 'light' | 'dark';
+  // The chat composer's Claude model. Only a Claude launch gets one; the
+  // server prefers the model recorded on a resumed session.
+  model?: string;
 };
 
 type ShellResizeMessage = {

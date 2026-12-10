@@ -1,4 +1,4 @@
-import type { ClaudeSettings } from '@/shared/types';
+import type { ClaudeSettings, LLMProvider } from '@/shared/types';
 import { readUserPreference, writeUserPreference } from '@/shared/userSettings';
 
 export const safeLocalStorage = {
@@ -67,4 +67,18 @@ export function saveClaudePermissions(permissions: {
   skipPermissions: boolean;
 }): void {
   writeUserPreference('claudePermissions', permissions);
+}
+
+/**
+ * localStorage key holding the user's default model for one provider. Used by
+ * useChatProviderState, which writes it, and by readStoredProviderModel below.
+ */
+export const providerModelStorageKey = (provider: LLMProvider): string => `${provider}-model`;
+
+/**
+ * The model the composer last chose for a provider, or null when none is
+ * stored. Used by the shell module to start the Claude CLI on the chat's model.
+ */
+export function readStoredProviderModel(provider: LLMProvider): string | null {
+  return safeLocalStorage.getItem(providerModelStorageKey(provider));
 }

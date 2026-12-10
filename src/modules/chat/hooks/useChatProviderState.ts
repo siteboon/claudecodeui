@@ -12,6 +12,7 @@ import type { PendingPermissionRequest, PermissionMode,
   SessionEstablishedContext } from '@/shared/types';
 import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
+import { providerModelStorageKey } from '@/modules/chat/utils/chatStorage';
 
 const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly string[]>> = {
   // Superset used only before the model catalog loads; `ultracode` belongs to the
@@ -55,9 +56,6 @@ const pickTargetFor = (session: ComposerSession | null, targetProvider: LLMProvi
 
 /** How long a session load waits for that session's selection saves before reading anyway. */
 const SESSION_SAVE_WAIT_MS = 10_000;
-
-/** localStorage key holding the user's default model for one provider. */
-const providerModelStorageKey = (provider: LLMProvider): string => `${provider}-model`;
 
 /**
  * Fallback permission-mode matrix used only until the backend capability
