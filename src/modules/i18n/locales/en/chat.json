@@ -204,7 +204,8 @@
       "willRead": "{{provider}} reads it at its next tool call",
       "attachments_one": "{{count}} file attached",
       "attachments_other": "{{count}} files attached"
-    }
+    },
+    "routeSessionUnresolved": "This conversation is still loading. Please wait a moment, or reopen it from the sidebar, then send again."
   },
   "composer": {
     "reasoning": "Reasoning",
@@ -499,6 +500,12 @@
     "customModelsOnly": "Use only my models",
     "customModelsOnlyHint": "Hide the built-in {{provider}} models from every model picker and make your first model the default. Built-in models stay listed until you add a model.",
     "builtInModelsHidden": "Hidden from model pickers while “Use only my models” is on.",
-    "customModelsOnlyFailed": "Unable to change this setting."
+    "customModelsOnlyFailed": "Unable to change this setting.",
+    "bedrockSource": "Amazon Bedrock, {{region}}",
+    "bedrockListedAt": "Listed {{time}}",
+    "bedrockNotListed": "Not listed yet",
+    "bedrockRefresh": "Refresh",
+    "bedrockRefreshFailed": "Unable to refresh the model list.",
+    "bedrockModelsHint": "Listed from Amazon Bedrock and read-only"
   }
 }

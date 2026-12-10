@@ -8,6 +8,7 @@ import {
   LockKeyhole,
   Pencil,
   Plus,
+  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
@@ -72,6 +73,11 @@ export default function ModelLibraryPanel({
   // model being edited. A failure that lands after a tab switch waits on the
   // tab that issued it.
   const [customModelsOnlyErrors, setCustomModelsOnlyErrors] = useState<Partial<Record<LLMProvider, string>>>({});
+  // Bedrock refreshes under way and their last failures, per provider, as for
+  // "use only my models": a refresh that settles after a tab switch belongs to
+  // the tab that issued it.
+  const [bedrockRefreshingProviders, setBedrockRefreshingProviders] = useState<LLMProvider[]>([]);
+  const [bedrockRefreshErrors, setBedrockRefreshErrors] = useState<Partial<Record<LLMProvider, string>>>({});
 
   useEffect(() => {
     setSelectedProvider(initialProvider);
@@ -101,6 +107,11 @@ export default function ModelLibraryPanel({
   const builtInModelsHidden = customModelsOnly && customModels.length > 0;
   const savingCustomModelsOnly = customModelsOnlySavingProviders.includes(selectedProvider);
   const customModelsOnlyError = customModelsOnlyErrors[selectedProvider];
+  // Present while the provider's CLI runs on Amazon Bedrock: the rows below
+  // that are not custom are then Bedrock's own models.
+  const bedrockSource = providerModelCatalog[selectedProvider]?.BEDROCK;
+  const refreshingBedrock = bedrockRefreshingProviders.includes(selectedProvider);
+  const bedrockRefreshError = bedrockRefreshErrors[selectedProvider];
 
   const resetForm = () => {
     setEditing(null);
@@ -115,6 +126,22 @@ export default function ModelLibraryPanel({
     setConfirmDeleteRecordId(null);
     setNotice(null);
     resetForm();
+  };
+
+  /** Refreshes the provider whose tab issued it, and keeps the outcome with that provider. */
+  const handleBedrockRefresh = async (provider: LLMProvider) => {
+    setBedrockRefreshingProviders((current) => [...current, provider]);
+    setBedrockRefreshErrors((current) => ({ ...current, [provider]: undefined }));
+    try {
+      await actions.refresh(provider);
+    } catch (refreshError) {
+      setBedrockRefreshErrors((current) => ({
+        ...current,
+        [provider]: refreshError instanceof Error ? refreshError.message : t('chat:modelLibrary.bedrockRefreshFailed'),
+      }));
+    } finally {
+      setBedrockRefreshingProviders((current) => current.filter((entry) => entry !== provider));
+    }
   };
 
   /** Saves the flag for the provider whose tab issued it, even if the user has since switched tabs. */
@@ -497,12 +524,52 @@ export default function ModelLibraryPanel({
             <div className="mb-2 flex items-center justify-between gap-3 px-1">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.14em] text-foreground">Built-in models</p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">Maintained by CloudCLI and read-only</p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  {bedrockSource?.refreshedAt
+                    ? t('chat:modelLibrary.bedrockModelsHint')
+                    : 'Maintained by CloudCLI and read-only'}
+                </p>
               </div>
               {!builtInModelsHidden && (
                 <Badge variant="secondary" className="rounded-full text-[10px]">{predefinedModels.length}</Badge>
               )}
             </div>
+            {bedrockSource && (
+              <div className="mb-2 rounded-2xl border border-border/70 bg-background/70 px-3 py-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-foreground">
+                      {t('chat:modelLibrary.bedrockSource', { region: bedrockSource.region })}
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                      {bedrockSource.refreshedAt
+                        ? t('chat:modelLibrary.bedrockListedAt', {
+                          time: new Date(bedrockSource.refreshedAt).toLocaleString(),
+                        })
+                        : t('chat:modelLibrary.bedrockNotListed')}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={refreshingBedrock}
+                    onClick={() => void handleBedrockRefresh(selectedProvider)}
+                    className="h-8 shrink-0 rounded-lg"
+                  >
+                    {refreshingBedrock
+                      ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                      : <RefreshCw className="mr-1.5 h-3.5 w-3.5" />}
+                    {t('chat:modelLibrary.bedrockRefresh')}
+                  </Button>
+                </div>
+                {(bedrockRefreshError ?? bedrockSource.error) && (
+                  <p role="alert" className="mt-2 break-words text-[11px] leading-4 text-destructive">
+                    {bedrockRefreshError ?? bedrockSource.error}
+                  </p>
+                )}
+              </div>
+            )}
             {builtInModelsHidden ? (
               <div className="flex items-center gap-2 rounded-2xl border border-dashed border-border bg-background/60 px-4 py-3 text-xs text-muted-foreground">
                 <EyeOff className="h-3.5 w-3.5 shrink-0" />

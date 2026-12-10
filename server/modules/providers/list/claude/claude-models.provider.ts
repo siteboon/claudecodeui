@@ -1,14 +1,20 @@
 import { readFile } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import { ClaudeProviderAuth } from '@/modules/providers/list/claude/claude-auth.provider.js';
+import { bedrockModelsService } from '@/modules/providers/services/bedrock-models.service.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
+  BedrockFoundationModel,
+  BedrockInferenceProfile,
+  BedrockTarget,
   ProviderCurrentActiveModel,
   ProviderModelOption,
   ProviderModelsDefinition,
 } from '@/shared/types.js';
 import {
   buildDefaultProviderCurrentActiveModel,
+  formatBedrockGeography,
   isPlaceholderProviderModel,
   stripAnsiSequences,
 } from '@/shared/utils.js';
@@ -400,7 +406,92 @@ const readClaudeSessionModelFromJsonl = async (
   return null;
 };
 
+/**
+ * Alias rows of the built-in catalog. Claude Code resolves each of them itself,
+ * on Amazon Bedrock through the ids pinned in its settings
+ * (`ANTHROPIC_DEFAULT_OPUS_MODEL` and its siblings). They stay listed there.
+ */
+const CLAUDE_ALIAS_MODEL_OPTIONS = CLAUDE_PREDEFINED_MODELS.OPTIONS.filter(
+  (option) => !CLAUDE_PINNED_MODEL_OPTIONS.includes(option),
+);
+
+/**
+ * The id the built-in catalog pins a release under, from Bedrock's foundation
+ * model id: `anthropic.claude-opus-4-6-v1` gives `claude-opus-4-6`.
+ */
+const toClaudePinnedModelId = (foundationModelId: string): string => (
+  foundationModelId.replace(/^anthropic\./, '').replace(/-v\d+(:\d+)?$/, '')
+);
+
+/**
+ * Builds the exact-version rows of a Bedrock catalog: one per inference
+ * profile whose foundation model Bedrock lists for Anthropic. That join drops
+ * the other vendors' profiles and the profiles of retired models, which
+ * Bedrock keeps listing. A row takes the effort control of the same release in
+ * the built-in catalog, and has none when the built-in catalog lacks the release.
+ *
+ * Releases follow the built-in catalog's order. The rest come after, newest first.
+ */
+const buildClaudeBedrockModelOptions = (
+  profiles: BedrockInferenceProfile[],
+  models: BedrockFoundationModel[],
+): ProviderModelOption[] => {
+  const modelsById = new Map(models.map((model) => [model.id, model]));
+  const newestProfileByModel = new Map<string, string>();
+  const rows = profiles.flatMap((profile) => {
+    const model = modelsById.get(profile.modelId);
+    if (!model) {
+      return [];
+    }
+
+    if (profile.createdAt > (newestProfileByModel.get(model.id) ?? '')) {
+      newestProfileByModel.set(model.id, profile.createdAt);
+    }
+    const pinnedIndex = CLAUDE_PINNED_MODEL_OPTIONS.findIndex(
+      (option) => option.value === toClaudePinnedModelId(model.id),
+    );
+    return [{ profile, model, pinnedIndex: pinnedIndex === -1 ? Number.MAX_SAFE_INTEGER : pinnedIndex }];
+  });
+  rows.sort((left, right) => (
+    left.pinnedIndex - right.pinnedIndex
+    || (newestProfileByModel.get(right.model.id) ?? '').localeCompare(newestProfileByModel.get(left.model.id) ?? '')
+    || left.model.id.localeCompare(right.model.id)
+    || left.profile.id.localeCompare(right.profile.id)
+  ));
+
+  return rows.map(({ profile, model, pinnedIndex }) => {
+    const name = model.name.replace(/^Claude /, '');
+    const geography = formatBedrockGeography(profile.id, 'anthropic');
+    const description = [profile.description, model.legacy ? 'Legacy on Amazon Bedrock.' : '']
+      .filter(Boolean)
+      .join(' ');
+    const effort = CLAUDE_PINNED_MODEL_OPTIONS[pinnedIndex]?.effort;
+    return {
+      value: profile.id,
+      label: geography ? `${name} (${geography})` : name,
+      ...(description ? { description } : {}),
+      // Copied: the two profiles of one release must not share the arrays.
+      ...(effort ? { effort: structuredClone(effort) } : {}),
+    };
+  });
+};
+
+/** The neighbours this adapter reads Amazon Bedrock through, replaceable in tests. */
+type ClaudeProviderModelsDependencies = {
+  readBedrockTarget?: () => Promise<BedrockTarget | null>;
+  loadBedrockCatalog?: typeof bedrockModelsService.loadCatalog;
+};
+
 export class ClaudeProviderModels implements IProviderModels {
+  private readonly readBedrockTarget: () => Promise<BedrockTarget | null>;
+  private readonly loadBedrockCatalog: typeof bedrockModelsService.loadCatalog;
+
+  constructor(dependencies: ClaudeProviderModelsDependencies = {}) {
+    this.readBedrockTarget = dependencies.readBedrockTarget
+      ?? (() => new ClaudeProviderAuth().readBedrockTarget());
+    this.loadBedrockCatalog = dependencies.loadBedrockCatalog ?? bedrockModelsService.loadCatalog;
+  }
+
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
     // claude creates a new jsonl file as a separate session for this request.
     // As a result, it lists the workspace where this is invoked when it shouldn't.
@@ -413,7 +504,41 @@ export class ClaudeProviderModels implements IProviderModels {
     // const supportedModels = await queryInstance.supportedModels();
     // queryInstance.close();
     // return buildClaudeModelsDefinition(supportedModels);
-    return CLAUDE_PREDEFINED_MODELS;
+    return this.readCatalog(false);
+  }
+
+  /** Lists Amazon Bedrock's Claude models again and returns the catalog built from them. */
+  async refreshSupportedModels(): Promise<ProviderModelsDefinition> {
+    return this.readCatalog(true);
+  }
+
+  /**
+   * The built-in catalog, or while the CLI runs on Amazon Bedrock the alias
+   * rows followed by the models Bedrock lists. Until a listing has succeeded
+   * the built-in catalog stands in.
+   */
+  private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
+    const target = await this.readBedrockTarget();
+    if (!target) {
+      return CLAUDE_PREDEFINED_MODELS;
+    }
+
+    const { options, source } = await this.loadBedrockCatalog({
+      provider: 'claude',
+      target,
+      refresh,
+      build: async (bedrock) => ({
+        options: buildClaudeBedrockModelOptions(
+          await bedrock.listInferenceProfiles(),
+          await bedrock.listFoundationModels('Anthropic'),
+        ),
+      }),
+    });
+    return {
+      OPTIONS: options ? [...CLAUDE_ALIAS_MODEL_OPTIONS, ...options] : CLAUDE_PREDEFINED_MODELS.OPTIONS,
+      DEFAULT: CLAUDE_PREDEFINED_MODELS.DEFAULT,
+      BEDROCK: source,
+    };
   }
 
   async getCurrentActiveModel(sessionId?: string): Promise<ProviderCurrentActiveModel> {
