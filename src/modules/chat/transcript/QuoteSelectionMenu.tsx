@@ -209,6 +209,12 @@ export default function QuoteSelectionMenu({
   // True while the pending sync is one asked for with no delay.
   const isImmediateSyncPendingRef = useRef(false);
 
+  // The text of a selection whose toolbar or menu was dismissed with Escape,
+  // until something else is selected. The selection itself outlives the
+  // dismissal, and every later look at it (a scroll, a sync already on its
+  // way) would otherwise bring the toolbar straight back.
+  const dismissedTextRef = useRef<string | null>(null);
+
   const closeMenu = useCallback(() => setMenu(null), []);
 
   // Brings the toolbar in line with what is selected now: shown for a
@@ -221,6 +227,10 @@ export default function QuoteSelectionMenu({
     }
 
     const selected = readQuotableSelection(container);
+    if (selected?.text !== dismissedTextRef.current) {
+      dismissedTextRef.current = null;
+    }
+    const isDismissed = selected?.text === dismissedTextRef.current;
     const anchor = selected
       ? readSelectionAnchor(selected.range, container, lastPointerTypeRef.current !== 'mouse')
       : null;
@@ -229,7 +239,7 @@ export default function QuoteSelectionMenu({
       if (current?.kind === 'context') {
         return current;
       }
-      if (!selected || !anchor) {
+      if (!selected || !anchor || isDismissed) {
         return null;
       }
       if (current && current.text === selected.text && isSameAnchor(current.anchor, anchor)) {
@@ -299,6 +309,9 @@ export default function QuoteSelectionMenu({
       // A toolbar for text that is no longer what is selected goes at once;
       // the one for the new selection waits until it has stopped changing.
       const selectedText = readQuotableSelection(container)?.text;
+      if (selectedText !== dismissedTextRef.current) {
+        dismissedTextRef.current = null;
+      }
       setMenu((current) => (
         current?.kind === 'selection' && current.text !== selectedText ? null : current
       ));
@@ -381,6 +394,7 @@ export default function QuoteSelectionMenu({
   }, [containerRef, scheduleToolbarSync, syncSelectionToolbar]);
 
   const openKind = menu?.kind;
+  const openText = menu?.text;
   useEffect(() => {
     if (!openKind) {
       return undefined;
@@ -388,6 +402,7 @@ export default function QuoteSelectionMenu({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        dismissedTextRef.current = openText ?? null;
         closeMenu();
         return;
       }
@@ -437,7 +452,7 @@ export default function QuoteSelectionMenu({
       window.removeEventListener('resize', closeMenu);
       window.removeEventListener('blur', closeMenu);
     };
-  }, [closeMenu, openKind]);
+  }, [closeMenu, openKind, openText]);
 
   // Placed before paint, from the element's real size, so it never shows in
   // the wrong place first. The menu opens at the pointer. The toolbar goes

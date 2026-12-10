@@ -9,7 +9,7 @@ import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessageP
 import { createMessageHistoryRefreshCoordinator } from '@/modules/chat/utils/messageHistoryRefreshCoordinator';
 import { createCachedDiffCalculator } from '@/modules/chat/utils/messageTransforms';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
-import { findSearchTargetIndex, resolveSearchWindowSize } from '@/modules/chat/utils/searchTargetLocator';
+import { findSearchTargetIndex, hasCertainQuoteSource, resolveSearchWindowSize } from '@/modules/chat/utils/searchTargetLocator';
 import { readSelectedProvider } from '@/shared/selectedProvider';
 import type { SearchTarget } from '@/modules/chat/utils/searchTargetLocator';
 import { takePendingQuoteJump } from '@/modules/chat/utils/quoteReply';
@@ -875,10 +875,10 @@ export function useChatSessionState({
 
     // A quote whose source is in this session was clicked in another one; the
     // jump was left waiting for this session to open.
-    const pendingQuote = takePendingQuoteJump(selectedSession?.id);
-    if (pendingQuote) {
+    const pendingQuoteJump = takePendingQuoteJump(selectedSession?.id);
+    if (pendingQuoteJump) {
       searchScrollActiveRef.current = true;
-      setSearchTarget({ quote: pendingQuote });
+      setSearchTarget(pendingQuoteJump);
     }
   }, [selectedSession]);
 
@@ -892,9 +892,13 @@ export function useChatSessionState({
     const scrollToTarget = async () => {
       // A quote is usually taken from a reply still on screen, so the loaded
       // page is tried first; a search hit can be anywhere and always needs
-      // the whole transcript.
-      const isLoadedQuoteSource = target.quote !== undefined
-        && findSearchTargetIndex(chatMessages, target) >= 0;
+      // the whole transcript. Only a reply that says all of the quote settles
+      // it: one that shares a part of it may be standing in for the real
+      // source further back.
+      const isLoadedQuoteSource = hasCertainQuoteSource(chatMessages, target);
+      // Whether the transcript will still be missing its older pages once
+      // this has run, which decides where side questions are drawn in it.
+      let hasOlderPages = hasMoreMessages;
       if (!allMessagesLoadedRef.current && !isLoadedQuoteSource && selectedSession && selectedProject) {
           try {
             // Load all messages into the store for search navigation
@@ -911,6 +915,7 @@ export function useChatSessionState({
               // not render all of it — the window below is widened to exactly
               // what the resolved target needs.
               setHasMoreMessages(false);
+              hasOlderPages = false;
               setTotalMessages(slot.total);
               messagesOffsetRef.current = slot.offset;
               setAllMessagesLoaded(true);
@@ -926,16 +931,25 @@ export function useChatSessionState({
       // Resolve the target against the loaded transcript rather than the DOM.
       // The store is the freshest source here: the `fetchFromServer` above has
       // landed but `chatMessages` is from the render that scheduled this effect.
-      let messagesForSearch = activeSessionIdRef.current
-        ? normalizedToChatMessages(sessionStore.getMessages(activeSessionIdRef.current))
+      const searchedSessionId = activeSessionIdRef.current;
+      let messagesForSearch = searchedSessionId
+        ? normalizedToChatMessages(sessionStore.getMessages(searchedSessionId))
         : chatMessages;
-      let targetIndex = findSearchTargetIndex(messagesForSearch, target);
-      if (targetIndex < 0 && target.quote !== undefined) {
-        // A side question's answer can be quoted too, and it is only in the
-        // rendered list: the store holds the session's own turns.
-        messagesForSearch = chatMessages;
-        targetIndex = findSearchTargetIndex(messagesForSearch, target);
+      if (target.quote !== undefined && searchedSessionId) {
+        // A side question's answer can be quoted too, and the store holds only
+        // the session's own turns. They are merged in here, the way the
+        // transcript will draw them, rather than taken from `chatMessages`:
+        // that list predates the fetch above and leaves out the side
+        // questions older than the page that was loaded then. One list also
+        // lets a reply that says the whole quote win over one that shares a
+        // part of it, whichever of the two kinds each is.
+        messagesForSearch = mergeSideQuestions(
+          messagesForSearch,
+          sideQuestionStore.forSession(searchedSessionId),
+          { hasOlder: hasOlderPages, failedText: t('sideQuestion.failed') },
+        );
       }
+      const targetIndex = findSearchTargetIndex(messagesForSearch, target);
       if (targetIndex < 0) {
         // The target is not in the transcript at all. Scrolling somewhere
         // plausible would claim a hit that does not exist.

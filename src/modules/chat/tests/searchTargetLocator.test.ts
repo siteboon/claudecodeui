@@ -4,6 +4,7 @@ import { test } from 'vitest';
 
 import {
   findSearchTargetIndex,
+  hasCertainQuoteSource,
   resolveSearchWindowSize,
 } from '@/modules/chat/utils/searchTargetLocator';
 import type { ChatMessage } from '@/shared/types';
@@ -215,6 +216,44 @@ test('a quote selected across a link still finds its reply', () => {
     quote: 'You can read the installation guide before running the setup script on the server.',
   });
   assert.equal(index, 0);
+});
+
+test('a short quote selected across a link matches the reply as it reads on screen', () => {
+  // Too short to be cut into pieces, so it has to match whole — which it only
+  // does once the link is read as its label, the way it was rendered.
+  const withLinks: ChatMessage[] = [
+    message('Read the [guide](https://example.com/docs_(v2)/start "Start here") now.', '2024-01-01T10:00:00.000Z'),
+    message('Open [cable.ts:42](src/cable.ts#L42) first.', '2024-01-01T10:01:00.000Z'),
+    message('The diagram ![wiring](https://example.com/wiring.png) shows it.', '2024-01-01T10:02:00.000Z'),
+  ];
+
+  assert.equal(findSearchTargetIndex(withLinks, { quote: 'Read the guide now.' }), 0);
+  assert.equal(findSearchTargetIndex(withLinks, { quote: 'Open cable.ts:42 first.' }), 1);
+  assert.equal(findSearchTargetIndex(withLinks, { quote: 'The diagram shows it.' }), 2, 'an image puts no text on screen');
+});
+
+test("a quote of a link's markdown, selected from a code block, still matches the source as written", () => {
+  const withCode: ChatMessage[] = [
+    message('Write it as `[guide](https://example.com)` in the readme.', '2024-01-01T10:00:00.000Z'),
+  ];
+
+  assert.equal(findSearchTargetIndex(withCode, { quote: '[guide](https://example.com)' }), 0);
+});
+
+test('only a reply that says the whole quote, before it was quoted, is a certain source', () => {
+  const quote = 'You can read the installation guide before running the setup script on the server.';
+  const quotedAt = '2024-01-01T10:05:00.000Z';
+  const whole = message(`Sure. ${quote}`, '2024-01-01T10:00:00.000Z');
+  // Shares enough of the quote to be the best match on its own, and no more.
+  const partial = message('You can read the installation guide', '2024-01-01T10:04:00.000Z');
+  const repeatedLater = message(`As I said: ${quote}`, '2024-01-01T10:06:00.000Z');
+
+  assert.equal(findSearchTargetIndex([partial], { quote, quotedAt }), 0, 'a partial match is still the best this page has');
+  assert.equal(hasCertainQuoteSource([partial], { quote, quotedAt }), false, 'but the real source may be further back');
+  assert.equal(hasCertainQuoteSource([repeatedLater], { quote, quotedAt }), false, 'as it may be when the words only come later');
+  assert.equal(hasCertainQuoteSource([whole, partial], { quote, quotedAt }), true);
+  assert.equal(findSearchTargetIndex([whole, partial], { quote, quotedAt }), 0, 'and a whole match wins over a nearer partial one');
+  assert.equal(hasCertainQuoteSource([whole], { snippet: 'installation guide' }), false, 'a search hit is not a quote');
 });
 
 test('a quote that no reply contains reports a miss', () => {

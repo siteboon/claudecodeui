@@ -82,6 +82,62 @@ test('another link inside a quote keeps its own behaviour', () => {
   assert.equal(onQuoteClick.mock.calls.length, 0);
 });
 
+test("a session link that came with the quoted text is not taken for the quote's source", () => {
+  // The markdown of a link, selected from a code block, renders as a link
+  // once it is quoted. It is part of what was said, wherever it points.
+  const selected = 'See [the other chat](/session/other) for the plan.';
+  const fromAnotherSession = buildQuoteBlock(selected, { sessionId: 'source', title: 'Earlier work' });
+  const first = render(<Markdown breaks onQuoteClick={onQuoteClick}>{fromAnotherSession}</Markdown>);
+
+  fireEvent.click(first.container.querySelector('blockquote') as HTMLElement);
+  fireEvent.click(first.getByText('the other chat'));
+
+  const reference = { quote: 'See the other chat for the plan.', sessionId: 'source' };
+  assert.deepEqual(onQuoteClick.mock.calls, [[reference], [reference]], 'the link leads to the source too, not to "other"');
+  first.unmount();
+  onQuoteClick.mockClear();
+
+  const second = render(<Markdown breaks onQuoteClick={onQuoteClick}>{buildQuoteBlock(selected)}</Markdown>);
+  fireEvent.click(second.container.querySelector('blockquote') as HTMLElement);
+
+  assert.deepEqual(
+    onQuoteClick.mock.calls,
+    [[{ quote: 'See the other chat for the plan.', sessionId: null }]],
+    'and a quote from this session does not gain a source session from it',
+  );
+});
+
+test('a quoted line that starts with a quote mark still leads to the source session', () => {
+  const content = buildQuoteBlock('Run this:\n> npm install', { sessionId: 'source', title: 'Earlier work' });
+  const { container, getByText } = render(<Markdown breaks onQuoteClick={onQuoteClick}>{content}</Markdown>);
+
+  assert.equal(container.querySelectorAll('blockquote').length, 1, 'one quote, not a quote inside a quote');
+  fireEvent.click(getByText(/npm install/));
+
+  assert.deepEqual(onQuoteClick.mock.calls, [[{ quote: 'Run this:\n> npm install', sessionId: 'source' }]]);
+});
+
+test("a code block's Copy button inside a quote copies without opening the quote", () => {
+  const content = '> ```sh\n> npm install\n> ```\n>\n> — [Earlier work](/session/source)';
+  const { container } = render(<Markdown breaks onQuoteClick={onQuoteClick}>{content}</Markdown>);
+  const copyButton = container.querySelector('blockquote button') as HTMLElement;
+
+  assert.equal(copyButton !== null, true, 'the quoted code block has its Copy button');
+  fireEvent.click(copyButton);
+  fireEvent.keyDown(copyButton, { key: 'Enter' });
+  fireEvent.keyDown(copyButton, { key: ' ' });
+
+  assert.equal(onQuoteClick.mock.calls.length, 0);
+});
+
+test('a quote keeps its text selectable on small screens', () => {
+  const { container } = render(<Markdown breaks onQuoteClick={onQuoteClick}>{'> quoted text'}</Markdown>);
+  const blockquote = container.querySelector('blockquote') as HTMLElement;
+
+  // index.css turns selection off for `.cursor-pointer` at phone widths.
+  assert.equal(blockquote.classList.contains('cursor-pointer'), false);
+});
+
 test('selecting text inside a quote does not open it', () => {
   const { container } = render(<Markdown breaks onQuoteClick={onQuoteClick}>{'> quoted text'}</Markdown>);
   const blockquote = container.querySelector('blockquote') as HTMLElement;

@@ -1,3 +1,5 @@
+import type { ChatMessage } from '@/shared/types';
+
 /**
  * Quoting part of a reply back to the agent.
  *
@@ -18,6 +20,9 @@ const MAX_SOURCE_TITLE_LENGTH = 60;
 
 /** How long a jump to another session's message waits for that session to open. */
 const PENDING_QUOTE_JUMP_TTL_MS = 60_000;
+
+/** What an attribution line opens with, ahead of the link to the source session. */
+const ATTRIBUTION_MARK = '—';
 
 /** The session a quote was taken from, for the attribution line. */
 type QuoteSource = {
@@ -43,6 +48,16 @@ export function parseQuoteSourceHref(href: string | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether a rendered paragraph is a quote's attribution line: the mark and the
+ * link to the source session, and nothing else. A session link that sits in
+ * running text is part of what was quoted, not where the quote came from.
+ */
+export function isQuoteAttribution(paragraphText: string, linkText: string): boolean {
+  const toSingleSpaced = (text: string): string => text.replace(/\s+/g, ' ').trim();
+  return toSingleSpaced(paragraphText) === toSingleSpaced(`${ATTRIBUTION_MARK} ${linkText}`);
 }
 
 /** A session title made safe to sit inside `[...]` on a single line. */
@@ -74,12 +89,15 @@ export function buildQuoteBlock(selectedText: string, source?: QuoteSource): str
     if (!line && quoted[quoted.length - 1] === '>') {
       continue;
     }
-    quoted.push(line ? `> ${line}` : '>');
+    // A selected line that itself starts with `>` (a shell prompt, a diff)
+    // is text, not a quote inside this one: unescaped it would render as a
+    // nested blockquote, cut off from the attribution under it.
+    quoted.push(line ? `> ${line.replace(/^( {0,3})>/, '$1\\>')}` : '>');
   }
 
   if (source) {
     // Its own paragraph, so it can be told apart from the quoted text.
-    quoted.push('>', `> — [${toLinkText(source.title)}](${buildQuoteSourceHref(source.sessionId)})`);
+    quoted.push('>', `> ${ATTRIBUTION_MARK} [${toLinkText(source.title)}](${buildQuoteSourceHref(source.sessionId)})`);
   }
 
   return quoted.join('\n');
@@ -95,14 +113,24 @@ export function appendQuoteToDraft(draft: string, quoteBlock: string): string {
   return `${existing ? `${existing}\n\n` : ''}${quoteBlock}\n\n`;
 }
 
+/** A quote whose source is to be scrolled to, and when it was quoted. */
+type QuoteJump = {
+  quote: string;
+  /**
+   * The time of the turn carrying the quote. The source is looked for before
+   * it first, so a later repeat of the same words is not mistaken for it.
+   */
+  quotedAt: ChatMessage['timestamp'];
+};
+
 // A jump to a quote's source in another session cannot scroll yet: that
 // session has to be routed to and loaded first. The request waits here, keyed
 // by the session it is for, and the transcript takes it when that session opens.
-let pendingQuoteJump: { sessionId: string; quote: string; requestedAt: number } | null = null;
+let pendingQuoteJump: (QuoteJump & { sessionId: string; requestedAt: number }) | null = null;
 
-/** Asks for `quote`'s source to be scrolled to once `sessionId` is open. */
-export function setPendingQuoteJump(sessionId: string, quote: string): void {
-  pendingQuoteJump = { sessionId, quote, requestedAt: Date.now() };
+/** Asks for a quote's source to be scrolled to once `sessionId` is open. */
+export function setPendingQuoteJump(sessionId: string, jump: QuoteJump): void {
+  pendingQuoteJump = { ...jump, sessionId, requestedAt: Date.now() };
 }
 
 /**
@@ -110,11 +138,11 @@ export function setPendingQuoteJump(sessionId: string, quote: string): void {
  * request left behind by a navigation that never arrived expires instead of
  * firing on some later visit to that session.
  */
-export function takePendingQuoteJump(sessionId: string | null | undefined): string | null {
+export function takePendingQuoteJump(sessionId: string | null | undefined): QuoteJump | null {
   if (!pendingQuoteJump || pendingQuoteJump.sessionId !== sessionId) {
     return null;
   }
-  const { quote, requestedAt } = pendingQuoteJump;
+  const { quote, quotedAt, requestedAt } = pendingQuoteJump;
   pendingQuoteJump = null;
-  return Date.now() - requestedAt <= PENDING_QUOTE_JUMP_TTL_MS ? quote : null;
+  return Date.now() - requestedAt <= PENDING_QUOTE_JUMP_TTL_MS ? { quote, quotedAt } : null;
 }

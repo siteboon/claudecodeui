@@ -452,12 +452,28 @@ function ChatInterface({
       sessionId: quoteSourceSessionId,
       title: quoteSourceTitle || t('quote.untitledSource'),
     } : undefined);
+    // An edit of a sent message belongs to the session being left. Kept, it
+    // would turn the new session's first send into an edit of a message that
+    // session does not have, which the server refuses after the composer has
+    // already let go of the text.
+    if (editingAnchorId) {
+      cancelEditMessage();
+    }
     // A chat that has not been sent yet keeps its draft under its project.
     const newChatDraftScope = `project:${selectedProject.projectId}`;
     writeDraftText(newChatDraftScope, appendQuoteToDraft(readDraftText(newChatDraftScope), quoteBlock));
     onStartNewSession(selectedProject);
     focusComposerAfterQuote(quoteBlock);
-  }, [focusComposerAfterQuote, onStartNewSession, quoteSourceSessionId, quoteSourceTitle, selectedProject, t]);
+  }, [
+    cancelEditMessage,
+    editingAnchorId,
+    focusComposerAfterQuote,
+    onStartNewSession,
+    quoteSourceSessionId,
+    quoteSourceTitle,
+    selectedProject,
+    t,
+  ]);
 
   /**
    * Goes to the reply a quote in a sent message was taken from: a scroll when
@@ -467,7 +483,7 @@ function ChatInterface({
   const handleOpenQuoteSource = useCallback((reference: QuoteReference, message: ChatMessage) => {
     if (reference.sessionId && reference.sessionId !== quoteSourceSessionId) {
       if (reference.quote) {
-        setPendingQuoteJump(reference.sessionId, reference.quote);
+        setPendingQuoteJump(reference.sessionId, { quote: reference.quote, quotedAt: message.timestamp });
       }
       onNavigateToSession?.(reference.sessionId);
       return;

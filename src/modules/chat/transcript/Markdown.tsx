@@ -17,7 +17,7 @@ import { SyntaxHighlighter } from '@/shared/syntaxHighlighter';
 import { usePaletteOps } from '@/modules/command-palette';
 import { buildSyntaxTheme } from '@/modules/chat/utils/syntaxHighlightTheme';
 import type { PrismStyleSheet } from '@/modules/chat/utils/syntaxHighlightTheme';
-import { parseQuoteSourceHref } from '@/modules/chat/utils/quoteReply';
+import { isQuoteAttribution, parseQuoteSourceHref } from '@/modules/chat/utils/quoteReply';
 import type { QuoteReference } from '@/shared/types';
 
 type MarkdownProps = {
@@ -33,8 +33,14 @@ type MarkdownProps = {
   onQuoteClick?: (reference: QuoteReference) => void;
 };
 
-/** Marks a quote's attribution link, carrying the id of the session it names. */
+/** Marks a link to a session, carrying the id of the session it names. */
 const QUOTE_SOURCE_SESSION_ATTRIBUTE = 'data-quote-source-session';
+
+/**
+ * What inside a quote answers a click or a key press itself — a code block's
+ * Copy button, a link — and so must not also open the quote's source.
+ */
+const NESTED_CONTROL_SELECTOR = 'a, button, input, select, textarea, summary, [role="button"]';
 
 // The text of a rendered node with its line structure kept: `textContent`
 // alone would run the lines of a quote together at every <br>.
@@ -48,15 +54,25 @@ const readRenderedText = (node: Node): string => {
   return Array.from(node.childNodes, readRenderedText).join('');
 };
 
+// The link in a quote's attribution line, or null for a quote with none. The
+// attribution is the quote's last block and holds that link alone; a
+// session link anywhere else came with the quoted text (the markdown of one,
+// selected from a code block) and says nothing about where the quote is from.
+const findAttributionLink = (blockquote: HTMLElement): Element | null => {
+  const lastBlock = blockquote.lastElementChild;
+  const link = lastBlock?.childElementCount === 1 ? lastBlock.firstElementChild : null;
+  if (!lastBlock || !link?.hasAttribute(QUOTE_SOURCE_SESSION_ATTRIBUTE)) {
+    return null;
+  }
+  return isQuoteAttribution(lastBlock.textContent ?? '', link.textContent ?? '') ? link : null;
+};
+
 // What a rendered quote quotes, and from where. The attribution line names the
 // source session but is not itself something the agent said, so the block
 // holding it is left out of the quoted text.
 const readQuoteReference = (blockquote: HTMLElement): QuoteReference => {
-  const sourceLink = blockquote.querySelector(`a[${QUOTE_SOURCE_SESSION_ATTRIBUTE}]`);
-  let attributionBlock: Element | null = sourceLink;
-  while (attributionBlock && attributionBlock.parentElement !== blockquote) {
-    attributionBlock = attributionBlock.parentElement;
-  }
+  const sourceLink = findAttributionLink(blockquote);
+  const attributionBlock = sourceLink?.parentElement ?? null;
 
   // One line per rendered line: a <br> is followed by the source's own
   // newline as text, which would otherwise count as a second break.
@@ -173,18 +189,21 @@ const SourceLinkedQuote = ({ children, onQuoteClick }: SourceLinkedQuoteProps) =
   ) => {
     // A quote inside a quote: the innermost one is the one clicked.
     event.stopPropagation();
-    const link = event.target instanceof Element ? event.target.closest('a') : null;
-    // Any other link in the quote keeps its own behaviour.
-    if (link && !link.hasAttribute(QUOTE_SOURCE_SESSION_ATTRIBUTE)) {
+    const quoteElement = event.currentTarget;
+    const control = event.target instanceof Element ? event.target.closest(NESTED_CONTROL_SELECTOR) : null;
+    // A control inside the quote keeps its own behaviour and nothing more: a
+    // code block's Copy button copies without also leaving for the source.
+    // Session links are the exception; in a quote they all lead to its source.
+    if (control && quoteElement.contains(control) && !control.hasAttribute(QUOTE_SOURCE_SESSION_ATTRIBUTE)) {
       return;
     }
     // Dragging over the quote to select some of it ends in a click too.
     const selection = window.getSelection();
-    if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) {
+    if (selection && !selection.isCollapsed && quoteElement.contains(selection.anchorNode)) {
       return;
     }
     event.preventDefault();
-    onQuoteClick(readQuoteReference(event.currentTarget));
+    onQuoteClick(readQuoteReference(quoteElement));
   };
 
   return (
@@ -192,9 +211,16 @@ const SourceLinkedQuote = ({ children, onQuoteClick }: SourceLinkedQuoteProps) =
       role="link"
       tabIndex={0}
       title={t('quote.goToSource')}
-      className="my-3 cursor-pointer border-l-2 border-primary/50 pl-4 italic text-muted-foreground transition-colors hover:border-primary hover:text-foreground focus-visible:border-primary focus-visible:text-foreground focus-visible:outline-none"
+      // Not `cursor-pointer`: on small screens the app makes everything with
+      // that class unselectable, and the text of a quote is still text to copy.
+      className="my-3 border-l-2 border-primary/50 pl-4 italic text-muted-foreground transition-colors [cursor:pointer] hover:border-primary hover:text-foreground focus-visible:border-primary focus-visible:text-foreground focus-visible:outline-none"
       onClick={openQuoteSource}
       onKeyDown={(event) => {
+        // Only for the quote itself: a key pressed on a button or a link
+        // inside it is that control's to act on.
+        if (event.target !== event.currentTarget) {
+          return;
+        }
         if (event.key === 'Enter' || event.key === ' ') {
           openQuoteSource(event);
         }

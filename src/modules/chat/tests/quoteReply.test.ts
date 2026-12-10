@@ -6,6 +6,7 @@ import {
   appendQuoteToDraft,
   buildQuoteBlock,
   parseQuoteSourceHref,
+  isQuoteAttribution,
   setPendingQuoteJump,
   takePendingQuoteJump,
 } from '@/modules/chat/utils/quoteReply';
@@ -80,16 +81,37 @@ test('a quote goes after what is already typed, so quotes stay in order', () => 
   );
 });
 
+test('a selected line that starts with a quote mark stays text inside the one quote', () => {
+  // Unescaped, `> > npm install` is a quote inside the quote, and the
+  // attribution under it would belong to the outer one only.
+  assert.equal(
+    buildQuoteBlock('Run this:\n> npm install\n  > indented prompt'),
+    '> Run this:\n> \\> npm install\n>   \\> indented prompt',
+  );
+  assert.equal(buildQuoteBlock('a > b'), '> a > b', 'a mark inside a line is already text');
+});
+
+test('only the mark and the session link make an attribution line', () => {
+  assert.equal(isQuoteAttribution('— Earlier work', 'Earlier work'), true);
+  assert.equal(isQuoteAttribution('  —  Earlier   work \n', 'Earlier work'), true);
+  assert.equal(isQuoteAttribution('see Earlier work for details', 'Earlier work'), false);
+  assert.equal(isQuoteAttribution('Earlier work', 'Earlier work'), false);
+});
+
+const QUOTED_AT = '2024-01-01T10:01:00.000Z';
+
 test('a pending jump is handed to the session it was requested for, once', () => {
-  setPendingQuoteJump('session-a', 'the quoted text');
+  setPendingQuoteJump('session-a', { quote: 'the quoted text', quotedAt: QUOTED_AT });
   assert.equal(takePendingQuoteJump('session-b'), null);
-  assert.equal(takePendingQuoteJump('session-a'), 'the quoted text');
+  // The time of the quoting turn travels with it: without it the session
+  // that opens could not tell the reply that was quoted from a later repeat.
+  assert.deepEqual(takePendingQuoteJump('session-a'), { quote: 'the quoted text', quotedAt: QUOTED_AT });
   assert.equal(takePendingQuoteJump('session-a'), null);
 });
 
 test('a pending jump that was never collected expires', () => {
   vi.useFakeTimers();
-  setPendingQuoteJump('session-a', 'the quoted text');
+  setPendingQuoteJump('session-a', { quote: 'the quoted text', quotedAt: QUOTED_AT });
   vi.advanceTimersByTime(61_000);
   assert.equal(takePendingQuoteJump('session-a'), null);
 });

@@ -165,6 +165,35 @@ test('the toolbar leaves when the selection is cleared', () => {
   assert.equal(isShown('toolbar'), false);
 });
 
+test('a toolbar dismissed with Escape stays away until something else is selected', () => {
+  renderTranscript();
+  selectWithMouse('reply');
+  // The selection changes once more without its text changing (a trailing
+  // space taken in), which leaves a sync on its way.
+  fireEvent(document, new Event('selectionchange'));
+
+  fireEvent.keyDown(document, { key: 'Escape' });
+  assert.equal(isShown('toolbar'), false);
+
+  act(() => {
+    vi.advanceTimersByTime(1000);
+  });
+  assert.equal(isShown('toolbar'), false, 'the sync that was already pending does not bring it back');
+
+  fireEvent.scroll(screen.getByTestId('transcript'));
+  act(() => {
+    vi.advanceTimersByTime(1000);
+  });
+  assert.equal(isShown('toolbar'), false, 'nor does a scroll, with the same text still selected');
+
+  act(() => {
+    window.getSelection()?.removeAllRanges();
+    fireEvent(document, new Event('selectionchange'));
+  });
+  selectWithMouse('reply');
+  assert.equal(isShown('toolbar'), true, 'selecting again asks for it again');
+});
+
 test("no toolbar is shown for text selected in the user's own turn", () => {
   renderTranscript();
   selectWithMouse('own-turn');
