@@ -12,6 +12,7 @@ import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { findSearchTargetIndex, resolveSearchWindowSize } from '@/modules/chat/utils/searchTargetLocator';
 import { readSelectedProvider } from '@/shared/selectedProvider';
 import type { SearchTarget } from '@/modules/chat/utils/searchTargetLocator';
+import { takePendingQuoteJump } from '@/modules/chat/utils/quoteReply';
 import { sideQuestionStore, useSideQuestions } from '@/modules/chat/hooks/useSideQuestions';
 import { mergeSideQuestions } from '@/modules/chat/utils/sideQuestions';
 
@@ -869,6 +870,15 @@ export function useChatSessionState({
         snippet: targetSnippet,
         timestamp: typeof targetTimestamp === 'string' ? targetTimestamp : undefined,
       });
+      return;
+    }
+
+    // A quote whose source is in this session was clicked in another one; the
+    // jump was left waiting for this session to open.
+    const pendingQuote = takePendingQuoteJump(selectedSession?.id);
+    if (pendingQuote) {
+      searchScrollActiveRef.current = true;
+      setSearchTarget({ quote: pendingQuote });
     }
   }, [selectedSession]);
 
@@ -880,7 +890,12 @@ export function useChatSessionState({
     setSearchTarget(null);
 
     const scrollToTarget = async () => {
-      if (!allMessagesLoadedRef.current && selectedSession && selectedProject) {
+      // A quote is usually taken from a reply still on screen, so the loaded
+      // page is tried first; a search hit can be anywhere and always needs
+      // the whole transcript.
+      const isLoadedQuoteSource = target.quote !== undefined
+        && findSearchTargetIndex(chatMessages, target) >= 0;
+      if (!allMessagesLoadedRef.current && !isLoadedQuoteSource && selectedSession && selectedProject) {
           try {
             // Load all messages into the store for search navigation
             const slot = await sessionStore.fetchFromServer(selectedSession.id, {
@@ -911,10 +926,16 @@ export function useChatSessionState({
       // Resolve the target against the loaded transcript rather than the DOM.
       // The store is the freshest source here: the `fetchFromServer` above has
       // landed but `chatMessages` is from the render that scheduled this effect.
-      const messagesForSearch = activeSessionIdRef.current
+      let messagesForSearch = activeSessionIdRef.current
         ? normalizedToChatMessages(sessionStore.getMessages(activeSessionIdRef.current))
         : chatMessages;
-      const targetIndex = findSearchTargetIndex(messagesForSearch, target);
+      let targetIndex = findSearchTargetIndex(messagesForSearch, target);
+      if (targetIndex < 0 && target.quote !== undefined) {
+        // A side question's answer can be quoted too, and it is only in the
+        // rendered list: the store holds the session's own turns.
+        messagesForSearch = chatMessages;
+        targetIndex = findSearchTargetIndex(messagesForSearch, target);
+      }
       if (targetIndex < 0) {
         // The target is not in the transcript at all. Scrolling somewhere
         // plausible would claim a hit that does not exist.
@@ -1161,6 +1182,15 @@ export function useChatSessionState({
     requestAnimationFrame(() => attempt(10));
   }, [chatMessages]);
 
+  // Scrolls to the reply a quote in a later turn was taken from, and flashes
+  // it. Goes through the search jump because it needs the same things: the
+  // rest of the transcript when the reply is on an older page, a window wide
+  // enough to render it, and no scroll at all when nothing matches.
+  const revealQuoteSource = useCallback((quote: string, quotedAt?: ChatMessage['timestamp']) => {
+    searchScrollActiveRef.current = true;
+    setSearchTarget({ quote, quotedAt });
+  }, []);
+
   return {
     chatMessages,
     addMessage,
@@ -1181,6 +1211,7 @@ export function useChatSessionState({
     visibleMessages,
     loadEarlierMessages,
     revealMessage,
+    revealQuoteSource,
     loadAllMessages,
     loadFullTranscript,
     allMessagesLoaded,

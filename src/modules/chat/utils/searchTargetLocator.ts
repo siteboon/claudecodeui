@@ -17,9 +17,29 @@ const MIN_SNIPPET_LENGTH = 10;
 /** The sidebar sends an elided fragment; only the leading part is reliable. */
 const MAX_SNIPPET_LENGTH = 80;
 
+/**
+ * A quote shorter than this, once reduced to its letters and digits, is too
+ * little to split into pieces: it matches whole or not at all.
+ */
+const MIN_QUOTE_FRAGMENT_LENGTH = 8;
+
+/** The size of the pieces a quote is cut into when it does not match whole. */
+const QUOTE_FRAGMENT_LENGTH = 24;
+
+/** The share of a quote's text that must be found in a message for a partial match to count. */
+const MIN_QUOTE_FRAGMENT_COVERAGE = 0.3;
+
 export type SearchTarget = {
   snippet?: string;
   timestamp?: string;
+  /**
+   * Text the user quoted from an earlier reply, as it was rendered. When set
+   * it is the whole target: the message it was said in is found by
+   * `findQuoteSourceIndex`, and `snippet` and `timestamp` are not consulted.
+   */
+  quote?: string;
+  /** The time of the turn carrying the quote; its source is looked for before that turn first. */
+  quotedAt?: ChatMessage['timestamp'];
 };
 
 /** Every field of a message that ends up as rendered text. */
@@ -48,6 +68,117 @@ function normalizeSearchSnippet(snippet: string): string {
 }
 
 /**
+ * Reduces text to its letters and digits, so a quote can be compared with the
+ * message it was selected from.
+ *
+ * The quote is what the browser rendered; the message is the markdown source.
+ * They differ in everything markdown spends on formatting — emphasis markers,
+ * list bullets, backticks, line breaks, the spacing around them — and in
+ * nothing else, so dropping all of it leaves two strings that can be compared
+ * directly.
+ */
+const toQuoteMatchText = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * The pieces a quote is looked for by when it does not appear whole: each line
+ * of it, cut into fixed-size runs. A selection that crossed a link (whose URL
+ * is in the source but not on screen) or ran over two messages still shares
+ * most of these with the message it started in.
+ */
+function toQuoteFragments(quote: string): string[] {
+  const fragments: string[] = [];
+  for (const line of quote.split('\n')) {
+    const text = toQuoteMatchText(line);
+    for (let start = 0; start < text.length; start += QUOTE_FRAGMENT_LENGTH) {
+      const fragment = text.slice(start, start + QUOTE_FRAGMENT_LENGTH);
+      if (fragment.length >= MIN_QUOTE_FRAGMENT_LENGTH) {
+        fragments.push(fragment);
+      }
+    }
+  }
+  return fragments;
+}
+
+/**
+ * Returns the index of the message a quote was taken from, or -1 when nothing
+ * in the loaded transcript says it.
+ *
+ * The user's own turns are never the source: a quote lives in one as `>` lines,
+ * so every turn that quotes a passage would otherwise match it. Among the
+ * rest, the nearest one before the quoting turn wins, since that is the reply
+ * the user was reading when they selected it; a later repeat of the same
+ * words is only used when nothing earlier has them.
+ */
+function findQuoteSourceIndex(
+  messages: ChatMessage[],
+  quote: string,
+  quotedAt?: ChatMessage['timestamp'],
+): number {
+  const needle = toQuoteMatchText(quote);
+  if (!needle) {
+    return -1;
+  }
+
+  const quotedAtTime = quotedAt === undefined ? NaN : new Date(quotedAt).getTime();
+  const isBeforeQuote = (message: ChatMessage): boolean => {
+    if (!Number.isFinite(quotedAtTime)) {
+      return true;
+    }
+    const messageTime = new Date(message.timestamp).getTime();
+    return !Number.isFinite(messageTime) || messageTime <= quotedAtTime;
+  };
+
+  // Nearest first: back from the quoting turn, then forward from it.
+  const candidates: number[] = [];
+  const laterCandidates: number[] = [];
+  for (const [index, message] of messages.entries()) {
+    if (message.type === 'user') {
+      continue;
+    }
+    if (isBeforeQuote(message)) {
+      candidates.unshift(index);
+    } else {
+      laterCandidates.push(index);
+    }
+  }
+  candidates.push(...laterCandidates);
+
+  const haystacks = new Map<number, string>();
+  for (const index of candidates) {
+    const haystack = toQuoteMatchText(getSearchableText(messages[index]));
+    if (haystack.includes(needle)) {
+      return index;
+    }
+    haystacks.set(index, haystack);
+  }
+
+  const fragments = toQuoteFragments(quote);
+  if (fragments.length === 0) {
+    return -1;
+  }
+  const fragmentsLength = fragments.reduce((total, fragment) => total + fragment.length, 0);
+
+  let bestIndex = -1;
+  let bestMatchedLength = 0;
+  for (const index of candidates) {
+    const haystack = haystacks.get(index) ?? '';
+    let matchedLength = 0;
+    for (const fragment of fragments) {
+      if (haystack.includes(fragment)) {
+        matchedLength += fragment.length;
+      }
+    }
+    // Strictly greater, so of two equal matches the nearer one is kept.
+    if (matchedLength > bestMatchedLength) {
+      bestMatchedLength = matchedLength;
+      bestIndex = index;
+    }
+  }
+
+  return bestMatchedLength >= fragmentsLength * MIN_QUOTE_FRAGMENT_COVERAGE ? bestIndex : -1;
+}
+
+/**
  * Returns the index of the best match, or -1 when the target is not in the
  * loaded transcript. The snippet is authoritative; the timestamp only breaks a
  * tie when no snippet matched, mirroring what the previous DOM scan did.
@@ -56,6 +187,10 @@ export function findSearchTargetIndex(
   messages: ChatMessage[],
   target: SearchTarget,
 ): number {
+  if (target.quote !== undefined) {
+    return findQuoteSourceIndex(messages, target.quote, target.quotedAt);
+  }
+
   if (target.snippet) {
     const phrase = normalizeSearchSnippet(target.snippet);
     if (phrase.length >= MIN_SNIPPET_LENGTH) {

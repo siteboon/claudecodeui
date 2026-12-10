@@ -270,6 +270,14 @@
     "forkFromHere": "Ab hier verzweigen",
     "answeredBy": "Beantwortet von {{model}}"
   },
+  "quote": {
+    "reply": "In Antwort zitieren",
+    "replyInNewSession": "In neuer Sitzung zitieren",
+    "copy": "Kopieren",
+    "menuLabel": "Aktionen für markierten Text",
+    "goToSource": "Zur zitierten Nachricht",
+    "untitledSource": "frühere Sitzung"
+  },
   "composer": {
     "permissionHeading": "Wie sollen Aktionen von {{provider}} genehmigt werden?",
     "permissionCycleHint": "Tab im Eingabefeld drücken, um den Modus zu wechseln",

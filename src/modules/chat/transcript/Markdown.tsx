@@ -17,12 +17,60 @@ import { SyntaxHighlighter } from '@/shared/syntaxHighlighter';
 import { usePaletteOps } from '@/modules/command-palette';
 import { buildSyntaxTheme } from '@/modules/chat/utils/syntaxHighlightTheme';
 import type { PrismStyleSheet } from '@/modules/chat/utils/syntaxHighlightTheme';
+import { parseQuoteSourceHref } from '@/modules/chat/utils/quoteReply';
+import type { QuoteReference } from '@/shared/types';
 
 type MarkdownProps = {
   children: React.ReactNode;
   className?: string;
   /** Render single newlines as hard line breaks (for user-typed messages). */
   breaks?: boolean;
+  /**
+   * Makes each blockquote a link to the reply it quotes. Given only for the
+   * user's own turns, where a blockquote is a quote they took from the
+   * transcript; a blockquote the model wrote has no source to go to.
+   */
+  onQuoteClick?: (reference: QuoteReference) => void;
+};
+
+/** Marks a quote's attribution link, carrying the id of the session it names. */
+const QUOTE_SOURCE_SESSION_ATTRIBUTE = 'data-quote-source-session';
+
+// The text of a rendered node with its line structure kept: `textContent`
+// alone would run the lines of a quote together at every <br>.
+const readRenderedText = (node: Node): string => {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return node.textContent ?? '';
+  }
+  if (node.nodeName === 'BR') {
+    return '\n';
+  }
+  return Array.from(node.childNodes, readRenderedText).join('');
+};
+
+// What a rendered quote quotes, and from where. The attribution line names the
+// source session but is not itself something the agent said, so the block
+// holding it is left out of the quoted text.
+const readQuoteReference = (blockquote: HTMLElement): QuoteReference => {
+  const sourceLink = blockquote.querySelector(`a[${QUOTE_SOURCE_SESSION_ATTRIBUTE}]`);
+  let attributionBlock: Element | null = sourceLink;
+  while (attributionBlock && attributionBlock.parentElement !== blockquote) {
+    attributionBlock = attributionBlock.parentElement;
+  }
+
+  // One line per rendered line: a <br> is followed by the source's own
+  // newline as text, which would otherwise count as a second break.
+  const quote = Array.from(blockquote.children)
+    .filter((block) => block !== attributionBlock)
+    .flatMap((block) => readRenderedText(block).split('\n'))
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('\n');
+
+  return {
+    quote,
+    sessionId: sourceLink?.getAttribute(QUOTE_SOURCE_SESSION_ATTRIBUTE) ?? null,
+  };
 };
 
 // Links to the wider web (or in-page anchors) keep normal browser navigation;
@@ -108,6 +156,53 @@ const remarkTableBreaks = () => (tree: Root) => {
     });
   };
   visit(tree);
+};
+
+type SourceLinkedQuoteProps = {
+  children?: React.ReactNode;
+  onQuoteClick: (reference: QuoteReference) => void;
+};
+
+// A blockquote in one of the user's own turns: a quote taken from the
+// transcript, which leads back to the reply it came from when activated.
+const SourceLinkedQuote = ({ children, onQuoteClick }: SourceLinkedQuoteProps) => {
+  const { t } = useTranslation('chat');
+
+  const openQuoteSource = (
+    event: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>,
+  ) => {
+    // A quote inside a quote: the innermost one is the one clicked.
+    event.stopPropagation();
+    const link = event.target instanceof Element ? event.target.closest('a') : null;
+    // Any other link in the quote keeps its own behaviour.
+    if (link && !link.hasAttribute(QUOTE_SOURCE_SESSION_ATTRIBUTE)) {
+      return;
+    }
+    // Dragging over the quote to select some of it ends in a click too.
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) {
+      return;
+    }
+    event.preventDefault();
+    onQuoteClick(readQuoteReference(event.currentTarget));
+  };
+
+  return (
+    <blockquote
+      role="link"
+      tabIndex={0}
+      title={t('quote.goToSource')}
+      className="my-3 cursor-pointer border-l-2 border-primary/50 pl-4 italic text-muted-foreground transition-colors hover:border-primary hover:text-foreground focus-visible:border-primary focus-visible:text-foreground focus-visible:outline-none"
+      onClick={openQuoteSource}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          openQuoteSource(event);
+        }
+      }}
+    >
+      {children}
+    </blockquote>
+  );
 };
 
 type CodeBlockProps = {
@@ -300,7 +395,7 @@ const markdownComponents = {
  * render model-authored markdown with this module's shared prose styling,
  * code highlighting and table rules.
  */
-function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 'className'>) {
+function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<MarkdownProps, 'className'>) {
   const content = useMemo(
     // The LaTeX pass runs second because it reads the code spans the fence pass
     // normalizes, and must leave the LaTeX inside them literal.
@@ -330,7 +425,36 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
   const components = useMemo(
     () => ({
       ...markdownComponents,
+      ...(onQuoteClick ? {
+        blockquote: ({ children: quoteChildren }: { children?: React.ReactNode }) => (
+          <SourceLinkedQuote onQuoteClick={onQuoteClick}>{quoteChildren}</SourceLinkedQuote>
+        ),
+      } : {}),
       a: ({ href, children: linkChildren }: { href?: string; children?: React.ReactNode }) => {
+        // A quote's attribution link names a session, not a file. Checked
+        // first because `/session/<id>` would otherwise pass for a path.
+        const quoteSourceSessionId = onQuoteClick ? parseQuoteSourceHref(href) : null;
+        if (onQuoteClick && quoteSourceSessionId) {
+          return (
+            <a
+              href={href}
+              {...{ [QUOTE_SOURCE_SESSION_ATTRIBUTE]: quoteSourceSessionId }}
+              className="cursor-pointer text-blue-600 hover:underline dark:text-blue-400"
+              onClick={(event) => {
+                event.preventDefault();
+                // Inside a quote the click carries on up to the blockquote,
+                // which opens the session at the quoted reply. On its own
+                // there is no reply to find, only the session to open.
+                if (!event.currentTarget.closest('blockquote')) {
+                  onQuoteClick({ quote: '', sessionId: quoteSourceSessionId });
+                }
+              }}
+            >
+              {linkChildren}
+            </a>
+          );
+        }
+
         // Prefer the href when it is a real path; otherwise fall back to the
         // link text, since models often emit `[src/foo.ts]()` with an empty href.
         const linkText = childrenToText(linkChildren);
@@ -380,7 +504,7 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
         );
       },
     }),
-    [openFileInEditor, openDirectory],
+    [openFileInEditor, openDirectory, onQuoteClick],
   );
 
   return (
@@ -403,10 +527,10 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
 export const MarkdownBody = memo(MarkdownBodyRenderer);
 
 /** Markdown in its own prose container. The form every non-streaming caller uses. */
-export const Markdown = memo(function Markdown({ children, className, breaks }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ children, className, breaks, onQuoteClick }: MarkdownProps) {
   return (
     <div className={className}>
-      <MarkdownBody breaks={breaks}>{children}</MarkdownBody>
+      <MarkdownBody breaks={breaks} onQuoteClick={onQuoteClick}>{children}</MarkdownBody>
     </div>
   );
 });

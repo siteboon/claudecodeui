@@ -148,3 +148,87 @@ test('the window always includes the target itself', () => {
     );
   }
 });
+
+/**
+ * A quote is what the browser rendered, while a message holds its markdown
+ * source, and the quoting turn itself repeats the text as `>` lines. These pin
+ * that a clicked quote still leads to the reply it was selected from.
+ */
+
+const quoteTranscript: ChatMessage[] = [
+  message('None of the three sells a **4-way** spike socket\nwith a `long` cable.', '2024-01-01T10:00:00.000Z'),
+  { type: 'user', content: '> None of the three sells a 4-way spike socket\n\nwhy not?', timestamp: '2024-01-01T10:01:00.000Z' },
+  message('Because retailers stock the 6-way version instead.', '2024-01-01T10:02:00.000Z'),
+];
+
+test('a quote matches the reply it was selected from despite the markdown around it', () => {
+  const index = findSearchTargetIndex(quoteTranscript, {
+    quote: 'None of the three sells a 4-way spike socket with a long cable.',
+  });
+  assert.equal(index, 0);
+});
+
+test('the turn that carries a quote is never its own source', () => {
+  const userOnly: ChatMessage[] = [quoteTranscript[1]];
+  assert.equal(findSearchTargetIndex(userOnly, { quote: 'None of the three sells a 4-way spike socket' }), -1);
+});
+
+test('of two replies with the quoted words, the nearest one before the quoting turn wins', () => {
+  const repeated: ChatMessage[] = [
+    message('the cache is stale', '2024-01-01T10:00:00.000Z'),
+    message('as I said, the cache is stale', '2024-01-01T10:05:00.000Z'),
+    { type: 'user', content: '> the cache is stale\n\nhow do I clear it?', timestamp: '2024-01-01T10:06:00.000Z' },
+    message('run the command; the cache is stale until then', '2024-01-01T10:07:00.000Z'),
+  ];
+
+  assert.equal(
+    findSearchTargetIndex(repeated, { quote: 'the cache is stale', quotedAt: '2024-01-01T10:06:00.000Z' }),
+    1,
+  );
+});
+
+test('a reply after the quoting turn is used only when nothing earlier has the words', () => {
+  const laterOnly: ChatMessage[] = [
+    message('something unrelated', '2024-01-01T10:00:00.000Z'),
+    { type: 'user', content: '> pasted from elsewhere entirely', timestamp: '2024-01-01T10:01:00.000Z' },
+    message('you wrote: pasted from elsewhere entirely', '2024-01-01T10:02:00.000Z'),
+  ];
+
+  assert.equal(
+    findSearchTargetIndex(laterOnly, { quote: 'pasted from elsewhere entirely', quotedAt: '2024-01-01T10:01:00.000Z' }),
+    2,
+  );
+});
+
+test('a quote selected across a link still finds its reply', () => {
+  // The URL is in the source but was never on screen, so the quote cannot
+  // match whole; the text on either side of the link still does.
+  const withLink: ChatMessage[] = [
+    message(
+      'You can read the [installation guide](https://example.com/docs/install) before running the setup script on the server.',
+      '2024-01-01T10:00:00.000Z',
+    ),
+    message('Unrelated reply about something else entirely.', '2024-01-01T10:01:00.000Z'),
+  ];
+
+  const index = findSearchTargetIndex(withLink, {
+    quote: 'You can read the installation guide before running the setup script on the server.',
+  });
+  assert.equal(index, 0);
+});
+
+test('a quote that no reply contains reports a miss', () => {
+  assert.equal(findSearchTargetIndex(quoteTranscript, { quote: 'words that were never said in this session' }), -1);
+});
+
+test('a quote is not resolved by timestamp when its text misses', () => {
+  const index = findSearchTargetIndex(quoteTranscript, {
+    quote: 'words that were never said in this session',
+    timestamp: '2024-01-01T10:02:00.000Z',
+  });
+  assert.equal(index, -1, 'a quote that matches nothing must not scroll to the nearest row');
+});
+
+test('a quote of nothing but punctuation reports a miss', () => {
+  assert.equal(findSearchTargetIndex(quoteTranscript, { quote: '…' }), -1);
+});
