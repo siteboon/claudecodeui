@@ -344,13 +344,11 @@ function ChatInterface({
     routeSessionId,
   });
 
-  // On WebSocket reconnect, request a bounded persisted-tail sync (deferred
-  // while Chat is hidden), then re-subscribe — the
-  // `chat_subscribed` ack restores or clears the activity indicator, replays
-  // missed live events, and re-attaches a still-running stream to this socket.
+  // On WebSocket reconnect, re-subscribe immediately so live events (including
+  // post-turn background follow-ups) attach and replay without waiting on HTTP,
+  // then request a bounded persisted-tail sync (deferred while Chat is hidden).
   const handleWebSocketReconnect = useCallback(async () => {
     if (!selectedProject || !selectedSession) return;
-    await requestLatestMessages(selectedSession.id, isActive);
     statusCheckSentAtRef.current.set(selectedSession.id, Date.now());
     sendMessage({
       type: 'chat.subscribe',
@@ -359,6 +357,7 @@ function ChatInterface({
         lastSeq: lastSeqRef.current.get(selectedSession.id) ?? 0,
       }],
     });
+    await requestLatestMessages(selectedSession.id, isActive);
   }, [isActive, requestLatestMessages, selectedProject, selectedSession, sendMessage]);
 
   useChatRealtimeHandlers({
