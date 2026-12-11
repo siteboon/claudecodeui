@@ -309,9 +309,19 @@ async function handleDeepLink(url) {
     return;
   }
 
+  const previousAccount = cloud.getAccount();
+  const email = parsed.searchParams.get('email');
+  // Another account starts from nothing, as after Disconnect. Otherwise the
+  // previous account's environments, notification connections and tabs stay,
+  // and are used with the new key. The device id is kept: the connect URL
+  // carried it.
+  if (!previousAccount?.email || previousAccount.email !== email) {
+    await clearCloudAccount();
+  }
   await cloud.saveFromCallback({
     apiKey,
-    email: parsed.searchParams.get('email'),
+    email,
+    deviceId: previousAccount?.deviceId,
   });
   pendingCloudConnectStartedAt = 0;
   await refreshCloudEnvironments({ showErrors: true });
@@ -564,6 +574,12 @@ async function openLocalInDesktop() {
 }
 
 async function openEnvironmentInDesktop(environment) {
+  // Disconnecting, or connecting another account, during the steps below closes
+  // this account's tabs, the placeholder included. The open must then not bring
+  // one back or call the API for it with the new key. A reconnect of the same
+  // account keeps the tabs, and the open goes on.
+  const accountGeneration = cloud.getAccountGeneration();
+  const accountChanged = () => cloud.getAccountGeneration() !== accountGeneration;
   const pendingTarget = getEnvironmentTarget(environment);
   const tabId = tabs.getTabIdForTarget(pendingTarget);
   const hadTab = Boolean(tabs.getTab(tabId));
@@ -590,6 +606,7 @@ async function openEnvironmentInDesktop(environment) {
       message: `${pendingTarget.name} is ${environment.status}.`,
       detail: 'CloudCLI can start it before opening the remote app.',
     });
+    if (accountChanged()) return getDesktopState();
 
     if (response.response !== 0) {
       if (!hadTab) {
@@ -614,8 +631,11 @@ async function openEnvironmentInDesktop(environment) {
   }
 
   let target = getEnvironmentTarget(nextEnvironment);
-  if (!(await hasCloudWebSession())) {
+  const hasWebSession = await hasCloudWebSession();
+  if (accountChanged()) return getDesktopState();
+  if (!hasWebSession) {
     target = await getEnvironmentLaunchTarget(nextEnvironment);
+    if (accountChanged()) return getDesktopState();
   }
 
   const usedBootstrap = Boolean(target.loadUrl);
