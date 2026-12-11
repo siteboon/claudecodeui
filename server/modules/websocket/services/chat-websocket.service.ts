@@ -782,11 +782,11 @@ function handleChatSubscribe(
 
     // Future live events for this run should land on the socket that asked —
     // this is what makes mid-stream page refreshes work for all providers.
-    // A session whose turn ended but whose background work is still going
-    // keeps producing events through the same writer (task progress, the
-    // turn the CLI pushes when a task reports), so a tab opened during that
-    // work attaches too; the registry keeps the run while the work lasts.
-    if (isProcessing || dependencies.runtime.hasBackgroundWork(sessionId)) {
+    // A session whose turn ended can still emit through the same writer after
+    // its last background task reports (for example, the follow-up turn the CLI
+    // pushes once `hasBackgroundWork` has already turned false), so attach to
+    // any run still held in the registry.
+    if (run) {
       chatRunRegistry.attachConnection(sessionId, ws);
     }
 
@@ -803,12 +803,36 @@ function handleChatSubscribe(
       timestamp: new Date().toISOString(),
     });
 
-    // Replay only for RUNNING runs, strictly after the ack. Completed runs
-    // are fully persisted to the provider transcript and served over REST —
-    // replaying them (e.g. after a page reload where the client's lastSeq is
-    // 0) would duplicate messages the history fetch already returned.
-    if (isProcessing) {
-      for (const event of chatRunRegistry.replayEvents(sessionId, lastSeq)) {
+    // Replay strictly after the ack. Running runs always replay from `lastSeq`
+    // (including 0 on a mid-stream reload). Completed runs replay only when
+    // `lastSeq > 0` (a live reconnect catching up on missed post-turn events
+    // such as task notifications or a background-agent follow-up turn); a fresh
+    // reload (`lastSeq === 0`) reads the persisted transcript over REST and
+    // must not receive duplicates. On completed runs, omit permission prompts
+    // already settled in the replay slice so replaying `permission_request`
+    // followed by `permission_resolved`/`permission_cancelled` does not flip
+    // an idle session back into processing without a subsequent `complete`.
+    if (isProcessing || (run && lastSeq > 0)) {
+      const replayEvents = chatRunRegistry.replayEvents(sessionId, lastSeq);
+      const settledPermissionIds = !isProcessing
+        ? new Set(
+            replayEvents.flatMap((event) =>
+              (event.kind === 'permission_resolved' || event.kind === 'permission_cancelled') &&
+              typeof event.requestId === 'string'
+                ? [event.requestId]
+                : [],
+            ),
+          )
+        : null;
+      for (const event of replayEvents) {
+        if (
+          settledPermissionIds &&
+          event.kind === 'permission_request' &&
+          typeof event.requestId === 'string' &&
+          settledPermissionIds.has(event.requestId)
+        ) {
+          continue;
+        }
         sendJson(ws, event);
       }
     }
