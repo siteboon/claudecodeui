@@ -111,6 +111,8 @@ export type ProjectSession = {
   forkedFromSessionId?: string | null;
   /** Ancestor context for Projects only; excluded from pagination and the Conversations feed. */
   forkAncestors?: ProjectSession[];
+  /** Whether the server wakes this session on a timer for a progress report. */
+  checkIn?: boolean;
   provider?: LLMProvider;
   __provider?: LLMProvider;
   // Tags the session with the owning project's DB `projectId` so UI handlers

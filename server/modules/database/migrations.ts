@@ -482,6 +482,12 @@ const addSessionPermissionModeColumn = (db: Database): void => {
   addColumnToTableIfNotExists(db, 'sessions', columnNames, 'permission_mode', 'TEXT');
 };
 
+/** Adds `check_in_user_id`; existing rows stay NULL, so check-ins start off. */
+const addSessionCheckInColumn = (db: Database): void => {
+  const columnNames = getTableInfo(db, 'sessions').map((column) => column.name);
+  addColumnToTableIfNotExists(db, 'sessions', columnNames, 'check_in_user_id', 'INTEGER');
+};
+
 /**
  * Adds the reasoning-effort metadata columns to the custom-model library.
  *
@@ -560,6 +566,7 @@ export const runMigrations = (db: Database) => {
     addSessionEffortColumn(db);
     addSessionPermissionModeColumn(db);
     addForkedFromSessionIdColumn(db);
+    addSessionCheckInColumn(db);
     // Create after legacy session-table repairs so the foreign key names the canonical app id.
     db.exec(SESSION_PINS_TABLE_SCHEMA_SQL);
     ensureProjectsForSessionPaths(db);

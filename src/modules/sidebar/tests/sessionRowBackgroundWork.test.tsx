@@ -38,10 +38,10 @@ const PROJECT = { projectId: 'project-1', name: 'project-1', displayName: 'proje
 // Touched a minute ago, so the green "recently active" dot would apply.
 const SESSION = { id: 's1', summary: 'session one', lastActivity: '2026-08-21T09:59:00.000Z', __provider: 'claude' } as unknown as SessionWithProvider;
 
-const renderRow = (state: { isProcessing: boolean; hasBackgroundWork: boolean }) => render(
+const renderRow = (state: { isProcessing: boolean; hasBackgroundWork: boolean }, session = SESSION) => render(
   React.createElement(SidebarSessionItem, {
     project: PROJECT,
-    session: SESSION,
+    session,
     selectedSession: null,
     needsAttention: false,
     currentTime: NOW,
@@ -89,4 +89,17 @@ test('a response in flight still spins and shows no dot', () => {
   assert.equal(container.querySelector('[role="status"]'), null);
   assert.equal(container.querySelectorAll('.animate-spin').length, 1);
   assert.equal(recordedOptionsProps[0].isProcessing, true);
+});
+
+test('a session with progress check-ins on shows the alarm clock and tells its menu', () => {
+  const session = { ...SESSION, checkIn: true } as SessionWithProvider;
+  const { getByTitle } = renderRow({ isProcessing: false, hasBackgroundWork: false }, session);
+
+  assert.ok(getByTitle('Progress check-ins are on'));
+  assert.equal(recordedOptionsProps.at(-1)?.checkIn, true);
+});
+
+test('a session whose check-in state is unknown keeps it unknown for its menu', () => {
+  renderRow({ isProcessing: false, hasBackgroundWork: false });
+  assert.equal(recordedOptionsProps.at(-1)?.checkIn, undefined);
 });

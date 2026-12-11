@@ -18,6 +18,8 @@ type SessionRow = {
   permission_mode: string | null;
   /** The app session this one was branched from; NULL unless it is a fork. */
   forked_from_session_id: string | null;
+  /** Who turned on periodic progress check-ins; NULL while they are off. */
+  check_in_user_id: number | null;
   isArchived: number;
   created_at: string;
   updated_at: string;
@@ -41,7 +43,7 @@ function preservePinsOnReplacement(sourceId: string, targetId: string, replace: 
 }
 
 const SESSION_ROW_COLUMNS =
-  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, model, effort, permission_mode, forked_from_session_id, isArchived, created_at, updated_at';
+  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, model, effort, permission_mode, forked_from_session_id, check_in_user_id, isArchived, created_at, updated_at';
 
 const SQLITE_UTC_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 
@@ -881,6 +883,20 @@ export const sessionsDb = {
        SET isArchived = ?
        WHERE session_id = ?`
     ).run(isArchived ? 1 : 0, sessionId);
+  },
+
+  /** Turns periodic progress check-ins on (for `userId`) or off (`null`). */
+  setSessionCheckIn(sessionId: string, userId: number | null): void {
+    getConnection()
+      .prepare('UPDATE sessions SET check_in_user_id = ? WHERE session_id = ?')
+      .run(userId, sessionId);
+  },
+
+  /** The visible sessions that get periodic progress check-ins. */
+  listCheckInSessions(): SessionRow[] {
+    return getConnection()
+      .prepare(`SELECT ${SESSION_ROW_COLUMNS} FROM sessions WHERE check_in_user_id IS NOT NULL AND isArchived = 0`)
+      .all() as SessionRow[];
   },
 
   deleteSessionById(sessionId: string): boolean {

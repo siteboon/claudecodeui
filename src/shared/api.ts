@@ -307,6 +307,9 @@ export const api = {
     create: (body: { sessionId: string; content: string; scheduledFor: string; options?: unknown }) =>
       post('/api/scheduled-messages', body),
     cancel: (id: string) => del(`/api/scheduled-messages/${encodeURIComponent(id)}`),
+    // Periodic progress check-ins: the server wakes the session on a timer.
+    setCheckIn: (sessionId: string, enabled: boolean) =>
+      put(`/api/scheduled-messages/check-ins/${encodeURIComponent(sessionId)}`, { enabled }),
   },
 
   // Workspace file tree
