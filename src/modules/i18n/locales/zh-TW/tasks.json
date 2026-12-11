@@ -43,7 +43,8 @@
     "willStart": "TaskMaster 初始化將自動開始",
     "completed": "TaskMaster 設定完成！您現在可以關閉此視窗。",
     "closeButton": "關閉",
-    "closeContinueButton": "關閉並繼續"
+    "closeContinueButton": "關閉並繼續",
+    "statusUnavailable": "無法檢查 TaskMaster 的安裝狀態。請重新整理頁面後再試一次。"
   },
   "helpGuide": {
     "title": "開始使用 TaskMaster",

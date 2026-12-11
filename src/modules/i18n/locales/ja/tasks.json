@@ -43,7 +43,8 @@
     "willStart": "TaskMasterの初期化が自動的に開始されます",
     "completed": "TaskMasterのセットアップが完了しました！このウィンドウを閉じることができます。",
     "closeButton": "閉じる",
-    "closeContinueButton": "閉じて続ける"
+    "closeContinueButton": "閉じて続ける",
+    "statusUnavailable": "TaskMaster のインストールを確認できませんでした。ページを再読み込みしてもう一度お試しください。"
   },
   "helpGuide": {
     "title": "TaskMasterを始める",
