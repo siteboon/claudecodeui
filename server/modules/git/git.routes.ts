@@ -984,9 +984,9 @@ router.get('/commits', async (req, res) => {
       ? Math.min(parsedLimit, 100)
       : 10;
 
-    // Branches/remotes/tags (not --all, which would drag in refs/stash) with
-    // `--topo-order` guarantee children appear before their parents across
-    // every branch, which the frontend lane-assignment relies on.
+    // Include HEAD for detached commits, but tolerate an unborn HEAD.
+    // Branches/remotes/tags (not --all, which would drag in refs/stash) and
+    // `--topo-order` keep children before their parents for graph lane assignment.
     // `--shortstat` replaces the previous per-commit `git show --stat` calls.
     const { stdout } = await spawnAsync(
       'git',
@@ -995,11 +995,14 @@ router.get('/commits', async (req, res) => {
         '--branches',
         '--remotes',
         '--tags',
+        '--ignore-missing',
         '--topo-order',
         '--shortstat',
         `--pretty=format:${GIT_LOG_PRETTY_FORMAT}`,
         '--date=iso-strict',
-        '-n', String(safeLimit)
+        '-n', String(safeLimit),
+        'HEAD',
+        '--',
       ],
       { cwd: projectPath },
     );
