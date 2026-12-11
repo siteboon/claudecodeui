@@ -3,6 +3,7 @@ import {
   getStoredAuthToken,
   storeAuthToken,
 } from '@/shared/authToken';
+import type { AutoLearnLearner, AutoLearnProposal } from '@/shared/types';
 import { IS_PLATFORM } from '@/shared/utils';
 import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
 
@@ -607,6 +608,23 @@ export const api = {
       removeSecret: () => del('/api/notifications/webhook/secret'),
       sendTest: () => post('/api/notifications/webhook/test'),
     },
+  },
+
+  // Auto learn: the session hooks in each CLI's config and the one learner model.
+  autoLearn: {
+    status: () => get('/api/auto-learn'),
+    update: (change: { enabled?: boolean; learner?: AutoLearnLearner }) => put('/api/auto-learn', change),
+    // Records in Codex the approval the user gives for the installed session hook.
+    approveCodexHook: () => post('/api/auto-learn/codex-approval'),
+    // What the learner proposed and the user has not decided on yet. Approving
+    // writes the proposal's change; both answers return the proposals still waiting.
+    proposals: () => get('/api/auto-learn/proposals'),
+    proposalCount: () => get('/api/auto-learn/proposals/count'),
+    // `reviewed` is the file and the imports the proposal's card showed. The server
+    // answers 409 when the proposal goes elsewhere by now.
+    approveProposal: (proposalId: string, reviewed: Pick<AutoLearnProposal, 'targetPath' | 'targetImports'>) =>
+      post(`/api/auto-learn/proposals/${encodeURIComponent(proposalId)}/approve`, reviewed),
+    dismissProposal: (proposalId: string) => del(`/api/auto-learn/proposals/${encodeURIComponent(proposalId)}`),
   },
 
   plugins: {

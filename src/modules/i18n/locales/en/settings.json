@@ -50,6 +50,53 @@
     "resetToDefaults": "Reset to Defaults",
     "cancelChanges": "Cancel Changes"
   },
+  "autoLearn": {
+    "title": "Auto learn",
+    "description": "When a session has been quiet for a few minutes, the learner model reads its transcript and proposes additions to your instruction files and new skills. The proposals wait below, and a change is written only when you approve it.",
+    "enable": "Learn from finished sessions",
+    "enableDescription": "Adds a session hook to the configuration of Claude Code and Codex. Turning it off removes that hook and leaves the rest of the file as it is.",
+    "modelsTitle": "Learner model",
+    "modelsDescription": "One model analyses the sessions of every agent. The list holds the models of each agent that is set up on this machine.",
+    "providers": {
+      "claude": "Claude Code",
+      "codex": "Codex"
+    },
+    "model": "Model",
+    "modelLabel": "Learner model",
+    "runsThrough": "Runs through {{provider}}",
+    "hooksTitle": "Session hooks",
+    "hooksDescription": "Each agent reports its sessions through a hook in its own configuration.",
+    "hookInstalled": "Hook installed in {{path}}",
+    "hookNotInstalled": "No hook in {{path}}",
+    "codexApproval": "Codex runs a new hook once you approve it: start Codex and enter /hooks.",
+    "codexApproved": "Codex has your approval and runs it.",
+    "codexNeedsApproval": "Codex runs a new hook once you approve it. This is the command it will run:",
+    "approve": "Approve in Codex",
+    "notAvailable": "Not set up on this machine",
+    "proposals": {
+      "title": "Proposals",
+      "description": "What the learner proposed from your sessions. Approve writes the change to the file named on the card. Dismiss drops the proposal and writes nothing.",
+      "empty": "No proposals are waiting.",
+      "kinds": {
+        "instruction": {
+          "project": "Project instruction",
+          "user": "User instruction"
+        },
+        "skill": {
+          "project": "Project skill",
+          "user": "User skill"
+        }
+      },
+      "from": "{{provider}} session in {{cwd}}",
+      "appendsTo": "Appends to",
+      "creates": "Creates",
+      "startsWithImports": "The new file starts with {{imports}}, and Claude Code keeps reading AGENTS.md through it.",
+      "reason": "Why: {{reason}}",
+      "approve": "Approve",
+      "deciding": "Working…",
+      "dismiss": "Dismiss"
+    }
+  },
   "voiceSettings": {
     "title": "Voice",
     "description": "Speech-to-text input and read-aloud, via an OpenAI-compatible audio backend.",
@@ -129,6 +176,7 @@
     "appearance": "Appearance",
     "git": "Git",
     "apiTokens": "API & Tokens",
+    "autoLearn": "Auto learn",
     "voice": "Voice",
     "tasks": "Tasks",
     "browser": "Browser",

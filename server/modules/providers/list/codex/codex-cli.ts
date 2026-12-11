@@ -297,8 +297,8 @@ export function createCodexProcessEnv(cli: CodexCli, baseEnv: NodeJS.ProcessEnv 
 /**
  * Used by the websocket module's Shell tab, through the providers barrel, to
  * start the Codex that chats run rather than whichever `codex` the shell's
- * PATH finds first. Program and arguments, unquoted; null when no Codex is
- * installed.
+ * PATH finds first, and by the Auto learn module for its learner runs.
+ * Program and arguments, unquoted; null when no Codex is installed.
  */
 export function resolveCodexCommandLine(): string[] | null {
   const cli = resolveCodexCli();

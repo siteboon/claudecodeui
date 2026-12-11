@@ -30,6 +30,7 @@ import {
 import { taskmasterRoutes } from './modules/taskmaster/index.js';
 import { commandsRoutes } from './modules/commands/index.js';
 import { settingsRoutes } from './modules/settings/index.js';
+import { autoLearnRoutes, refreshAutoLearnHooks } from './modules/auto-learn/index.js';
 import { createSystemModule } from './modules/system/index.js';
 import { createAgentModule } from './modules/agent/index.js';
 import projectModuleRoutes from './modules/projects/projects.routes.js';
@@ -189,6 +190,9 @@ app.use('/api/commands', authenticateToken, parseAuthenticatedBody, commandsRout
 
 // Settings API Routes (protected)
 app.use('/api/settings', authenticateToken, parseAuthenticatedBody, settingsRoutes);
+
+// Auto learn settings: the session hooks and the learner models (protected)
+app.use('/api/auto-learn', authenticateToken, parseAuthenticatedBody, autoLearnRoutes);
 
 app.use('/api/system', authenticateToken, parseAuthenticatedBody, systemRoutes);
 
@@ -406,6 +410,9 @@ async function startServer() {
                 .catch((error) => {
                     console.warn('[WARN] Could not check for leftover OpenCode servers:', getErrorMessage(error));
                 });
+
+            // An enabled Auto learn install follows this build's hook script and CLI paths.
+            void refreshAutoLearnHooks();
 
             // Start watching the projects folder for changes
             await initializeSessionsWatcher();

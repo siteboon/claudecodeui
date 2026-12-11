@@ -2,6 +2,7 @@ import {
   Bell,
   Bot,
   GitBranch,
+  GraduationCap,
   Info,
   KeyRound,
   ListChecks,
@@ -59,6 +60,7 @@ export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
   { id: 'appearance', label: 'Appearance', keywords: 'appearance theme dark light language', icon: Palette },
   { id: 'git', label: 'Git', keywords: 'git github commits', icon: GitBranch },
   { id: 'api', label: 'API Tokens', keywords: 'api tokens auth keys', icon: KeyRound },
+  { id: 'autoLearn', label: 'Auto learn', keywords: 'auto learn hook memory instructions review', icon: GraduationCap },
   { id: 'tasks', label: 'Tasks', keywords: 'tasks taskmaster', icon: ListChecks },
   { id: 'browser', label: 'Browser', keywords: 'browser playwright chromium automation', icon: MonitorPlay },
   { id: 'notifications', label: 'Notifications', keywords: 'notifications alerts push', icon: Bell },
@@ -271,3 +273,21 @@ export const PLUGIN_TRANSLATION_KEYS = {
   'glm-usage': 'glmUsagePlugin',
   'agent-monitor': 'agentMonitorPlugin',
 } as const;
+
+// ---------------------------
+
+//----------------- AUTO LEARN ------------
+
+/**
+ * Window event fired after an Auto learn proposal was approved or dismissed in Settings.
+ * Dispatch it whenever the number of waiting proposals changes on this page: the sidebar
+ * reads its count again at once.
+ */
+export const AUTO_LEARN_PROPOSALS_CHANGED_EVENT = 'auto-learn:proposals-changed';
+
+/**
+ * How often the page asks the server for the Auto learn proposals that wait, in milliseconds.
+ * Proposals arrive minutes after a session went quiet, with nothing pushed to the page. Use it
+ * for the count of the sidebar cue and for the card list in Settings.
+ */
+export const AUTO_LEARN_PROPOSALS_CHECK_INTERVAL_MS = 2 * 60_000;

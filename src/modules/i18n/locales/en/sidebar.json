@@ -136,6 +136,11 @@
     "deleteSessionsPartialFailure_one": "{{count}} session out of {{total}} could not be deleted. Please try again.",
     "deleteSessionsPartialFailure_other": "{{count}} of {{total}} sessions could not be deleted. Please try again."
   },
+  "autoLearn": {
+    "proposalsWaiting_one": "{{count}} proposal to review",
+    "proposalsWaiting_other": "{{count}} proposals to review",
+    "proposalsHint": "Auto learn"
+  },
   "version": {
     "updateAvailable": "Update available",
     "restartRequired": "Update installed — restart the server to apply"
