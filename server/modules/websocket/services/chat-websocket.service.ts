@@ -808,9 +808,31 @@ function handleChatSubscribe(
     // `lastSeq > 0` (a live reconnect catching up on missed post-turn events
     // such as task notifications or a background-agent follow-up turn); a fresh
     // reload (`lastSeq === 0`) reads the persisted transcript over REST and
-    // must not receive duplicates.
+    // must not receive duplicates. On completed runs, omit permission prompts
+    // already settled in the replay slice so replaying `permission_request`
+    // followed by `permission_resolved`/`permission_cancelled` does not flip
+    // an idle session back into processing without a subsequent `complete`.
     if (isProcessing || (run && lastSeq > 0)) {
-      for (const event of chatRunRegistry.replayEvents(sessionId, lastSeq)) {
+      const replayEvents = chatRunRegistry.replayEvents(sessionId, lastSeq);
+      const settledPermissionIds = !isProcessing
+        ? new Set(
+            replayEvents.flatMap((event) =>
+              (event.kind === 'permission_resolved' || event.kind === 'permission_cancelled') &&
+              typeof event.requestId === 'string'
+                ? [event.requestId]
+                : [],
+            ),
+          )
+        : null;
+      for (const event of replayEvents) {
+        if (
+          settledPermissionIds &&
+          event.kind === 'permission_request' &&
+          typeof event.requestId === 'string' &&
+          settledPermissionIds.has(event.requestId)
+        ) {
+          continue;
+        }
         sendJson(ws, event);
       }
     }

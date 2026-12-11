@@ -196,6 +196,49 @@ test('a reconnecting tab with lastSeq > 0 replays missed events while background
   });
 });
 
+test('replaying a completed run omits already-settled permission_request events while keeping unresolved ones deliverable', async () => {
+  await withIsolatedDatabase(async () => {
+    const firstTab = createFakeSocket();
+    const run = startAndCompleteRun(firstTab);
+    const seenSeq = Number(firstTab.frames.at(-1)?.seq);
+
+    // While disconnected, follow-up turn asks for permission req-settled and resolves it,
+    // cancels req-cancelled, and opens req-open which is still awaiting an answer.
+    firstTab.readyState = 3;
+    run.writer.send({ kind: 'permission_request', provider: 'claude', sessionId: 'native-1', requestId: 'req-settled', toolName: 'Bash' } as never);
+    run.writer.send({ kind: 'permission_resolved', provider: 'claude', sessionId: 'native-1', requestId: 'req-settled' } as never);
+    run.writer.send({ kind: 'permission_request', provider: 'claude', sessionId: 'native-1', requestId: 'req-cancelled', toolName: 'Bash' } as never);
+    run.writer.send({ kind: 'permission_cancelled', provider: 'claude', sessionId: 'native-1', requestId: 'req-cancelled', reason: 'timeout' } as never);
+    run.writer.send({ kind: 'permission_request', provider: 'claude', sessionId: 'native-1', requestId: 'req-open', toolName: 'AskUserQuestion' } as never);
+
+    const reconnectedTab = createFakeSocket();
+    handleChatConnection(
+      reconnectedTab as never,
+      { user: { id: 1 } } as never,
+      { runtime: { hasBackgroundWork: () => false, getPendingApprovalsForSession: () => [] } as never },
+    );
+    reconnectedTab.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: SESSION_ID, lastSeq: seenSeq }] }));
+    await settle();
+
+    const replayed = reconnectedTab.frames.slice(1);
+    assert.equal(
+      replayed.some((frame) => frame.kind === 'permission_request' && frame.requestId === 'req-settled'),
+      false,
+      'already-resolved permission_request must not be replayed on a completed run',
+    );
+    assert.equal(
+      replayed.some((frame) => frame.kind === 'permission_request' && frame.requestId === 'req-cancelled'),
+      false,
+      'already-cancelled permission_request must not be replayed on a completed run',
+    );
+    assert.equal(
+      replayed.some((frame) => frame.kind === 'permission_request' && frame.requestId === 'req-open'),
+      true,
+      'unresolved permission_request must remain deliverable on replay',
+    );
+  });
+});
+
 test('a completed run stays registered while its session still has background work', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
