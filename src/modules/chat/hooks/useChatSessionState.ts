@@ -18,6 +18,9 @@ import { mergeSideQuestions } from '@/modules/chat/utils/sideQuestions';
 
 const INITIAL_VISIBLE_MESSAGES = 100;
 
+/** How far past the load-earlier trigger (100px) the user must scroll away before the "load all" prompt re-arms. */
+const TOP_REARM_DISTANCE_PX = 200;
+
 /** Messages kept below a search hit so it lands mid-viewport rather than at the edge. */
 const SEARCH_TARGET_CONTEXT_MESSAGES = 20;
 
@@ -224,6 +227,14 @@ export function useChatSessionState({
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const wasNearTopRef = useRef(false);
+  // One rAF slot for the coalesced scroll handler: the native `scroll` event,
+  // wheel and touchmove all funnel through `handleScroll`, and on iOS a drag
+  // emits a touchmove per finger sample — each would otherwise pay a forced
+  // layout read plus possible state work mid-gesture.
+  const scrollFrameRef = useRef<number | null>(null);
+  // Marks an event that arrived while a frame was pending, so the last event of
+  // a burst (its final geometry) still runs after the coalesced one.
+  const scrollTrailingRef = useRef(false);
   // The sidebar-search hit this transcript still owes the user a scroll to.
   // State rather than a ref because resolving it widens the render window,
   // and it is cleared once the row is on screen or the retries run out.
@@ -542,7 +553,8 @@ export function useChatSessionState({
     [hasMoreMessages, isActive, isLoadingMoreMessages, selectedProject, selectedSession, sessionStore],
   );
 
-  const handleScroll = useCallback(async () => {
+  // The raw scroll handler. Runs at most once per animation frame — see `handleScroll`.
+  const processScrollEvent = useCallback(async () => {
     if (!isActive) return;
     const container = scrollContainerRef.current;
     if (!container) return;
@@ -568,7 +580,10 @@ export function useChatSessionState({
           loadAllOverlayTimerRef.current = null;
         }, 2500);
       }
-    } else if (!scrolledNearTop) {
+    } else if (container.scrollTop > TOP_REARM_DISTANCE_PX) {
+      // Hysteresis: re-arm only once clearly past the 100px trigger, so
+      // hovering across that boundary does not remount the overlay (and its
+      // above-the-messages height) on every crossing.
       wasNearTopRef.current = false;
     }
 
@@ -582,6 +597,34 @@ export function useChatSessionState({
       if (didLoad) topLoadLockRef.current = true;
     }
   }, [hasMoreMessages, isActive, isNearBottom, loadOlderMessages]);
+
+  // Latest raw handler for a coalesced frame to run. `processScrollEvent`'s
+  // identity changes with its pagination dependencies (for example when an
+  // older-page request settles); a frame armed before that change must process
+  // the newest closure rather than being cancelled with the stale one.
+  const processScrollRef = useRef(processScrollEvent);
+  useEffect(() => {
+    processScrollRef.current = processScrollEvent;
+  }, [processScrollEvent]);
+
+  // Scroll, wheel and touchmove coalesced onto one run per frame. Each event
+  // only arms the frame; a burst's trailing event re-arms once more so its
+  // final geometry is processed.
+  const handleScroll = useCallback(() => {
+    if (scrollFrameRef.current !== null) {
+      scrollTrailingRef.current = true;
+      return;
+    }
+    const runFrame = () => {
+      scrollFrameRef.current = null;
+      void processScrollRef.current();
+      if (scrollTrailingRef.current) {
+        scrollTrailingRef.current = false;
+        scrollFrameRef.current = requestAnimationFrame(runFrame);
+      }
+    };
+    scrollFrameRef.current = requestAnimationFrame(runFrame);
+  }, []);
 
   const wasChatActiveRef = useRef(isActive);
   useLayoutEffect(() => {
@@ -636,6 +679,13 @@ export function useChatSessionState({
     topLoadLockRef.current = false;
     pendingScrollRestoreRef.current = null;
     wasNearTopRef.current = false;
+    // A pending coalesced scroll frame was armed against the outgoing session;
+    // drop it so it does not process the incoming transcript's geometry.
+    if (scrollFrameRef.current !== null) {
+      cancelAnimationFrame(scrollFrameRef.current);
+      scrollFrameRef.current = null;
+    }
+    scrollTrailingRef.current = false;
     setIsUserScrolledUp(false);
   }, [selectedProject?.projectId, selectedSession?.id]);
 
@@ -1066,7 +1116,16 @@ export function useChatSessionState({
     const container = scrollContainerRef.current;
     if (!container) return;
     container.addEventListener('scroll', handleScroll);
-    return () => container.removeEventListener('scroll', handleScroll);
+    return () => {
+      container.removeEventListener('scroll', handleScroll);
+      // A coalesced frame holding the outgoing handler identity must not fire
+      // after the swap (or after unmount) with stale closure state.
+      if (scrollFrameRef.current !== null) {
+        cancelAnimationFrame(scrollFrameRef.current);
+        scrollFrameRef.current = null;
+      }
+      scrollTrailingRef.current = false;
+    };
   }, [handleScroll]);
 
   // "Load all" overlay visibility is driven by scroll-to-top in handleScroll;
