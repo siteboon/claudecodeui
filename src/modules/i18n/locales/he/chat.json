@@ -296,6 +296,14 @@
     "forkFromHere": "פיצול מכאן",
     "answeredBy": "נענה על ידי {{model}}"
   },
+  "quote": {
+    "reply": "ציטוט בתשובה",
+    "replyInNewSession": "ציטוט בסשן חדש",
+    "copy": "העתקה",
+    "menuLabel": "פעולות לטקסט המסומן",
+    "goToSource": "מעבר להודעה המצוטטת",
+    "untitledSource": "סשן קודם"
+  },
   "export": {
     "trigger": "ייצוא השיחה",
     "heading": "ייצוא בתור",

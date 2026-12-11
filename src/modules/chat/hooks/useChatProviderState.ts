@@ -1232,12 +1232,28 @@ export function useChatProviderState({
     applyProviderCatalog(targetProvider, body.data.models);
   }, [applyProviderCatalog]);
 
+  /**
+   * Applies the catalog the server built from a new Amazon Bedrock listing.
+   * A remembered model the listing no longer holds moves to `DEFAULT`, as it
+   * does after `setCustomModelsOnly`.
+   */
+  const refreshProviderModels = useCallback(async (targetProvider: LLMProvider) => {
+    const response = await api.providers.refreshModels(targetProvider);
+    const body = (await response.json()) as ProviderModelMutationApiResponse;
+    if (!response.ok || !body.success || !body.data?.models) {
+      throw new Error(body.error?.message || 'Unable to refresh the model list.');
+    }
+
+    applyProviderCatalog(targetProvider, body.data.models);
+  }, [applyProviderCatalog]);
+
   const providerModelActions = useMemo<ProviderModelActions>(() => ({
     create: createCustomModel,
     update: updateCustomModel,
     remove: removeCustomModel,
     setCustomModelsOnly,
-  }), [createCustomModel, removeCustomModel, setCustomModelsOnly, updateCustomModel]);
+    refresh: refreshProviderModels,
+  }), [createCustomModel, refreshProviderModels, removeCustomModel, setCustomModelsOnly, updateCustomModel]);
 
   return {
     provider,

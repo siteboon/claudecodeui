@@ -1988,6 +1988,13 @@ export function useChatComposerState({
 
   const cancelEditMessage = useCallback(() => {
     setEditingAnchorId(null);
+    // The stored draft is cleared here as well as through `setInput`: a
+    // cancel made on the way out of the session (quoting into a new one)
+    // is followed by a scope change before the state write is persisted, and
+    // the edited text would otherwise be waiting as a draft on return.
+    if (draftScopeRef.current) {
+      writeDraftText(draftScopeRef.current, '');
+    }
     setInput('');
     inputValueRef.current = '';
   }, [setInput]);
