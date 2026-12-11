@@ -12,7 +12,7 @@ import {
   sessionsDb,
   userDb,
 } from '@/modules/database/index.js';
-import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
+import { providerModelsService, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import type { LLMProvider } from '@/shared/types.js';
 import { IS_PLATFORM } from '@/shared/utils.js';
@@ -54,8 +54,13 @@ export function createAgentModule(externalDependencies: AgentExternalDependencie
       getSessionByProviderSessionId: (providerSessionId) => sessionsDb.getSessionByProviderSessionId(providerSessionId),
       createAppSession: (provider, projectPath, initialMessage) =>
         sessionsService.createAppSession(provider as LLMProvider, projectPath, initialMessage),
+      fetchHistory: (sessionId, options) => sessionsService.fetchHistory(sessionId, options),
     },
     runs: chatRunRegistry,
+    runtime: {
+      abort: (provider, sessionId) => providerRuntimeService.abort(provider as LLMProvider, sessionId),
+      getPendingApprovalsForSession: (sessionId) => providerRuntimeService.getPendingApprovalsForSession(sessionId),
+    },
     GithubClient: Octokit,
     ...externalDependencies,
   });

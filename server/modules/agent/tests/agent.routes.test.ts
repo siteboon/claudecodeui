@@ -530,7 +530,14 @@ test('Agent session status reports whether a run is in progress without starting
   });
   await withAgentServer(dependencies, async (baseUrl) => {
     const byProvider = await (await fetch(`${baseUrl}/api/agent/sessions/prov-1`)).json() as Record<string, unknown>;
-    assert.deepEqual(byProvider, { sessionId: 'app-1', providerSessionId: 'prov-1', provider: 'codex', processing: true });
+    assert.deepEqual(byProvider, {
+      sessionId: 'app-1',
+      providerSessionId: 'prov-1',
+      provider: 'codex',
+      processing: true,
+      needsInput: false,
+      pendingApprovalCount: 0,
+    });
     processing = false;
     assert.equal(((await (await fetch(`${baseUrl}/api/agent/sessions/app-1`)).json()) as { processing: boolean }).processing, false);
     assert.equal((await fetch(`${baseUrl}/api/agent/sessions/nope`)).status, 404);
@@ -544,4 +551,165 @@ test('Agent route enforces an explicitly requested Claude mode and leaves the im
   const implicit = await startClaudeRunWith({});
   assert.equal(implicit.permissionMode, 'bypassPermissions');
   assert.equal(implicit.enforcePermissionMode, false);
+});
+const SESSION_ROW_CLAUDE = { session_id: 'session-app', provider_session_id: 'session-native', provider: 'claude', project_path: '/home/test/app' };
+const SESSION_ROW_CODEX = { session_id: 'worker-app', provider_session_id: 'worker-native', provider: 'codex', project_path: '/home/test/app-worktree' };
+
+test('Agent capabilities advertise sessionAbort, sessionMessages, and needsInput', async () => {
+  await withAgentServer(createDependencies(), async (baseUrl) => {
+    const res = await fetch(`${baseUrl}/api/agent/capabilities`);
+    assert.equal(res.status, 200);
+    const body = await res.json() as Record<string, unknown>;
+    assert.equal(body.sessionAbort, true);
+    assert.equal(body.sessionMessages, true);
+    assert.equal(body.needsInput, true);
+  });
+});
+
+test('Agent session status includes needsInput and pendingApprovalCount from runtime', async () => {
+  const approvals = [{ requestId: 'req-1' }, { requestId: 'req-2' }];
+  const deps = createDependencies({
+    sessions: {
+      getSessionById: (id) => (id === 'session-app' ? SESSION_ROW_CLAUDE : null),
+      getSessionByProviderSessionId: () => null,
+      createAppSession: () => ({ sessionId: 'unused' }),
+    },
+    runs: {
+      ...createDependencies().runs,
+      isProcessing: (id) => id === 'session-app',
+    },
+    runtime: {
+      abort: async () => true,
+      getPendingApprovalsForSession: (id) => (id === 'session-app' ? approvals : []),
+    },
+  });
+  await withAgentServer(deps, async (baseUrl) => {
+    const res = await fetch(`${baseUrl}/api/agent/sessions/session-app`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), {
+      sessionId: 'session-app',
+      providerSessionId: 'session-native',
+      provider: 'claude',
+      processing: true,
+      needsInput: true,
+      pendingApprovalCount: 2,
+    });
+  });
+});
+
+test('Agent session abort cancels an active run and is idempotent when idle', async () => {
+  const abortedCalls: Array<{ provider: string; sessionId: string }> = [];
+  const completedCalls: Array<{ exitCode?: number; aborted?: boolean }> = [];
+  let activeRun: { appSessionId: string; provider: string; status: 'running' | 'completed' } | null = {
+    appSessionId: 'worker-app',
+    provider: 'codex',
+    status: 'running',
+  };
+  const deps = createDependencies({
+    sessions: {
+      getSessionById: (id) => (id === 'worker-app' ? SESSION_ROW_CODEX : null),
+      getSessionByProviderSessionId: (id) => (id === 'worker-native' ? SESSION_ROW_CODEX : null),
+      createAppSession: () => ({ sessionId: 'unused' }),
+    },
+    runs: {
+      ...createDependencies().runs,
+      getRun: ((id: string) => (id === 'worker-app' ? activeRun : undefined)) as unknown as AgentDependencies['runs']['getRun'],
+      completeRunIfCurrent: ((_run: unknown, outcome: { exitCode?: number; aborted?: boolean }) => {
+        completedCalls.push(outcome);
+        if (activeRun) activeRun = { ...activeRun, status: 'completed' };
+      }) as unknown as AgentDependencies['runs']['completeRunIfCurrent'],
+    },
+    runtime: {
+      abort: async (provider, sessionId) => {
+        abortedCalls.push({ provider, sessionId });
+        return true;
+      },
+      getPendingApprovalsForSession: () => [],
+    },
+  });
+
+  await withAgentServer(deps, async (baseUrl) => {
+    const missing = await fetch(`${baseUrl}/api/agent/sessions/unknown/abort`, { method: 'POST' });
+    assert.equal(missing.status, 404);
+
+    // Resolving by provider-native id aborts the active run.
+    const first = await fetch(`${baseUrl}/api/agent/sessions/worker-native/abort`, { method: 'POST' });
+    assert.equal(first.status, 200);
+    assert.deepEqual(await first.json(), { sessionId: 'worker-app', aborted: true, wasProcessing: true });
+
+    // Second call when already idle is idempotent and does not call runtime.abort again.
+    const second = await fetch(`${baseUrl}/api/agent/sessions/worker-app/abort`, { method: 'POST' });
+    assert.equal(second.status, 200);
+    assert.deepEqual(await second.json(), { sessionId: 'worker-app', aborted: false, wasProcessing: false });
+  });
+
+  assert.deepEqual(abortedCalls, [{ provider: 'codex', sessionId: 'worker-app' }]);
+  assert.deepEqual(completedCalls, [{ exitCode: 0, aborted: true }]);
+});
+
+test('Agent session messages strictly filter transcript rows, support includeToolSummary, and paginate from tail', async () => {
+  const rawTranscript = [
+    { id: 'm1', kind: 'text', role: 'user', timestamp: '2026-01-01T00:00:01Z', content: 'First prompt' },
+    { id: 'm2', kind: 'thinking', role: 'assistant', timestamp: '2026-01-01T00:00:02Z', content: 'SECRET REASONING' },
+    {
+      id: 'm3', kind: 'tool_use', role: 'assistant', timestamp: '2026-01-01T00:00:03Z',
+      toolName: 'Edit', toolInput: { file_path: 'src/app.ts', new_string: 'HUGE FILE CONTENT' },
+      toolResult: { content: 'RAW STDOUT BLOB', isError: false },
+    },
+    {
+      id: 'm4', kind: 'tool_use', role: 'assistant', timestamp: '2026-01-01T00:00:04Z',
+      toolName: 'Bash', toolInput: { command: 'npm test' },
+      toolResult: { content: 'FAILED STACK TRACE', isError: true },
+    },
+    { id: 'm5', kind: 'tool_result', role: 'user', timestamp: '2026-01-01T00:00:05Z', content: 'RAW TOOL RESULT' },
+    { id: 'm6', kind: 'text', role: 'assistant', timestamp: '2026-01-01T00:00:06Z', content: 'First reply' },
+    { id: 'm7', kind: 'text', role: 'user', timestamp: '2026-01-01T00:00:07Z', content: 'Second prompt' },
+    { id: 'm8', kind: 'text', role: 'assistant', timestamp: '2026-01-01T00:00:08Z', content: 'Second reply' },
+  ];
+  const deps = createDependencies({
+    sessions: {
+      getSessionById: (id) => (id === 'session-app' ? SESSION_ROW_CLAUDE : null),
+      getSessionByProviderSessionId: () => null,
+      createAppSession: () => ({ sessionId: 'unused' }),
+      fetchHistory: async () => ({ messages: rawTranscript, total: rawTranscript.length, hasMore: false, offset: 0, limit: null }),
+    },
+  });
+
+  await withAgentServer(deps, async (baseUrl) => {
+    const missing = await fetch(`${baseUrl}/api/agent/sessions/nope/messages`);
+    assert.equal(missing.status, 404);
+
+    const badLimit = await fetch(`${baseUrl}/api/agent/sessions/session-app/messages?limit=0`);
+    assert.equal(badLimit.status, 400);
+
+    // Default includeToolSummary=0: only user/assistant visible text, no thinking, no raw tool output.
+    const plainRes = await fetch(`${baseUrl}/api/agent/sessions/session-app/messages?limit=2&offset=0`);
+    assert.equal(plainRes.status, 200);
+    const plain = await plainRes.json() as { messages: Array<{ id: string; role: string; kind: string; text: string }>; total: number; hasMore: boolean };
+    assert.equal(plain.total, 4);
+    assert.equal(plain.hasMore, true);
+    assert.deepEqual(plain.messages.map((m) => [m.id, m.role, m.text]), [
+      ['m7', 'user', 'Second prompt'],
+      ['m8', 'assistant', 'Second reply'],
+    ]);
+
+    // Older page via offset=2.
+    const olderRes = await fetch(`${baseUrl}/api/agent/sessions/session-app/messages?limit=2&offset=2`);
+    const older = await olderRes.json() as { messages: Array<{ id: string; text: string }>; hasMore: boolean };
+    assert.equal(older.hasMore, false);
+    assert.deepEqual(older.messages.map((m) => m.id), ['m1', 'm6']);
+
+    // includeToolSummary=1 includes compact one-line tool summaries without raw output or thinking.
+    const summaryRes = await fetch(`${baseUrl}/api/agent/sessions/session-app/messages?includeToolSummary=1`);
+    const withTools = await summaryRes.json() as { messages: Array<{ id: string; kind: string; text: string }>; total: number };
+    assert.equal(withTools.total, 6);
+    const serialized = JSON.stringify(withTools);
+    assert.equal(serialized.includes('SECRET REASONING'), false);
+    assert.equal(serialized.includes('RAW STDOUT BLOB'), false);
+    assert.equal(serialized.includes('RAW TOOL RESULT'), false);
+    assert.deepEqual(
+      withTools.messages.filter((m) => m.kind === 'tool_summary').map((m) => m.text),
+      ['[edited src/app.ts]', '[command npm test (failed)]'],
+    );
+  });
 });
