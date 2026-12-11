@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { api, readApiErrorMessage } from '@/shared/api';
 import type { Plugin } from '@/shared/types';
 import { invalidateToolRendererModules } from '@/modules/plugins/tool-renderers/loadToolRendererModule';
+import { useAuth } from '@/modules/auth';
 
 
 type PluginsContextValue = {
@@ -35,6 +36,8 @@ const NO_PLUGINS: Plugin[] = [];
 
 /** Mounted by the app root so the plugins and project-workspace modules can read and mutate installed plugins through usePlugins. */
 export function PluginsProvider({ children }: { children: ReactNode }) {
+  const { user, isLoading: isAuthLoading } = useAuth();
+  const userKey = user ? String(user.id ?? user.username) : null;
   const [plugins, setPlugins] = useState<Plugin[]>([]);
   const [loading, setLoading] = useState(true);
   const [pluginsError, setPluginsError] = useState<string | null>(null);
@@ -65,9 +68,15 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  // This provider sits above the login gate, so it must wait for a signed-in
+  // user: a tokenless request is a guaranteed 401. Keying on the user also
+  // reloads the list right after login.
   useEffect(() => {
+    if (isAuthLoading || !userKey) {
+      return;
+    }
     void refreshPlugins();
-  }, [refreshPlugins]);
+  }, [isAuthLoading, refreshPlugins, userKey]);
 
   const installPlugin = useCallback(async (url: string) => {
     try {
