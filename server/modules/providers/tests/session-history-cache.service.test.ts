@@ -176,17 +176,42 @@ test('a request for the session\'s new transcript does not join the old transcri
   try {
     const cache = createSessionHistoryCache();
     let loads = 0;
-    let release: (() => void) | undefined;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
+    // Each loader starts only once the cache has called it, and finishes only
+    // when released. Waiting for the start signal proves the old load is
+    // pending when the new request arrives, rather than racing the stat calls.
+    const started = new Map<string, Promise<void>>();
+    const releaseStarted = new Map<string, () => void>();
+    const releaseLoad = new Map<string, () => void>();
+    for (const marker of ['old', 'new']) {
+      started.set(marker, new Promise<void>((resolve) => { releaseStarted.set(marker, resolve); }));
+    }
     const loaderFor = (marker: string) => async () => {
       loads += 1;
-      await gate;
+      releaseStarted.get(marker)!();
+      await new Promise<void>((resolve) => { releaseLoad.set(marker, resolve); });
       return historyResult(marker);
+    };
+    const waitForLoadStart = async (marker: string): Promise<void> => {
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`the ${marker} transcript load never started`)), 2000);
+      });
+      try {
+        await Promise.race([started.get(marker)!, timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
     };
 
     const oldRequest = cache.getFullHistory({ sessionId: 's1', transcriptPath: oldPath, loadFull: loaderFor('old') });
+    await waitForLoadStart('old');
     const newRequest = cache.getFullHistory({ sessionId: 's1', transcriptPath: newPath, loadFull: loaderFor('new') });
-    release!();
+    try {
+      await waitForLoadStart('new');
+    } finally {
+      releaseLoad.get('old')!();
+      releaseLoad.get('new')?.();
+    }
     const [oldResult, newResult] = await Promise.all([oldRequest, newRequest]);
 
     assert.equal(loads, 2);
