@@ -115,8 +115,8 @@ export default function ForkSessionModal({ source, onClose, onCreated }: ForkSes
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !submitting.current) onClose(); }}>
       <DialogContent className="flex max-h-[90dvh] w-[calc(100vw-24px)] max-w-2xl flex-col overflow-hidden p-0" aria-labelledby="fork-session-title">
-        <div className="border-b border-border px-5 py-4">
-          <DialogTitle id="fork-session-title" className="flex items-center gap-2"><GitBranch className="h-4 w-4" />{t('forkDialog.title', 'Fork Session')}</DialogTitle>
+        <div className="shrink-0 border-b border-border px-5 py-4">
+          <DialogTitle id="fork-session-title" className="not-sr-only flex items-center gap-2 text-lg font-semibold"><GitBranch className="h-4 w-4" />{t('forkDialog.title', 'Fork Session')}</DialogTitle>
           <p className="mt-2 text-sm text-muted-foreground">{t('forkDialog.description', 'Keep the original conversation and open a branch in the same project. The new agent runs only when you send a message.')}</p>
         </div>
         <form className="min-h-0 space-y-4 overflow-y-auto p-5" id="fork-session-form" onSubmit={(event) => { event.preventDefault(); void createFork(); }}>
@@ -153,7 +153,7 @@ export default function ForkSessionModal({ source, onClose, onCreated }: ForkSes
             <Button type="button" variant="outline" disabled={saving} onClick={() => { contextEdited.current = false; setRefreshRevision((value) => value + 1); }}>{t('forkDialog.refresh', 'Reload preview')}</Button>
           </div>}
         </form>
-        <div className="flex justify-end gap-2 border-t border-border p-4">
+        <div className="flex shrink-0 justify-end gap-2 border-t border-border p-4">
           <Button variant="outline" disabled={saving} onClick={onClose}>{t('common:buttons.cancel', 'Cancel')}</Button>
           <Button type="submit" form="fork-session-form" disabled={!ready || saving}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{t('forkDialog.create', 'Create fork')}</Button>
         </div>
