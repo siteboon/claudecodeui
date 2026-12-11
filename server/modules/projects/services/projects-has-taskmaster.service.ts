@@ -1,8 +1,11 @@
-import { access, readFile, stat } from 'node:fs/promises';
+import { access, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { projectsDb } from '@/modules/database/index.js';
-import { AppError } from '@/shared/utils.js';
+import { AppError, readRegularFile } from '@/shared/utils.js';
+
+// The file belongs to the repository; real ones are well below this.
+const MAXIMUM_TASKS_FILE_BYTES = 10 * 1024 * 1024;
 
 type TaskMasterTask = {
   status?: string;
@@ -81,7 +84,8 @@ function extractTasksFromJson(tasksData: unknown): TaskMasterTask[] {
   return taggedTaskCollections;
 }
 
-async function detectTaskMasterFolder(projectPath: string): Promise<TaskMasterDetectionResult> {
+/** Default detection of this service; its test runs it on prepared directories. */
+export async function detectTaskMasterFolder(projectPath: string): Promise<TaskMasterDetectionResult> {
   try {
     const taskMasterPath = path.join(projectPath, '.taskmaster');
 
@@ -126,7 +130,7 @@ async function detectTaskMasterFolder(projectPath: string): Promise<TaskMasterDe
     if (fileStatus['tasks/tasks.json']) {
       const tasksPath = path.join(taskMasterPath, 'tasks/tasks.json');
       try {
-        const tasksContent = await readFile(tasksPath, 'utf8');
+        const tasksContent = (await readRegularFile(tasksPath, MAXIMUM_TASKS_FILE_BYTES)).toString('utf8');
         const parsedTasksJson = JSON.parse(tasksContent) as unknown;
         const tasks = extractTasksFromJson(parsedTasksJson);
 
