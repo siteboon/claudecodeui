@@ -10,7 +10,7 @@ import type {
   ProviderAuthStatus,
   ProviderAuthSubscriptionOverride,
 } from '@/shared/types.js';
-import { probeCliVersion, readObjectRecord, readOptionalString, resolveClaudeUserSettingsPath } from '@/shared/utils.js';
+import { probeCliVersion, readClaudeSettingsEnv, readObjectRecord, readOptionalString } from '@/shared/utils.js';
 
 type ClaudeCredentialsStatus = {
   authenticated: boolean;
@@ -87,20 +87,6 @@ export class ClaudeProviderAuth implements IProviderAuth {
   }
 
   /**
-   * Reads Claude settings env values that the CLI can use even when the server process env is empty.
-   * The file is the one the CLI reads, under `CLAUDE_CONFIG_DIR` when that is set.
-   */
-  private async loadSettingsEnv(): Promise<Record<string, unknown>> {
-    try {
-      const content = await readFile(resolveClaudeUserSettingsPath(), 'utf8');
-      const settings = readObjectRecord(JSON.parse(content));
-      return readObjectRecord(settings?.env) ?? {};
-    } catch {
-      return {};
-    }
-  }
-
-  /**
    * Reads one variable as the CLI sees it. The CLI assigns the settings.json
    * env block over the env it inherits from the server process.
    */
@@ -126,7 +112,7 @@ export class ClaudeProviderAuth implements IProviderAuth {
    * of every other credential.
    */
   async readBedrockTarget(): Promise<BedrockTarget | null> {
-    const settingsEnv = await this.loadSettingsEnv();
+    const settingsEnv = readClaudeSettingsEnv();
     if (!this.usesBedrock(settingsEnv)) {
       return null;
     }
@@ -196,7 +182,7 @@ export class ClaudeProviderAuth implements IProviderAuth {
    * Checks Claude credentials in the same priority order used by Claude Code.
    */
   private async checkCredentials(): Promise<ClaudeCredentialsStatus> {
-    const settingsEnv = await this.loadSettingsEnv();
+    const settingsEnv = readClaudeSettingsEnv();
 
     // The CLI picks its model provider before it reads any Anthropic
     // credential. With Bedrock on, an API key or a `claude /login` session set

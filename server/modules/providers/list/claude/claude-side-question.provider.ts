@@ -1,7 +1,7 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
 
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
-import { errorMessage, SIDE_QUESTION_ANSWER_SEPARATOR } from '@/shared/utils.js';
+import { errorMessage, readClaudeSettingsEnv, SIDE_QUESTION_ANSWER_SEPARATOR } from '@/shared/utils.js';
 import type {
   AnyRecord,
   BackgroundTaskSummary,
@@ -64,6 +64,7 @@ type ForkExtraOptions = {
   resume?: string;
   forkSession?: true;
   model?: string;
+  settings?: { env: Record<string, string> };
 };
 
 /**
@@ -222,5 +223,11 @@ export async function askClaudeSideQuestion(
     // Keeps the fork on the session's prompt cache; left unset lets the SDK
     // pick its own default instead of sending another provider's model id.
     model: request.model || undefined,
+    // `settingSources: []` also drops the settings `env` blocks, where a login
+    // can live. They go in as flag settings, which the CLI applies itself once
+    // it runs, as it applies settings files: the process still starts with the
+    // server's env, so a project's settings cannot pick the executable (`PATH`)
+    // or change how it starts.
+    settings: { env: readClaudeSettingsEnv(request.projectPath) },
   }, createQueryFn);
 }
