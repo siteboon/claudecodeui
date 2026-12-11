@@ -212,5 +212,27 @@
     "restoreAction": "Restore",
     "restore": "Restore session",
     "deletePermanently": "Delete permanently"
+  },
+  "forkDialog": {
+    "title": "Fork Session",
+    "description": "Keep the original conversation and open a branch in the same project. The new agent runs only when you send a message.",
+    "name": "Session name",
+    "agent": "Agent",
+    "model": "Model",
+    "permissions": "Permissions",
+    "native": "This agent supports a native copy of the conversation history.",
+    "contextNotice": "A text context draft will be saved for the new agent. You can review and edit it before sending; private reasoning and attachments are excluded.",
+    "truncated": "Some history was shortened to fit the context budget. The original session remains available.",
+    "context": "Context preview",
+    "loading": "Loading fork options…",
+    "create": "Create fork",
+    "refresh": "Reload preview",
+    "modes": {
+      "default": "Ask before changes",
+      "acceptEdits": "Allow project edits",
+      "plan": "Plan only",
+      "auto": "Agent-managed approvals",
+      "bypassPermissions": "Full access"
+    }
   }
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { api } from '@/shared/api';
-import type { LLMProvider } from '@/shared/types';
+import type { LLMProvider, ProviderForkCapabilities } from '@/shared/types';
 
 /**
  * The backend-owned answer to "what can this provider actually do".
@@ -9,10 +9,7 @@ import type { LLMProvider } from '@/shared/types';
  * Only the fields consumers outside chat need are declared; the matrix itself
  * is larger and lives in `provider-capabilities.service.ts`.
  */
-type ProviderCapabilityRow = {
-  provider: LLMProvider;
-  supportsSessionForking?: boolean;
-};
+type ProviderCapabilityRow = ProviderForkCapabilities;
 
 /**
  * Cached at module scope because the matrix is static for the life of the
@@ -60,7 +57,7 @@ async function loadCapabilities(): Promise<Partial<Record<LLMProvider, ProviderC
  * Empty until the matrix loads, so an affordance is never offered and then
  * withdrawn.
  */
-export function useSessionForkingProviders(): Set<LLMProvider> {
+export function useSessionForkingProviders(includeContextForks = false): Set<LLMProvider> {
   const [providers, setProviders] = useState<Set<LLMProvider>>(() => new Set());
 
   useEffect(() => {
@@ -70,7 +67,7 @@ export function useSessionForkingProviders(): Set<LLMProvider> {
       if (cancelled) return;
       const forkable = new Set<LLMProvider>();
       for (const row of Object.values(capabilities)) {
-        if (row?.supportsSessionForking) {
+        if (row?.supportsSessionForking || (includeContextForks && row?.supportsContextForking)) {
           forkable.add(row.provider);
         }
       }
@@ -80,7 +77,7 @@ export function useSessionForkingProviders(): Set<LLMProvider> {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [includeContextForks]);
 
   return providers;
 }

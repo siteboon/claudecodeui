@@ -142,6 +142,9 @@ function Sidebar({
     refreshProjects,
     updateSessionSummary,
     forkSession,
+    pendingFork,
+    setPendingFork,
+    completeFork,
     collapseSidebar: handleCollapseSidebar,
     expandSidebar: handleExpandSidebar,
     setShowNewProject,
@@ -243,6 +246,9 @@ function Sidebar({
   return (
     <SessionPinsProvider projects={projects}>
         <SidebarModals
+          forkSource={pendingFork}
+          onCloseFork={() => setPendingFork(null)}
+          onForkCreated={completeFork}
           projects={projects}
         showSettings={showSettings}
         settingsInitialTab={settingsInitialTab}

@@ -11,10 +11,12 @@ import { providerSkillsService } from '@/modules/providers/services/skills.servi
 import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
 import { sideQuestionsService } from '@/modules/providers/services/side-questions.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
+import { sessionForkService } from '@/modules/providers/services/session-fork.service.js';
 import type {
   CustomProviderModelEffort,
   CustomProviderModelInput,
   LLMProvider,
+  SessionForkOptions,
   McpScope,
   McpTransport,
   ProviderSkillCreateFile,
@@ -350,8 +352,8 @@ const parseProvider = (value: unknown): LLMProvider => {
   });
 };
 
-/** Both fields are optional: an empty body forks the whole conversation. */
-const parseSessionForkPayload = (payload: unknown): { upToAnchorId?: string; title?: string } => {
+/** An empty body retains native forking; target selections opt into the fork dialog flow. */
+const parseSessionForkPayload = (payload: unknown): SessionForkOptions => {
   if (payload === undefined || payload === null) {
     return {};
   }
@@ -366,9 +368,27 @@ const parseSessionForkPayload = (payload: unknown): { upToAnchorId?: string; tit
   const upToAnchorId = typeof body.upToAnchorId === 'string' ? body.upToAnchorId.trim() : '';
   const title = typeof body.title === 'string' ? body.title.trim() : '';
 
+  for (const key of ['model', 'permissionMode', 'contextText', 'expectedHistoryDigest']) {
+    if (body[key] !== undefined && typeof body[key] !== 'string') {
+      throw new AppError(`${key} must be a string.`, { code: 'INVALID_REQUEST_BODY', statusCode: 400 });
+    }
+  }
+  if ((typeof body.contextText === 'string' && body.contextText.length > 40_000)
+    || title.length > 200) {
+    throw new AppError('Fork input is too long.', { code: 'INVALID_FORK_INPUT', statusCode: 400 });
+  }
+  if (typeof body.expectedHistoryDigest === 'string' && !/^[a-f0-9]{64}$/.test(body.expectedHistoryDigest)) {
+    throw new AppError('Invalid source history digest.', { code: 'INVALID_FORK_INPUT', statusCode: 400 });
+  }
+
   return {
     ...(upToAnchorId ? { upToAnchorId } : {}),
     ...(title ? { title } : {}),
+    ...(body.targetProvider !== undefined ? { targetProvider: parseProvider(body.targetProvider) } : {}),
+    ...(typeof body.model === 'string' ? { model: body.model.trim() } : {}),
+    ...(typeof body.permissionMode === 'string' ? { permissionMode: body.permissionMode.trim() } : {}),
+    ...(typeof body.contextText === 'string' ? { contextText: body.contextText } : {}),
+    ...(typeof body.expectedHistoryDigest === 'string' ? { expectedHistoryDigest: body.expectedHistoryDigest } : {}),
   };
 };
 
@@ -1112,10 +1132,19 @@ router.post(
 );
 
 router.post(
+  '/sessions/:sessionId/fork-preview',
+  asyncHandler(async (req: Request, res: Response) => {
+    const result = await sessionForkService.preview(parseSessionId(req.params.sessionId), parseSessionForkPayload(req.body));
+    res.json(createApiSuccessResponse(result));
+  }),
+);
+
+router.post(
   '/sessions/:sessionId/fork',
   asyncHandler(async (req: Request, res: Response) => {
     const sessionId = parseSessionId(req.params.sessionId);
-    const result = await sessionsService.forkSessionById(sessionId, parseSessionForkPayload(req.body));
+    const userId = Number((req as Request & { user?: { id?: unknown } }).user?.id);
+    const result = await sessionForkService.fork(sessionId, parseSessionForkPayload(req.body), userId);
     res.status(201).json(createApiSuccessResponse(result));
   }),
 );

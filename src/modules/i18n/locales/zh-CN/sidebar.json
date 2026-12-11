@@ -210,5 +210,27 @@
     "restoreAction": "恢复",
     "restore": "恢复会话",
     "deletePermanently": "永久删除"
+  },
+  "forkDialog": {
+    "title": "派生会话",
+    "description": "保留原会话，在同一项目中创建分支。发送消息后，新 Agent 才会开始运行。",
+    "name": "会话名称",
+    "agent": "Agent",
+    "model": "模型",
+    "permissions": "权限模式",
+    "native": "该 Agent 支持复制原生会话历史。",
+    "contextNotice": "将为新 Agent 保存一份上下文草稿，发送前可预览和修改；不迁移隐藏推理、附件和已有授权。",
+    "truncated": "部分历史已缩短以控制上下文长度，原会话仍可完整查看。",
+    "context": "上下文预览",
+    "loading": "正在读取派生选项…",
+    "create": "创建分支",
+    "refresh": "重新读取预览",
+    "modes": {
+      "default": "变更前询问",
+      "acceptEdits": "允许项目内编辑",
+      "plan": "仅规划",
+      "auto": "由 Agent 管理审批",
+      "bypassPermissions": "完全访问"
+    }
   }
 }

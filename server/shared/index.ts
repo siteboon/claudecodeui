@@ -15,3 +15,5 @@ export { sliceTailPage } from './utils.js';
 // Session persistence uses canonical path normalization and fork/history metadata.
 export { normalizeProjectPath } from './utils.js';
 export type { SessionForkAncestor } from './types.js';
+// SessionForkOptions: used by Providers HTTP parsing and fork orchestration.
+export type { SessionForkOptions } from '@/shared/types.js';

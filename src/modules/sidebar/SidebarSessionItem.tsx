@@ -96,7 +96,7 @@ function SidebarSessionItem({
 
   // The mobile sheet follows the same capability and running-session rules as
   // the desktop SessionOptions menu. The capability request is shared by rows.
-  const forkableProviders = useSessionForkingProviders();
+  const forkableProviders = useSessionForkingProviders(true);
   const canFork = Boolean(onForkSession) && forkableProviders.has(session.__provider) && !isProcessing;
 
   // Sessions are owned by a project identified by `projectId` (DB primary key)
