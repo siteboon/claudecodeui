@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -271,10 +271,10 @@ async function withTempHome(
 }
 
 /**
- * Starts a fork, lets it answer, and returns the `env` it got as flag settings.
- * The CLI applies those itself once it runs; the process starts with the
- * server's env (`options.env` unset), so no settings file can change which
- * executable starts or how.
+ * Starts a fork, lets it answer, and returns the `env` of the flag settings
+ * file it got. The CLI applies those itself once it runs; the process starts
+ * with the server's env (`options.env` unset), so no settings file can change
+ * which executable starts or how. The file is private and removed at the end.
  */
 async function forkEnv(request: Partial<SideQuestionRequest> = {}): Promise<AnyRecord> {
   const { script, outcome } = startFork({ request });
@@ -282,10 +282,16 @@ async function forkEnv(request: Partial<SideQuestionRequest> = {}): Promise<AnyR
   const { options } = script.calls[0]!;
   assert.deepEqual(options.settingSources, [], 'settings files stay off');
   assert.equal(options.env, undefined, 'the process starts with the server env');
+  assert.equal(typeof options.settings, 'string', 'a file path, so no login goes on the command line');
+  const settings = JSON.parse(await readFile(options.settings, 'utf8'));
+  if (process.platform !== 'win32') {
+    assert.equal((await stat(options.settings)).mode & 0o777, 0o600, 'only this user can read the file');
+  }
   script.emit(assistantText('ok'));
   script.emit(result('success', 'ok'));
   await outcome;
-  return options.settings?.env ?? {};
+  await assert.rejects(stat(options.settings), { code: 'ENOENT' }, 'the file is removed when the fork ends');
+  return settings.env;
 }
 
 test('the fork gets the string values of the user settings env, so a login set there still works', { timeout: 5000 }, async () => {
