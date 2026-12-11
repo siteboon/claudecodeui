@@ -8,6 +8,7 @@ import { useWebSocket } from '@/shared/context/WebSocketContext';
 import PermissionContext from '@/modules/chat/context/PermissionContext';
 import { MarkdownWorkspaceContext } from '@/modules/chat/context/MarkdownWorkspaceContext';
 import { TranscriptSessionContext } from '@/modules/chat/context/TranscriptSessionContext';
+import { SubagentChatContext } from '@/modules/chat/context/SubagentChatContext';
 import { api } from '@/shared/api';
 import type {
   ChatMessage,
@@ -278,6 +279,7 @@ function ChatInterface({
     isDragActive,
     openAttachmentPicker,
     handleSubmit,
+    sendToSubagent,
     handleSendMenuChoice,
     backgroundSendPrompt,
     resolveBackgroundSendPrompt,
@@ -462,6 +464,11 @@ function ChatInterface({
 
   // Lets a workflow card fetch its agents' timelines for this session.
   const transcriptSessionValue = useMemo(() => ({ sessionId: currentSessionId }), [currentSessionId]);
+  // Writing to a subagent is a Claude Code feature (`SendMessage`); other providers keep a read-only window.
+  const subagentChatValue = useMemo(
+    () => ({ sendToSubagent: provider === 'claude' ? sendToSubagent : null }),
+    [provider, sendToSubagent],
+  );
 
   // A composer pick becomes the default for new chats and, when a session is
   // open, is recorded against that session so reopening it restores this model.
@@ -518,6 +525,7 @@ function ChatInterface({
       <div className="flex h-full min-h-0 flex-col">
         <MarkdownWorkspaceContext.Provider value={markdownWorkspaceValue}>
           <TranscriptSessionContext.Provider value={transcriptSessionValue}>
+            <SubagentChatContext.Provider value={subagentChatValue}>
             <ChatMessagesPane
               scrollContainerRef={scrollContainerRef}
               // Not redundant with the `scroll` listener. A first page is 20 rows,
@@ -574,6 +582,7 @@ function ChatInterface({
               onForkFromMessage={supportsSessionForking ? handleForkFromMessage : undefined}
               onLoadFullTranscript={loadFullTranscript}
             />
+            </SubagentChatContext.Provider>
           </TranscriptSessionContext.Provider>
         </MarkdownWorkspaceContext.Provider>
 

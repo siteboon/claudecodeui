@@ -501,5 +501,22 @@
     "customModelsOnlyHint": "{{provider}} の組み込みモデルをすべてのモデル選択から非表示にし、最初の自分のモデルをデフォルトにします。モデルを追加するまでは組み込みモデルが表示されます。",
     "builtInModelsHidden": "「自分のモデルのみを使用」がオンの間、モデル選択には表示されません。",
     "customModelsOnlyFailed": "この設定を変更できませんでした。"
+  },
+  "subagentWindow": {
+    "title": "サブエージェント {{agent}}",
+    "open": "エージェントをウィンドウで開く",
+    "status": {
+      "running": "実行中",
+      "completed": "完了",
+      "failed": "失敗",
+      "stopped": "結果なし"
+    },
+    "close": "閉じる",
+    "send": "メッセージを送信",
+    "placeholder": "{{agent}} へのメッセージ…",
+    "unavailable": "サブエージェントへの送信には開いている Claude セッションが必要です",
+    "hint": "メインエージェントが SendMessage で転送し、{{agent}} は次のステップで読みます。Shift+Enter で改行します。",
+    "queued": "キューに追加しました。実行中の作業を止めずに送れるようになり次第、送信します。",
+    "refused": "未送信: すでに別のメッセージが待機中か、セッションの準備ができていません。"
   }
 }

@@ -493,5 +493,22 @@
     "tokensLabel_other": "토큰",
     "escClosesModal": "Esc 키를 누르면 창이 닫힙니다.",
     "close": "닫기"
+  },
+  "subagentWindow": {
+    "title": "서브에이전트 {{agent}}",
+    "open": "에이전트를 창에서 열기",
+    "status": {
+      "running": "실행 중",
+      "completed": "완료",
+      "failed": "실패",
+      "stopped": "결과 없음"
+    },
+    "close": "닫기",
+    "send": "메시지 보내기",
+    "placeholder": "{{agent}}에게 보낼 메시지…",
+    "unavailable": "서브에이전트에게 메시지를 보내려면 열린 Claude 세션이 필요합니다",
+    "hint": "메인 에이전트가 SendMessage로 전달하며 {{agent}}는 다음 단계에서 읽습니다. Shift+Enter로 줄을 바꿉니다.",
+    "queued": "대기 중: 실행 중인 작업을 중단하지 않고 보낼 수 있게 되면 전송됩니다.",
+    "refused": "전송되지 않음: 이미 대기 중인 메시지가 있거나 세션이 준비되지 않았습니다."
   }
 }

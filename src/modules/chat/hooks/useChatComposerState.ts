@@ -19,6 +19,7 @@ import {
   PROVIDER_PERMISSION_PREFERENCE_KEYS,
 } from '@/shared/constants';
 import { readUserPreference } from '@/shared/userSettings';
+import { buildSubagentRelay, type SubagentMessageTarget, type SubagentSendResult } from '@/modules/chat/utils/subagentRelay';
 import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
 import { uploadAttachmentFiles } from '@/modules/chat/utils/uploadAttachmentFiles';
@@ -1970,6 +1971,58 @@ export function useChatComposerState({
     [sendMessage, setPendingPermissionRequests],
   );
 
+  /**
+   * Writes to one subagent from its window. The text goes to the main agent as a
+   * request to pass it on (see `buildSubagentRelay`). It never touches the
+   * composer (draft, attachments, a message being edited), and never replaces
+   * the process a running subagent lives in:
+   * - turn running: steered into it;
+   * - only background work running: queued with `joinHeldWork`, so the server
+   *   starts it only if that stops nothing, and otherwise after the work;
+   * - idle: sent as a turn of its own.
+   */
+  const sendToSubagent = useCallback(
+    (target: SubagentMessageTarget, text: string): SubagentSendResult => {
+      const body = text.trim();
+      const targetSessionId = selectedSession?.id || currentSessionId || null;
+      if (!body || !selectedProject || !targetSessionId || refuseUnresolvedRouteSession()) {
+        return 'refused';
+      }
+      const content = buildSubagentRelay(target, body);
+      if (isLoading && supportsSteering) {
+        const scope = draftScopeRef.current;
+        steerIntoRunningTurn({ content, attachments: [], uploadedAttachments: [] }, targetSessionId, scope, readInputRevision(scope));
+        return 'sent';
+      }
+      const options = buildSendOptions(content);
+      if (isLoading || processingSessionsRef.current?.get(targetSessionId)?.background) {
+        // The queue holds one message per session and appends to it; the
+        // request must not run into a message the user queued.
+        if (queuedDraft && queuedDraftSessionRef.current === targetSessionId) {
+          return 'refused';
+        }
+        void queueMessage({
+          content,
+          attachments: [],
+          uploadedAttachments: [],
+          options: { ...options, joinHeldWork: true },
+        }, targetSessionId, { fromComposer: false });
+        return 'queued';
+      }
+      addMessage({ type: 'user', content, timestamp: new Date() });
+      onSessionProcessing?.(targetSessionId, { statusText: null, canInterrupt: true });
+      setIsUserScrolledUp(false);
+      setTimeout(() => scrollToBottom(), 100);
+      sendMessage({ type: 'chat.send', sessionId: targetSessionId, content, options: { ...options, attachments: [] } });
+      return 'sent';
+    },
+    [
+      addMessage, buildSendOptions, currentSessionId, isLoading, onSessionProcessing, queueMessage, queuedDraft,
+      readInputRevision, refuseUnresolvedRouteSession, scrollToBottom, selectedProject, selectedSession,
+      sendMessage, setIsUserScrolledUp, steerIntoRunningTurn, supportsSteering,
+    ],
+  );
+
   const [isInputFocused, setIsInputFocused] = useState(false);
 
   const handleInputFocusChange = useCallback(
@@ -2027,6 +2080,7 @@ export function useChatComposerState({
     isDragActive,
     openAttachmentPicker: open,
     handleSubmit,
+    sendToSubagent,
     handleSendMenuChoice,
     backgroundSendPrompt,
     resolveBackgroundSendPrompt,

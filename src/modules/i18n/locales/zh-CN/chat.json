@@ -501,5 +501,22 @@
     "tokensLabel_other": "个 Token",
     "escClosesModal": "按 Esc 关闭窗口。",
     "close": "关闭"
+  },
+  "subagentWindow": {
+    "title": "子代理 {{agent}}",
+    "open": "在窗口中打开代理",
+    "status": {
+      "running": "运行中",
+      "completed": "已完成",
+      "failed": "失败",
+      "stopped": "无结果"
+    },
+    "close": "关闭",
+    "send": "发送消息",
+    "placeholder": "发给 {{agent}} 的消息…",
+    "unavailable": "向子代理发消息需要打开一个 Claude 会话",
+    "hint": "主代理通过 SendMessage 转达，{{agent}} 在下一步读取。Shift+Enter 换行。",
+    "queued": "已排队：在不中断正在运行的工作时立即发出。",
+    "refused": "未发送：已有排队消息，或会话尚未就绪。"
   }
 }

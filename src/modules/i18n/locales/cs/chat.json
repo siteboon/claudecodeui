@@ -434,5 +434,22 @@
     "customModelsOnlyHint": "Skryje vestavěné modely {{provider}} ve všech výběrech modelu a nastaví váš první model jako výchozí. Vestavěné modely zůstanou v seznamu, dokud nepřidáte model.",
     "builtInModelsHidden": "Skryto ve výběrech modelu, dokud je zapnuto „Používat jen mé modely“.",
     "customModelsOnlyFailed": "Toto nastavení se nepodařilo změnit."
+  },
+  "subagentWindow": {
+    "title": "Podagent {{agent}}",
+    "open": "Otevřít agenta v okně",
+    "status": {
+      "running": "běží",
+      "completed": "hotovo",
+      "failed": "selhalo",
+      "stopped": "bez výsledku"
+    },
+    "close": "Zavřít",
+    "send": "Odeslat zprávu",
+    "placeholder": "Zpráva pro {{agent}}…",
+    "unavailable": "Zprávy podagentům vyžadují otevřenou relaci Claude",
+    "hint": "Hlavní agent ji předá pomocí SendMessage; {{agent}} ji přečte v dalším kroku. Shift+Enter přidá řádek.",
+    "queued": "Ve frontě: odešle se, jakmile to nezastaví běžící práci.",
+    "refused": "Neodesláno: ve frontě už je zpráva nebo relace není připravena."
   }
 }
