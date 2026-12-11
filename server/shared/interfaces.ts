@@ -49,6 +49,8 @@ export interface IProviderRuntime {
    * running-sessions list falls back to chat runs alone.
    */
   listBackgroundWork?(): Array<{ sessionId: string; tasks: BackgroundTaskSummary[] }>;
+  /** Whether a new turn with these options would stop none of the session's background work. */
+  canTakeOver?(sessionId: string, options: AnyRecord): boolean;
   /**
    * Stops one outstanding background task. Resolves false when the session has
    * no live process or that process is not tracking the task — it already

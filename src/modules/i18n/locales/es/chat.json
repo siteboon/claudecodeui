@@ -440,5 +440,22 @@
     "customModelsOnlyHint": "Oculta los modelos integrados de {{provider}} en todos los selectores de modelos y convierte tu primer modelo en el predeterminado. Los integrados siguen visibles hasta que añadas un modelo.",
     "builtInModelsHidden": "Ocultos en los selectores de modelos mientras «Usar solo mis modelos» esté activado.",
     "customModelsOnlyFailed": "No se pudo cambiar este ajuste."
+  },
+  "subagentWindow": {
+    "title": "Subagente {{agent}}",
+    "open": "Abrir el agente en una ventana",
+    "status": {
+      "running": "en curso",
+      "completed": "terminado",
+      "failed": "falló",
+      "stopped": "sin resultado"
+    },
+    "close": "Cerrar",
+    "send": "Enviar mensaje",
+    "placeholder": "Mensaje para {{agent}}…",
+    "unavailable": "Para escribir a subagentes hace falta una sesión de Claude abierta",
+    "hint": "El agente principal lo reenvía con SendMessage; {{agent}} lo lee en su siguiente paso. Mayús+Intro añade una línea.",
+    "queued": "En cola: se enviará en cuanto pueda sin detener el trabajo en curso.",
+    "refused": "No enviado: ya hay un mensaje en cola o la sesión no está lista."
   }
 }

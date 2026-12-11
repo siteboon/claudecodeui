@@ -342,5 +342,22 @@
     "customModelsOnlyHint": "在所有模型選擇器中隱藏 {{provider}} 的內建模型，並將您的第一個模型設為預設模型。在您新增模型之前，內建模型仍會顯示。",
     "builtInModelsHidden": "開啟「僅使用我的模型」時，這些模型不會出現在模型選擇器中。",
     "customModelsOnlyFailed": "無法變更此設定。"
+  },
+  "subagentWindow": {
+    "title": "子代理 {{agent}}",
+    "open": "在視窗中開啟代理",
+    "status": {
+      "running": "執行中",
+      "completed": "已完成",
+      "failed": "失敗",
+      "stopped": "無結果"
+    },
+    "close": "關閉",
+    "send": "傳送訊息",
+    "placeholder": "傳給 {{agent}} 的訊息…",
+    "unavailable": "傳訊息給子代理需要開啟一個 Claude 工作階段",
+    "hint": "主代理透過 SendMessage 轉達，{{agent}} 於下一步讀取。Shift+Enter 換行。",
+    "queued": "已排入佇列：可在不中斷執行中工作時立即送出。",
+    "refused": "未傳送：已有排隊中的訊息，或工作階段尚未就緒。"
   }
 }
