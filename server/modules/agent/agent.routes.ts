@@ -3,12 +3,16 @@ import path from 'path';
 
 import express from 'express';
 
+import { createGitPlatform, detectGitPlatform } from '@/modules/git/index.js';
 import type { ProviderRunFunction } from '@/shared/types.js';
 
 import { normalizeProjectPath } from '../../shared/utils.js';
 
 /** The providers an Agent API run can start: the ones with a runtime and a model catalog. */
 const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode'];
+
+/** The platforms a clone/PR run can be routed to. */
+const GIT_PLATFORM_IDS = ['github', 'gitlab'];
 
 /**
  * Permission modes an Agent API caller may ask for, per provider. The first entry is what a request that names
@@ -46,6 +50,8 @@ type AgentRouterDependencies = {
   users: { getFirstUser(): unknown };
   apiKeys: { validateApiKey(apiKey: string): unknown };
   githubTokens: { getActiveGithubToken(userId: number): string | null };
+  /** Optional: without it a GitLab clone simply runs without a token (public repos only). */
+  gitlabTokens?: { getActiveGitlabToken(userId: number): string | null };
   projects: { createProjectPath(projectPath: string, customName: string | null): unknown };
   models: typeof import('../providers/index.js').providerModelsService;
   /** The session gateway: an API run gets an app session row like a chat send, so the UI can list, open and subscribe to it. */
@@ -76,6 +82,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
   const userDb = dependencies.users;
   const apiKeysDb = dependencies.apiKeys;
   const githubTokensDb = dependencies.githubTokens;
+  const gitlabTokensDb = dependencies.gitlabTokens;
   const projectsDb = dependencies.projects;
   const providerModelsService = dependencies.models;
   const sessionGateway = dependencies.sessions;
@@ -167,39 +174,6 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
         reject(new Error(`Failed to execute git: ${error.message}`));
       });
     });
-  }
-
-  /**
-   * Normalize GitHub URLs for comparison
-   * @param {string} url - GitHub URL
-   * @returns {string} - Normalized URL
-   */
-  function normalizeGitHubUrl(url) {
-    // Remove .git suffix
-    let normalized = url.replace(/\.git$/, '');
-    // Convert SSH to HTTPS format for comparison
-    normalized = normalized.replace(/^git@github\.com:/, 'https://github.com/');
-    // Remove trailing slash
-    normalized = normalized.replace(/\/$/, '');
-    return normalized.toLowerCase();
-  }
-
-  /**
-   * Parse GitHub URL to extract owner and repo
-   * @param {string} url - GitHub URL (HTTPS or SSH)
-   * @returns {{owner: string, repo: string}} - Parsed owner and repo
-   */
-  function parseGitHubUrl(url) {
-    // Handle HTTPS URLs: https://github.com/owner/repo or https://github.com/owner/repo.git
-    // Handle SSH URLs: git@github.com:owner/repo or git@github.com:owner/repo.git
-    const match = url.match(/github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?$/);
-    if (!match) {
-      throw new Error('Invalid GitHub URL format');
-    }
-    return {
-      owner: match[1],
-      repo: match[2].replace(/\.git$/, '')
-    };
   }
 
   /**
@@ -368,108 +342,105 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
   }
 
   /**
-   * Clone a GitHub repository to a directory
-   * @param {string} githubUrl - GitHub repository URL
-   * @param {string} githubToken - Optional GitHub token for private repos
+   * The active token for a platform, from the credential namespace its tokens
+   * are stored under. A GitLab token id must never answer with a GitHub token
+   * or vice versa.
+   * @param {string} platformId - 'github' or 'gitlab'
+   * @param {number} userId - Authenticated user
+   * @returns {string|null} - Active token, or null when none is configured
+   */
+  function getActiveTokenForPlatform(platformId, userId) {
+    if (platformId === 'gitlab') {
+      return gitlabTokensDb?.getActiveGitlabToken(userId) ?? null;
+    }
+    return githubTokensDb.getActiveGithubToken(userId);
+  }
+
+  /**
+   * Clone a git repository to a directory
+   * @param {string} repoUrl - Repository URL (GitHub or GitLab, https)
+   * @param {string} token - Optional platform token for private repos
    * @param {string} projectPath - Path for cloning the repository
+   * @param {string} platformId - 'github' or 'gitlab'
    * @returns {Promise<{path: string, created: boolean}>} - Checkout path and ownership flag
    */
-  async function cloneGitHubRepo(githubUrl, githubToken = null, projectPath) {
-    return new Promise(async (resolve, reject) => {
-      try {
-        // Validate the host before using credentials or invoking Git.
-        let parsedGithubUrl;
-        try {
-          parsedGithubUrl = new URL(githubUrl);
-        } catch {
-          throw new Error('Invalid GitHub URL');
+  async function cloneGitRepo(repoUrl, token = null, projectPath, platformId = 'github') {
+    // Validate the transport before using credentials or invoking Git.
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(repoUrl);
+    } catch {
+      throw new Error('Invalid GitHub URL');
+    }
+    if (
+      parsedUrl.protocol !== 'https:'
+      || parsedUrl.username
+      || parsedUrl.password
+    ) {
+      throw new Error('Invalid GitHub URL');
+    }
+    const cloneUrl = parsedUrl.toString();
+    const platform = createGitPlatform(platformId);
+
+    const cloneDir = path.resolve(projectPath);
+
+    // When the directory exists it must already hold this exact repository;
+    // a missing directory falls through to the clone below.
+    try {
+      await fs.access(cloneDir);
+    } catch {
+      // Directory doesn't exist - proceed with clone
+      await fs.mkdir(path.dirname(cloneDir), { recursive: true });
+      return cloneInto(cloneDir, platform, token, cloneUrl);
+    }
+
+    let existingUrl;
+    try {
+      existingUrl = await getGitRemoteUrl(cloneDir);
+    } catch {
+      throw new Error(`Directory ${cloneDir} already exists but is not a valid git repository or git command failed`);
+    }
+
+    if (platform.normalizeUrl(existingUrl) === platform.normalizeUrl(cloneUrl)) {
+      console.log('✅ Repository already exists at path with correct URL');
+      return { path: cloneDir, created: false };
+    }
+
+    throw new Error(`Directory ${cloneDir} already exists with a different repository (${existingUrl}). Expected: ${repoUrl}`);
+  }
+
+  /** Spawns `git clone` and resolves with the checkout once git exits cleanly. */
+  function cloneInto(cloneDir, platform, token, cloneUrl) {
+    console.log('🔄 Cloning repository:', cloneUrl);
+    console.log('📁 Destination:', cloneDir);
+
+    // The credential helper the platform builds is scoped to the URL's host
+    // over https, so the token can answer no other challenge (a redirect, say).
+    const gitEnvironment = platform.buildCloneEnvironment(token, cloneUrl);
+
+    return new Promise((resolve, reject) => {
+      const gitProcess = spawn('git', ['clone', '--depth', '1', '--', cloneUrl, cloneDir], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: gitEnvironment
+      });
+
+      gitProcess.stderr.on('data', (data) => {
+        console.log('Git stderr:', data.toString());
+      });
+
+      gitProcess.on('close', (code) => {
+        if (code === 0) {
+          console.log('✅ Repository cloned successfully');
+          resolve({ path: cloneDir, created: true });
+        } else {
+          console.error('❌ Git clone failed');
+          reject(new Error('Git clone failed'));
         }
-        if (
-          parsedGithubUrl.protocol !== 'https:'
-          || parsedGithubUrl.hostname !== 'github.com'
-          || parsedGithubUrl.username
-          || parsedGithubUrl.password
-        ) {
-          throw new Error('Invalid GitHub URL');
-        }
-        const cloneUrl = parsedGithubUrl.toString();
+      });
 
-        const cloneDir = path.resolve(projectPath);
-
-        // Check if directory already exists
-        try {
-          await fs.access(cloneDir);
-          // Directory exists - check if it's a git repo with the same URL
-          try {
-            const existingUrl = await getGitRemoteUrl(cloneDir);
-            const normalizedExisting = normalizeGitHubUrl(existingUrl);
-            const normalizedRequested = normalizeGitHubUrl(cloneUrl);
-
-            if (normalizedExisting === normalizedRequested) {
-              console.log('✅ Repository already exists at path with correct URL');
-              return resolve({ path: cloneDir, created: false });
-            } else {
-              throw new Error(`Directory ${cloneDir} already exists with a different repository (${existingUrl}). Expected: ${githubUrl}`);
-            }
-          } catch (gitError) {
-            throw new Error(`Directory ${cloneDir} already exists but is not a valid git repository or git command failed`);
-          }
-        } catch (accessError) {
-          // Directory doesn't exist - proceed with clone
-        }
-
-        // Ensure parent directory exists
-        await fs.mkdir(path.dirname(cloneDir), { recursive: true });
-
-        console.log('🔄 Cloning repository:', githubUrl);
-        console.log('📁 Destination:', cloneDir);
-
-        // Execute git clone. The host was validated above; the helper is
-        // still scoped to github.com over https so the token can answer no
-        // other challenge (a redirect, say).
-        const gitEnvironment = githubToken ? {
-          ...process.env,
-          GIT_CONFIG_COUNT: '2',
-          GIT_CONFIG_KEY_0: 'credential.helper',
-          GIT_CONFIG_VALUE_0: '',
-          GIT_CONFIG_KEY_1: 'credential.https://github.com.helper',
-          GIT_CONFIG_VALUE_1: '!f() { echo username=x-access-token; echo "password=$CLOUDCLI_GITHUB_TOKEN"; }; f',
-          CLOUDCLI_GITHUB_TOKEN: githubToken,
-          GIT_TERMINAL_PROMPT: '0'
-        } : process.env;
-        const gitProcess = spawn('git', ['clone', '--depth', '1', '--', cloneUrl, cloneDir], {
-          stdio: ['pipe', 'pipe', 'pipe'],
-          env: gitEnvironment
-        });
-
-        let stdout = '';
-        let stderr = '';
-
-        gitProcess.stdout.on('data', (data) => {
-          stdout += data.toString();
-        });
-
-        gitProcess.stderr.on('data', (data) => {
-          stderr += data.toString();
-          console.log('Git stderr:', data.toString());
-        });
-
-        gitProcess.on('close', (code) => {
-          if (code === 0) {
-            console.log('✅ Repository cloned successfully');
-            resolve({ path: cloneDir, created: true });
-          } else {
-            console.error('❌ Git clone failed:', stderr);
-            reject(new Error(`Git clone failed: ${stderr}`));
-          }
-        });
-
-        gitProcess.on('error', (error) => {
-          reject(new Error(`Failed to execute git: ${error.message}`));
-        });
-      } catch (error) {
-        reject(error);
-      }
+      gitProcess.on('error', (error) => {
+        reject(new Error(`Failed to execute git: ${error.message}`));
+      });
     });
   }
 
@@ -927,6 +898,10 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
 
   router.post('/', validateExternalApiKey, async (req, res) => {
     const { githubUrl, projectPath, message, model, githubToken, branchName } = req.body;
+    // A request can name its platform explicitly — required for a self-hosted
+    // host whose name contains no "gitlab" — or leave it to host detection.
+    const requestedPlatform = GIT_PLATFORM_IDS.includes(req.body.platform) ? req.body.platform : null;
+    const gitPlatformId = requestedPlatform ?? (githubUrl ? detectGitPlatform(githubUrl) : null);
     // Transport input is typed here, before anything binds it to a query:
     // the lookup below runs outside the try, where a throw would be an
     // unhandled rejection.
@@ -1011,7 +986,8 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
       // Determine the final project path
       if (githubUrl) {
         // Clone repository (to projectPath if provided, otherwise generate path)
-        const tokenToUse = githubToken || githubTokensDb.getActiveGithubToken(req.user.id);
+        const clonePlatformId = gitPlatformId ?? detectGitPlatform(githubUrl);
+        const tokenToUse = githubToken || getActiveTokenForPlatform(clonePlatformId, req.user.id);
 
         let targetPath;
         if (projectPath) {
@@ -1022,7 +998,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
           targetPath = path.join(os.homedir(), '.claude', 'external-projects', repoHash);
         }
 
-        const clonedProject = await cloneGitHubRepo(githubUrl.trim(), tokenToUse, targetPath);
+        const clonedProject = await cloneGitRepo(githubUrl.trim(), tokenToUse, targetPath, clonePlatformId);
         finalProjectPath = clonedProject.path;
         clonedProjectCreated = clonedProject.created;
       } else {
@@ -1181,33 +1157,39 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
         try {
           console.log('🔄 Starting GitHub branch/PR creation workflow...');
 
-          // Get GitHub token
-          const tokenToUse = githubToken || githubTokensDb.getActiveGithubToken(req.user.id);
-
-          if (!tokenToUse) {
-            throw new Error('GitHub token required for branch/PR creation. Please configure a GitHub token in settings.');
-          }
-
-          // Initialize Octokit
-          const octokit = new Octokit({ auth: tokenToUse });
-
-          // Get GitHub URL - either from parameter or from git remote
+          // Resolve the repository URL: the request's parameter, or the git
+          // remote of the checked-out project.
           let repoUrl = githubUrl;
           if (!repoUrl) {
             console.log('🔍 Getting GitHub URL from git remote...');
             try {
               repoUrl = await getGitRemoteUrl(finalProjectPath);
-              if (!repoUrl.includes('github.com')) {
-                throw new Error('Project does not have a GitHub remote configured');
-              }
               console.log(`✅ Found GitHub remote: ${repoUrl}`);
             } catch (error) {
               throw new Error(`Failed to get GitHub remote URL: ${error.message}`);
             }
           }
 
-          // Parse GitHub URL to get owner and repo
-          const { owner, repo } = parseGitHubUrl(repoUrl);
+          // The remote decides the platform when the request did not: an
+          // unknown host keeps the historic all-remotes-are-GitHub reading,
+          // which parse below still refuses with the same message.
+          const prPlatform = createGitPlatform(gitPlatformId ?? detectGitPlatform(repoUrl));
+          if (prPlatform.id === 'github' && !repoUrl.includes('github.com')) {
+            throw new Error('Project does not have a GitHub remote configured');
+          }
+
+          // Get the platform token
+          const tokenToUse = githubToken || getActiveTokenForPlatform(prPlatform.id, req.user.id);
+
+          if (!tokenToUse) {
+            throw new Error(`${prPlatform.label} token required for branch/PR creation. Please configure a ${prPlatform.label} token in settings.`);
+          }
+
+          // Initialize the API client only for the platform that speaks to it.
+          const octokit = prPlatform.id === 'github' ? new Octokit({ auth: tokenToUse }) : null;
+
+          // Parse the repository URL to get owner and repo
+          const { owner, repo } = prPlatform.parseUrl(repoUrl);
           console.log(`📦 Repository: ${owner}/${repo}`);
 
           // Use provided branch name or auto-generate from message
@@ -1292,7 +1274,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
 
             branchInfo = {
               name: finalBranchName,
-              url: `https://github.com/${owner}/${repo}/tree/${finalBranchName}`
+              url: prPlatform.getBranchUrl(owner, repo, finalBranchName, repoUrl)
             };
           }
 
@@ -1315,9 +1297,22 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
 
             console.log(`📝 PR Title: ${prTitle}`);
 
-            // Create the pull request
+            // Create the pull request. GitLab's merge request goes through
+            // the platform directly; GitHub rides the same Octokit call as
+            // before. The response event names stay `github-pr` either way.
             console.log('🔄 Creating pull request...');
-            prInfo = await createGitHubPR(octokit, owner, repo, finalBranchName, prTitle, prBody, 'main');
+            prInfo = prPlatform.id === 'gitlab'
+              ? await prPlatform.createPullRequest({
+                  repoUrl,
+                  owner,
+                  repo,
+                  branchName: finalBranchName,
+                  title: prTitle,
+                  body: prBody,
+                  baseBranch: 'main',
+                  token: tokenToUse
+                })
+              : await createGitHubPR(octokit, owner, repo, finalBranchName, prTitle, prBody, 'main');
           }
 
           // Send branch/PR info in response

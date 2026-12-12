@@ -3,6 +3,7 @@ import {
   getStoredAuthToken,
   storeAuthToken,
 } from '@/shared/authToken';
+import type { GitPlatformId } from '@/shared/types';
 import { IS_PLATFORM } from '@/shared/utils';
 import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
 
@@ -252,6 +253,9 @@ export const api = {
     githubUrl: string;
     githubTokenId: number | null;
     newGithubToken: string | null;
+    // Optional platform override ('github' | 'gitlab'); absent means the
+    // backend detects it from the URL's host.
+    platform?: GitPlatformId | null;
   }) => post('/api/projects/clone', cloneRequest),
   // EventSource cannot send an Authorization header, so the token rides along as
   // a query parameter on the streaming endpoints below.
