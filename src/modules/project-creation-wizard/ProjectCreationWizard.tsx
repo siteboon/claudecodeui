@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FolderPlus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -9,7 +9,7 @@ import WizardFooter from '@/modules/project-creation-wizard/WizardFooter';
 import WizardProgress from '@/modules/project-creation-wizard/WizardProgress';
 import { useGithubTokens } from '@/modules/project-creation-wizard/hooks/useGithubTokens';
 import { cloneWorkspaceWithProgress, createProjectRequest } from '@/modules/project-creation-wizard/utils/workspaceApi';
-import { isCloneWorkflow, shouldShowGithubAuthentication } from '@/modules/project-creation-wizard/utils/pathUtils';
+import { detectGitPlatform, isCloneWorkflow, shouldShowGithubAuthentication } from '@/modules/project-creation-wizard/utils/pathUtils';
 import type { TokenMode, WizardFormState, WizardStep } from '@/shared/types';
 
 type ProjectCreationWizardProps = {
@@ -37,6 +37,12 @@ export default function ProjectCreationWizard({
   const [error, setError] = useState<string | null>(null);
   const [cloneProgress, setCloneProgress] = useState('');
 
+  // Recomputed on every URL change so GitLab and GitHub credentials never mix.
+  const gitPlatform = useMemo(
+    () => detectGitPlatform(formState.githubUrl),
+    [formState.githubUrl],
+  );
+
   const shouldLoadTokens =
     step === 1 && shouldShowGithubAuthentication(formState.githubUrl);
 
@@ -52,8 +58,24 @@ export default function ProjectCreationWizard({
   } = useGithubTokens({
     shouldLoad: shouldLoadTokens,
     selectedTokenId: formState.selectedGithubToken,
+    platform: gitPlatform,
     onAutoSelectToken: autoSelectToken,
   });
+
+  // Tokens belong to one platform's namespace; reset the selection when the URL moves to the other.
+  const previousPlatformRef = useRef(gitPlatform);
+  useEffect(() => {
+    if (previousPlatformRef.current === gitPlatform) {
+      return;
+    }
+    previousPlatformRef.current = gitPlatform;
+    setFormState((previous) => ({
+      ...previous,
+      selectedGithubToken: '',
+      newGithubToken: '',
+      tokenMode: previous.tokenMode === 'none' ? 'none' : 'stored',
+    }));
+  }, [gitPlatform]);
 
   // Keep cross-step values in this component; local UI state lives in child components.
   const updateField = useCallback(<K extends keyof WizardFormState>(key: K, value: WizardFormState[K]) => {
@@ -98,6 +120,7 @@ export default function ProjectCreationWizard({
             tokenMode: formState.tokenMode,
             selectedGithubToken: formState.selectedGithubToken,
             newGithubToken: formState.newGithubToken,
+            platform: gitPlatform,
           },
           {
             onProgress: setCloneProgress,
@@ -161,6 +184,7 @@ export default function ProjectCreationWizard({
             <StepConfiguration
               workspacePath={formState.workspacePath}
               githubUrl={formState.githubUrl}
+              platform={gitPlatform}
               tokenMode={formState.tokenMode}
               selectedGithubToken={formState.selectedGithubToken}
               newGithubToken={formState.newGithubToken}

@@ -1,5 +1,5 @@
 import { api } from '@/shared/api';
-import type { FolderSuggestion, GithubTokenCredential, TokenMode } from '@/shared/types';
+import type { FolderSuggestion, GitPlatformId, GithubTokenCredential, TokenMode } from '@/shared/types';
 
 type CredentialsResponse = {
   credentials?: GithubTokenCredential[];
@@ -50,6 +50,8 @@ type CloneWorkspaceParams = {
   tokenMode: TokenMode;
   selectedGithubToken: string;
   newGithubToken: string;
+  /** Detected from the URL by the caller; null means "let the backend decide". */
+  platform: GitPlatformId | null;
 };
 
 type CloneProgressHandlers = {
@@ -97,12 +99,14 @@ const resolveCreateProjectErrorMessage = (responseData: CreateProjectResponse): 
   return null;
 };
 
-export const fetchGithubTokenCredentials = async () => {
-  const response = await api.settings.credentials('github_token');
+export const fetchGithubTokenCredentials = async (
+  credentialType: 'github_token' | 'gitlab_token' = 'github_token',
+) => {
+  const response = await api.settings.credentials(credentialType);
   const data = await parseJson<CredentialsResponse>(response);
 
   if (!response.ok) {
-    throw new Error(data.error || 'Failed to load GitHub tokens');
+    throw new Error(data.error || 'Failed to load git credentials');
   }
 
   return (data.credentials || []).filter((credential) => credential.is_active);
@@ -157,12 +161,14 @@ const startClone = async ({
   tokenMode,
   selectedGithubToken,
   newGithubToken,
+  platform,
 }: CloneWorkspaceParams) => {
   const response = await api.startProjectClone({
     path: workspacePath.trim(),
     githubUrl: githubUrl.trim(),
     githubTokenId: tokenMode === 'stored' && selectedGithubToken ? Number(selectedGithubToken) : null,
     newGithubToken: tokenMode === 'new' ? newGithubToken.trim() : null,
+    platform,
   });
   const data = await parseJson<StartCloneResponse>(response);
 

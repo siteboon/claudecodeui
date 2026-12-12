@@ -1,8 +1,23 @@
 import express, { type Request } from 'express';
 
+import { PLATFORMS } from '@/modules/git/index.js';
+import type { GitPlatformId } from '@/modules/git/index.js';
 import type { PendingCloneRequests } from '@/modules/projects/services/project-clone-request.service.js';
 import type { startCloneProject } from '@/modules/projects/services/project-clone.service.js';
 import { AppError, asyncHandler } from '@/shared/utils.js';
+
+const GIT_PLATFORM_IDS: readonly string[] = Object.values(PLATFORMS);
+
+/**
+ * A request can name its platform explicitly — required for a self-hosted
+ * host whose name contains no "gitlab" — or leave it to host detection.
+ * Anything else is treated as "detect".
+ */
+function resolveRequestPlatform(value: unknown): GitPlatformId | null {
+  return typeof value === 'string' && (GIT_PLATFORM_IDS as readonly string[]).includes(value)
+    ? (value as GitPlatformId)
+    : null;
+}
 
 type ProjectCloneRouterDependencies = {
   startCloneProject: typeof startCloneProject;
@@ -61,6 +76,7 @@ export function createProjectCloneRouter(dependencies: ProjectCloneRouterDepende
         githubUrl: typeof requestBody.githubUrl === 'string' ? requestBody.githubUrl : '',
         githubTokenId: typeof requestBody.githubTokenId === 'number' ? requestBody.githubTokenId : null,
         newGithubToken: typeof requestBody.newGithubToken === 'string' ? requestBody.newGithubToken : null,
+        platform: resolveRequestPlatform(requestBody.platform),
       });
 
       res.json({ cloneId });
