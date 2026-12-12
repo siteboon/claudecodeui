@@ -110,3 +110,22 @@ it('shows a saved response ID only once even when its copies are separated', asy
   const store = await load([saved, other, saved]);
   expect(store.ids()).toEqual(['msg_answer', 'msg_other']);
 });
+
+it('keeps a truncated Codex response hidden through full refreshes and replays', async () => {
+  const user = row('prompt', 'Check both results', 1000, 'user');
+  const saved = row('msg_saved', 'Confirmed', 2000);
+  const echoed = row('codex-live:first:item_0', 'Confirmed', 2010);
+  const unsaved = row('codex-live:second:item_0', 'Confirmed', 3010);
+  const store = await load([user]);
+  store.append(echoed, unsaved);
+
+  await store.refresh([user, saved]);
+  expect(store.ids()).toEqual([user.id, saved.id, unsaved.id]);
+
+  await store.refresh([user]);
+  expect(store.ids()).toEqual([user.id, unsaved.id]);
+
+  store.append(echoed);
+  await store.refresh([user]);
+  expect(store.ids()).toEqual([user.id, unsaved.id]);
+});

@@ -130,16 +130,17 @@ function isCodexAssistantText(message: NormalizedMessage): boolean {
 }
 
 /**
- * Gives assistant rows to the persisted response ID whenever possible. Codex
- * exec emits its own execution-scoped IDs, so pair those rows one-to-one with
- * saved copies near the same time in the same turn.
+ * The session store uses each live ID's matched saved ID to hide an echo and to
+ * retire it if history later removes its saved response. Codex exec uses its
+ * own IDs, so match one-to-one by text within a single turn and a short window.
  */
-export function removeCodexAssistantEchoes(
+export function matchCodexAssistantEchoes(
   serverMessages: NormalizedMessage[],
   realtimeMessages: NormalizedMessage[],
-): NormalizedMessage[] {
+): Map<string, string> {
+  const matches = new Map<string, string>();
   const live = realtimeMessages.filter((message) => isCodexLiveRow(message) && isCodexAssistantText(message));
-  if (live.length === 0) return realtimeMessages;
+  if (live.length === 0) return matches;
 
   const messages = [
     ...serverMessages.map((message) => ({ message, saved: true })),
@@ -167,7 +168,6 @@ export function removeCodexAssistantEchoes(
     }
   }
 
-  const matchedLiveIds = new Set<string>();
   const claimedServerIds = new Set<string>();
   for (const message of live) {
     const timestamp = readMessageTime(message);
@@ -189,9 +189,9 @@ export function removeCodexAssistantEchoes(
 
     if (closest) {
       claimedServerIds.add(closest.id);
-      matchedLiveIds.add(message.id);
+      matches.set(message.id, closest.id);
     }
   }
 
-  return realtimeMessages.filter((message) => !matchedLiveIds.has(message.id));
+  return matches;
 }

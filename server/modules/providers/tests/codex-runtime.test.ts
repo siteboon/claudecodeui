@@ -110,26 +110,25 @@ test('Codex live response IDs are stable within an execution and distinct across
 
   t.mock.method(Codex.prototype, 'resumeThread', () => thread);
   const sessions = new CodexSessionsProvider();
+  const messages: NormalizedMessage[] = [];
   const context: ProviderRuntimeContext = {
     resolveProviderSessionId: () => 'native-thread',
     resolveResumeModel: async () => 'test-model',
     getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'test-model' }),
-    normalizeMessage: (message, sessionId) => sessions.normalizeMessage(message, sessionId),
+    normalizeMessage: (raw, sessionId) => sessions.normalizeMessage(raw, sessionId),
     isProviderInstalled: async () => true,
   };
 
-  const ids: string[] = [];
   const writer = {
     isWebSocketWriter: true,
-    send: (message: unknown) => {
-      const row = message as NormalizedMessage;
-      if (row.kind === 'text' && row.role === 'assistant') ids.push(row.id);
-    },
+    send: (message: unknown) => messages.push(message as NormalizedMessage),
   };
   await codexRuntime.run('First', { sessionId: 'app-session' }, writer, context);
   await codexRuntime.run('Second', { sessionId: 'app-session' }, writer, context);
 
-  assert.equal(ids.length, 4);
+  const replies = messages.filter((message) => message.kind === 'text' && message.role === 'assistant');
+  assert.deepEqual(replies.map((reply) => reply.content), ['Progress', 'Progress', 'Progress', 'Progress']);
+  const ids = replies.map((reply) => reply.id);
   assert.match(ids[0], /^codex-live:[^:]+:item_0$/);
   assert.equal(ids[0], ids[1]);
   assert.equal(ids[2], ids[3]);

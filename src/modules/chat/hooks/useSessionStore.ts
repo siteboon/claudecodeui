@@ -14,7 +14,7 @@ import type { LLMProvider, NormalizedMessage } from '@/shared/types';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
 import {
   isCodexLiveRow,
-  removeCodexAssistantEchoes,
+  matchCodexAssistantEchoes,
   removeOptimisticUserEchoes,
 } from '@/modules/chat/utils/sessionMessageReconciliation';
 import {
@@ -37,6 +37,8 @@ export type SessionStatus = 'idle' | 'loading' | 'streaming' | 'error';
 export type SessionSlot = {
   serverMessages: NormalizedMessage[];
   realtimeMessages: NormalizedMessage[];
+  /** @internal Recent live IDs removed with their saved Codex replies, used to suppress replays. */
+  _truncatedCodexLiveIds: Set<string>;
   merged: NormalizedMessage[];
   /** @internal Cache-invalidation refs for computeMerged */
   _lastServerRef: NormalizedMessage[];
@@ -61,6 +63,7 @@ function createEmptySlot(): SessionSlot {
   return {
     serverMessages: EMPTY,
     realtimeMessages: EMPTY,
+    _truncatedCodexLiveIds: new Set(),
     merged: EMPTY,
     _lastServerRef: EMPTY,
     _lastRealtimeRef: EMPTY,
@@ -358,6 +361,34 @@ function pruneRealtimeSupersededByServer(
   });
 }
 
+/**
+ * Before replacing the transcript with complete history, retire live copies of
+ * deleted saved replies. Keep recent IDs so replaying the same SDK event cannot
+ * restore a deleted row, while unmatched replies can still reach persistence.
+ */
+function pruneTruncatedCodexEchoes(slot: SessionSlot, nextServerMessages: NormalizedMessage[]): void {
+  const { serverMessages, realtimeMessages, _truncatedCodexLiveIds } = slot;
+  if (!realtimeMessages.some(isCodexLiveRow)) return;
+
+  const previousIds = new Set(serverMessages.map((message) => message.id));
+  const remainingIds = new Set(nextServerMessages.map((message) => message.id));
+  const unmatchedById = removeOptimisticUserEchoes(serverMessages, realtimeMessages).filter(
+    (message) => !previousIds.has(message.id),
+  );
+  const matches = matchCodexAssistantEchoes(serverMessages, unmatchedById);
+  slot.realtimeMessages = realtimeMessages.filter((message) => {
+    const savedId = matches.get(message.id);
+    if (savedId === undefined || remainingIds.has(savedId)) return true;
+
+    _truncatedCodexLiveIds.add(message.id);
+    return false;
+  });
+  for (const id of _truncatedCodexLiveIds) {
+    if (_truncatedCodexLiveIds.size <= MAX_REALTIME_MESSAGES) break;
+    _truncatedCodexLiveIds.delete(id);
+  }
+}
+
 function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[]): NormalizedMessage[] {
   if (realtime.length === 0) {
     return dedupeAdjacentAssistantEchoes(server);
@@ -367,11 +398,11 @@ function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[
   }
 
   const serverIds = new Set(server.map((message) => message.id));
-  const reconciledRealtime = removeOptimisticUserEchoes(server, realtime);
-  const extra = removeCodexAssistantEchoes(
-    server,
-    reconciledRealtime.filter((message) => !serverIds.has(message.id)),
+  const unmatchedById = removeOptimisticUserEchoes(server, realtime).filter(
+    (message) => !serverIds.has(message.id),
   );
+  const codexEchoes = matchCodexAssistantEchoes(server, unmatchedById);
+  const extra = unmatchedById.filter((message) => !codexEchoes.has(message.id));
 
   if (extra.length === 0) {
     return dedupeAdjacentAssistantEchoes(server);
@@ -545,6 +576,7 @@ async function refreshLatestSlotFromServer(
     return { applied: false, changed, deferred: false };
   }
 
+  if (!nextHasMore) pruneTruncatedCodexEchoes(slot, nextServerMessages);
   slot.serverMessages = nextServerMessages;
   slot.total = latestPage.total;
   slot.offset = nextServerMessages.length;
@@ -621,6 +653,9 @@ export function useSessionStore() {
 
       try {
         const data = await requestSessionHistoryPage(sessionId, requestOptions);
+        if (!data.hasMore && (requestOptions.offset ?? 0) === 0) {
+          pruneTruncatedCodexEchoes(slot, data.messages);
+        }
         slot.serverMessages = data.messages;
         slot.total = data.total;
         slot.hasMore = data.hasMore;
@@ -741,7 +776,9 @@ export function useSessionStore() {
     );
     if (cutIndex < 0) return;
 
-    slot.serverMessages = slot.serverMessages.slice(0, cutIndex);
+    const remainingMessages = slot.serverMessages.slice(0, cutIndex);
+    pruneTruncatedCodexEchoes(slot, remainingMessages);
+    slot.serverMessages = remainingMessages;
     // Anything already streamed belonged to the turn being replaced — except
     // the replacement itself. The client that made the edit appends its
     // optimistic echo before the server acknowledges, so clearing live rows
@@ -769,6 +806,8 @@ export function useSessionStore() {
 
   const appendRealtime = useCallback((sessionId: string, msg: NormalizedMessage) => {
     const slot = getSlot(sessionId);
+    if (isCodexLiveRow(msg) && slot._truncatedCodexLiveIds.has(msg.id)) return;
+
     const normalizedMessage =
       msg.sessionId === sessionId
         ? msg

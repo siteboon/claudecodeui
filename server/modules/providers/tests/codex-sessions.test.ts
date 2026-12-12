@@ -644,3 +644,33 @@ test('Codex history retains the native IDs of distinct responses with the same t
     await rm(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('Codex normalizes a completed live proposed plan with a result', () => {
+  const provider = new CodexSessionsProvider();
+  const itemId = 'codex-live:run:item_0';
+  const [plan] = provider.normalizeMessage({
+    type: 'item',
+    itemType: 'agent_message',
+    itemId,
+    message: { role: 'assistant', content: '<proposed_plan>\n# Ship it\n</proposed_plan>' },
+  }, 'app-session');
+
+  assert.equal(plan.id, itemId);
+  assert.equal(plan.kind, 'tool_use');
+  assert.equal(plan.toolId, itemId);
+  assert.equal(plan.toolName, 'ExitPlanMode');
+  assert.deepEqual(plan.toolInput, { plan: '# Ship it' });
+  assert.deepEqual(plan.toolResult, { content: '', isError: false });
+});
+
+test('Codex ignores a blank live reply', () => {
+  const provider = new CodexSessionsProvider();
+  const rows = provider.normalizeMessage({
+    type: 'item',
+    itemType: 'agent_message',
+    itemId: 'codex-live:run:item_1',
+    message: { role: 'assistant', content: '  ' },
+  }, 'app-session');
+
+  assert.deepEqual(rows, []);
+});

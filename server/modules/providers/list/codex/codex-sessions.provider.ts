@@ -2177,6 +2177,8 @@ export class CodexSessionsProvider implements IProviderSessions {
         case 'agent_message': {
           const cited = readCodexMemoryCitations(String(raw.message?.content || ''));
           const text = cited.text;
+          if (!text.trim()) return [];
+
           const proposedPlan = readCodexProposedPlan(text);
           if (proposedPlan) {
             // Same unification as history: a proposed plan is a plan card, not
@@ -2190,6 +2192,7 @@ export class CodexSessionsProvider implements IProviderSessions {
               toolName: 'ExitPlanMode',
               toolInput: { plan: proposedPlan },
               toolId: itemId,
+              toolResult: { content: '', isError: false },
               memoryCitations: cited.memoryCitations,
             })];
           }
