@@ -45,6 +45,7 @@ const SPOKEN_NAME_LATE_LIMIT_MS = 2000;
  */
 const VOICE_LANGUAGES_BY_SCRIPT: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
   [/\p{Script=Hebrew}/u, ['he']],
+  [/\p{Script=Arabic}/u, ['ar']],
   [/\p{Script=Cyrillic}/u, ['ru']],
   [/\p{Script=Hangul}/u, ['ko']],
   [/[\p{Script=Hiragana}\p{Script=Katakana}]/u, ['ja']],

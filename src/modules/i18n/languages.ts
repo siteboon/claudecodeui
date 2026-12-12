@@ -90,6 +90,11 @@ export const languages: Language[] = [
     label: 'Portuguese (Brazil)',
     nativeName: 'Português (Brasil)',
   },
+  {
+    value: 'ar',
+    label: 'Arabic',
+    nativeName: 'العربية',
+  },
 ];
 
 /** Get language object by value, or undefined when it is not supported. */
