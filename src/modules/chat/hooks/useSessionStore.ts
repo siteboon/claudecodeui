@@ -270,7 +270,13 @@ function isAssistantTextEchoedInSameTurnOnServer(
  */
 function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedMessage[] {
   const out: NormalizedMessage[] = [];
+  const codexResponseIds = new Set<string>();
   for (const m of merged) {
+    if (m.provider === 'codex' && m.kind === 'text' && m.role === 'assistant') {
+      const responseId = m.id;
+      if (codexResponseIds.has(responseId)) continue;
+      codexResponseIds.add(responseId);
+    }
     const prev = out[out.length - 1];
     if (prev) {
       if (prev.kind === 'stream_delta' && m.kind === 'text' && m.role === 'assistant') {

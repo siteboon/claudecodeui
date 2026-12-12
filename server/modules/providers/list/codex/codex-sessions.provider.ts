@@ -2160,7 +2160,8 @@ export class CodexSessionsProvider implements IProviderSessions {
       return [];
     }
 
-    if (raw.message?.role) {
+    // A live SDK reply carries a role too, but its ID belongs to the item.
+    if (raw.message?.role && !(raw.type === 'item' && raw.itemType === 'agent_message')) {
       return this.normalizeHistoryEntry(raw, sessionId);
     }
 

@@ -6,7 +6,8 @@ import { Codex } from '@openai/codex-sdk';
 import type { Thread, ThreadOptions } from '@openai/codex-sdk';
 
 import { codexRuntime } from '@/modules/providers/list/codex/codex-runtime.provider.js';
-import type { ProviderRuntimeContext } from '@/shared/index.js';
+import { CodexSessionsProvider } from '@/modules/providers/list/codex/codex-sessions.provider.js';
+import type { NormalizedMessage, ProviderRuntimeContext } from '@/shared/index.js';
 
 for (const resumed of [false, true]) {
   for (const permissionMode of [undefined, 'default', 'unknown', 'acceptEdits', 'bypassPermissions']) {
@@ -108,20 +109,23 @@ test('Codex live response IDs are stable within an execution and distinct across
   } as unknown as Thread;
 
   t.mock.method(Codex.prototype, 'resumeThread', () => thread);
-  const ids: string[] = [];
+  const sessions = new CodexSessionsProvider();
   const context: ProviderRuntimeContext = {
     resolveProviderSessionId: () => 'native-thread',
     resolveResumeModel: async () => 'test-model',
     getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'test-model' }),
-    normalizeMessage: (message) => {
-      const item = message as { itemType?: string; itemId?: string };
-      if (item.itemType === 'agent_message' && item.itemId) ids.push(item.itemId);
-      return [];
-    },
+    normalizeMessage: (message, sessionId) => sessions.normalizeMessage(message, sessionId),
     isProviderInstalled: async () => true,
   };
 
-  const writer = { isWebSocketWriter: true, send: () => {} };
+  const ids: string[] = [];
+  const writer = {
+    isWebSocketWriter: true,
+    send: (message: unknown) => {
+      const row = message as NormalizedMessage;
+      if (row.kind === 'text' && row.role === 'assistant') ids.push(row.id);
+    },
+  };
   await codexRuntime.run('First', { sessionId: 'app-session' }, writer, context);
   await codexRuntime.run('Second', { sessionId: 'app-session' }, writer, context);
 

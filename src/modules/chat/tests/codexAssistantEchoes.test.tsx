@@ -103,3 +103,10 @@ it('uses the persisted row when the live source supplies the same ID', async () 
   store.append(row(saved.id, 'Confirmed', 2010));
   expect(store.ids()).toEqual(['prompt', 'msg_answer']);
 });
+
+it('shows a saved response ID only once even when its copies are separated', async () => {
+  const saved = row('msg_answer', 'Confirmed', 2000);
+  const other = row('msg_other', 'Confirmed', 3000);
+  const store = await load([saved, other, saved]);
+  expect(store.ids()).toEqual(['msg_answer', 'msg_other']);
+});
