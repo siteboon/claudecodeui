@@ -1516,6 +1516,7 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
         type: 'assistant',
         timestamp,
         message: { role: 'assistant', content: textContent },
+        uuid: readNonEmptyString(payload.id),
         memoryCitations: cited.memoryCitations,
       });
       continue;
@@ -2159,7 +2160,8 @@ export class CodexSessionsProvider implements IProviderSessions {
       return [];
     }
 
-    if (raw.message?.role) {
+    // A live SDK reply carries a role too, but its ID belongs to the item.
+    if (raw.message?.role && !(raw.type === 'item' && raw.itemType === 'agent_message')) {
       return this.normalizeHistoryEntry(raw, sessionId);
     }
 
@@ -2175,6 +2177,8 @@ export class CodexSessionsProvider implements IProviderSessions {
         case 'agent_message': {
           const cited = readCodexMemoryCitations(String(raw.message?.content || ''));
           const text = cited.text;
+          if (!text.trim()) return [];
+
           const proposedPlan = readCodexProposedPlan(text);
           if (proposedPlan) {
             // Same unification as history: a proposed plan is a plan card, not
@@ -2188,6 +2192,7 @@ export class CodexSessionsProvider implements IProviderSessions {
               toolName: 'ExitPlanMode',
               toolInput: { plan: proposedPlan },
               toolId: itemId,
+              toolResult: { content: '', isError: false },
               memoryCitations: cited.memoryCitations,
             })];
           }
