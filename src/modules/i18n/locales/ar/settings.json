@@ -1,0 +1,965 @@
+{
+  "title": "الإعدادات",
+  "tabs": {
+    "account": "الحساب",
+    "permissions": "الصلاحيات",
+    "mcpServers": "خوادم MCP",
+    "skills": "المهارات",
+    "appearance": "المظهر"
+  },
+  "account": {
+    "title": "الحساب",
+    "language": "اللغة",
+    "languageLabel": "لغة العرض",
+    "languageDescription": "اختر لغة الواجهة المفضلة لديك",
+    "username": "اسم المستخدم",
+    "email": "البريد الإلكتروني",
+    "profile": "الملف الشخصي",
+    "changePassword": "تغيير كلمة المرور"
+  },
+  "mcp": {
+    "title": "خوادم MCP",
+    "addServer": "إضافة خادم",
+    "editServer": "تعديل خادم",
+    "deleteServer": "حذف خادم",
+    "serverName": "اسم الخادم",
+    "serverType": "نوع الخادم",
+    "config": "التهيئة",
+    "testConnection": "اختبار الاتصال",
+    "status": "الحالة",
+    "connected": "متصل",
+    "disconnected": "غير متصل",
+    "scope": {
+      "label": "النطاق",
+      "user": "المستخدم",
+      "project": "المشروع"
+    }
+  },
+  "appearance": {
+    "title": "المظهر",
+    "theme": "السمة",
+    "codeEditor": "محرر الكود",
+    "editorTheme": "سمة المحرر",
+    "wordWrap": "التفاف الكلمات",
+    "showMinimap": "إظهار الخريطة المصغرة",
+    "lineNumbers": "أرقام الأسطر",
+    "fontSize": "حجم الخط"
+  },
+  "actions": {
+    "saveChanges": "حفظ التغييرات",
+    "resetToDefaults": "استعادة الإعدادات الافتراضية",
+    "cancelChanges": "إلغاء التغييرات"
+  },
+  "voiceSettings": {
+    "title": "الصوت",
+    "description": "إدخال صوتي بتحويل الكلام إلى نص وقراءة بصوت عالٍ، عبر خادم صوتي متوافق مع OpenAI.",
+    "enable": "تفعيل الصوت",
+    "enableDescription": "إظهار زر الميكروفون وزر القراءة بصوت عالٍ على الرسائل.",
+    "backendTitle": "الخادم الصوتي",
+    "backendDescription": "وجّهه إلى OpenAI أو Groq أو خادم محلي (LocalAI، Speaches، Kokoro-FastAPI). اتركه فارغًا لاستخدام الإعداد الافتراضي للخادم.",
+    "baseUrl": "عنوان URL الأساسي",
+    "apiKey": "مفتاح API",
+    "sttModel": "نموذج تحويل الكلام إلى نص",
+    "ttsModel": "نموذج تحويل النص إلى كلام",
+    "voice": "الصوت",
+    "format": "تنسيق الصوت",
+    "note": "يستدعي متصفحك عنوان URL الأساسي المخصص مباشرة، لذا يجب أن يسمح بطلبات CORS من المتصفح. اتركه فارغًا لاستخدام الخادم الصوتي المهيأ على الخادم."
+  },
+  "quickSettings": {
+    "title": "الإعدادات السريعة",
+    "sections": {
+      "appearance": "المظهر",
+      "toolDisplay": "عرض الأدوات",
+      "inputSettings": "إعدادات الإدخال"
+    },
+    "darkMode": "الوضع الداكن",
+    "showRawParameters": "إظهار المعاملات الخام",
+    "showThinking": "إظهار التفكير",
+    "sendByCtrlEnter": "إرسال بـ Ctrl+Enter",
+    "voiceEnabled": "الصوت (ميكروفون + قراءة بصوت عالٍ)",
+    "sendByCtrlEnterDescription": "عند التفعيل، يُرسل الضغط على Ctrl+Enter الرسالة بدلًا من Enter وحده. هذا مفيد لمستخدمي IME لتجنب الإرسال غير المقصود.",
+    "dragHandle": {
+      "dragging": "جارٍ سحب المقبض",
+      "closePanel": "إغلاق لوحة الإعدادات",
+      "openPanel": "فتح لوحة الإعدادات",
+      "draggingStatus": "جارٍ السحب...",
+      "toggleAndMove": "انقر للفتح أو الإغلاق، واسحب للتحريك"
+    },
+    "tabs": {
+      "settings": "الإعدادات",
+      "commands": "الأوامر"
+    },
+    "pin": "إبقاء اللوحة مفتوحة",
+    "unpin": "إلغاء تثبيت اللوحة",
+    "close": "إغلاق اللوحة",
+    "commands": {
+      "searchPlaceholder": "بحث في الأوامر…",
+      "noProject": "اختر مشروعًا لعرض أوامره.",
+      "loading": "جارٍ تحميل الأوامر…",
+      "empty": "لا توجد أوامر متاحة لهذا المشروع.",
+      "noMatches": "لا توجد أوامر تطابق بحثك.",
+      "loadError": "تعذّر تحميل الأوامر.",
+      "groups": {
+        "builtIn": "مضمّنة",
+        "custom": "مخصصة",
+        "skills": "المهارات"
+      },
+      "insertTitle": "إدراج {{command}} في المحادثة"
+    }
+  },
+  "terminalShortcuts": {
+    "title": "اختصارات الطرفية",
+    "sectionKeys": "المفاتيح",
+    "sectionNavigation": "التنقل",
+    "escape": "Esc",
+    "tab": "Tab",
+    "shiftTab": "Shift+Tab",
+    "arrowUp": "السهم لأعلى",
+    "arrowDown": "السهم لأسفل",
+    "scrollDown": "التمرير لأسفل",
+    "handle": {
+      "closePanel": "إغلاق لوحة الاختصارات",
+      "openPanel": "فتح لوحة الاختصارات"
+    },
+    "paste": "لصق"
+  },
+  "mainTabs": {
+    "label": "الإعدادات",
+    "agents": "الوكلاء",
+    "appearance": "المظهر",
+    "git": "Git",
+    "apiTokens": "API ورموز الوصول",
+    "voice": "الصوت",
+    "tasks": "المهام",
+    "browser": "المتصفح",
+    "notifications": "الإشعارات",
+    "plugins": "الإضافات",
+    "about": "حول التطبيق"
+  },
+  "notifications": {
+    "title": "الإشعارات",
+    "description": "تحكّم في أحداث الإشعارات التي تصلك.",
+    "webPush": {
+      "title": "إشعارات هذا المتصفح",
+      "enable": "تفعيل الإشعارات",
+      "disable": "تعطيل الإشعارات",
+      "enabled": "الإشعارات مفعّلة لهذا المتصفح",
+      "loading": "جارٍ التحديث...",
+      "unsupported": "إشعارات الدفع غير مدعومة في هذا المتصفح.",
+      "denied": "إشعارات الدفع محظورة. يرجى السماح بها في إعدادات المتصفح."
+    },
+    "desktop": {
+      "title": "إشعارات تطبيق سطح المكتب هذا",
+      "enable": "تفعيل الإشعارات",
+      "disable": "تعطيل الإشعارات",
+      "enabled": "الإشعارات مفعّلة لتطبيق سطح المكتب هذا",
+      "unsupported": "إشعارات سطح المكتب غير مدعومة على هذا النظام."
+    },
+    "sound": {
+      "title": "الصوت",
+      "description": "تشغيل نغمة قصيرة عند انتهاء تشغيل في المحادثة أو عند الحاجة إلى الموافقة على أداة.",
+      "enabled": "مفعّل",
+      "test": "اختبار الصوت",
+      "speech": "نطق اسم المشروع والجلسة",
+      "speechHint": "بعد النغمة، ينطق المتصفح اسم الجلسة لتعرف أين تنظر عندما تعمل جلسات كثيرة.",
+      "speechSample": "my-project, Fix login bug"
+    },
+    "events": {
+      "title": "أنواع الأحداث",
+      "actionRequired": "مطلوب إجراء",
+      "stop": "توقّف التشغيل",
+      "error": "تعذّر التشغيل"
+    },
+    "webhook": {
+      "title": "Webhook",
+      "description": "أرسل أحداث التشغيل إلى نقطة نهاية HTTP خاصة بك (مثل n8n أو Home Assistant أو وسيط محادثة)، حتى عندما لا يكون أي متصفح مفتوحًا.",
+      "urlLabel": "عنوان URL الوجهة",
+      "urlPlaceholder": "https://example.com/hooks/cloudcli",
+      "allowHttp": "السماح بـ HTTP العادي (غير مشفر، فقط لهذا الجهاز أو شبكتك المحلية)",
+      "enabled": "مفعّل",
+      "save": "حفظ",
+      "saving": "جارٍ الحفظ...",
+      "saved": "تم الحفظ",
+      "remove": "إزالة",
+      "confirmRemove": "هل تريد إزالة Webhook هذا؟ سيُحذف عنوان URL ومفتاح التوقيع السري الخاص به.",
+      "payloadNote": "لا يحمل كل حدث إلا نوعه والمزوّد ومعرّف الجلسة والنتيجة. لا تُرسل الموجّهات ولا الرسائل ولا المخرجات أبدًا.",
+      "eventsNote": "تتبع Webhooks خياري \"توقّف التشغيل\" و \"تعذّر التشغيل\" ضمن أنواع الأحداث.",
+      "secret": {
+        "title": "مفتاح التوقيع السري",
+        "description": "يتيح للمستقبِل التحقق من كل طلب (توقيع Standard Webhooks).",
+        "none": "غير مضبوط",
+        "set": "مضبوط",
+        "generate": "توليد",
+        "rotate": "تدوير",
+        "remove": "إزالة المفتاح السري",
+        "showOnce": "انسخ هذا المفتاح السري الآن، فلن يظهر مرة أخرى.",
+        "copy": "نسخ المفتاح السري",
+        "copied": "تم النسخ",
+        "dismiss": "لقد حفظته"
+      },
+      "test": {
+        "send": "إرسال حدث اختبار",
+        "sending": "جارٍ الإرسال..."
+      },
+      "status": {
+        "never": "لم يُسلَّم أي حدث بعد.",
+        "ok": "تم آخر تسليم بنجاح ({{type}}، {{time}}): HTTP {{status}}",
+        "failed": "فشل آخر تسليم ({{type}}، {{time}}، المحاولات: {{attempts}}): {{reason}}"
+      },
+      "reasons": {
+        "invalidUrl": "عنوان URL المحفوظ غير صالح.",
+        "insecureUrl": "لا يُسمح باستخدام HTTP العادي لهذا الرابط.",
+        "blockedAddress": "عنوان الوجهة غير مسموح به.",
+        "timeout": "لم يصل رد خلال 5 ثوانٍ.",
+        "redirect": "ردّ المستقبِل بإعادة توجيه (HTTP {{status}})، ولا تُتبع إعادة التوجيه.",
+        "httpStatus": "ردّ المستقبِل بالرمز HTTP {{status}}.",
+        "network": "تعذّر الاتصال بالمستقبِل.",
+        "tls": "رُفضت شهادة TLS الخاصة بالمستقبِل.",
+        "dropped": "تم التخطي لأن عددًا كبيرًا من عمليات التسليم كان قيد التنفيذ بالفعل."
+      },
+      "errors": {
+        "invalidUrl": "أدخل رابط http:// أو https:// صالحًا.",
+        "insecureUrl": "تحتاج روابط http:// العادية إلى تفعيل \"السماح بـ HTTP العادي\".",
+        "blockedAddress": "لا يمكن أن يكون هذا العنوان وجهة Webhook (عنوان link-local، أو بيانات تعريف السحابة، أو بث متعدد، أو عنوان محجوز).",
+        "notConfigured": "احفظ رابط Webhook أولًا.",
+        "requestFailed": "تعذّر إرسال الطلب. يرجى المحاولة مرة أخرى."
+      }
+    }
+  },
+  "appearanceSettings": {
+    "darkMode": {
+      "label": "الوضع الداكن",
+      "description": "التبديل بين السمة الفاتحة والداكنة"
+    },
+    "theme": {
+      "label": "السمة",
+      "description": "اختر مظهرًا فاتحًا أو داكنًا، أو اتبع نظام التشغيل",
+      "light": "فاتح",
+      "dark": "داكن",
+      "system": "اتباع مظهر النظام"
+    },
+    "projectSorting": {
+      "label": "فرز المشاريع",
+      "description": "طريقة فرز المشاريع في الشريط الجانبي",
+      "alphabetical": "أبجديًا",
+      "recentActivity": "النشاط الأخير"
+    },
+    "codeEditor": {
+      "title": "محرر الكود",
+      "theme": {
+        "label": "سمة المحرر",
+        "description": "السمة الافتراضية لمحرر الكود"
+      },
+      "wordWrap": {
+        "label": "التفاف الكلمات",
+        "description": "تفعيل التفاف الكلمات افتراضيًا في المحرر"
+      },
+      "showMinimap": {
+        "label": "إظهار الخريطة المصغرة",
+        "description": "عرض خريطة مصغرة لتسهيل التنقل في عرض الاختلافات"
+      },
+      "lineNumbers": {
+        "label": "إظهار أرقام الأسطر",
+        "description": "عرض أرقام الأسطر في المحرر"
+      },
+      "fontSize": {
+        "label": "حجم الخط",
+        "description": "حجم خط المحرر بالبكسل"
+      }
+    },
+    "keepProjectsExpanded": {
+      "section": "الشريط الجانبي",
+      "label": "إبقاء المشاريع موسعة",
+      "description": "إبقاء عدة مشاريع مفتوحة معًا وتذكّرها بعد إعادة التحميل."
+    }
+  },
+  "mcpForm": {
+    "title": {
+      "add": "إضافة خادم MCP",
+      "edit": "تعديل خادم MCP"
+    },
+    "importMode": {
+      "form": "إدخال عبر النموذج",
+      "json": "استيراد JSON"
+    },
+    "scope": {
+      "label": "النطاق",
+      "userGlobal": "المستخدم (شامل)",
+      "projectLocal": "المشروع (محلي)",
+      "userDescription": "نطاق المستخدم: متاح عبر جميع المشاريع على جهازك",
+      "projectDescription": "النطاق المحلي: متاح فقط في المشروع المحدد",
+      "cannotChange": "لا يمكن تغيير النطاق عند تعديل خادم موجود"
+    },
+    "fields": {
+      "serverName": "اسم الخادم",
+      "transportType": "نوع النقل",
+      "command": "الأمر",
+      "arguments": "الوسائط (وسيط في كل سطر)",
+      "jsonConfig": "تهيئة JSON",
+      "url": "عنوان URL",
+      "envVars": "متغيرات البيئة (KEY=value، واحد في كل سطر)",
+      "headers": "الترويسات (KEY=value، واحدة في كل سطر)",
+      "selectProject": "تحديد مشروع..."
+    },
+    "placeholders": {
+      "serverName": "my-server"
+    },
+    "validation": {
+      "missingType": "حقل مطلوب مفقود: type",
+      "stdioRequiresCommand": "يتطلب النوع stdio الحقل command",
+      "httpRequiresUrl": "يتطلب النوع {{type}} الحقل url",
+      "invalidJson": "تنسيق JSON غير صالح",
+      "jsonHelp": "الصق تهيئة خادم MCP بتنسيق JSON. أمثلة التنسيقات:",
+      "jsonExampleStdio": "• stdio: {\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"@upstash/context7-mcp\"]}",
+      "jsonExampleHttp": "• http/sse: {\"type\":\"http\",\"url\":\"https://api.example.com/mcp\"}"
+    },
+    "configDetails": "تفاصيل التهيئة (من {{configFile}})",
+    "projectPath": "المسار: {{path}}",
+    "actions": {
+      "cancel": "إلغاء",
+      "saving": "جارٍ الحفظ...",
+      "addServer": "إضافة خادم",
+      "updateServer": "تحديث الخادم"
+    },
+    "scopes": {
+      "userGlobal": "المستخدم (شامل)",
+      "userAllProviders": "المستخدم (جميع المزوّدين)",
+      "local": "Claude محلي",
+      "project": "المشروع",
+      "projectAllProviders": "المشروع (جميع المزوّدين)",
+      "userGlobalDesc": "متاح عبر جميع المشاريع على جهازك",
+      "userAllProvidersDesc": "يكتب إلى تهيئة مستخدم كل مزوّد ومتاح عبر المشاريع على هذا الجهاز",
+      "localDesc": "مخزن في إعدادات مستخدم Claude للمشروع المحدد",
+      "projectDesc": "مخزن في مساحة عمل المشروع المحدد",
+      "projectAllProvidersDesc": "يكتب في مساحة عمل المشروع المحددة لكل مزوّد"
+    },
+    "unsupportedTransport": "لا يدعم \"إضافة خادم MCP\" لدى كل المزوّدين إلا stdio و http، وليس {{transport}}.",
+    "addToProvider": "{{action}} إلى {{provider}}",
+    "workingDirectory": "مجلد العمل",
+    "envVarNames": "أسماء متغيرات البيئة",
+    "bearerTokenEnvVar": "متغير البيئة لرمز Bearer"
+  },
+  "saveStatus": {
+    "success": "تم حفظ الإعدادات بنجاح!",
+    "error": "تعذّر حفظ الإعدادات",
+    "saving": "جارٍ الحفظ..."
+  },
+  "footerActions": {
+    "save": "حفظ الإعدادات",
+    "cancel": "إلغاء"
+  },
+  "git": {
+    "title": "تهيئة Git",
+    "description": "هيّئ هوية Git للإيداعات. ستُطبَّق هذه الإعدادات على مستوى النظام عبر git config --global",
+    "name": {
+      "label": "الاسم في Git",
+      "help": "اسمك في إيداعات Git"
+    },
+    "email": {
+      "label": "البريد الإلكتروني في Git",
+      "help": "بريدك الإلكتروني في إيداعات Git"
+    },
+    "actions": {
+      "save": "حفظ التهيئة",
+      "saving": "جارٍ الحفظ..."
+    },
+    "status": {
+      "success": "تم الحفظ بنجاح"
+    }
+  },
+  "apiKeys": {
+    "title": "مفاتيح API",
+    "description": "أنشئ مفاتيح API للوصول إلى API الخارجية من تطبيقات أخرى.",
+    "newKey": {
+      "alertTitle": "⚠️ احفظ مفتاح API الخاص بك",
+      "alertMessage": "هذه هي المرة الوحيدة التي سترى فيها هذا المفتاح. احفظه في مكان آمن.",
+      "iveSavedIt": "لقد حفظته"
+    },
+    "form": {
+      "placeholder": "اسم مفتاح API (مثال: خادم الإنتاج)",
+      "createButton": "إنشاء",
+      "cancelButton": "إلغاء"
+    },
+    "newButton": "مفتاح API جديد",
+    "empty": "لم يتم إنشاء مفاتيح API بعد.",
+    "list": {
+      "created": "تاريخ الإنشاء:",
+      "lastUsed": "آخر استخدام:"
+    },
+    "confirmDelete": "هل تريد حذف مفتاح API هذا؟",
+    "status": {
+      "active": "نشط",
+      "inactive": "غير نشط"
+    },
+    "github": {
+      "title": "رموز وصول GitHub",
+      "description": "أضف رموز الوصول الشخصية (Personal Access Tokens) من GitHub لاستنساخ المستودعات الخاصة عبر API الخارجية.",
+      "descriptionAlt": "أضف رموز الوصول الشخصية (Personal Access Tokens) من GitHub لاستنساخ المستودعات الخاصة. يمكنك أيضًا تمرير رموز الوصول مباشرة في طلبات API دون حفظها.",
+      "addButton": "إضافة رمز وصول",
+      "form": {
+        "namePlaceholder": "اسم رمز الوصول (مثال: المستودعات الشخصية)",
+        "tokenPlaceholder": "رمز وصول GitHub الشخصي (ghp_...)",
+        "descriptionPlaceholder": "الوصف (اختياري)",
+        "addButton": "إضافة رمز الوصول",
+        "cancelButton": "إلغاء",
+        "howToCreate": "كيفية إنشاء رمز وصول GitHub الشخصي ←"
+      },
+      "empty": "لم تُضف أي رموز وصول GitHub بعد.",
+      "added": "تمت الإضافة:",
+      "confirmDelete": "هل تريد حذف رمز وصول GitHub هذا؟"
+    },
+    "apiDocsLink": "توثيق API",
+    "documentation": {
+      "title": "توثيق API الخارجية",
+      "description": "تعرّف على استخدام API الخارجية لتشغيل جلسات Claude و Cursor من تطبيقاتك.",
+      "viewLink": "عرض توثيق API ←"
+    },
+    "loading": "جارٍ التحميل...",
+    "version": {
+      "updateAvailable": "يتوفر تحديث: v{{version}}"
+    }
+  },
+  "tasks": {
+    "checking": "جارٍ التحقق من تثبيت TaskMaster...",
+    "notInstalled": {
+      "title": "TaskMaster AI CLI غير مثبّت",
+      "description": "يلزم تثبيت TaskMaster CLI لاستخدام ميزات إدارة المهام. ثبّته للبدء:",
+      "installCommand": "npm install -g task-master-ai",
+      "viewOnGitHub": "عرض على GitHub",
+      "afterInstallation": "بعد التثبيت:",
+      "steps": {
+        "restart": "أعد تشغيل هذا التطبيق",
+        "autoAvailable": "ستصبح ميزات TaskMaster متاحة تلقائيًا",
+        "initCommand": "شغّل task-master init في مجلد مشروعك"
+      }
+    },
+    "settings": {
+      "enableLabel": "تفعيل تكامل TaskMaster",
+      "enableDescription": "عرض مهام TaskMaster واللافتات ومؤشرات الشريط الجانبي عبر الواجهة"
+    }
+  },
+  "agents": {
+    "authStatus": {
+      "checking": "جارٍ التحقق...",
+      "connected": "متصل",
+      "notConnected": "غير متصل",
+      "disconnected": "غير متصل",
+      "checkingAuth": "جارٍ التحقق من حالة المصادقة...",
+      "loggedInAs": "تم تسجيل الدخول باسم {{email}}",
+      "authenticatedUser": "مستخدم مصادق عليه"
+    },
+    "account": {
+      "claude": {
+        "description": "مساعد الذكاء الاصطناعي Anthropic Claude"
+      },
+      "cursor": {
+        "description": "محرر الكود المدعوم بالذكاء الاصطناعي Cursor"
+      },
+      "codex": {
+        "description": "مساعد الذكاء الاصطناعي OpenAI Codex"
+      },
+      "opencode": {
+        "description": "مساعد سطر الأوامر OpenCode"
+      }
+    },
+    "connectionStatus": "حالة الاتصال",
+    "cli": {
+      "title": "إصدار سطر الأوامر",
+      "checking": "جارٍ التحقق من الإصدار…",
+      "installed": "مثبت: v{{version}}",
+      "installedUnknown": "مثبت (الإصدار غير معروف)",
+      "versionUnavailable": "تعذّر قراءة الإصدار",
+      "updateAvailable": "يتوفر تحديث: v{{version}}",
+      "upToDate": "محدّث",
+      "bundled": "مضمن مع CloudCLI ويتم تحديثه معه.",
+      "platform": "مُدار من قبل المنصة المستضيفة.",
+      "updateTo": "تحديث إلى v{{version}}",
+      "runUpdater": "تشغيل أداة التحديث",
+      "updating": "جارٍ التحديث…",
+      "updatingHint": "جارٍ تشغيل {{command}} على الخادم. قد يستغرق ذلك بضع دقائق.",
+      "runsCommand": "يشغل {{command}} على الخادم",
+      "output": "مخرجات {{command}}",
+      "result": {
+        "updated": "تم التحديث إلى v{{version}}.",
+        "alreadyUpToDate": "محدث بالفعل (v{{version}}).",
+        "unchanged": "انتهت أداة التحديث والإصدار لا يزال v{{version}}. مخرجاتها أدناه توضح السبب.",
+        "unchangedUnknown": "انتهت أداة التحديث. مخرجاتها أدناه.",
+        "permissionDenied": "لا يملك مستخدم الخادم صلاحية الكتابة في مكان تثبيت CLI هذا. شغّل {{command}} على الخادم بصفتك مالك هذا التثبيت (مثلًا باستخدام sudo).",
+        "timedOut": "لم يكتمل التحديث في الوقت المحدد وتوقف. شغّل {{command}} على الخادم لإكماله.",
+        "failed": "فشل التحديث (رمز الخروج {{exitCode}}). مخرجاته أدناه.",
+        "failedQuietly": "أبلغت أداة التحديث عن فشل. مخرجاتها أدناه.",
+        "notStarted": "تعذّر بدء أداة التحديث.",
+        "busy": "هذا الوكيل يعمل في جلسة. انتظر حتى ينتهي أو أوقفه، ثم حدّث.",
+        "requestFailed": "لم يتم تشغيل التحديث: {{error}}",
+        "unconfirmed": "لم يصل رد من الخادم ({{error}}). ربما نُفّذ التحديث رغم ذلك، والإصدار أعلاه هو آخر إصدار أبلغ عنه الخادم."
+      }
+    },
+    "subscriptionOverride": {
+      "title": "تسجيل الدخول باشتراكك غير مستخدم",
+      "description": "المتغير {{variable}} مضبوط في {{source}}، لذا يحتسب Claude Code كل طلب على هذا المفتاح كاستخدام API مدفوع حسب الاستهلاك بدلًا من تسجيل الدخول باشتراكك.",
+      "descriptionWithEmail": "المتغير {{variable}} مضبوط في {{source}}، لذا يحتسب Claude Code كل طلب على هذا المفتاح كاستخدام API مدفوع حسب الاستهلاك بدلًا من تسجيل الدخول باشتراكك ({{email}}).",
+      "source": {
+        "process_env": "بيئة الخادم",
+        "settings_file": "~/.claude/settings.json"
+      },
+      "fix": {
+        "process_env": "لاستخدام الاشتراك، ألغِ ضبط {{variable}} حيث يبدأ تشغيل الخادم (.env، أو ملف إعداد الصدفة، أو وحدة الخدمة) ثم أعد تشغيل الخادم.",
+        "settings_file": "لاستخدام الاشتراك، أزل {{variable}} من كتلة \"env\" في ~/.claude/settings.json."
+      }
+    },
+    "login": {
+      "title": "تسجيل الدخول",
+      "reAuthenticate": "إعادة المصادقة",
+      "description": "سجّل الدخول إلى حساب {{agent}} لتفعيل ميزات الذكاء الاصطناعي",
+      "reAuthDescription": "سجّل الدخول بحساب مختلف أو حدّث بيانات الاعتماد",
+      "button": "تسجيل الدخول",
+      "reLoginButton": "إعادة تسجيل الدخول"
+    },
+    "error": "خطأ: {{error}}"
+  },
+  "permissions": {
+    "title": "إعدادات الصلاحيات",
+    "skipPermissions": {
+      "label": "تخطي طلبات الصلاحيات (استخدمه بحذر)",
+      "claudeDescription": "يعادل الخيار --dangerously-skip-permissions",
+      "cursorDescription": "يعادل الخيار -f في Cursor CLI"
+    },
+    "allowedTools": {
+      "title": "الأدوات المسموح بها",
+      "description": "أدوات يُسمح بها تلقائيًا دون طلب الصلاحية",
+      "placeholder": "مثال: \"Bash(git log:*)\" أو \"Write\"",
+      "quickAdd": "إضافة سريعة للأدوات الشائعة:",
+      "empty": "لم تُهيأ أي أدوات مسموح بها"
+    },
+    "blockedTools": {
+      "title": "الأدوات المحظورة",
+      "description": "أدوات تُحظر تلقائيًا دون طلب الصلاحية",
+      "placeholder": "مثال: \"Bash(rm:*)\"",
+      "empty": "لم تُهيأ أي أدوات محظورة"
+    },
+    "settingsFiles": {
+      "title": "قواعد من ملفات إعدادات Claude",
+      "description": "يطبّق Claude CLI هذه القواعد أيضًا، إضافةً إلى القوائم أعلاه. تسري قاعدة الرفض أينما ضُبطت، لكن قاعدة السؤال لا تطلب الموافقة على أداة تسمح بها قائمة الأدوات المسموح بها أصلًا. القواعد هنا للقراءة فقط، ويمكن تعديلها في الملفات.",
+      "sources": {
+        "user": "إعداداتك",
+        "managed": "إعدادات مُدارة (المسؤول)"
+      },
+      "groups": {
+        "allow": "السماح",
+        "ask": "السؤال",
+        "deny": "الرفض"
+      },
+      "missing": "الملف غير موجود، لذا لا يضيف قواعد.",
+      "invalid": "تعذّر قراءة هذا الملف. تحقق من أنه JSON صالح.",
+      "empty": "لا توجد قواعد صلاحيات في هذا الملف.",
+      "loading": "جارٍ تحميل القواعد…",
+      "loadFailed": "تعذّر تحميل القواعد من ملفات إعدادات Claude.",
+      "projectNote": "ينطبق أيضًا ملفا .claude/settings.json و .claude/settings.local.json الخاصان بالمشروع على المحادثات في ذلك المشروع. يتجاهل Claude CLI قواعد السماح في .claude/settings.json حتى يصبح المجلد موثوقًا: شغّل Claude Code تفاعليًا هناك مرة واحدة واقبل مربع حوار الثقة."
+    },
+    "allowedCommands": {
+      "title": "أوامر الصدفة المسموح بها",
+      "description": "أوامر صدفة يُسمح بها تلقائيًا دون طلب الموافقة",
+      "placeholder": "مثال: \"Shell(ls)\" أو \"Shell(git status)\"",
+      "quickAdd": "إضافة سريعة لأوامر شائعة:",
+      "empty": "لم تُهيأ أي أوامر مسموح بها"
+    },
+    "blockedCommands": {
+      "title": "أوامر الصدفة المحظورة",
+      "description": "أوامر صدفة يتم حظرها تلقائيًا",
+      "placeholder": "مثال: \"Shell(rm -rf)\" أو \"Shell(sudo)\"",
+      "empty": "لم تُهيأ أي أوامر محظورة"
+    },
+    "toolExamples": {
+      "title": "أمثلة أنماط الأدوات:",
+      "bashGitLog": "- السماح بجميع أوامر git log",
+      "bashGitDiff": "- السماح بجميع أوامر git diff",
+      "write": "- السماح بجميع استخدامات أداة Write",
+      "bashRm": "- حظر جميع أوامر rm (خطرة)"
+    },
+    "shellExamples": {
+      "title": "أمثلة أوامر الصدفة:",
+      "ls": "- السماح بأمر ls",
+      "gitStatus": "- السماح بـ git status",
+      "npmInstall": "- السماح بـ npm install",
+      "rmRf": "- حظر الحذف المتكرر"
+    },
+    "codex": {
+      "permissionMode": "وضع الصلاحية",
+      "description": "يتحكم في كيفية تعامل Codex مع تعديلات الملفات وتنفيذ الأوامر",
+      "modes": {
+        "default": {
+          "title": "افتراضي",
+          "description": "تُنفَّذ الأوامر داخل بيئة معزولة (Sandbox) خاصة بمساحة العمل. يقرر Codex متى تلزم الموافقة، ولا يمكن الموافقة على الطلبات في هذا التكامل غير التفاعلي."
+        },
+        "acceptEdits": {
+          "title": "قبول التعديلات",
+          "description": "تعمل جميع الأوامر تلقائيًا داخل مساحة العمل. وضع تلقائي كامل مع تنفيذ معزول (Sandbox)."
+        },
+        "bypassPermissions": {
+          "title": "تجاوز الصلاحيات",
+          "description": "وصول كامل إلى النظام دون قيود. تعمل جميع الأوامر تلقائيًا مع وصول كامل إلى القرص والشبكة. استخدمه بحذر."
+        }
+      },
+      "technicalDetails": "التفاصيل التقنية",
+      "technicalInfo": {
+        "default": "sandboxMode=workspace-write, approvalPolicy=on-request. تُنفَّذ الأوامر داخل بيئة معزولة خاصة بمساحة العمل. يقرر Codex متى تلزم الموافقة، ولا يمكن الموافقة على الطلبات في هذا التكامل غير التفاعلي.",
+        "acceptEdits": "sandboxMode=workspace-write, approvalPolicy=never. تُنفَّذ جميع الأوامر تلقائيًا داخل مجلد المشروع.",
+        "bypassPermissions": "sandboxMode=danger-full-access, approvalPolicy=never. وصول كامل إلى النظام، فلا تستخدمه إلا في بيئات موثوقة.",
+        "overrideNote": "يمكنك تغيير هذا لكل جلسة من زر الوضع في واجهة المحادثة."
+      }
+    },
+    "actions": {
+      "add": "إضافة"
+    }
+  },
+  "mcpServers": {
+    "title": "خوادم MCP",
+    "description": {
+      "claude": "توفر خوادم Model Context Protocol أدوات ومصادر بيانات إضافية لـ Claude",
+      "cursor": "توفر خوادم Model Context Protocol أدوات ومصادر بيانات إضافية لـ Cursor",
+      "codex": "توفر خوادم Model Context Protocol أدوات ومصادر بيانات إضافية لـ Codex",
+      "opencode": "توفر خوادم Model Context Protocol أدوات ومصادر بيانات إضافية لـ OpenCode"
+    },
+    "addButton": "إضافة خادم MCP",
+    "empty": "لا توجد خوادم MCP مهيأة",
+    "serverType": "النوع",
+    "scope": {
+      "local": "محلي",
+      "user": "مستخدم"
+    },
+    "config": {
+      "command": "الأمر",
+      "url": "عنوان URL",
+      "args": "الوسائط",
+      "environment": "البيئة"
+    },
+    "tools": {
+      "title": "الأدوات",
+      "count": "({{count}}):",
+      "more": "+{{count}} أخرى"
+    },
+    "actions": {
+      "edit": "تعديل الخادم",
+      "delete": "حذف الخادم"
+    },
+    "managed": {
+      "badge": "مُدار",
+      "hint": "مُدار بواسطة CloudCLI."
+    },
+    "help": {
+      "title": "حول Codex MCP",
+      "description": "يدعم Codex خوادم MCP المستندة إلى stdio. يمكنك إضافة خوادم توسع قدرات Codex بأدوات وموارد إضافية."
+    }
+  },
+  "pluginSettings": {
+    "title": "الإضافات",
+    "description": "وسّع الواجهة بإضافات مخصصة. ثبّتها من git أو ضع مجلدًا في ~/.claude-code-ui/plugins/",
+    "installPlaceholder": "https://github.com/user/my-plugin",
+    "installButton": "تثبيت",
+    "installing": "جارٍ التثبيت…",
+    "securityWarning": "لا تثبّت إلا الإضافات التي راجعت كودها المصدري أو التي يطورها مؤلفون تثق بهم.",
+    "scanningPlugins": "جارٍ فحص الإضافات…",
+    "noPluginsInstalled": "لا توجد إضافات مثبتة",
+    "pullLatest": "سحب أحدث إصدار من Git",
+    "noGitRemote": "لا يوجد مستودع git بعيد، لذا التحديث غير متاح",
+    "uninstallPlugin": "إلغاء تثبيت الإضافة",
+    "confirmUninstall": "انقر مرة أخرى للتأكيد",
+    "confirmUninstallMessage": "هل تريد إزالة {{name}}؟ لا يمكن التراجع عن ذلك.",
+    "cancel": "إلغاء",
+    "remove": "إزالة",
+    "updateFailed": "تعذّر التحديث",
+    "installFailed": "تعذّر التثبيت",
+    "uninstallFailed": "تعذّر إلغاء التثبيت",
+    "toggleFailed": "تعذّر تغيير حالة الإضافة",
+    "starterPluginLabel": "إضافة تمهيدية",
+    "starter": "تمهيدية",
+    "docs": "التوثيق",
+    "sections": {
+      "officialTitle": "الإضافات الرسمية",
+      "officialDescription": "يصونها فريق CloudCLI، وهي جاهزة للتثبيت المباشر.",
+      "unofficialTitle": "إضافات أخرى",
+      "unofficialDescription": "إضافات وتكاملات غير رسمية من مستخدمين آخرين. راجع الكود المصدرية قبل التثبيت."
+    },
+    "starterPlugin": {
+      "name": "إحصائيات المشروع",
+      "badge": "تمهيدية",
+      "description": "عدد الملفات، وأسطر الكود، وتوزيع أنواع الملفات، والنشاط الأخير في مشروعك.",
+      "install": "تثبيت"
+    },
+    "terminalPlugin": {
+      "name": "الطرفية",
+      "badge": "رسمية",
+      "description": "طرفية مدمجة مع وصول كامل إلى الصدفة مباشرة داخل الواجهة.",
+      "install": "تثبيت"
+    },
+    "scheduledPromptPlugin": {
+      "name": "الموجّهات المجدولة",
+      "badge": "غير رسمية",
+      "description": "جدولة موجّهات مساحة العمل، ومراجعة سجل التشغيل، وإدارة المهام المحلية المتكررة.",
+      "install": "تثبيت"
+    },
+    "prismCloudCLI": {
+      "name": "PRISM CloudCLI",
+      "badge": "غير رسمية",
+      "description": "تحليلات الجلسات لـ Claude Code داخل CloudCLI. اعرف سبب استهلاك جلساتك للرموز (Tokens) دون مغادرة المتصفح.",
+      "install": "تثبيت"
+    },
+    "sessionManagerPlugin": {
+      "name": "الجلسات",
+      "badge": "غير رسمية",
+      "description": "عرض الجلسات النشطة لـ Claude Code وإدارتها وإنهاؤها.",
+      "install": "تثبيت"
+    },
+    "tokenCostCalculatorPlugin": {
+      "name": "حاسبة تكلفة الرموز",
+      "badge": "غير رسمية",
+      "description": "احسب تكاليف واجهة برمجة التطبيقات من أسعار النماذج واستخدام الرموز، مع دعم أسعار النماذج المحددة مسبقًا.",
+      "install": "تثبيت"
+    },
+    "taskQueuePlugin": {
+      "name": "قائمة انتظار المهام",
+      "badge": "غير رسمية",
+      "description": "لوحة لقائمة انتظار المهام لعرض مهام الوكلاء وتصفيتها وتشغيلها.",
+      "install": "تثبيت"
+    },
+    "githubIssuesBoardPlugin": {
+      "name": "لوحة مشكلات GitHub",
+      "badge": "غير رسمية",
+      "description": "لوحة كانبان لمشكلات GitHub مع مزامنة ثنائية الاتجاه مع TaskMaster وتثبيت تلقائي للمهارة /github-task في CLI",
+      "install": "تثبيت"
+    },
+    "claudeUsagePlugin": {
+      "name": "استخدام Claude",
+      "badge": "غير رسمية",
+      "description": "تتبّع حدود خطة Claude Code لحظيًا واستكشف سجل الرموز والتكلفة لآخر 30 يومًا.",
+      "install": "تثبيت"
+    },
+    "codexUsagePlugin": {
+      "name": "استخدام Codex",
+      "badge": "غير رسمية",
+      "description": "تتبّع حدود خطة Codex لحظيًا وموعد إعادة تعيينها ونشاط رموز الحساب لآخر 30 يومًا.",
+      "install": "تثبيت"
+    },
+    "glmUsagePlugin": {
+      "name": "استخدام GLM",
+      "badge": "غير رسمية",
+      "description": "تتبّع حصص خطة البرمجة من GLM/Zhipu لحظيًا وسجل الرموز لآخر 30 يومًا.",
+      "install": "تثبيت"
+    },
+    "agentMonitorPlugin": {
+      "name": "مراقِب الوكيل",
+      "badge": "غير رسمية",
+      "description": "اعرض الوكلاء الفرعيين والصدفات التي تظل تعمل في الخلفية بعد انتهاء المحادثة، وأوقفها.",
+      "install": "تثبيت"
+    },
+    "morePlugins": "المزيد",
+    "enable": "تفعيل",
+    "disable": "تعطيل",
+    "installAriaLabel": "رابط مستودع git للإضافة",
+    "tab": "علامة تبويب",
+    "runningStatus": "قيد التشغيل"
+  },
+  "skillsPage": {
+    "description": "أدر مهارات {{provider}} من الملفات المحلية والمجلدات الكاملة والمواقع المرتبطة بالمشاريع.",
+    "searchPlaceholder": "بحث في المهارات...",
+    "searchAriaLabel": "البحث في المهارات",
+    "clearSearch": "مسح بحث المهارات",
+    "addSkill": "إضافة مهارة",
+    "refresh": "تحديث",
+    "scanningProjectSkills": "فحص مهارات المشروع...",
+    "addDialogTitle": "إضافة مهارة {{provider}}",
+    "addDialogDescription": "رفع ملف SKILL.md أو مجلد مهارة كامل.",
+    "closeDialog": "إغلاق مربع حوار إضافة المهارة",
+    "savedSuccessfully": "تم حفظ المهارات بنجاح.",
+    "footerHint": "يحتفظ رفع المجلد باسم المجلد المحدد، أما الملفات المستقلة فتستخدم قيمة `name` في `SKILL.md`.",
+    "installWithCount_zero": "تثبيت المهارات",
+    "installWithCount_one": "تثبيت مهارة واحدة",
+    "installWithCount_two": "تثبيت مهارتين",
+    "installWithCount_few": "تثبيت {{count}} مهارات",
+    "installWithCount_many": "تثبيت {{count}} مهارةً",
+    "installWithCount_other": "تثبيت {{count}} مهارة",
+    "installPlain": "تثبيت مهارة",
+    "loading": "جارٍ تحميل مهارات {{provider}}…",
+    "emptyTitle": "لم يتم اكتشاف مهارات بعد",
+    "emptyDescription": "أضف مهارة شاملة من الأعلى أو أنشئ مجلدات مهارات خاصة بالمشروع في مساحة العمل.",
+    "noMatchTitle": "لا توجد مهارات مطابقة",
+    "noMatchDescription": "جرّب أمرًا أو اسمًا أو نطاقًا أو مشروعًا أو مسار مصدر مختلفًا.",
+    "count_zero": "لا مهارات",
+    "count_one": "مهارة واحدة",
+    "count_two": "مهارتان",
+    "count_few": "{{count}} مهارات",
+    "count_many": "{{count}} مهارةً",
+    "count_other": "{{count}} مهارة",
+    "noDescription": "لا يوجد وصف في البيانات الوصفية (front matter) للمهارة.",
+    "pluginBadge": "الإضافة: {{name}}",
+    "projectBadge": "المشروع: {{name}}",
+    "source": "المصدر",
+    "upload": {
+      "dropTitle": "أفلِت مجلد مهارة أو ملف SKILL.md",
+      "dropHint": "يمكن أن تتضمن المجلدات نصوصًا برمجية، ومراجع، وأصولًا.",
+      "chooseFiles": "اختيار ملفات",
+      "chooseFolder": "اختيار مجلد",
+      "readyToInstall": "جاهز للتثبيت",
+      "filesCount_zero": "لا ملفات",
+      "filesCount_one": "ملف واحد",
+      "filesCount_two": "ملفان",
+      "filesCount_few": "{{count}} ملفات",
+      "filesCount_many": "{{count}} ملفًا",
+      "filesCount_other": "{{count}} ملف",
+      "markdownFile": "ملف Markdown",
+      "removeFile": "إزالة {{name}}",
+      "hideInstallLocation": "إخفاء موقع التثبيت",
+      "whereToInstall": "أين سيتم التثبيت؟"
+    },
+    "errors": {
+      "tooManyFiles": "الحد الأقصى لعدد الملفات في مجلد المهارة: {{max}}.",
+      "tooLarge": "يجب أن يقل إجمالي حجم مجلدات المهارات المحددة عن 30 MB.",
+      "noSkillMd": "المجلد المحدد لا يحتوي على ملف SKILL.md.",
+      "couldNotReadSkillMd": "تعذّر قراءة ملف SKILL.md من {{folder}}.",
+      "readFailed": "تعذّر قراءة مجلد المهارة",
+      "dropMarkdown": "أفلِت ملف Markdown واحدًا أو أكثر، أو مجلدًا يحتوي على SKILL.md.",
+      "addFirst": "أضف ملف Markdown واحدًا أو أكثر أولًا.",
+      "importFailed": "تعذّر استيراد المهارات"
+    },
+    "scopes": {
+      "user": "المستخدم",
+      "plugin": "الإضافة",
+      "repo": "المستودع",
+      "project": "المشروع",
+      "admin": "المسؤول",
+      "system": "النظام"
+    }
+  },
+  "browserUse": {
+    "title": "المتصفح",
+    "subtitle": "راقب جلسات المتصفح التي يفتحها وكلاء الذكاء الاصطناعي.",
+    "openSettings": "فتح إعدادات المتصفح",
+    "refreshSessions": "تحديث جلسات المتصفح",
+    "runtimeDisabled": "معطّل",
+    "runtimeReady": "جاهز",
+    "runtimeInstalling": "جارٍ التثبيت",
+    "runtimeSetupRequired": "يلزم الإعداد",
+    "loadFailed": "تعذّر تحميل المتصفح",
+    "actionFailed": "تعذّر تنفيذ إجراء المتصفح",
+    "inputPlaceholder": "اكتب النص، ثم اضغط Enter لإرساله إلى الصفحة",
+    "inputSend": "إرسال",
+    "inputEnter": "Enter",
+    "inputTab": "Tab",
+    "inputBackspace": "Backspace",
+    "inputHint": "انقر على لقطة الشاشة للنقر في الصفحة، أو ركّز عليها واستخدم مفاتيح الأسهم (Shift لخطوات أكبر) ثم Enter أو Space.",
+    "surfaceAriaLabel": "لقطة شاشة المتصفح. استخدم مفاتيح الأسهم لتحريك المؤشر، Enter أو Space للنقر.",
+    "requestFailed": "تعذّر تنفيذ الطلب ({{status}})",
+    "never": "أبدًا",
+    "unknown": "غير معروف",
+    "justNow": "الآن",
+    "secondsAgo": "منذ {{n}} ث",
+    "minutesAgo": "منذ {{n}} د",
+    "hoursAgo": "منذ {{n}} س",
+    "daysAgo": "منذ {{n}} ي",
+    "noPageLoaded": "لم يتم تحميل أي صفحة",
+    "waitingAction": "في الانتظار",
+    "emptyTitleEnabled": "لا توجد جلسات متصفح بعد",
+    "emptyTitleDisabled": "المتصفح معطّل",
+    "emptyDescEnabled": "تظهر هنا جلسات متصفح الوكلاء أثناء استخدام مهمة ذكاء اصطناعي للمتصفح.",
+    "emptyDescDisabled": "فعّل المتصفح من الإعدادات للسماح للوكلاء بفتح جلسات متصفح مراقَبة.",
+    "runtimeSetupTitle": "مطلوب إعداد وقت التشغيل",
+    "installing": "جارٍ التثبيت...",
+    "installRuntime": "تثبيت وقت التشغيل",
+    "promptLabel": "الموجّه",
+    "prompt1": "استخدم المتصفح لفحص مسار إتمام الشراء والإبلاغ عن أي حالات معطّلة في الواجهة.",
+    "prompt2": "افتح <url> باستخدام المتصفح، وتفاعل مع الصفحة، ولخّص ما تغيّر بعد كل خطوة.",
+    "screenshotAlt": "لقطة شاشة لجلسة المتصفح",
+    "waitingScreenshot": "في انتظار لقطة الشاشة",
+    "waitingScreenshotHint": "ستظهر لقطة المتصفح التالية للوكيل هنا.",
+    "activeCount": "النشطة: {{n}}",
+    "totalCount": "الإجمالي: {{n}}",
+    "updated": "آخر تحديث {{time}}",
+    "statusEmpty": "فارغ",
+    "fullScreen": "ملء الشاشة",
+    "stopSession": "إيقاف الجلسة",
+    "deleteSession": "حذف الجلسة",
+    "sessions": "الجلسات",
+    "noSessions": "لا توجد جلسات متصفح للوكيل.",
+    "selected": "محدد",
+    "statusLabel": "الحالة",
+    "none": "لا شيء",
+    "lastAction": "آخر إجراء",
+    "profileLabel": "ملف التعريف",
+    "temporaryProfile": "مؤقت",
+    "stop": "إيقاف",
+    "delete": "حذف",
+    "sessionFallback": "جلسة متصفح",
+    "close": "إغلاق",
+    "statusReadySession": "جاهز",
+    "statusStoppedSession": "متوقف",
+    "statusUnavailableSession": "غير متاح",
+    "installFailed": "تعذّر تثبيت وقت تشغيل المتصفح"
+  },
+  "browserUseSettings": {
+    "sectionTitle": "المتصفح",
+    "sectionDescription": "اسمح للوكلاء بإنشاء جلسات متصفح Playwright محمية يمكنك مراقبتها من تبويب المتصفح.",
+    "enableLabel": "تفعيل المتصفح",
+    "enableDescription": "يسجّل المتصفح لدى الوكلاء المدعومين. يمكن للوكلاء إنشاء جلسات متصفح، ويمكنك مشاهدتها وإيقافها وحذفها.",
+    "enableAriaLabel": "تفعيل المتصفح",
+    "playwrightLabel": "Playwright",
+    "chromiumLabel": "Chromium",
+    "statusPrefix": "الحالة",
+    "checking": "جارٍ التحقق...",
+    "installed": "مثبت",
+    "missing": "مفقود",
+    "ready": "جاهز",
+    "setupRequired": "يلزم الإعداد",
+    "disabled": "معطّل",
+    "runtimeRequiredTitle": "مطلوب وقت تشغيل المتصفح",
+    "runtimeRequiredFallback": "ثبّت وقت تشغيل المتصفح أولًا حتى يتمكن الوكلاء من إنشاء جلسات المتصفح.",
+    "installing": "جارٍ التثبيت...",
+    "installRuntime": "تثبيت وقت التشغيل",
+    "loadSettingsFailed": "تعذّر تحميل إعدادات المتصفح",
+    "loadStatusFailed": "تعذّر تحميل حالة المتصفح",
+    "saveFailed": "تعذّر حفظ إعدادات المتصفح",
+    "installFailed": "تعذّر تثبيت وقت تشغيل المتصفح"
+  },
+  "mcpServersAdd": {
+    "menuLabel": "إضافة خادم MCP",
+    "globalButtonLabel": "إضافة خادم MCP شامل",
+    "providerButtonLabel": "إضافة خادم MCP لـ {{provider}}",
+    "globalAddDescription": "يكتب زر \"إضافة خادم MCP شامل\" خادم stdio أو HTTP مشتركًا إلى Claude و Cursor و Codex و OpenCode.",
+    "providerAddDescription": "{{button}} يغير {{provider}} فقط.",
+    "globalModalDescription": "يضيف خادم MCP هذا إلى كل المزوّدين: Claude و Cursor و Codex و OpenCode. لا يُدعم إلا النقل stdio و HTTP لأن التهيئة نفسها يجب أن تعمل لدى كل المزوّدين.",
+    "refreshingScopes": "جارٍ تحديث نطاقات المشروع...",
+    "loadingServers": "جارٍ تحميل خوادم MCP...",
+    "configCwd": "Cwd",
+    "configEnvVars": "متغيرات البيئة"
+  },
+  "mcpTeamCard": {
+    "title": "تهيئات MCP للفريق",
+    "description": "شارك تهيئات خوادم MCP مع فريقك، ويبقى الجميع متزامنين تلقائيًا.",
+    "proLink": "متاح مع CloudCLI Pro"
+  },
+  "mcpServersAddErrors": {
+    "loadFailedProvider": "تعذّر تحميل خوادم MCP الخاصة بـ {{provider}}",
+    "deleteFailed": "تعذّر حذف خادم MCP",
+    "saveFailed": "تعذّر حفظ خادم MCP",
+    "saveGlobalFailed": "تعذّر حفظ خادم MCP لدى جميع المزوّدين",
+    "selectProjectRequired": "اختر مشروعًا لخوادم MCP الخاصة بنطاق المشروع",
+    "globalScopeUnsupported": "لا يدعم \"إضافة خادم MCP\" إلا نطاق المستخدم أو المشروع لدى كل المزوّدين.",
+    "globalAddFailed": "تعذّرت إضافة خادم MCP إلى جميع المزوّدين. {{details}}",
+    "deleteConfirm": "هل تريد حذف خادم MCP هذا؟",
+    "unknownError": "خطأ غير معروف"
+  },
+  "about": {
+    "tagline": "واجهة مفتوحة المصدر لمساعدي البرمجة بالذكاء الاصطناعي",
+    "starOnGitHub": "إضافة نجمة على GitHub",
+    "docs": "التوثيق",
+    "hostedTitle": "جرّب CloudCLI Hosted",
+    "hostedDescription": "تعاون الفريق، وتهيئات MCP مشتركة، ومزامنة الإعدادات بين البيئات، وبنية تحتية مُدارة.",
+    "learnMore": "معرفة المزيد",
+    "proFeaturesTitle": "ميزات CloudCLI Pro",
+    "syncSettingsTitle": "مزامنة الإعدادات",
+    "syncSettingsDescription": "أبقِ تفضيلاتك وتهيئات MCP والسمة متزامنة في جميع بيئاتك.",
+    "teamManagementTitle": "إدارة الفريق",
+    "teamManagementDescription": "مستخدمون متعددون، وصلاحيات حسب الدور، ومشاريع مشتركة لفريقك.",
+    "licensed": "مرخص بموجب AGPL-3.0",
+    "proCta": "متاح مع CloudCLI Pro"
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "toolbar": {
+    "changes": "التغييرات",
+    "previousChange": "التغيير السابق",
+    "nextChange": "التغيير التالي",
+    "hideDiff": "إخفاء تمييز الاختلافات",
+    "showDiff": "إظهار تمييز الاختلافات",
+    "settings": "إعدادات المحرر",
+    "collapse": "طي المحرر",
+    "expand": "توسيع المحرر إلى كامل العرض"
+  },
+  "loading": "جارٍ تحميل {{fileName}}...",
+  "header": {
+    "showingChanges": "عرض التغييرات"
+  },
+  "actions": {
+    "copyPath": "نسخ مسار الملف",
+    "pathCopied": "تم نسخ مسار الملف",
+    "download": "تنزيل الملف",
+    "save": "حفظ",
+    "saving": "جارٍ الحفظ...",
+    "saved": "تم الحفظ!",
+    "exitFullscreen": "الخروج من وضع ملء الشاشة",
+    "fullscreen": "ملء الشاشة",
+    "close": "إغلاق",
+    "previewMarkdown": "معاينة Markdown",
+    "editMarkdown": "تعديل Markdown",
+    "previewHtml": "فتح معاينة HTML في علامة تبويب جديدة"
+  },
+  "footer": {
+    "lines": "الأسطر:",
+    "characters": "الأحرف:",
+    "shortcuts": "اضغط Ctrl+S للحفظ • Esc للإغلاق"
+  },
+  "binaryFile": {
+    "title": "ملف ثنائي",
+    "message": "لا يمكن عرض الملف \"{{fileName}}\" في محرر النصوص لأنه ملف ثنائي.",
+    "download": "تنزيل الملف الأصلي",
+    "downloading": "جارٍ التنزيل…",
+    "downloadFailed": "تعذّر تنزيل الملف. يرجى المحاولة مرة أخرى."
+  },
+  "filePreview": {
+    "loading": "جارٍ تحميل المعاينة...",
+    "error": "تعذّر عرض هذا الملف.",
+    "openInNewTab": "فتح في علامة تبويب جديدة"
+  },
+  "unsavedChanges": {
+    "confirmClose": "لديك تغييرات غير محفوظة. هل تريد إغلاق هذا الملف وتجاهلها؟",
+    "indicator": "تغييرات غير محفوظة"
+  }
+}

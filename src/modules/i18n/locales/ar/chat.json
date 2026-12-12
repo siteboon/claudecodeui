@@ -1,0 +1,559 @@
+{
+  "codeBlock": {
+    "copy": "نسخ",
+    "copied": "تم النسخ",
+    "copyCode": "نسخ الكود"
+  },
+  "copyMessage": {
+    "copy": "نسخ الرسالة",
+    "copied": "تم نسخ الرسالة",
+    "selectFormat": "تحديد تنسيق النسخ",
+    "copyAsMarkdown": "نسخ بتنسيق Markdown",
+    "copyAsText": "نسخ كنص عادي",
+    "markdownShort": "MD",
+    "textShort": "TXT"
+  },
+  "messageTypes": {
+    "user": "U",
+    "error": "خطأ",
+    "tool": "أداة",
+    "claude": "Claude",
+    "cursor": "Cursor",
+    "codex": "Codex",
+    "opencode": "OpenCode"
+  },
+  "tools": {
+    "settings": "إعدادات الأداة",
+    "error": "خطأ الأداة",
+    "result": "نتيجة الأداة",
+    "viewParams": "عرض معاملات الإدخال",
+    "viewRawParams": "عرض المعاملات الخام",
+    "viewDiff": "عرض فروقات التعديل في",
+    "creatingFile": "إنشاء ملف جديد:",
+    "updatingTodo": "تحديث قائمة المهام",
+    "read": "قراءة",
+    "readFile": "قراءة ملف",
+    "updateTodo": "تحديث قائمة المهام",
+    "readTodo": "قراءة قائمة المهام",
+    "searchResults": "نتيجة"
+  },
+  "search": {
+    "found": "عدد النتائج: {{count}} ({{type}})",
+    "file": "ملف",
+    "files": "ملفات",
+    "pattern": "النمط:",
+    "in": "في:"
+  },
+  "fileOperations": {
+    "updated": "تم تحديث الملف بنجاح",
+    "created": "تم إنشاء الملف بنجاح",
+    "written": "تمت كتابة الملف بنجاح",
+    "diff": "الفروقات",
+    "newFile": "ملف جديد",
+    "viewContent": "عرض محتوى الملف",
+    "viewFullOutput": "عرض المخرجات كاملة (عدد الأحرف: {{count}})",
+    "contentDisplayed": "يظهر محتوى الملف في عرض الفروقات أعلاه"
+  },
+  "bashEditDiff": {
+    "created": "تم الإنشاء",
+    "updated": "تم التحديث",
+    "deleted": "تم الحذف",
+    "emptyFile": "ملف فارغ",
+    "moreLines_zero": "…",
+    "moreLines_one": "… وسطر آخر",
+    "moreLines_two": "… وسطران آخران",
+    "moreLines_few": "… {{count}} أسطر أخرى",
+    "moreLines_many": "… {{count}} سطرًا آخر",
+    "moreLines_other": "… {{count}} سطر آخر",
+    "moreFiles_zero": "…",
+    "moreFiles_one": "… وملف آخر تغيّر",
+    "moreFiles_two": "… وملفان آخران تغيّرا",
+    "moreFiles_few": "… {{count}} ملفات أخرى تغيّرت",
+    "moreFiles_many": "… {{count}} ملفًا آخر تغيّر",
+    "moreFiles_other": "… {{count}} ملف آخر تغيّر",
+    "filesNotShown_zero": "لم يتغيّر أي ملف",
+    "filesNotShown_one": "تغيّر ملف واحد (ثنائي، أو تغيّر وضعه فقط، أو أكبر من أن يُعرض)",
+    "filesNotShown_two": "تغيّر ملفان (ثنائيان، أو تغيّر وضعهما فقط، أو أكبر من أن يُعرضا)",
+    "filesNotShown_few": "تغيّرت {{count}} ملفات (ثنائية، أو تغيّر وضعها فقط، أو أكبر من أن تُعرض)",
+    "filesNotShown_many": "تغيّر {{count}} ملفًا (ثنائية، أو تغيّر وضعها فقط، أو أكبر من أن تُعرض)",
+    "filesNotShown_other": "تغيّر {{count}} ملف (ثنائية، أو تغيّر وضعها فقط، أو أكبر من أن تُعرض)",
+    "filesUnavailable_zero": "لم يتغيّر أي ملف",
+    "filesUnavailable_one": "تغيّر ملف واحد (الفروقات غير متاحة)",
+    "filesUnavailable_two": "تغيّر ملفان (الفروقات غير متاحة)",
+    "filesUnavailable_few": "تغيّرت {{count}} ملفات (الفروقات غير متاحة)",
+    "filesUnavailable_many": "تغيّر {{count}} ملفًا (الفروقات غير متاحة)",
+    "filesUnavailable_other": "تغيّر {{count}} ملف (الفروقات غير متاحة)",
+    "filesChanged_zero": "لم يتغيّر أي ملف",
+    "filesChanged_one": "تغيّر ملف واحد",
+    "filesChanged_two": "تغيّر ملفان",
+    "filesChanged_few": "تغيّرت {{count}} ملفات",
+    "filesChanged_many": "تغيّر {{count}} ملفًا",
+    "filesChanged_other": "تغيّر {{count}} ملف",
+    "morePaths_zero": "+{{count}}",
+    "morePaths_one": "+{{count}}",
+    "morePaths_two": "+{{count}}",
+    "morePaths_few": "+{{count}}",
+    "morePaths_many": "+{{count}}",
+    "morePaths_other": "+{{count}}",
+    "diffUnavailable": "(فروقات الملف غير متاحة لهذا الأمر)",
+    "partUnavailable": "(جزء من الفروقات غير متاح)",
+    "skipped": "(تم تخطي فروقات الملف لأمر git هذا)",
+    "shared": "(شُغّل أمر آخر في هذا المستودع في الوقت نفسه، لذا قد يظهر تغيير أيٍّ منهما تحت نتيجة الآخر)"
+  },
+  "interactive": {
+    "title": "موجّه تفاعلي",
+    "waiting": "في انتظار ردك في سطر الأوامر",
+    "instruction": "يرجى اختيار أحد الخيارات في الطرفية التي يعمل فيها Claude.",
+    "selectedOption": "✓ اختار Claude الخيار {{number}}",
+    "instructionDetail": "في سطر الأوامر، تختار هذا الخيار تفاعليًا باستخدام مفاتيح الأسهم أو بكتابة رقمه."
+  },
+  "thinking": {
+    "title": "جارٍ التفكير...",
+    "emoji": "💭 جارٍ التفكير..."
+  },
+  "json": {
+    "response": "استجابة JSON"
+  },
+  "agentPrompts": {
+    "needsInput": "يحتاج {{agent}} إلى إدخال منك",
+    "dismiss": "إغلاق",
+    "alwaysAllow": "السماح دائمًا",
+    "alwaysAllowCovers": "يشمل السماح الدائم"
+  },
+  "mcpElicitation": {
+    "asks": "يطلب {{server}} إدخالًا منك",
+    "submit": "إرسال",
+    "decline": "رفض",
+    "openLink": "فتح الرابط",
+    "unsafeUrl": "لا يمكن من هنا فتح إلا روابط http و https.",
+    "optional": "اختياري",
+    "choose": "اختيار…",
+    "required": "مطلوب",
+    "notANumber": "أدخل رقمًا",
+    "notAnInteger": "أدخل رقمًا صحيحًا",
+    "tooSmall": "الحد الأدنى {{value}}",
+    "tooLarge": "الحد الأقصى {{value}}",
+    "tooShort": "الحد الأدنى لعدد الأحرف: {{count}}",
+    "tooLong": "الحد الأقصى لعدد الأحرف: {{count}}",
+    "tooFew": "الحد الأدنى للاختيارات: {{count}}",
+    "tooMany": "الحد الأقصى للاختيارات: {{count}}",
+    "notAnEmail": "أدخل عنوان بريد إلكتروني",
+    "notAUri": "أدخل عنوانًا كاملًا، مثل https://example.com",
+    "notADate": "أدخل تاريخًا",
+    "notADateTime": "أدخل تاريخًا ووقتًا",
+    "notTheFormat": "قيمة غير صالحة للتنسيق {{format}}"
+  },
+  "permissions": {
+    "grant": "منح الصلاحية للأداة {{tool}}",
+    "added": "تمت إضافة الصلاحية",
+    "addTo": "يضيف {{entry}} إلى الأدوات المسموح بها.",
+    "retry": "حُفظت الصلاحية. أعد إرسال الطلب لاستخدام الأداة.",
+    "error": "تعذّر تحديث الصلاحيات. يرجى المحاولة مرة أخرى.",
+    "openSettings": "فتح الإعدادات"
+  },
+  "todo": {
+    "updated": "تم تحديث قائمة المهام بنجاح",
+    "current": "قائمة المهام الحالية"
+  },
+  "plan": {
+    "viewPlan": "📋 عرض خطة التنفيذ",
+    "title": "خطة التنفيذ"
+  },
+  "usageLimit": {
+    "resetAt": "بلغت حد استخدام Claude. سيُعاد تعيين الحد في **{{time}} {{timezone}}** - {{date}}"
+  },
+  "codex": {
+    "permissionMode": "وضع الصلاحية",
+    "modes": {
+      "default": "الوضع الافتراضي",
+      "auto": "الوضع التلقائي",
+      "acceptEdits": "قبول التعديلات",
+      "bypassPermissions": "تجاوز الصلاحيات",
+      "plan": "وضع التخطيط"
+    },
+    "descriptions": {
+      "default": "تعمل الأوامر الموثوقة فقط (مثل ls، cat، grep، git status) تلقائيًا، وتُتخطى الأوامر الأخرى. يمكن الكتابة في مساحة العمل.",
+      "auto": "يقرر مصنِّف يعتمد على نموذج، عند كل استدعاء أداة، الموافقة أو الرفض. لا يحتاج إلى تدخلك، لكنه أكثر أمانًا من وضع التجاوز، فقد يرفض بعض الطلبات.",
+      "acceptEdits": "تعمل جميع الأوامر تلقائيًا داخل مساحة العمل. وضع تلقائي كامل مع تنفيذ معزول (Sandbox).",
+      "bypassPermissions": "وصول كامل إلى النظام دون قيود. تعمل جميع الأوامر تلقائيًا مع وصول كامل إلى القرص والشبكة. استخدمه بحذر.",
+      "plan": "وضع التخطيط: لا يُنفَّذ أي أمر"
+    },
+    "technicalDetails": "التفاصيل التقنية"
+  },
+  "voice": {
+    "input": "إدخال صوتي",
+    "stopRecording": "إيقاف التسجيل",
+    "transcribing": "جارٍ تحويل الكلام إلى نص…",
+    "speak": "القراءة بصوت عالٍ",
+    "stopSpeaking": "إيقاف",
+    "loading": "جارٍ التحميل…"
+  },
+  "input": {
+    "placeholder": "اكتب / للأوامر، أو @ للملفات، أو اسأل {{provider}} عن أي شيء...",
+    "placeholderDefault": "اكتب رسالتك...",
+    "disabled": "الإدخال معطّل",
+    "attachFiles": "إرفاق ملفات",
+    "attachmentRejected": {
+      "title_zero": "تعذّر الإرفاق",
+      "title_one": "تعذّر إرفاق ملف واحد",
+      "title_two": "تعذّر إرفاق ملفين",
+      "title_few": "تعذّر إرفاق {{count}} ملفات",
+      "title_many": "تعذّر إرفاق {{count}} ملفًا",
+      "title_other": "تعذّر إرفاق {{count}} ملف",
+      "tooLarge": "حجمه أكبر من {{maxSize}} MB",
+      "tooMany": "يتجاوز الحد الأقصى لعدد الملفات ({{maxCount}})",
+      "dismiss": "إغلاق"
+    },
+    "attachImages": "إرفاق صور",
+    "send": "إرسال",
+    "stop": "إيقاف",
+    "hintText": {
+      "ctrlEnter": "Ctrl+Enter للإرسال • Shift+Enter لسطر جديد • Tab لتغيير الوضع • / لأوامر الشرطة المائلة",
+      "enter": "Enter للإرسال • Shift+Enter لسطر جديد • Tab لتغيير الوضع • / لأوامر الشرطة المائلة",
+      "queue": "Enter لوضع رسالتك التالية في قائمة الانتظار",
+      "appendQueued": "Enter للإضافة إلى الرسالة المنتظرة"
+    },
+    "clickToChangeMode": "انقر لتغيير وضع الصلاحية (أو اضغط Tab في حقل الإدخال)",
+    "showAllCommands": "عرض جميع الأوامر",
+    "clearInput": "مسح الإدخال",
+    "scrollToBottom": "التمرير إلى الأسفل",
+    "queue": {
+      "sendNext": "وضع الرسالة التالية في قائمة الانتظار",
+      "append": "الإضافة إلى الرسالة المنتظرة",
+      "notCombinable": "تعذّر وضع الرسالة في قائمة الانتظار: يعمل أمر الشرطة المائلة في دور مستقل، لذا لا يمكن دمجه مع الرسالة المنتظرة. أرسله بعد إرسال الرسالة المنتظرة.",
+      "label": "في الانتظار",
+      "willSend": "ستُرسل عند انتهاء هذا الدور",
+      "edit": "تعديل الرسالة المنتظرة",
+      "delete": "حذف الرسالة المنتظرة"
+    },
+    "steer": {
+      "label": "توجيه",
+      "sending": "جارٍ الإرسال…",
+      "willRead": "سيقرؤها {{provider}} عند استدعاء الأداة التالي",
+      "attachments_zero": "لا مرفقات",
+      "attachments_one": "ملف واحد مرفق",
+      "attachments_two": "ملفان مرفقان",
+      "attachments_few": "{{count}} ملفات مرفقة",
+      "attachments_many": "{{count}} ملفًا مرفقًا",
+      "attachments_other": "{{count}} ملف مرفق"
+    },
+    "routeSessionUnresolved": "لا تزال هذه المحادثة قيد التحميل. يرجى الانتظار قليلًا، أو إعادة فتحها من الشريط الجانبي، ثم الإرسال مرة أخرى."
+  },
+  "composer": {
+    "reasoning": "الاستدلال",
+    "model": "النموذج",
+    "effortDefault": "افتراضي",
+    "loadingModels": "جارٍ تحميل النماذج…",
+    "modelMenu": "تحديد النموذج ومستوى جهد الاستدلال",
+    "permissionHeading": "كيف تريد الموافقة على إجراءات {{provider}}؟",
+    "permissionCycleHint": "اضغط Tab في مربع الرسالة للتبديل بين الأوضاع",
+    "permissionTriggerLabel": "{{mode}}: {{heading}}",
+    "editing": {
+      "title": "استبدال رسالة سابقة",
+      "filesNotReverted": "لن تُستعاد الملفات التي غيّرها الوكيل بالفعل",
+      "cancel": "إلغاء"
+    },
+    "commands": {
+      "help": "عرض توثيق المساعدة الخاص بـ Claude Code",
+      "models": "عرض النماذج المتاحة للمزوّد الحالي",
+      "clear": "مسح سياق هذه الجلسة والاحتفاظ بسجلها",
+      "cost": "عرض معلومات استهلاك الرموز (Tokens)",
+      "memory": "فتح ملف الذاكرة CLAUDE.md لتعديله",
+      "config": "فتح الإعدادات والتهيئة",
+      "status": "عرض حالة النظام ومعلومات الإصدار"
+    }
+  },
+  "providerSelection": {
+    "title": "اختر مساعد الذكاء الاصطناعي",
+    "description": "اختر مزوّدًا لبدء محادثة جديدة",
+    "selectModel": "تحديد النموذج",
+    "providerInfo": {
+      "anthropic": "من Anthropic",
+      "openai": "من OpenAI",
+      "cursorEditor": "محرر كود بالذكاء الاصطناعي",
+      "google": "من Google"
+    },
+    "readyPrompt": {
+      "claude": "جاهز لاستخدام Claude مع {{model}}. ابدأ بكتابة رسالتك أدناه.",
+      "cursor": "جاهز لاستخدام Cursor مع {{model}}. ابدأ بكتابة رسالتك أدناه.",
+      "codex": "جاهز لاستخدام Codex مع {{model}}. ابدأ بكتابة رسالتك أدناه.",
+      "opencode": "جاهز لاستخدام OpenCode مع {{model}}. ابدأ بكتابة رسالتك أدناه.",
+      "default": "اختر مزوّدًا في الأعلى للبدء"
+    },
+    "pressToSearch": "اضغط <kbd>{{shortcut}}</kbd> للبحث في الجلسات والملفات والإيداعات",
+    "chooseModel": "اختر نموذجًا",
+    "chooseModelDescription": "النماذج المضمنة والمخصصة في قائمة واحدة",
+    "chooseModelDescriptionCustomOnly": "تظهر نماذجك فقط للمزوّدين: {{providers, list}}",
+    "addModel": "إضافة نموذج",
+    "searchModels": "بحث في النماذج...",
+    "manageModels": "إدارة النماذج",
+    "noModelsFound": "لا توجد نماذج.",
+    "loadingModels": "جارٍ تحميل النماذج…",
+    "clickToChange": "انقر لتغيير النموذج"
+  },
+  "session": {
+    "continue": {
+      "title": "متابعة محادثتك",
+      "description": "اطرح أسئلة عن الكود، أو اطلب تغييرات، أو احصل على مساعدة في مهام التطوير"
+    },
+    "loading": {
+      "olderMessages": "جارٍ تحميل الرسائل الأقدم...",
+      "sessionMessages": "جارٍ تحميل رسائل الجلسة..."
+    },
+    "messages": {
+      "showingOf": "الرسائل المعروضة: {{shown}} من {{total}}",
+      "scrollToLoad": "مرّر إلى الأعلى لتحميل المزيد",
+      "showingLast": "عرض آخر الرسائل: {{count}} (الإجمالي: {{total}})",
+      "loadEarlier": "تحميل الرسائل السابقة",
+      "loadAll": "تحميل جميع الرسائل",
+      "loadingAll": "جارٍ تحميل جميع الرسائل...",
+      "allLoaded": "تم تحميل جميع الرسائل",
+      "perfWarning": "تم تحميل جميع الرسائل، وقد يصبح التمرير أبطأ. انقر \"التمرير إلى الأسفل\" لاستعادة الأداء."
+    }
+  },
+  "sideQuestion": {
+    "label": "سؤال جانبي · ليس جزءًا من الجلسة",
+    "pending": "جارٍ الإجابة على السؤال الجانبي",
+    "failed": "تعذّر الحصول على إجابة السؤال الجانبي.",
+    "dismiss": "إغلاق",
+    "unsupported": "لا يمكن لهذا المزوّد الإجابة على الأسئلة الجانبية.",
+    "noSession": "تحتاج الأسئلة الجانبية إلى محادثة قائمة، وهذه المحادثة لم تبدأ بعد."
+  },
+  "sendMenu": {
+    "trigger": "خيارات الإرسال",
+    "queue": {
+      "label": "قائمة الانتظار",
+      "descriptionResponding": "الإرسال عند انتهاء هذا الدور",
+      "descriptionBackground": "الإرسال عند انتهاء العمل في الخلفية"
+    },
+    "steer": {
+      "label": "توجيه",
+      "description": "الإرسال ضمن هذا الدور، ويُقرأ عند استدعاء الأداة التالي"
+    },
+    "sideQuestion": {
+      "label": "سؤال جانبي",
+      "description": "اسأل سؤالًا جانبيًا الآن، ولن تراه الجلسة أبدًا"
+    },
+    "stop": {
+      "label": "إيقاف",
+      "description": "إنهاء الرد الجارٍ كتابته"
+    },
+    "sendAnyway": {
+      "label": "إرسال على أي حال",
+      "description": "الإرسال الآن، وسيوقف هذا العمل في الخلفية"
+    }
+  },
+  "shell": {
+    "selectProject": {
+      "title": "اختر مشروعًا",
+      "description": "اختر مشروعًا لفتح صدفة تفاعلية في مجلده"
+    },
+    "status": {
+      "newSession": "جلسة جديدة",
+      "initializing": "جارٍ التهيئة...",
+      "restarting": "جارٍ إعادة التشغيل...",
+      "themeRestartHint": "أعد التشغيل لتطبيق السمة الجديدة على Claude Code"
+    },
+    "actions": {
+      "disconnect": "قطع الاتصال",
+      "disconnectTitle": "قطع الاتصال بالصدفة",
+      "restart": "إعادة تشغيل",
+      "restartTitle": "إعادة تشغيل الصدفة",
+      "connect": "متابعة في الصدفة",
+      "connectTitle": "الاتصال بالصدفة",
+      "bypass": "تجاوز",
+      "bypassOnTitle": "تجاوز الصلاحيات مفعّل، انقر لتعطيله (يُعيد تشغيل CLI)",
+      "bypassOffTitle": "تجاوز الصلاحيات معطّل، انقر لتفعيله (يُعيد تشغيل CLI)"
+    },
+    "loading": "جارٍ تحميل الطرفية...",
+    "connecting": "جارٍ الاتصال بالصدفة...",
+    "startSession": "بدء جلسة Claude جديدة",
+    "resumeSession": "استئناف الجلسة: {{displayName}}...",
+    "runCommand": "تشغيل {{command}} في {{projectName}}",
+    "startCli": "جارٍ تشغيل Claude CLI في {{projectName}}",
+    "defaultCommand": "أمر"
+  },
+  "claudeStatus": {
+    "actions": {
+      "thinking": "يفكر",
+      "processing": "يعالج",
+      "analyzing": "يحلل",
+      "working": "يعمل",
+      "computing": "يحسب",
+      "reasoning": "يستدل"
+    },
+    "state": {
+      "live": "مباشر",
+      "paused": "متوقف مؤقتًا"
+    },
+    "elapsed": {
+      "seconds": "{{count}} ث",
+      "minutesSeconds": "{{minutes}} د {{seconds}} ث",
+      "label": "مضى {{time}}",
+      "startingNow": "يبدأ الآن"
+    },
+    "stop": "إيقاف",
+    "backgroundWork": "عمل في الخلفية",
+    "backgroundTask": {
+      "workflow": "سير العمل {{name}}",
+      "agent": "الوكيل {{description}}",
+      "command": "أمر {{description}}",
+      "count": "المهام: {{count}}",
+      "prompt": {
+        "title": "لا يزال في هذه الجلسة عمل قيد التشغيل في الخلفية",
+        "description": "الرسالة الجديدة تبدأ دورًا جديدًا يوقف ذلك العمل، وسيضيع كل ما لم يُبلغ عنه بعد. ضع الرسالة في قائمة الانتظار لتُرسل عند انتهاء العمل.",
+        "cancel": "إلغاء",
+        "queue": "وضع في قائمة الانتظار",
+        "sendAnyway": "إرسال على أي حال",
+        "sideQuestion": "سؤال جانبي"
+      }
+    },
+    "controls": {
+      "stopGeneration": "إيقاف التوليد",
+      "pressEscToStop": "اضغط Esc في أي وقت للإيقاف"
+    },
+    "providers": {
+      "assistant": "المساعد"
+    }
+  },
+  "projectSelection": {
+    "startChatWithProvider": "اختر مشروعًا لبدء المحادثة مع {{provider}}"
+  },
+  "tasks": {
+    "nextTaskPrompt": "بدء المهمة التالية"
+  },
+  "message": {
+    "editAndResend": "تعديل وإعادة إرسال",
+    "forkFromHere": "التفرع من هنا",
+    "answeredBy": "أجاب {{model}}"
+  },
+  "quote": {
+    "reply": "اقتباس في الرد",
+    "replyInNewSession": "اقتباس في جلسة جديدة",
+    "copy": "نسخ",
+    "menuLabel": "إجراءات النص المحدد",
+    "goToSource": "الانتقال إلى الرسالة المقتبسة",
+    "untitledSource": "جلسة سابقة"
+  },
+  "export": {
+    "trigger": "تصدير المحادثة",
+    "heading": "التصدير بتنسيق",
+    "untitled": "المحادثة",
+    "html": {
+      "label": "صفحة ويب (.html)",
+      "description": "صفحة مستقلة تشبه التطبيق، ويمكن طباعتها إلى PDF."
+    },
+    "markdown": {
+      "label": "Markdown (.md)",
+      "description": "نص عادي يتضمن استدعاءات الأدوات والفروقات."
+    },
+    "json": {
+      "label": "JSON (.json)",
+      "description": "كل الرسائل دون تنسيق، للاستخدام في الأدوات."
+    },
+    "includeSideQuestions": "تضمين الأسئلة الجانبية"
+  },
+  "schedule": {
+    "trigger": "جدولة هذه الرسالة",
+    "heading": "إرسال لاحقًا",
+    "customLabel": "أو اختر وقتًا",
+    "confirm": "جدولة",
+    "in": {
+      "15": "بعد 15 دقيقةً",
+      "60": "بعد ساعة",
+      "480": "بعد 8 ساعات",
+      "1440": "غدًا"
+    },
+    "pending": "مجدولة في {{when}}",
+    "failed": "لم تُرسل: {{reason}}",
+    "cancel": "إلغاء الرسالة المجدولة",
+    "dismiss": "إغلاق إشعار الفشل"
+  },
+  "misc": {
+    "copyToClipboard": "نسخ إلى الحافظة",
+    "copyCommand": "نسخ الأمر",
+    "runningTask": "جارٍ تنفيذ المهمة",
+    "userAskedRevise": "طلب المستخدم تعديل الخطة",
+    "typeAnswer": "اكتب إجابتك...",
+    "skipOne": "تخطٍّ",
+    "skipAll": "تخطي الكل",
+    "exportChat": "تصدير المحادثة",
+    "closeImagePreview": "إغلاق معاينة الصورة",
+    "availableCommands": "الأوامر المتاحة",
+    "filterCommands": "تصفية الأوامر...",
+    "closeModal": "إغلاق نافذة نتيجة الأمر",
+    "noDescription": "لا يتوفر وصف.",
+    "modelChangeFailed": "تعذّر تغيير النموذج حاليًا.",
+    "choiceSavedHint": "حُفظ اختيارك لهذه الجلسة، وسيصبح الافتراضي للمحادثات الجديدة.",
+    "docsSearchSubtitle": "ابحث في الأوامر المضمنة وأنماط الصياغة وطريقة استخدام الأوامر دون مغادرة المحادثة.",
+    "enterModelInfo": "أدخل اسم النموذج ومعرّفه.",
+    "modelSaveFailed": "تعذّر حفظ هذا النموذج.",
+    "modelDeleteFailed": "تعذّر حذف هذا النموذج.",
+    "cancelEditing": "إلغاء التعديل",
+    "userDeniedTool": "رفض المستخدم استخدام الأداة",
+    "showTokenUsage": "إظهار استهلاك الرموز (Tokens)",
+    "fallbackCommands": {
+      "models": "استعراض النماذج المتاحة للمزوّد النشط.",
+      "cost": "مراجعة استهلاك الرموز في الجلسة النشطة.",
+      "status": "فحص حالة وقت التشغيل والإصدار والمزوّد والبيئة.",
+      "memory": "فتح ملف ذاكرة المشروع CLAUDE.md.",
+      "config": "فتح الإعدادات والتهيئة.",
+      "help": "إظهار توثيق الأوامر وصياغتها."
+    },
+    "modalMeta": {
+      "helpEyebrow": "مركز الأوامر",
+      "helpTitle": "المساعدة والاختصارات",
+      "helpSubtitle": "ابحث في الأوامر المضمنة وأنماط الصياغة وطريقة استخدام الأوامر دون مغادرة المحادثة.",
+      "modelsEyebrow": "تحديد النموذج",
+      "modelsTitle": "اختر نموذجًا",
+      "modelsSubtitle": "اختر النموذج الذي سيستخدمه هذا المزوّد.",
+      "costEyebrow": "بيانات الجلسة",
+      "costTitle": "استهلاك الرموز (Tokens)",
+      "costSubtitle": "أعداد الرموز الداخلة والخارجة والإجمالية لهذه الجلسة.",
+      "statusEyebrow": "سلامة وقت التشغيل",
+      "statusTitle": "حالة النظام",
+      "statusSubtitle": "تفاصيل الإصدار والمزوّد ووقت التشغيل والبيئة في مكان واحد.",
+      "commandResult": "نتيجة الأمر"
+    },
+    "choiceSavedSession": "حُفظ اختيارك لهذه الجلسة، وسيصبح الافتراضي للمحادثات الجديدة.",
+    "choiceSavedDefault": "يصبح اختيارك النموذج الافتراضي للمحادثات الجديدة.",
+    "tokensUsed_zero": "لم يُستخدم أي رمز",
+    "tokensUsed_one": "استُخدم رمز واحد",
+    "tokensUsed_two": "استُخدم رمزان",
+    "tokensUsed_few": "استُخدمت {{count}} رموز",
+    "tokensUsed_many": "استُخدم {{count}} رمزًا",
+    "tokensUsed_other": "استُخدم {{count}} رمز",
+    "compacted": "تم الضغط",
+    "contextCleared": "تم مسح السياق",
+    "clearContext": "مسح السياق",
+    "clearContextConfirm": "هل تريد مسح سياق هذه الجلسة؟ ستبقى المحادثة هنا، لكن الرسالة التالية ستبدأ من جديد.",
+    "clearContextEmpty": "السياق فارغ بالفعل.",
+    "clearContextFailed": "تعذّر مسح السياق: {{message}}",
+    "clearContextUnsupported": "مسح السياق غير متاح لهذا المزوّد.",
+    "compactionSummary": "ملخص كامل",
+    "expandImage": "توسيع {{name}}",
+    "tokensLabel_zero": "رمز",
+    "tokensLabel_one": "رمز",
+    "tokensLabel_two": "رمز",
+    "tokensLabel_few": "رموز",
+    "tokensLabel_many": "رمزًا",
+    "tokensLabel_other": "رمز",
+    "escClosesModal": "يغلق Esc النافذة.",
+    "close": "إغلاق"
+  },
+  "modelLibrary": {
+    "effortLevels": "مستويات الاستدلال",
+    "effortLevelsHint": "حدّد مستويات جهد الاستدلال التي يقبلها هذا النموذج. إذا لم تحدد أيًّا منها، فلن يمكن اختيار مستوى جهد لهذا النموذج في مربع الكتابة.",
+    "effortSummary": "الاستدلال: {{levels}}",
+    "customModelsOnly": "استخدام نماذجي فقط",
+    "customModelsOnlyHint": "أخفِ نماذج {{provider}} المضمنة من كل قوائم اختيار النماذج واجعل نموذجك الأول هو الافتراضي. تظل النماذج المضمنة ظاهرة حتى تضيف نموذجًا.",
+    "builtInModelsHidden": "مخفية من قوائم اختيار النماذج ما دام خيار \"استخدام نماذجي فقط\" مفعّلًا.",
+    "customModelsOnlyFailed": "تعذّر تغيير هذا الإعداد.",
+    "bedrockSource": "Amazon Bedrock، {{region}}",
+    "bedrockListedAt": "أُدرجت {{time}}",
+    "bedrockNotListed": "غير مدرج بعد",
+    "bedrockRefresh": "تحديث",
+    "bedrockRefreshFailed": "تعذّر تحديث قائمة النماذج.",
+    "bedrockModelsHint": "مُدرجة من Amazon Bedrock وللقراءة فقط"
+  }
+}
