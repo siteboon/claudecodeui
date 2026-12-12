@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import SettingsCard from '@/modules/settings/SettingsCard';
@@ -20,7 +21,30 @@ type ProposalCardProps = {
 /** One proposal: what would be written, where, and why, with the two decisions. */
 function ProposalCard({ proposal, isDeciding, isDisabled, onApprove, onDismiss }: ProposalCardProps) {
   const { t } = useTranslation('settings');
+  const noteLineId = useId();
   const provider = t(`autoLearn.providers.${proposal.provider}`);
+  const { noteCount, noteBudget, refusal } = proposal;
+  const isRevision = proposal.kind === 'revision';
+  const replacedCount = proposal.replaces?.length ?? 0;
+  // A revision with no text of its own removes its notes. The server reads the text the same way.
+  const hasText = proposal.text.trim() !== '';
+  let targetLabel = 'autoLearn.proposals.addsNoteTo';
+  if (isRevision) {
+    targetLabel = 'autoLearn.proposals.revises';
+  } else if (proposal.kind === 'skill' || proposal.targetImports) {
+    targetLabel = 'autoLearn.proposals.creates';
+  }
+
+  // The line under the file's path. The server ran the checks of an approval for this card:
+  // `refusal` is why it would refuse one, in its own words. Without one, the line says how many
+  // notes the file holds, or that the file gets its block of notes with this one.
+  const isRefused = refusal !== undefined;
+  let noteLine = refusal ?? '';
+  if (!isRefused && noteBudget !== undefined) {
+    noteLine = noteCount === undefined
+      ? t('autoLearn.proposals.opensBlock')
+      : t('autoLearn.proposals.noteCount', { count: noteCount, budget: noteBudget });
+  }
 
   return (
     <SettingsCard className="space-y-3 p-4">
@@ -38,16 +62,43 @@ function ProposalCard({ proposal, isDeciding, isDisabled, onApprove, onDismiss }
         </div>
       )}
 
+      {/* The exact notes a revision takes out of the file. With no text of its own it removes them. */}
+      {isRevision && (
+        <div className="space-y-2">
+          <div className="text-xs text-muted-foreground">
+            {t(hasText ? 'autoLearn.proposals.replaces' : 'autoLearn.proposals.removes', { count: replacedCount })}
+          </div>
+          {proposal.replaces?.map((note, index) => (
+            // Two notes of the same words are two notes: the position tells them apart. The user
+            // reads this text to the letter: it is marked as deleted, and stays as legible as the new one.
+            <pre
+              key={index}
+              className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-l-2 border-border border-l-destructive/60 px-3 py-2 text-xs text-foreground"
+            >
+              <del className="no-underline">{note}</del>
+            </pre>
+          ))}
+          {hasText && <div className="text-xs text-muted-foreground">{t('autoLearn.proposals.with')}</div>}
+        </div>
+      )}
+
       {/* The exact text an approval writes, and the exact file it goes to. */}
-      <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted px-3 py-2 text-xs text-foreground">
-        {proposal.text}
-      </pre>
+      {hasText && (
+        <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted px-3 py-2 text-xs text-foreground">
+          {isRevision ? <ins className="no-underline">{proposal.text}</ins> : proposal.text}
+        </pre>
+      )}
       <div className="break-all text-xs text-muted-foreground">
-        {t(proposal.kind === 'skill' || proposal.targetImports ? 'autoLearn.proposals.creates' : 'autoLearn.proposals.appendsTo')}{' '}
+        {t(targetLabel)}{' '}
         <code className="text-foreground">{proposal.targetPath}</code>
       </div>
-      {/* A CLAUDE.md created next to an AGENTS.md holds more than the text above: the lines that import it. */}
-      {proposal.targetImports && (
+      {noteLine && (
+        <div id={noteLineId} className={`text-xs ${isRefused ? 'text-destructive' : 'text-muted-foreground'}`}>
+          {noteLine}
+        </div>
+      )}
+      {/* A CLAUDE.md created next to an AGENTS.md holds more than the text above: the lines that import it. A revision creates no file. */}
+      {proposal.targetImports && !isRevision && (
         <div className="text-xs text-muted-foreground">
           {t('autoLearn.proposals.startsWithImports', { imports: proposal.targetImports.join(', ') })}
         </div>
@@ -60,7 +111,13 @@ function ProposalCard({ proposal, isDeciding, isDisabled, onApprove, onDismiss }
         <Button variant="outline" size="sm" disabled={isDisabled} onClick={onDismiss}>
           {t('autoLearn.proposals.dismiss')}
         </Button>
-        <Button size="sm" disabled={isDisabled} onClick={onApprove}>
+        {/* The line above says why this approval cannot be given. */}
+        <Button
+          size="sm"
+          disabled={isDisabled || isRefused}
+          aria-describedby={isRefused ? noteLineId : undefined}
+          onClick={onApprove}
+        >
           {t(isDeciding ? 'autoLearn.proposals.deciding' : 'autoLearn.proposals.approve')}
         </Button>
       </div>

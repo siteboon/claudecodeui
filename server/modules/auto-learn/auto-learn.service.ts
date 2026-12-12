@@ -10,7 +10,7 @@ import type {
   CodexHook,
   ProviderModelsDefinition,
 } from '@/shared/types.js';
-import { AppError, isNewerVersion, readObjectRecord, writeFileAtomically } from '@/shared/utils.js';
+import { AppError, createSerialQueue, isNewerVersion, readObjectRecord, writeFileAtomically } from '@/shared/utils.js';
 
 import { AUTO_LEARN_FILES, DEFAULT_QUIET_PERIOD_MS } from './auto-learn-hook.js';
 import { sessionHookConfig } from './session-hook-config.service.js';
@@ -319,12 +319,7 @@ export function createAutoLearnService(dependencies: AutoLearnDependencies) {
   // The changes of this service run one after the other. Each reads a hooks file or the config,
   // decides on what it read, and writes: the startup refresh must not put back a hook that a
   // Settings request removed while the refresh was waiting.
-  let lastChange: Promise<unknown> = Promise.resolve();
-  const runExclusive = <Result>(change: () => Promise<Result>): Promise<Result> => {
-    const result = lastChange.then(change, change);
-    lastChange = result.catch(() => undefined);
-    return result;
-  };
+  const runExclusive = createSerialQueue();
 
   /** True when the CLI's config directory exists: the user has set that CLI up. */
   const isSetUp = (provider: AutoLearnProvider): Promise<boolean> => (

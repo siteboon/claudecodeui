@@ -1980,8 +1980,9 @@ export type AutoLearnConfig = {
   commands: Partial<Record<AutoLearnProvider, string[]>>;
   /**
    * The instruction file each CLI loads for the user in every project, as the
-   * server resolved it. The script reads it for a learner of another CLI,
-   * which does not load that file by itself.
+   * server resolved it. The script reads Auto learn's notes in it for every
+   * learner, and the whole file for a learner of another CLI, which does not
+   * load that file by itself.
    */
   instructionFiles: Partial<Record<AutoLearnProvider, string>>;
   /** How long a transcript must stay unchanged before its session is analysed, in milliseconds. */
@@ -1995,11 +1996,13 @@ export type AutoLearnConfig = {
  * for Settings, applies one when the user approves it, and deletes its file
  * either way.
  *
- * An `instruction` proposal appends `text` to an instruction file of the
- * session's CLI: the project's (`scope: 'project'`, found from `cwd`) or the
- * user's. A `skill` proposal creates a skill from `name`, `description` and
- * `text`, the body of its `SKILL.md`, in the project's or the user's skills
- * folder.
+ * An `instruction` proposal adds `text` as a note to Auto learn's block of
+ * notes in an instruction file of the session's CLI: the project's
+ * (`scope: 'project'`, found from `cwd`) or the user's. A `revision` proposal
+ * puts `text` in the place of the notes in `replaces`, in that same file, and
+ * removes them when `text` is empty. A `skill` proposal creates a skill from
+ * `name`, `description` and `text`, the body of its `SKILL.md`, in the
+ * project's or the user's skills folder.
  */
 export type AutoLearnProposal = {
   /** File name of the proposal without its extension, unique in the folder. */
@@ -2013,15 +2016,45 @@ export type AutoLearnProposal = {
   cwd: string;
   /** The learner model that wrote it. */
   model: string;
-  kind: 'instruction' | 'skill';
+  kind: 'instruction' | 'skill' | 'revision';
   scope: 'project' | 'user';
   text: string;
   /** What in the session supports the proposal, in the learner's words. */
   reason: string;
+  /** Revisions only: the notes to replace, each as the instruction file held it when the learner read it. */
+  replaces?: string[];
   /** Skills only: lower-case words joined by hyphens, the skill's folder name. */
   name?: string;
   /** Skills only: one sentence on what the skill does and when to use it. */
   description?: string;
+};
+
+/**
+ * Auto learn's notes in the text of an instruction file, as the installed
+ * hook script reads them for the learner and the Auto learn proposals service
+ * reads them before it changes one. The notes stand between two marker
+ * lines. `bodyStart` and `bodyEnd` are positions in the text: the body starts
+ * after the line of the start marker and ends where the line of the end
+ * marker begins. Everything outside those positions is the user's own, and
+ * no approval changes it.
+ */
+export type AutoLearnNoteSection = {
+  /** How many lines of the text are a start marker. */
+  startMarkers: number;
+  /** How many lines of the text are an end marker. */
+  endMarkers: number;
+  /**
+   * True when the text holds one start marker and one end marker, the start
+   * marker first: the block. Any other set of marker lines gives no notes
+   * and two positions of 0, and no approval writes to such a file.
+   */
+  isIntact: boolean;
+  bodyStart: number;
+  bodyEnd: number;
+  /** The heading the block opens with, as its line stands in the file, or an empty string. It is no note. */
+  heading: string;
+  /** One per paragraph of the body, in the file's order, its lines joined by `\n`. */
+  notes: string[];
 };
 
 /**

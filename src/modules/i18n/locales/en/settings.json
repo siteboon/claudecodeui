@@ -52,7 +52,7 @@
   },
   "autoLearn": {
     "title": "Auto learn",
-    "description": "When a session has been quiet for a few minutes, the learner model reads its transcript and proposes additions to your instruction files and new skills. The proposals wait below, and a change is written only when you approve it.",
+    "description": "When a session has been quiet for a few minutes, the learner model reads its transcript and proposes notes for your instruction files, changes to the notes already there, and new skills. The proposals wait below, and a change is written only when you approve it.",
     "enable": "Learn from finished sessions",
     "enableDescription": "Adds a session hook to the configuration of Claude Code and Codex. Turning it off removes that hook and leaves the rest of the file as it is.",
     "modelsTitle": "Learner model",
@@ -85,11 +85,23 @@
         "skill": {
           "project": "Project skill",
           "user": "User skill"
+        },
+        "revision": {
+          "project": "Project note revision",
+          "user": "User note revision"
         }
       },
       "from": "{{provider}} session in {{cwd}}",
-      "appendsTo": "Appends to",
+      "addsNoteTo": "Adds a note to",
       "creates": "Creates",
+      "revises": "Revises the notes in",
+      "replaces_one": "Replaces this note",
+      "replaces_other": "Replaces these notes",
+      "removes_one": "Removes this note",
+      "removes_other": "Removes these notes",
+      "with": "With this note",
+      "noteCount": "This file holds {{count}} of at most {{budget}} Auto learn notes.",
+      "opensBlock": "This file has no Auto learn notes yet. The note goes under a new heading, \"Auto learn notes\", between two marker lines.",
       "startsWithImports": "The new file starts with {{imports}}, and Claude Code keeps reading AGENTS.md through it.",
       "reason": "Why: {{reason}}",
       "approve": "Approve",

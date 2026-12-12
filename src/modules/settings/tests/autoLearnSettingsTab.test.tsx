@@ -55,6 +55,21 @@ const SKILL: AutoLearnProposal = {
   targetPath: '/home/user/.codex/skills/release-notes/SKILL.md',
 };
 
+const REVISION: AutoLearnProposal = {
+  id: 'p-3',
+  createdAt: '2026-01-01T00:00:03.000Z',
+  provider: 'claude',
+  cwd: '/work/app',
+  kind: 'revision',
+  scope: 'project',
+  text: 'Use pnpm for every package command, and run the linter before a commit.',
+  reason: 'The agent ran npm again.',
+  replaces: ['Use pnpm, never npm.', 'Run the linter before a commit.'],
+  targetPath: '/work/app/CLAUDE.md',
+  noteCount: 12,
+  noteBudget: 40,
+};
+
 // The skill's body spans two lines, and the page collapses the line break when it is searched for.
 const SKILL_TEXT = /1\. Read the log\.\s+2\. Group the changes\./;
 
@@ -138,7 +153,7 @@ const groupsOf = (picker: HTMLSelectElement): Record<string, string[]> => Object
 
 /** The card that shows the given proposal text. */
 const cardOf = (text: string | RegExp): HTMLElement => {
-  const card = screen.getByText(text).parentElement;
+  const card = screen.getByText(text).closest('pre')?.parentElement;
   assert.ok(card);
   return card;
 };
@@ -278,8 +293,10 @@ test('a proposal card shows the text, the file it goes to, and why', async () =>
   assert.ok(instruction.getByText('Project instruction'));
   assert.ok(instruction.getByText('Claude Code session in /work/app'));
   assert.ok(instruction.getByText('/work/app/CLAUDE.md'));
-  assert.ok(instruction.getByText(/Appends to/));
+  assert.ok(instruction.getByText(/Adds a note to/));
   assert.ok(instruction.getByText('Why: The user corrected the agent.'));
+  // A server that sends no note count gets no line about it.
+  assert.equal(instruction.queryByText(/Auto learn notes/) === null, true);
 
   // A skill card also carries the skill's name and what it is for.
   const skill = within(cardOf(SKILL_TEXT));
@@ -298,13 +315,114 @@ test('a card for a CLAUDE.md that will be created next to an AGENTS.md says so, 
   await screen.findByText(INSTRUCTION.text);
   const card = within(cardOf(INSTRUCTION.text));
   assert.ok(card.getByText(/Creates/));
-  assert.equal(card.queryByText(/Appends to/) === null, true);
+  assert.equal(card.queryByText(/Adds a note to/) === null, true);
   assert.ok(card.getByText('/work/app/CLAUDE.md'));
   assert.ok(card.getByText('The new file starts with @AGENTS.md, and Claude Code keeps reading AGENTS.md through it.'));
 
   // The approval names the file and the import the card shows.
   fireEvent.click(card.getByRole('button', { name: 'Approve' }));
   await waitFor(() => assert.deepEqual(changes, ['approve p-1 {"targetPath":"/work/app/CLAUDE.md","targetImports":["@AGENTS.md"]}']));
+});
+
+test('a revision card shows the notes it takes out, the text it puts there, and how many notes the file holds', async () => {
+  const removal: AutoLearnProposal = {
+    ...REVISION,
+    id: 'p-4',
+    scope: 'user',
+    // The server takes a text of blanks for no text, and removes the notes.
+    text: ' \n',
+    replaces: ['Answer briefly.'],
+    targetPath: '/home/user/.claude/CLAUDE.md',
+    noteCount: 3,
+  };
+  const removalOfTwo: AutoLearnProposal = { ...removal, id: 'p-5', replaces: ['Dates are ISO 8601.', 'Times are UTC.'] };
+  const changes = stubApi({ proposals: [REVISION, removal, removalOfTwo] });
+  render(<AutoLearnSettingsTab />);
+
+  await screen.findByText(REVISION.text);
+  const card = within(cardOf(REVISION.text));
+  assert.ok(card.getByText('Project note revision'));
+  assert.ok(card.getByText('Replaces these notes'));
+  // The notes a revision takes out are marked as deleted text, and the one it puts there as inserted.
+  assert.equal(card.getByText('Use pnpm, never npm.').tagName, 'DEL');
+  assert.equal(card.getByText('Run the linter before a commit.').tagName, 'DEL');
+  assert.ok(card.getByText('With this note'));
+  assert.equal(card.getByText(REVISION.text).tagName, 'INS');
+  assert.ok(card.getByText(/Revises the notes in/));
+  assert.ok(card.getByText('/work/app/CLAUDE.md'));
+  assert.ok(card.getByText('This file holds 12 of at most 40 Auto learn notes.'));
+  assert.ok(card.getByText('Why: The agent ran npm again.'));
+  const approve = card.getByRole('button', { name: 'Approve' });
+  assert.deepEqual([approve.hasAttribute('disabled'), approve.hasAttribute('aria-describedby')], [false, false]);
+
+  // A revision with no text of its own removes its notes: the card shows them, and nothing to put there.
+  const removalCard = cardOf('Answer briefly.').parentElement;
+  assert.ok(removalCard);
+  assert.ok(within(removalCard).getByText('User note revision'));
+  assert.ok(within(removalCard).getByText('Removes this note'));
+  assert.equal(within(removalCard).queryByText('With this note') === null, true);
+  assert.equal(removalCard.querySelectorAll('pre').length, 1);
+  assert.ok(within(removalCard).getByText('This file holds 3 of at most 40 Auto learn notes.'));
+  const removalOfTwoCard = cardOf('Times are UTC.').parentElement;
+  assert.ok(removalOfTwoCard);
+  assert.ok(within(removalOfTwoCard).getByText('Removes these notes'));
+  assert.equal(removalOfTwoCard.querySelectorAll('pre').length, 2);
+
+  // The approval names the file the card shows, as for every proposal.
+  fireEvent.click(approve);
+  await waitFor(() => assert.deepEqual(changes, ['approve p-3 {"targetPath":"/work/app/CLAUDE.md"}']));
+});
+
+test('an instruction for a file with no notes yet says what else the approval writes', async () => {
+  stubApi({ proposals: [{ ...INSTRUCTION, noteBudget: 40 }, { ...SKILL }] });
+  render(<AutoLearnSettingsTab />);
+
+  await screen.findByText(INSTRUCTION.text);
+  const instruction = within(cardOf(INSTRUCTION.text));
+  assert.ok(instruction.getByText('This file has no Auto learn notes yet. The note goes under a new heading, "Auto learn notes", between two marker lines.'));
+  assert.equal(instruction.getByRole('button', { name: 'Approve' }).hasAttribute('disabled'), false);
+  // An instruction's text is plain text: nothing is taken out for it.
+  assert.equal(screen.getByText(INSTRUCTION.text).tagName, 'PRE');
+  // A skill has no notes to count.
+  assert.equal(within(cardOf(SKILL_TEXT)).queryByText(/Auto learn notes/) === null, true);
+});
+
+test('a card the server would refuse to approve says why in the server\'s words, and offers no approval', async () => {
+  const full = '/work/app/CLAUDE.md holds 40 Auto learn notes, and a file takes 40. Approve a revision of them, or remove a note from the file, before this one.';
+  const gone = '/work/app/CLAUDE.md no longer holds the notes this proposal replaces as its card shows them. Dismiss the proposal.';
+  const changes = stubApi({
+    proposals: [
+      // A reason comes with no count of notes. Where one came with it all the same, the reason is shown.
+      { ...INSTRUCTION, refusal: full, noteCount: 40, noteBudget: 40 },
+      // The file of this revision is gone, and a file created in its place would start with an import.
+      { ...REVISION, replaces: ['Use pnpm, never npm.'], noteCount: undefined, noteBudget: undefined, refusal: gone, targetImports: ['@AGENTS.md'] },
+    ],
+  });
+  render(<AutoLearnSettingsTab />);
+
+  await screen.findByText(INSTRUCTION.text);
+  for (const [text, refusal] of [[INSTRUCTION.text, full], [REVISION.text, gone]]) {
+    const card = within(cardOf(text));
+    const reasonLine = card.getByText(refusal);
+    assert.equal(reasonLine.className.includes('text-destructive'), true);
+    // The reason stands where the count of the file's notes would.
+    assert.equal(card.queryByText(/of at most 40|no Auto learn notes yet/) === null, true);
+    const approve = card.getByRole('button', { name: 'Approve' });
+    assert.equal(approve.hasAttribute('disabled'), true);
+    // The button names the line that says why.
+    assert.notEqual(reasonLine.id, '');
+    assert.equal(approve.getAttribute('aria-describedby'), reasonLine.id);
+    assert.equal(card.getByRole('button', { name: 'Dismiss' }).hasAttribute('disabled'), false);
+  }
+
+  // The card still shows what the revision would have changed. A revision creates no file: no word on imports.
+  const revision = within(cardOf(REVISION.text));
+  assert.ok(revision.getByText('Replaces this note'));
+  assert.ok(revision.getByText('Use pnpm, never npm.'));
+  assert.ok(revision.getByText(/Revises the notes in/));
+  assert.equal(revision.queryByText(/The new file starts with/) === null, true);
+  fireEvent.click(revision.getByRole('button', { name: 'Dismiss' }));
+  await waitFor(() => assert.deepEqual(changes, ['dismiss p-3']));
 });
 
 test('approving and dismissing send the proposal\'s id, take the cards the server leaves, and tell the sidebar', async () => {

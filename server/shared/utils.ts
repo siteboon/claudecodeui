@@ -4,6 +4,7 @@ import {
   access,
   lstat,
   mkdir,
+  open,
   readFile,
   readdir,
   readlink,
@@ -82,20 +83,65 @@ export const decodeSettingsFile = (bytes: Buffer): string => {
  * Replaces a file in one step. The data goes to a temporary file of a unique
  * name in the same directory, which is then renamed over `filePath`: a reader
  * finds the old content or the new, and two writers never share a temporary
- * file. `mode` sets the permission bits of the new file. The temporary file
- * is removed when the write or the rename fails. Used by the Auto learn
- * module for its config, for the hook script the CLIs run, and for a CLI's
- * hooks file.
+ * file. `mode` sets the permission bits of the new file, whatever the
+ * process's umask. The data is on the disk before the rename: a power loss
+ * leaves the old content or the new, whole.
+ *
+ * `beforeReplace` runs when the temporary file is complete, right before the
+ * rename. When it rejects, `filePath` stays as it is. A caller that worked
+ * out the new content from the file's old one checks there that the file
+ * still holds what it read.
+ *
+ * The temporary file is removed when a step fails. Used by the Auto learn
+ * module for its config, for the hook script the CLIs run, for a CLI's hooks
+ * file, and for an instruction file whose notes an approved proposal changes.
  */
-export async function writeFileAtomically(filePath: string, data: string | Buffer, mode?: number): Promise<void> {
+export async function writeFileAtomically(
+  filePath: string,
+  data: string | Buffer,
+  mode?: number,
+  beforeReplace?: () => Promise<void>,
+): Promise<void> {
   const temporaryPath = `${filePath}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temporaryPath, data, { flag: 'wx', ...(mode === undefined ? {} : { mode }) });
+    const temporaryFile = await open(temporaryPath, 'wx', mode);
+    try {
+      await temporaryFile.writeFile(data);
+      if (mode !== undefined) {
+        // The umask takes bits off the mode a file is created with. The file gets them back here.
+        await temporaryFile.chmod(mode);
+      }
+      await temporaryFile.sync();
+    } finally {
+      await temporaryFile.close();
+    }
+    await beforeReplace?.();
     await rename(temporaryPath, filePath);
   } catch (error) {
     await rm(temporaryPath, { force: true });
     throw error;
   }
+}
+
+// ---------------------------
+//----------------- SERIAL OPERATION UTILITIES ------------
+/**
+ * Creates a queue that runs asynchronous operations one after the other, in
+ * the order they are handed in. Each call returns the outcome of its own
+ * operation, and one that rejects does not hold back the ones after it. Put
+ * the operations that read, decide and write the same files on one queue:
+ * two of them at once would each act on what the other is about to change.
+ * Used by the Auto learn service for the changes of its config and of the
+ * CLIs' hooks files, and by the Auto learn proposals service for its
+ * approvals, each of which writes an instruction file or a skill.
+ */
+export function createSerialQueue(): <Result>(operation: () => Promise<Result>) => Promise<Result> {
+  let last: Promise<unknown> = Promise.resolve();
+  return (operation) => {
+    const result = last.then(operation, operation);
+    last = result.catch(() => undefined);
+    return result;
+  };
 }
 
 // ---------------------------

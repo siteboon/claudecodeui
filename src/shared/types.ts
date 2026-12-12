@@ -1552,20 +1552,24 @@ export type AutoLearnStatus = {
   providers: AutoLearnProviderStatus[];
 };
 
-/** One change the Auto learn learner proposed, as `GET /api/auto-learn/proposals` returns it for a card in Settings. An `instruction` appends `text` to the instruction file at `targetPath`; a `skill` creates `targetPath` as the `SKILL.md` of a skill called `name`, with `description` and `text` as its body. `scope` says whether the target belongs to the project at `cwd` or to the user, and `reason` is the learner's one line on what in the session supports it. `targetImports` is set when approving an instruction creates `targetPath` as a new `CLAUDE.md` next to an `AGENTS.md`: the new file starts with those import lines, ahead of `text`. Send `id` back to approve or dismiss the proposal. */
+/** One change the Auto learn learner proposed, as `GET /api/auto-learn/proposals` returns it for a card in Settings. An `instruction` adds `text` as a note to the instruction file at `targetPath`; a `revision` puts `text` in the place of the notes in `replaces` in that file, and removes them when `text` is empty; a `skill` creates `targetPath` as the `SKILL.md` of a skill called `name`, with `description` and `text` as its body. `scope` says whether the target belongs to the project at `cwd` or to the user, and `reason` is the learner's one line on what in the session supports it. `targetImports` is set when approving an instruction creates `targetPath` as a new `CLAUDE.md` next to an `AGENTS.md`: the new file starts with those import lines, ahead of `text`. `refusal` is set when the server would refuse an approval as things stand, and says why in the server's words: show it, and offer no approval. Without it, an instruction and a revision come with `noteBudget`, how many Auto learn notes a file takes, and with `noteCount`, how many the file holds; a file with no block of notes yet gives no `noteCount`, and an approved instruction opens the block there. Send `id` back to approve or dismiss the proposal. */
 export type AutoLearnProposal = {
   id: string;
   createdAt: string;
   provider: AutoLearnProvider;
   cwd: string;
-  kind: 'instruction' | 'skill';
+  kind: 'instruction' | 'skill' | 'revision';
   scope: 'project' | 'user';
   text: string;
   reason: string;
   name?: string;
   description?: string;
+  replaces?: string[];
   targetPath: string;
   targetImports?: string[];
+  noteCount?: number;
+  noteBudget?: number;
+  refusal?: string;
 };
 
 /** The coding-agent CLI a settings screen is configuring, aliasing LLMProvider so agent-scoped settings read as being about an agent rather than a chat model. */
