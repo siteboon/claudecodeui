@@ -1516,6 +1516,7 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
         type: 'assistant',
         timestamp,
         message: { role: 'assistant', content: textContent },
+        uuid: readNonEmptyString(payload.id),
         memoryCitations: cited.memoryCitations,
       });
       continue;

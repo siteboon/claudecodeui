@@ -12,7 +12,11 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { api } from '@/shared/api';
 import type { LLMProvider, NormalizedMessage } from '@/shared/types';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
-import { removeOptimisticUserEchoes } from '@/modules/chat/utils/sessionMessageReconciliation';
+import {
+  isCodexLiveRow,
+  removeCodexAssistantEchoes,
+  removeOptimisticUserEchoes,
+} from '@/modules/chat/utils/sessionMessageReconciliation';
 import {
   hasReachedCachedTailTimeBoundary,
   mergeLatestServerPage,
@@ -261,9 +265,8 @@ function isAssistantTextEchoedInSameTurnOnServer(
 /**
  * After `finalizeStreaming`, the client holds a synthetic assistant `text` row
  * while the sessions API soon returns the same reply with a different id.
- * Those sit back-to-back in merged order and look like duplicate bubbles until
- * A persisted-tail refresh reconciles realtime. Collapse same-text assistant rows and
- * stream_placeholder → text when content matches.
+ * These can look like duplicate bubbles until a persisted-tail refresh.
+ * Codex has its own one-to-one reconciliation for same-text responses.
  */
 function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedMessage[] {
   const out: NormalizedMessage[] = [];
@@ -283,6 +286,7 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
         && m.kind === 'text'
         && prev.role === 'assistant'
         && m.role === 'assistant'
+        && (prev.provider !== 'codex' || m.provider !== 'codex')
       ) {
         const ms = (m.content || '').trim();
         if (ms.length > 0 && ms === (prev.content || '').trim()) {
@@ -325,6 +329,9 @@ function pruneRealtimeSupersededByServer(
     }
 
     if (message.kind === 'text' && message.role === 'assistant') {
+      // Keep SDK row IDs in the bounded live buffer so a replay can't claim a
+      // second identical saved reply. The merge hides the matched SDK copies.
+      if (isCodexLiveRow(message)) return true;
       if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, realtimeMessages)) {
         return false;
       }
@@ -355,12 +362,10 @@ function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[
 
   const serverIds = new Set(server.map((message) => message.id));
   const reconciledRealtime = removeOptimisticUserEchoes(server, realtime);
-  const extra = reconciledRealtime.filter((message) => {
-    if (serverIds.has(message.id)) {
-      return false;
-    }
-    return true;
-  });
+  const extra = removeCodexAssistantEchoes(
+    server,
+    reconciledRealtime.filter((message) => !serverIds.has(message.id)),
+  );
 
   if (extra.length === 0) {
     return dedupeAdjacentAssistantEchoes(server);
@@ -762,7 +767,16 @@ export function useSessionStore() {
       msg.sessionId === sessionId
         ? msg
         : { ...msg, sessionId };
-    let updated = [...slot.realtimeMessages, normalizedMessage];
+    const existingIndex = isCodexLiveRow(normalizedMessage)
+      ? slot.realtimeMessages.findIndex((row) => row.id === msg.id && row.kind === msg.kind)
+      : -1;
+    let updated = [...slot.realtimeMessages];
+    if (existingIndex >= 0) {
+      const previous = updated[existingIndex];
+      updated[existingIndex] = { ...normalizedMessage, timestamp: previous.timestamp };
+    } else {
+      updated.push(normalizedMessage);
+    }
     if (updated.length > MAX_REALTIME_MESSAGES) {
       updated = updated.slice(-MAX_REALTIME_MESSAGES);
     }

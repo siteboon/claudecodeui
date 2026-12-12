@@ -116,3 +116,82 @@ export function removeOptimisticUserEchoes(
     return false;
   });
 }
+
+// The saved event and the SDK frame are stamped on the same host. A short
+// window keeps text-only SDK IDs from borrowing older occurrences of a reply.
+const CODEX_ASSISTANT_ECHO_WINDOW_MS = 5_000;
+
+export function isCodexLiveRow(message: NormalizedMessage): boolean {
+  return message.provider === 'codex' && message.id.startsWith('codex-live:');
+}
+
+function isCodexAssistantText(message: NormalizedMessage): boolean {
+  return message.provider === 'codex' && message.kind === 'text' && message.role === 'assistant';
+}
+
+/**
+ * Gives assistant rows to the persisted response ID whenever possible. Codex
+ * exec emits its own execution-scoped IDs, so pair those rows one-to-one with
+ * saved copies near the same time in the same turn.
+ */
+export function removeCodexAssistantEchoes(
+  serverMessages: NormalizedMessage[],
+  realtimeMessages: NormalizedMessage[],
+): NormalizedMessage[] {
+  const live = realtimeMessages.filter((message) => isCodexLiveRow(message) && isCodexAssistantText(message));
+  if (live.length === 0) return realtimeMessages;
+
+  const messages = [
+    ...serverMessages.map((message) => ({ message, saved: true })),
+    ...realtimeMessages.map((message) => ({ message, saved: false })),
+  ];
+  messages.sort((a, b) => (readMessageTime(a.message) ?? 0) - (readMessageTime(b.message) ?? 0));
+
+  const savedByTurnAndText = new Map<string, NormalizedMessage[]>();
+  const liveKeys = new Map<string, string>();
+  let turn = 0;
+  for (const { message, saved } of messages) {
+    if (message.kind === 'text' && message.role === 'user') {
+      turn++;
+    } else if (isCodexAssistantText(message)) {
+      const text = (message.content || '').trim();
+      if (!text) continue;
+      const key = JSON.stringify([turn, text]);
+      if (saved) {
+        const candidates = savedByTurnAndText.get(key);
+        if (candidates) candidates.push(message);
+        else savedByTurnAndText.set(key, [message]);
+      } else {
+        liveKeys.set(message.id, key);
+      }
+    }
+  }
+
+  const matchedLiveIds = new Set<string>();
+  const claimedServerIds = new Set<string>();
+  for (const message of live) {
+    const timestamp = readMessageTime(message);
+    const key = liveKeys.get(message.id);
+    if (timestamp === null || key === undefined) continue;
+
+    const candidates = savedByTurnAndText.get(key) ?? [];
+    let closest: NormalizedMessage | undefined;
+    let closestDistance = Number.POSITIVE_INFINITY;
+    for (const candidate of candidates) {
+      const candidateTime = readMessageTime(candidate);
+      if (candidateTime === null || claimedServerIds.has(candidate.id)) continue;
+      const distance = Math.abs(timestamp - candidateTime);
+      if (distance <= CODEX_ASSISTANT_ECHO_WINDOW_MS && distance < closestDistance) {
+        closest = candidate;
+        closestDistance = distance;
+      }
+    }
+
+    if (closest) {
+      claimedServerIds.add(closest.id);
+      matchedLiveIds.add(message.id);
+    }
+  }
+
+  return realtimeMessages.filter((message) => !matchedLiveIds.has(message.id));
+}

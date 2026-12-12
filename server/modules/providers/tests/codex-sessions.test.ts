@@ -610,3 +610,37 @@ test('Codex history restores user prompts from typed item_completed rows', { con
     await rm(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('Codex history retains the native IDs of distinct responses with the same text', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'codex-response-id-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tempRoot);
+
+  try {
+    const nativeId = 'codex-responses';
+    const transcriptPath = await writeCodexTranscript(tempRoot, nativeId, workspacePath);
+    const responses = ['msg_first', 'msg_second'].map((id, index) => ({
+      timestamp: new Date(1000 * (index + 1)).toISOString(),
+      type: 'response_item',
+      payload: { type: 'message', role: 'assistant', id, content: [{ type: 'output_text', text: 'Confirmed' }] },
+    }));
+    const metadata = { type: 'session_meta', payload: { id: nativeId, cwd: workspacePath } };
+    await writeFile(transcriptPath, [metadata, ...responses].map((row) => JSON.stringify(row)).join('\n') + '\n');
+
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createAppSession('app-responses', 'codex', workspacePath);
+      sessionsDb.assignProviderSessionId('app-responses', nativeId);
+      await new CodexSessionSynchronizer().synchronize();
+      const provider = new CodexSessionsProvider();
+
+      for (let read = 0; read < 2; read++) {
+        const history = await provider.fetchHistory('app-responses');
+        assert.deepEqual(history.messages.map(({ id }) => id), ['msg_first', 'msg_second']);
+      }
+    });
+  } finally {
+    restoreHomeDir();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});

@@ -92,3 +92,42 @@ for (const command of ['', '  \n\t']) {
     ]);
   });
 }
+
+test('Codex live response IDs are stable within an execution and distinct across executions', async (t) => {
+  const thread = {
+    id: 'native-thread',
+    async runStreamed() {
+      return { events: (async function* () {
+        yield { type: 'thread.started', thread_id: 'native-thread' };
+        yield { type: 'turn.started' };
+        yield { type: 'item.completed', item: { type: 'agent_message', id: 'item_0', text: 'Progress' } };
+        yield { type: 'item.completed', item: { type: 'agent_message', id: 'item_0', text: 'Progress' } };
+        yield { type: 'turn.completed' };
+      })() };
+    },
+  } as unknown as Thread;
+
+  t.mock.method(Codex.prototype, 'resumeThread', () => thread);
+  const ids: string[] = [];
+  const context: ProviderRuntimeContext = {
+    resolveProviderSessionId: () => 'native-thread',
+    resolveResumeModel: async () => 'test-model',
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'test-model' }),
+    normalizeMessage: (message) => {
+      const item = message as { itemType?: string; itemId?: string };
+      if (item.itemType === 'agent_message' && item.itemId) ids.push(item.itemId);
+      return [];
+    },
+    isProviderInstalled: async () => true,
+  };
+
+  const writer = { isWebSocketWriter: true, send: () => {} };
+  await codexRuntime.run('First', { sessionId: 'app-session' }, writer, context);
+  await codexRuntime.run('Second', { sessionId: 'app-session' }, writer, context);
+
+  assert.equal(ids.length, 4);
+  assert.match(ids[0], /^codex-live:[^:]+:item_0$/);
+  assert.equal(ids[0], ids[1]);
+  assert.equal(ids[2], ids[3]);
+  assert.notEqual(ids[0], ids[2]);
+});
