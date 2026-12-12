@@ -8,6 +8,7 @@ import Database from 'better-sqlite3';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { OpenCodeSessionSynchronizer } from '@/modules/providers/list/opencode/opencode-session-synchronizer.provider.js';
+import { beginOpenCodeSessionCreation } from '@/modules/providers/list/opencode/opencode-session-creation.provider.js';
 import { OpenCodeSessionsProvider } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
 import { appendImagesInputTag } from '@/shared/image-attachments.js';
 
@@ -344,15 +345,77 @@ test('OpenCode session synchronizer adopts the pending app session before watche
 
   try {
     await createOpenCodeDatabase(tempRoot, workspacePath);
-    await withIsolatedDatabase(() => {
+    await withIsolatedDatabase(async () => {
       sessionsDb.createAppSession('app-session-race', 'opencode', workspacePath);
-
+      const finishCreation = beginOpenCodeSessionCreation(workspacePath);
       const synchronizer = new OpenCodeSessionSynchronizer();
-      return synchronizer.synchronizeFile(path.join(tempRoot, '.local', 'share', 'opencode', 'opencode.db')).then((sessionId) => {
-        assert.equal(sessionId, 'app-session-race');
-        assert.equal(sessionsDb.getAllSessions().length, 1);
-        assert.equal(sessionsDb.getSessionById('app-session-race')?.provider_session_id, 'open-session-1');
+      let settled = false;
+      const syncing = synchronizer.synchronizeFile(path.join(tempRoot, '.local', 'share', 'opencode', 'opencode.db'))
+        .then((id) => { settled = true; return id; });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const settledBeforeCreation = settled;
+      try {
+        // The SDK response supplies the exact native id, captured by the writer.
+        sessionsDb.assignProviderSessionId('app-session-race', 'open-session-1');
+      } finally { finishCreation(); }
+      assert.equal(await syncing, 'app-session-race');
+      assert.equal(settledBeforeCreation, false);
+      assert.equal(sessionsDb.getAllSessions().length, 1);
+      assert.equal(sessionsDb.getSessionById('app-session-race')?.provider_session_id, 'open-session-1');
+    });
+  } finally {
+    restoreHomeDir();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('an unrelated OpenCode chat cannot claim an unsent context fork, even during another app creation', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'opencode-unsent-fork-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  try {
+    await createOpenCodeDatabase(tempRoot, workspacePath);
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createAppSession('planning', 'claude', workspacePath);
+      sessionsDb.createAppSession('unsent-fork', 'opencode', workspacePath, 'Execution', {
+        forkedFromSessionId: 'planning', model: 'provider/model', permissionMode: 'default',
       });
+      sessionsDb.createAppSession('active-creation', 'opencode', workspacePath);
+      const finishCreation = beginOpenCodeSessionCreation(workspacePath);
+      const syncing = new OpenCodeSessionSynchronizer().synchronize();
+      try {
+        // This operation created a different native session from the DB snapshot.
+        sessionsDb.assignProviderSessionId('active-creation', 'actual-sdk-session');
+      } finally { finishCreation(); }
+      await syncing;
+      assert.equal(sessionsDb.getSessionById('unsent-fork')?.provider_session_id, null);
+      assert.equal(sessionsDb.getSessionById('unsent-fork')?.forked_from_session_id, 'planning');
+      assert.equal(sessionsDb.getSessionByProviderSessionId('open-session-1')?.session_id, 'open-session-1');
+      assert.equal(sessionsDb.getSessionById('active-creation')?.provider_session_id, 'actual-sdk-session');
+      assert.equal(sessionsDb.getAllSessions().length, 4);
+    });
+  } finally {
+    restoreHomeDir();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('a failed OpenCode creation releases watcher indexing without claiming the unsent app session', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'opencode-failed-creation-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  try {
+    await createOpenCodeDatabase(tempRoot, workspacePath);
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createAppSession('unsent', 'opencode', workspacePath);
+      const finishCreation = beginOpenCodeSessionCreation(workspacePath);
+      const syncing = new OpenCodeSessionSynchronizer().synchronize();
+      finishCreation();
+      await syncing;
+      assert.equal(sessionsDb.getSessionById('unsent')?.provider_session_id, null);
+      assert.equal(sessionsDb.getAllSessions().length, 2);
     });
   } finally {
     restoreHomeDir();

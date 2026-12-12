@@ -14,6 +14,7 @@ import providerRoutes from '@/modules/providers/provider.routes.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { buildSessionForkContext } from '@/modules/providers/services/session-fork-context.service.js';
 import { sessionForkService } from '@/modules/providers/services/session-fork.service.js';
+import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type { LLMProvider, NormalizedMessage } from '@/shared/types.js';
 import { createNormalizedMessage } from '@/shared/utils.js';
 
@@ -35,12 +36,15 @@ async function fixture(run: (input: { directory: string; userId: number; history
   const provider = providerRegistry.resolveProvider('claude');
   const originalHistory = provider.sessions.fetchHistory;
   const originalModels = providerModelsService.getProviderModels;
+  const originalRunning = sessionsService.listRunningSessions;
+  sessionsService.listRunningSessions = async () => [];
   provider.sessions.fetchHistory = async () => ({ messages: [...history], total: history.length, hasMore: false, offset: 0, limit: null });
   providerModelsService.getProviderModels = async (id: LLMProvider) => ({ DEFAULT: `${id}-low`, OPTIONS: [{ value: `${id}-low`, label: 'Low' }, { value: `${id}-high`, label: 'High' }] });
   try { await run({ directory, userId, history }); }
   finally {
     provider.sessions.fetchHistory = originalHistory;
     providerModelsService.getProviderModels = originalModels;
+    sessionsService.listRunningSessions = originalRunning;
     closeConnection();
     if (previousPath === undefined) delete process.env.DATABASE_PATH; else process.env.DATABASE_PATH = previousPath;
     await rm(directory, { recursive: true, force: true });
@@ -143,6 +147,38 @@ test('portable context is bounded, retains the task and latest plan, and exclude
   assert.match(result.contextText, /IMPORTANT_GOAL/); assert.match(result.contextText, /LATEST_APPROVED_PLAN/);
   assert.doesNotMatch(result.contextText, /PRIVATE_THOUGHT|PRIVATE_IMAGE/);
 });
+
+test('portable context retains recognized Codex plans without exposing arbitrary tool inputs', () => {
+  for (const toolInput of [{ plan: 'APPROVED_CODEX_PLAN' }, JSON.stringify({ plan: 'APPROVED_CODEX_PLAN' })]) {
+    const result = buildSessionForkContext([
+      message('task', 'user', 'Implement the approved plan.'),
+      createNormalizedMessage({ id: 'plan', provider: 'codex', kind: 'tool_use', toolName: 'ExitPlanMode', toolInput }),
+      createNormalizedMessage({ id: 'result', provider: 'codex', kind: 'tool_result', content: '' }),
+      createNormalizedMessage({ id: 'shell', provider: 'codex', kind: 'tool_use', toolName: 'Bash', toolInput: { command: 'PRIVATE_TOOL_INPUT' } }),
+    ], 'source', 'Plan');
+    assert.match(result.contextText, /APPROVED_CODEX_PLAN/);
+    assert.doesNotMatch(result.contextText, /PRIVATE_TOOL_INPUT/);
+    assert.equal(result.truncated, false);
+  }
+});
+
+test('history fingerprints survive regenerated ids but detect changes to text, roles and ordering', () => {
+  const history = [message('user-1', 'user', 'Task'), message('assistant-1', 'assistant', 'Plan')];
+  const digest = (messages: NormalizedMessage[]) => buildSessionForkContext(messages, 'source', 'Plan').historyDigest;
+  assert.equal(digest(history), digest(history.map((entry, index) => ({ ...entry, id: `new-${index}`, timestamp: new Date().toISOString() }))));
+  assert.notEqual(digest(history), digest([history[0], { ...history[1], content: 'Revised plan' }]));
+  assert.notEqual(digest(history), digest([history[0], { ...history[1], role: 'user' }]));
+  assert.notEqual(digest(history), digest([...history].reverse()));
+});
+
+test('a Claude run detected outside CloudCLI prevents copying its mapped app session', async () => fixture(async () => {
+  getConnection().prepare('UPDATE sessions SET provider_session_id = ? WHERE session_id = ?').run('native-cli-source', 'source');
+  const original = sessionsService.listRunningSessions;
+  sessionsService.listRunningSessions = async () => [{ sessionId: 'source', provider: 'claude', startedAt: Date.now(), lastSeq: 0, canInterrupt: false }];
+  try {
+    await assert.rejects(sessionForkService.preview('source', { targetProvider: 'codex' }), { code: 'FORK_SOURCE_BUSY' });
+  } finally { sessionsService.listRunningSessions = original; }
+}));
 
 test('fork routes reject invalid input and atomically persist an authenticated context fork', async () => fixture(async ({ userId }) => {
   const app = express();

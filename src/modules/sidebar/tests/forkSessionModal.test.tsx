@@ -79,6 +79,27 @@ test('edited context and model survive review and reach the fork request exactly
   assert.equal(body.contextText, 'Reviewed plan. Keep the API stable.'); assert.equal(body.expectedHistoryDigest, 'a'.repeat(64));
 });
 
+test('edited context cannot adopt a changed history digest during model revalidation', async () => {
+  await open(); await chooseAgent('codex');
+  fireEvent.change(screen.getByLabelText('Context preview'), { target: { value: 'Edits based on the original history.' } });
+  const original = requests.preview.getMockImplementation()!;
+  requests.preview.mockImplementation(async (id: string, options: SessionForkOptions) => {
+    const result = await original(id, options);
+    const payload = await result.json();
+    return response({ ...payload.data, contextText: 'New history after context was cleared.', historyDigest: 'b'.repeat(64) });
+  });
+  fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'codex-low' } });
+  await waitFor(() => assert.match(screen.getByRole('alert').textContent!, /source.*changed/i));
+  assert.equal((screen.getByLabelText('Context preview') as HTMLTextAreaElement).value, 'Edits based on the original history.');
+  assert.equal((screen.getByRole('button', { name: 'Create fork' }) as HTMLButtonElement).disabled, true);
+  assert.equal(requests.fork.mock.calls.length, 0);
+  fireEvent.click(screen.getByRole('button', { name: 'Reload preview' }));
+  await waitFor(() => assert.equal((screen.getByLabelText('Context preview') as HTMLTextAreaElement).value, 'New history after context was cleared.'));
+  fireEvent.click(screen.getByRole('button', { name: 'Create fork' }));
+  await waitFor(() => assert.equal(requests.fork.mock.calls.length, 1));
+  assert.equal(requests.fork.mock.calls[0][1].expectedHistoryDigest, 'b'.repeat(64));
+});
+
 test('a duplicate submit is ignored and creation failure keeps the reviewed draft', async () => {
   let finish!: (value: Response) => void;
   requests.fork.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));

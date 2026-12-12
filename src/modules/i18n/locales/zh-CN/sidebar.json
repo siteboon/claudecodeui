@@ -225,8 +225,9 @@
     "loading": "正在读取派生选项…",
     "create": "创建分支",
     "refresh": "重新读取预览",
+    "sourceChanged": "来源会话已变化，请重新读取预览后再创建分支。",
     "modes": {
-      "default": "变更前询问",
+      "default": "默认权限",
       "acceptEdits": "允许项目内编辑",
       "plan": "仅规划",
       "auto": "由 Agent 管理审批",

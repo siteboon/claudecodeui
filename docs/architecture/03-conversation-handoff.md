@@ -474,11 +474,23 @@ turn. The client warms that draft before navigating, so an empty browser-local
 copy cannot overwrite it. The user can review/edit the text and send it normally.
 No new context store, database migration or runtime prompt-injection path is needed.
 
-The preview fingerprint rejects stale reviewed history. Busy sources are refused
-for portable copies. Target models and permission modes are validated; switching
+The preview fingerprint uses stable roles, content and order, not ids regenerated
+by a history parser. Recognized `ExitPlanMode` plan text is included, while arbitrary
+tool inputs remain excluded. Edited text keeps its original fingerprint across model
+changes; changed history requires an explicit preview reload. Draft hydration keeps
+newer local text even if its debounced save has flushed while a request was in flight.
+
+Busy sources, including mapped external Claude CLI runs, are refused for portable
+copies. Target models and permission modes are validated; switching
 providers starts with the target's default approvals rather than inheriting bypass
 or the source's reasoning effort. A text digest does not transfer provider-native
 state and does not copy files or create a worktree.
+
+Ancestry can span providers within the same project; archived/missing parents and
+cycles retain their existing safeguards. OpenCode indexing waits for active SDK
+session creation to capture its exact native id instead of assigning an unrelated
+project session to an unsent fork. Creation releases that barrier on success, failure
+or cancellation, and has a bounded request timeout.
 
 Existing clients that omit the target/selection fields keep the native-fork
 behavior described below, including per-message native fork actions.

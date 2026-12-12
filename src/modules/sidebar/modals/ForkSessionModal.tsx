@@ -33,8 +33,8 @@ export default function ForkSessionModal({ source, onClose, onCreated }: ForkSes
     key: string; provider: LLMProvider; agents: ProviderForkCapabilities[];
     models?: ProviderModelsDefinition; preview?: SessionForkPreview; error?: string;
   } | null>(null);
-  // This is the editable text saved to the new session's ordinary draft.
-  const [contextText, setContextText] = useState('');
+  // Edited text must keep the fingerprint of the history it was reviewed from.
+  const [contextDraft, setContextDraft] = useState<{ text: string; historyDigest: string | null }>({ text: '', historyDigest: null });
   // Saving disables dismissal and duplicate submission while creation is in flight.
   const [saving, setSaving] = useState(false);
   // A create failure keeps the choices and draft available for retry.
@@ -66,7 +66,7 @@ export default function ForkSessionModal({ source, onClose, onCreated }: ForkSes
       ]).then(([capabilities, catalog, reviewed]) => {
         if (cancelled) return;
         setOptions({ key: requestKey, provider: selection.provider, agents: capabilities.providers, models: catalog.models, preview: reviewed });
-        if (!contextEdited.current) setContextText(reviewed.contextText);
+        if (!contextEdited.current) setContextDraft({ text: reviewed.contextText, historyDigest: reviewed.historyDigest });
         setError(null);
       }).catch((failure) => {
         if (cancelled) return;
@@ -81,7 +81,10 @@ export default function ForkSessionModal({ source, onClose, onCreated }: ForkSes
   const current = options?.key === requestKey ? options : null;
   const preview = current?.preview ?? null;
   const loading = !current;
-  const error = actionError ?? current?.error ?? null;
+  const contextText = contextDraft.text;
+  const historyChanged = preview?.mode === 'context' && contextDraft.historyDigest !== preview.historyDigest;
+  const error = actionError ?? current?.error ?? (historyChanged
+    ? t('forkDialog.sourceChanged', 'The source conversation changed. Reload the preview before creating a fork.') : null);
   const selectedModel = selection.model || preview?.model || '';
   const selectedPermission = selection.permissionMode || preview?.permissionMode || '';
   const target = agents.find((agent) => agent.provider === selection.provider);
@@ -89,7 +92,7 @@ export default function ForkSessionModal({ source, onClose, onCreated }: ForkSes
   if (selectedModel && !models.some((model) => model.value === selectedModel)) {
     models.unshift({ value: selectedModel, label: selectedModel });
   }
-  const ready = Boolean(preview) && !loading
+  const ready = Boolean(preview) && !loading && !historyChanged
     && (preview?.mode !== 'context' || (contextText.trim().length > 0 && contextText.length <= 40_000));
 
   const createFork = async () => {
@@ -101,7 +104,7 @@ export default function ForkSessionModal({ source, onClose, onCreated }: ForkSes
       const result = await readResult<SessionForkResult>(await api.forkSession(source.id, {
         title: title.trim(), targetProvider: selection.provider, model: selectedModel,
         permissionMode: selectedPermission,
-        ...(preview.mode === 'context' ? { contextText, expectedHistoryDigest: preview.historyDigest! } : {}),
+        ...(preview.mode === 'context' ? { contextText, expectedHistoryDigest: contextDraft.historyDigest! } : {}),
       }));
       if (mounted.current) onCreated(result);
     } catch (failure) {
@@ -145,7 +148,7 @@ export default function ForkSessionModal({ source, onClose, onCreated }: ForkSes
             <p className="text-sm text-muted-foreground">{t('forkDialog.contextNotice', 'A text context draft will be saved for the new agent. You can review and edit it before sending; private reasoning and attachments are excluded.')}</p>
             {preview.truncated && <p role="status" className="text-sm text-amber-700 dark:text-amber-400">{t('forkDialog.truncated', 'Some history was shortened to fit the context budget. The original session remains available.')}</p>}
             <label className="block space-y-1 text-sm"><span>{t('forkDialog.context', 'Context preview')}</span>
-              <textarea className={`${controlClass} min-h-40 font-mono text-xs`} value={contextText} maxLength={40_000} disabled={saving} onChange={(event) => { contextEdited.current = true; setContextText(event.target.value); }} />
+              <textarea className={`${controlClass} min-h-40 font-mono text-xs`} value={contextText} maxLength={40_000} disabled={saving} onChange={(event) => { contextEdited.current = true; setContextDraft((draft) => ({ ...draft, text: event.target.value })); }} />
             </label>
           </div>}
           {loading && !error && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t('forkDialog.loading', 'Loading fork options…')}</p>}

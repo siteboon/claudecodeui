@@ -88,13 +88,13 @@ test('archiving or deleting a parent keeps independent children and stops ancest
   });
 });
 
-test('ancestor context cannot cross project or provider boundaries and remains finite for cycles', async () => {
+test('cross-provider ancestry stays within the project and remains finite for cycles', async () => {
   await withDatabase(async () => {
     sessionsDb.createAppSession('root', 'claude', PROJECT_PATH);
     seedFork('different-project', 'root', '/workspace/elsewhere');
     seedFork('different-provider', 'root', PROJECT_PATH, 'codex');
     assert.deepEqual(sessionsDb.getForkAncestors('different-project'), []);
-    assert.deepEqual(sessionsDb.getForkAncestors('different-provider'), []);
+    assert.deepEqual(sessionsDb.getForkAncestors('different-provider').map((ancestor) => [ancestor.id, ancestor.provider]), [['root', 'claude']]);
 
     seedFork('cycle-a', 'cycle-b');
     seedFork('cycle-b', 'cycle-a');

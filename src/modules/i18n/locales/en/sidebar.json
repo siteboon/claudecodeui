@@ -227,8 +227,9 @@
     "loading": "Loading fork options…",
     "create": "Create fork",
     "refresh": "Reload preview",
+    "sourceChanged": "The source conversation changed. Reload the preview before creating a fork.",
     "modes": {
-      "default": "Ask before changes",
+      "default": "Default permissions",
       "acceptEdits": "Allow project edits",
       "plan": "Plan only",
       "auto": "Agent-managed approvals",

@@ -17,9 +17,12 @@ function readSource(sessionId: string) {
   return source;
 }
 
-function assertIdle(sessionId: string, provider: LLMProvider) {
+async function assertIdle(sessionId: string, provider: LLMProvider) {
+  // The status service also maps external Claude CLI activity to app ids.
+  const externalBusy = provider === 'claude' && (await sessionsService.listRunningSessions())
+    .some((entry) => entry.sessionId === sessionId);
   const background = providerRegistry.resolveProvider(provider).runtime.listBackgroundWork?.() ?? [];
-  if (chatRunRegistry.isProcessing(sessionId) || background.some((entry) => entry.sessionId === sessionId)) {
+  if (externalBusy || chatRunRegistry.isProcessing(sessionId) || background.some((entry) => entry.sessionId === sessionId)) {
     throw new AppError('Wait for the source session to finish before copying its context.', { code: 'FORK_SOURCE_BUSY', statusCode: 409 });
   }
 }
@@ -51,7 +54,7 @@ export const sessionForkService = {
     const selection = { targetProvider, model, permissionMode };
     if (native) return { ...selection, mode: 'native' as const, contextText: '', truncated: false, messageCount: 0, historyDigest: null };
 
-    assertIdle(sessionId, sourceProvider);
+    await assertIdle(sessionId, sourceProvider);
     const history = await sessionsService.fetchHistory(sessionId, { limit: null });
     // Clearing context is deliberate; a fork must not revive the retired part.
     let lastClear = -1;
@@ -64,7 +67,7 @@ export const sessionForkService = {
     }
     const context = buildSessionForkContext(messages, sessionId, source.custom_name || 'Session');
     if (!context.messageCount) throw new AppError('This session has no transferable messages yet.', { code: 'FORK_SOURCE_NOT_READY', statusCode: 409 });
-    assertIdle(sessionId, sourceProvider);
+    await assertIdle(sessionId, sourceProvider);
     return { ...selection, mode: 'context' as const, ...context };
   },
 
@@ -88,7 +91,7 @@ export const sessionForkService = {
       throw new AppError('The context draft must contain between 1 and 40,000 characters.', { code: 'INVALID_FORK_CONTEXT', statusCode: 400 });
     }
     const source = readSource(sessionId);
-    assertIdle(sessionId, source.provider as LLMProvider);
+    await assertIdle(sessionId, source.provider as LLMProvider);
     const forkSessionId = randomUUID();
     const sessionName = options.title?.trim() || `${source.custom_name?.trim() || 'Session'} (fork)`;
     getConnection().transaction(() => {

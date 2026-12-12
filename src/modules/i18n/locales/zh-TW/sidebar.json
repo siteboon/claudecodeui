@@ -178,8 +178,9 @@
     "loading": "正在讀取衍生選項…",
     "create": "建立分支",
     "refresh": "重新讀取預覽",
+    "sourceChanged": "來源對話已變更，請重新讀取預覽後再建立分支。",
     "modes": {
-      "default": "變更前詢問",
+      "default": "預設權限",
       "acceptEdits": "允許專案內編輯",
       "plan": "僅規劃",
       "auto": "由 Agent 管理審批",
