@@ -11,7 +11,11 @@ export { AppError, asyncHandler, createApiSuccessResponse, SIDE_QUESTION_ID_PATT
 // Providers uses the shared history and runtime summary contracts through this barrel.
 export type { BackgroundTaskSummary, ClearedContextSegment, FetchHistoryOptions, FetchHistoryResult, NormalizedMessage, WorkflowAgentActivity } from './types.js';
 export { sliceTailPage } from './utils.js';
+// Providers uses this to read recognized plan inputs without exposing arbitrary tool payloads.
+export { readJsonRecord } from './utils.js';
 
 // Session persistence uses canonical path normalization and fork/history metadata.
 export { normalizeProjectPath } from './utils.js';
 export type { SessionForkAncestor } from './types.js';
+// SessionForkOptions: used by Providers HTTP parsing and fork orchestration.
+export type { SessionForkOptions } from '@/shared/types.js';

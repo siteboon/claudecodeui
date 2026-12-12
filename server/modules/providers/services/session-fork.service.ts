@@ -1,0 +1,108 @@
+import { randomUUID } from 'node:crypto';
+
+import { getConnection, sessionDraftsDb, sessionsDb } from '@/modules/database/index.js';
+import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
+import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
+import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
+import { buildSessionForkContext } from '@/modules/providers/services/session-fork-context.service.js';
+import { sessionsService } from '@/modules/providers/services/sessions.service.js';
+import type { LLMProvider, SessionForkOptions } from '@/shared/index.js';
+import { AppError } from '@/shared/index.js';
+
+function readSource(sessionId: string) {
+  const source = sessionsDb.getSessionById(sessionId);
+  if (!source) throw new AppError('Session not found.', { code: 'SESSION_NOT_FOUND', statusCode: 404 });
+  if (!source.project_path) throw new AppError('The source needs a project.', { code: 'PROJECT_PATH_REQUIRED', statusCode: 400 });
+  return source;
+}
+
+async function assertIdle(sessionId: string, provider: LLMProvider) {
+  // The status service also maps external Claude CLI activity to app ids.
+  const externalBusy = provider === 'claude' && (await sessionsService.listRunningSessions())
+    .some((entry) => entry.sessionId === sessionId);
+  const background = providerRegistry.resolveProvider(provider).runtime.listBackgroundWork?.() ?? [];
+  if (externalBusy || chatRunRegistry.isProcessing(sessionId) || background.some((entry) => entry.sessionId === sessionId)) {
+    throw new AppError('Wait for the source session to finish before copying its context.', { code: 'FORK_SOURCE_BUSY', statusCode: 409 });
+  }
+}
+
+/** Providers routes use this to keep native forks and portable draft forks behind one action. */
+export const sessionForkService = {
+  async preview(sessionId: string, options: SessionForkOptions) {
+    const source = readSource(sessionId);
+    const sourceProvider = source.provider as LLMProvider;
+    const targetProvider = options.targetProvider ?? sourceProvider;
+    const target = providerRegistry.resolveProvider(targetProvider);
+    const capabilities = providerCapabilitiesService.getProviderCapabilities(targetProvider);
+    const native = targetProvider === sourceProvider && Boolean(target.fork) && capabilities.supportsSessionForking;
+    const catalog = await providerModelsService.getProviderModels(targetProvider);
+    const inheritedModel = targetProvider === sourceProvider && source.model
+      && (native || catalog.OPTIONS.some((entry) => entry.value === source.model)) ? source.model : null;
+    const model = options.model ?? inheritedModel ?? catalog.DEFAULT;
+    if (!model || (!catalog.OPTIONS.some((entry) => entry.value === model) && !(native && model === source.model))) {
+      throw new AppError('Choose a model available for the target agent.', { code: 'INVALID_FORK_MODEL', statusCode: 400 });
+    }
+    const inheritedMode = targetProvider === sourceProvider && source.permission_mode
+      && capabilities.permissionModes.includes(source.permission_mode) ? source.permission_mode : null;
+    const permissionMode = options.permissionMode
+      ?? inheritedMode
+      ?? capabilities.defaultPermissionMode;
+    if (!capabilities.permissionModes.includes(permissionMode)) {
+      throw new AppError('Choose a permission mode supported by the target agent.', { code: 'INVALID_PERMISSION_MODE', statusCode: 400 });
+    }
+    const selection = { targetProvider, model, permissionMode };
+    if (native) return { ...selection, mode: 'native' as const, contextText: '', truncated: false, messageCount: 0, historyDigest: null };
+
+    await assertIdle(sessionId, sourceProvider);
+    const history = await sessionsService.fetchHistory(sessionId, { limit: null });
+    // Clearing context is deliberate; a fork must not revive the retired part.
+    let lastClear = -1;
+    history.messages.forEach((message, index) => { if (message.contextCleared) lastClear = index; });
+    const messages = history.messages.slice(lastClear + 1);
+    if (options.upToAnchorId) {
+      const cut = messages.findIndex((message) => message.transcriptAnchorId === options.upToAnchorId);
+      if (cut < 0) throw new AppError('The fork point is no longer available.', { code: 'FORK_ANCHOR_NOT_FOUND', statusCode: 409 });
+      messages.splice(cut + 1);
+    }
+    const context = buildSessionForkContext(messages, sessionId, source.custom_name || 'Session');
+    if (!context.messageCount) throw new AppError('This session has no transferable messages yet.', { code: 'FORK_SOURCE_NOT_READY', statusCode: 409 });
+    await assertIdle(sessionId, sourceProvider);
+    return { ...selection, mode: 'context' as const, ...context };
+  },
+
+  async fork(sessionId: string, options: SessionForkOptions, userId?: number) {
+    // Preserve the original endpoint's behavior for all existing clients.
+    if (!options.targetProvider && !options.model && !options.permissionMode && options.contextText === undefined) {
+      return sessionsService.forkSessionById(sessionId, options);
+    }
+    const preview = await sessionForkService.preview(sessionId, options);
+    if (preview.mode === 'native') {
+      return sessionsService.forkSessionById(sessionId, { ...options, model: preview.model, permissionMode: preview.permissionMode });
+    }
+    if (!Number.isSafeInteger(userId) || Number(userId) <= 0) {
+      throw new AppError('Authentication is required to save a fork draft.', { code: 'UNAUTHORIZED', statusCode: 401 });
+    }
+    if (options.expectedHistoryDigest && options.expectedHistoryDigest !== preview.historyDigest) {
+      throw new AppError('The source changed. Refresh the context preview before forking.', { code: 'FORK_SOURCE_CHANGED', statusCode: 409 });
+    }
+    const text = options.contextText ?? preview.contextText;
+    if (!text.trim() || text.length > 40_000) {
+      throw new AppError('The context draft must contain between 1 and 40,000 characters.', { code: 'INVALID_FORK_CONTEXT', statusCode: 400 });
+    }
+    const source = readSource(sessionId);
+    await assertIdle(sessionId, source.provider as LLMProvider);
+    const forkSessionId = randomUUID();
+    const sessionName = options.title?.trim() || `${source.custom_name?.trim() || 'Session'} (fork)`;
+    getConnection().transaction(() => {
+      sessionsDb.createAppSession(forkSessionId, preview.targetProvider, source.project_path!, sessionName, {
+        forkedFromSessionId: sessionId, model: preview.model, permissionMode: preview.permissionMode,
+      });
+      sessionDraftsDb.saveDraftText(userId!, forkSessionId, text);
+    })();
+    await broadcastSessionUpserted(forkSessionId).catch(() => {
+      console.warn('[Fork] Session created; a sidebar refresh may be needed.');
+    });
+    return { sessionId: forkSessionId, provider: preview.targetProvider, projectPath: source.project_path!, sessionName, draftText: text };
+  },
+};

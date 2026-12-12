@@ -27,6 +27,7 @@ const {
   toOpenCodePermissionReply,
 } = await import('@/modules/providers/list/opencode/opencode-runtime.provider.js');
 const { OpenCodeSessionsProvider } = await import('@/modules/providers/list/opencode/opencode-sessions.provider.js');
+const { waitForOpenCodeSessionCreation } = await import('@/modules/providers/list/opencode/opencode-session-creation.provider.js');
 
 type Frame = Record<string, any>;
 type LogEntry = Record<string, any>;
@@ -438,6 +439,35 @@ test('dismissing a question rejects it', async () => {
 
   assert.ok(findRequest(turn.requests, 'POST', /^\/question\/que_1\/reject$/));
   assert.equal(turn.frames.some((frame) => frame.kind === 'text'), false);
+});
+
+test('stopping during SDK session creation releases the watcher barrier without sending a prompt', { timeout: TURN_DEADLINE_MS }, async () => {
+  const logPath = path.join(tempRoot, `requests-${logCounter + 1}.jsonl`);
+  const turning = runTurn({ appSessionId: 'app-stop-creating', scenario: { createSessionDelayMs: 10_000, steps: [] } });
+  let waiting: Promise<void> | undefined;
+  let settledBeforeAbort = true;
+  try {
+    const deadline = Date.now() + 5_000;
+    let sawCreate = false;
+    while (Date.now() < deadline && !sawCreate) {
+      const entries = (await readFile(logPath, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+      sawCreate = Boolean(findRequest(entries, 'POST', /^\/session$/));
+      if (!sawCreate) await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.ok(sawCreate, 'the SDK must reach session creation');
+    settledBeforeAbort = false;
+    waiting = waitForOpenCodeSessionCreation(projectDir).then(() => { settledBeforeAbort = true; });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(settledBeforeAbort, false, 'indexing must wait while the creation response is outstanding');
+  } finally {
+    await opencodeRuntime.abort('app-stop-creating');
+  }
+  const turn = await turning;
+  await waiting;
+  assert.equal(settledBeforeAbort, true);
+  assert.equal(turn.error, null);
+  assert.equal(findRequest(turn.requests, 'POST', /\/prompt_async$/), undefined);
+  assert.equal(turn.frames.some((frame) => frame.kind === 'session_created'), false);
 });
 
 test('stopping a turn withdraws its prompt, aborts the session and settles after the stop', async () => {

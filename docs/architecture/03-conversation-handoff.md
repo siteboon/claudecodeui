@@ -451,9 +451,53 @@ The sidebar's `session_upserted` reducer in `useProjectsState.ts` then does five
    not processing; otherwise marks the row for attention.
 5. Navigates to `/session/:appId` when the URL still holds the provider-native alias.
 
-## Forking and resuming
+## Configuring a fork and carrying context to another agent
 
-**RULE: a fork is a new app session id over a copied provider transcript. The source is never
+The sidebar's Fork Session action opens a dialog for the title, target agent,
+model and permission mode. The source chat stays on its original provider.
+The dialog defaults to its source's selections and fetches choices from the
+provider registry/capabilities and model catalog, rather than a second provider list.
+
+`POST /api/providers/sessions/:id/fork-preview` validates those choices. If the
+target matches the source and supports native forking, the existing native
+fork path is used. Otherwise the preview builds a local text digest, bounded
+to 40,000 characters, from the original task, recent exchanges and short tool
+result excerpts. It excludes hidden reasoning, attachments, local command output
+and context retired by a clear. A shortened digest is explicitly marked.
+
+`POST /api/providers/sessions/:id/fork` accepts optional `targetProvider`, `model`,
+`permissionMode`, `contextText` and `expectedHistoryDigest` fields alongside the
+existing title and anchor. A context fork creates the child session with a
+`forked_from_session_id` and writes the authenticated user's ordinary session
+draft **in the same transaction**. It makes no model request and does not queue a
+turn. The client warms that draft before navigating, so an empty browser-local
+copy cannot overwrite it. The user can review/edit the text and send it normally.
+No new context store, database migration or runtime prompt-injection path is needed.
+
+The preview fingerprint uses stable roles, content and order, not ids regenerated
+by a history parser. Recognized `ExitPlanMode` plan text is included, while arbitrary
+tool inputs remain excluded. Edited text keeps its original fingerprint across model
+changes; changed history requires an explicit preview reload. Draft hydration keeps
+newer local text even if its debounced save has flushed while a request was in flight.
+
+Busy sources, including mapped external Claude CLI runs, are refused for portable
+copies. Target models and permission modes are validated; switching
+providers starts with the target's default approvals rather than inheriting bypass
+or the source's reasoning effort. A text digest does not transfer provider-native
+state and does not copy files or create a worktree.
+
+Ancestry can span providers within the same project; archived/missing parents and
+cycles retain their existing safeguards. OpenCode indexing waits for active SDK
+session creation to capture its exact native id instead of assigning an unrelated
+project session to an unsent fork. Creation releases that barrier on success, failure
+or cancellation, and has a bounded request timeout.
+
+Existing clients that omit the target/selection fields keep the native-fork
+behavior described below, including per-message native fork actions.
+
+## Native forking and resuming
+
+**RULE: a native fork is a new app session id over a copied provider transcript. The source is never
 touched.**
 
 `sessionsService.forkSessionById` requires the source to have both a `provider_session_id`
@@ -461,8 +505,8 @@ and a `jsonl_path` — a session that never ran has nothing to copy — delegate
 provider's fork adapter, then writes the new row with `sessionsDb.createForkedSession`. That
 insert records `provider_session_id`, `jsonl_path` and `forked_from_session_id` immediately,
 and first deletes any row the watcher already made for the new file. The source's `model` and
-`effort` are copied, because a fork that silently dropped to the catalog default would answer
-differently from the conversation it branched from. Finally it broadcasts `session_upserted`,
+`effort` are copied by default. Selecting a different model in the fork dialog clears the old
+effort setting, because effort choices belong to the selected model. Finally it broadcasts `session_upserted`,
 which is why neither caller — `ChatInterface.handleForkFromMessage` and the sidebar's
 `forkSession` — refetches anything before navigating.
 

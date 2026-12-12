@@ -494,7 +494,7 @@ export const sessionsService = {
    */
   async forkSessionById(
     sessionId: string,
-    options: { upToAnchorId?: string; title?: string } = {},
+    options: { upToAnchorId?: string; title?: string; model?: string; permissionMode?: string } = {},
   ): Promise<CreateAppSessionResult> {
     const source = sessionsDb.getSessionById(sessionId);
     if (!source) {
@@ -544,9 +544,9 @@ export const sessionsService = {
       forkedFromSessionId: sessionId,
       // A fork that silently dropped to the catalog default would answer
       // differently from the conversation it was branched from.
-      model: source.model,
-      effort: source.effort,
-      permissionMode: source.permission_mode,
+      model: options.model ?? source.model,
+      effort: options.model && options.model !== source.model ? null : source.effort,
+      permissionMode: options.permissionMode ?? source.permission_mode,
     });
 
     await broadcastSessionUpserted(forkSessionId);

@@ -74,7 +74,7 @@ export default function SessionOptions({
 
   // Read from the backend capability matrix rather than branching on the
   // provider id here; the request is cached module-side, so every row shares one.
-  const forkableProviders = useSessionForkingProviders();
+  const forkableProviders = useSessionForkingProviders(true);
   const canFork = Boolean(onFork) && forkableProviders.has(provider) && !isProcessing;
 
   // While editing, dismiss only when the click lands outside the rename panel,
