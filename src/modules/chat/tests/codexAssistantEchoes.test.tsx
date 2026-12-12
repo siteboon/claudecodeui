@@ -85,6 +85,36 @@ it('keeps only the saved copy after refresh and preserves the next unsaved respo
   expect(store.ids()).toEqual(['prompt', savedFirst.id, savedSecond.id]);
 });
 
+it.each([false, true])('matches repeated Codex replies one-to-one with reversed delivery: %s', async (reversed) => {
+  const user = row('prompt', 'Check the results', 1000, 'user');
+  const savedFirst = row('msg_first', 'Confirmed', 2000);
+  const savedSecond = row('msg_second', 'Confirmed', 5000);
+  const first = row('codex-live:run:item_1', 'Confirmed', 4000);
+  const second = row('codex-live:run:item_2', 'Confirmed', 8000);
+  const unsaved = row('codex-live:run:item_3', 'Confirmed', 10001);
+  const store = await load([user, savedFirst, savedSecond]);
+
+  store.append(...(reversed ? [second, first] : [first, second]), unsaved);
+
+  expect(store.ids()).toEqual([user.id, savedFirst.id, savedSecond.id, unsaved.id]);
+});
+
+it('keeps the farther live reply visible when only the closer one has a saved copy', async () => {
+  const user = row('prompt', 'Check the results', 1000, 'user');
+  const unsaved = row('codex-live:run:item_1', 'Confirmed', 2000);
+  const echoed = row('codex-live:run:item_2', 'Confirmed', 4990);
+  const saved = row('msg_answer', 'Confirmed', 5000);
+  const store = await load([user]);
+  store.append(unsaved, echoed);
+
+  await store.refresh([user, saved]);
+  expect(store.ids()).toEqual([user.id, unsaved.id, saved.id]);
+
+  await store.refresh([user]);
+  store.append(echoed);
+  expect(store.ids()).toEqual([user.id, unsaved.id]);
+});
+
 it('does not use an earlier turn with the same text to discard a new Codex response', async () => {
   const priorUser = row('first-prompt', 'First check', 1000, 'user');
   const priorAnswer = row('msg_previous', 'Confirmed', 2000);
