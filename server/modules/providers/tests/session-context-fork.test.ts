@@ -14,6 +14,7 @@ import providerRoutes from '@/modules/providers/provider.routes.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { buildSessionForkContext } from '@/modules/providers/services/session-fork-context.service.js';
 import { sessionForkService } from '@/modules/providers/services/session-fork.service.js';
+import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type { LLMProvider, NormalizedMessage } from '@/shared/types.js';
 import { createNormalizedMessage } from '@/shared/utils.js';
@@ -193,6 +194,42 @@ test('unchanged history remains forkable when an old completed run is evicted', 
   const result = await sessionForkService.fork('source', { targetProvider: 'codex', contextText: 'Reviewed and edited plan.' }, userId);
   assert.equal(sessionDraftsDb.getDrafts(userId).find((draft) => draft.scope === result.sessionId)?.text, 'Reviewed and edited plan.');
 }));
+
+test('external parent transcript changes during subagent loading invalidate the final snapshot', async () => {
+  for (const changed of [false, true]) await fixture(async ({ directory, userId, history }) => {
+    const transcript = path.join(directory, 'source.jsonl');
+    await writeFile(transcript, 'initial transcript\n');
+    getConnection().prepare('UPDATE sessions SET jsonl_path = ? WHERE session_id = ?').run(transcript, 'source');
+    sessionHistoryCache.invalidate('source');
+    let scans = 0;
+    sessionsService.listRunningSessions = async () => {
+      if (++scans === 3) sessionHistoryCache.invalidate('source');
+      return [];
+    };
+    let reads = 0;
+    providerRegistry.resolveProvider('claude').sessions.fetchHistory = async () => {
+      const messages = [...history];
+      if (++reads === 2 && changed) {
+        // Parent rows have been captured; an external CLI finishes while
+        // the history reader is still awaiting subagent discovery/reads.
+        await writeFile(transcript, 'initial transcript\nnew external turn\n');
+      }
+      return { messages, total: messages.length, hasMore: false, offset: 0, limit: null };
+    };
+    try {
+      const forking = sessionForkService.fork('source', { targetProvider: 'codex', contextText: 'Reviewed plan.' }, userId);
+      if (changed) {
+        await assert.rejects(forking, { code: 'FORK_SOURCE_CHANGED' });
+        assert.equal(sessionsDb.getAllSessions().length, 1);
+        assert.equal(sessionDraftsDb.getDrafts(userId).length, 0);
+      } else {
+        const result = await forking;
+        assert.equal(sessionDraftsDb.getDrafts(userId).find((draft) => draft.scope === result.sessionId)?.text, 'Reviewed plan.');
+      }
+      assert.equal(reads, 2);
+    } finally { sessionHistoryCache.invalidate('source'); }
+  });
+});
 
 test('an agent without native fork can copy context while retaining its compatible Plan mode', async () => fixture(async ({ history, userId }) => {
   const cursor = providerRegistry.resolveProvider('cursor');

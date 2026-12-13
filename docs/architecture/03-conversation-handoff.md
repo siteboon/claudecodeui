@@ -494,6 +494,10 @@ History is read again after the external CLI scan to catch a turn that completed
 during the scan. The transaction also checks the captured app run and event
 sequence, so a completed turn during the final history read cannot pass through
 as idle. An unchanged completed run expiring from the replay buffer is allowed.
+For Claude/Codex file-backed history, the final read is also bound to the parent
+transcript's path, device, inode, size and nanosecond modification time. The
+transaction checks that revision synchronously, catching external writes during
+subagent/enrichment awaits. Shared SQLite stores do not use a global file stamp.
 
 Ancestry can span providers within the same project; archived/missing parents and
 cycles retain their existing safeguards. OpenCode indexing defers unknown native ids

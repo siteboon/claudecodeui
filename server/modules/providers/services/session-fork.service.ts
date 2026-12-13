@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
 
 import { getConnection, sessionDraftsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
@@ -25,6 +26,20 @@ function readSourceGeneration(sessionId: string): string {
     source.provider, source.provider_session_id, source.project_path,
     sessionsDb.getClearedContextSegments(sessionId).map((segment) => [segment.providerSessionId, segment.clearedAt]),
   ]);
+}
+
+// These readers parse jsonl_path, then await subagent/enrichment reads. Bind
+// the final snapshot to that file across the await; shared SQLite stores must
+// not use a file stamp that would also change for unrelated sessions.
+function readTranscriptRevision(sessionId: string): string | null {
+  const source = readSource(sessionId);
+  if ((source.provider !== 'claude' && source.provider !== 'codex') || !source.jsonl_path) return null;
+  try {
+    const stat = statSync(source.jsonl_path, { bigint: true });
+    return JSON.stringify([source.jsonl_path, stat.dev.toString(), stat.ino.toString(), stat.size.toString(), stat.mtimeNs.toString()]);
+  } catch {
+    throw new AppError('The source transcript changed or is unavailable. Refresh the preview before forking.', { code: 'FORK_SOURCE_CHANGED', statusCode: 409 });
+  }
 }
 
 function assertIdleNow(sessionId: string, provider: LLMProvider, externalBusy = false) {
@@ -122,6 +137,7 @@ export const sessionForkService = {
     await assertIdle(sessionId, source.provider as LLMProvider);
     // A whole external turn may start and finish during the CLI scan. Read
     // authoritative history again after that wait, preserving edited text.
+    const transcriptRevision = readTranscriptRevision(sessionId);
     const currentContext = await readForkContext(sessionId, options);
     if (currentContext.historyDigest !== preview.historyDigest) {
       throw new AppError('The source changed. Refresh the context preview before forking.', { code: 'FORK_SOURCE_CHANGED', statusCode: 409 });
@@ -135,6 +151,7 @@ export const sessionForkService = {
       // Evicting an unchanged retained run is not a history mutation.
       const currentRun = chatRunRegistry.getRun(sessionId);
       if (readSourceGeneration(sessionId) !== sourceGeneration
+        || readTranscriptRevision(sessionId) !== transcriptRevision
         || (currentRun && currentRun !== sourceRun)
         || sourceRun?.lastSeq !== sourceSequence) {
         throw new AppError('The source changed. Refresh the context preview before forking.', { code: 'FORK_SOURCE_CHANGED', statusCode: 409 });
