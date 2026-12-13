@@ -490,6 +490,10 @@ state and does not copy files or create a worktree.
 After the final asynchronous busy check, the source's native context identity and
 clear-history generation are checked inside the child/draft transaction. A clear
 or replacement during that wait cannot commit retired context.
+History is read again after the external CLI scan to catch a turn that completed
+during the scan. The transaction also checks the captured app run and event
+sequence, so a completed turn during the final history read cannot pass through
+as idle. An unchanged completed run expiring from the replay buffer is allowed.
 
 Ancestry can span providers within the same project; archived/missing parents and
 cycles retain their existing safeguards. OpenCode indexing defers unknown native ids

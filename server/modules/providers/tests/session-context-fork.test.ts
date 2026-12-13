@@ -44,6 +44,7 @@ async function fixture(run: (input: { directory: string; userId: number; history
   provider.models.getSupportedModels = () => providerModelsService.getProviderModels('claude');
   try { await run({ directory, userId, history }); }
   finally {
+    chatRunRegistry.clearAll();
     provider.sessions.fetchHistory = originalHistory;
     providerModelsService.getProviderModels = originalModels;
     provider.models.getSupportedModels = originalSupportedModels;
@@ -150,6 +151,48 @@ test('clearing the source during the final CLI check cannot commit pre-clear con
     assert.equal(sessionDraftsDb.getDrafts(userId).length, 0);
   });
 });
+
+test('a turn completed during the final CLI scan invalidates the reviewed draft', async () => fixture(async ({ userId, history }) => {
+  let scans = 0;
+  sessionsService.listRunningSessions = async () => {
+    if (++scans === 3) history.push(message('u2', 'user', 'Completed turn: the parser must support streaming.'));
+    return [];
+  };
+  await assert.rejects(sessionForkService.fork('source', { targetProvider: 'codex' }, userId), { code: 'FORK_SOURCE_CHANGED' });
+  assert.equal((getConnection().prepare('SELECT COUNT(*) AS n FROM sessions').get() as { n: number }).n, 1);
+  assert.equal(sessionDraftsDb.getDrafts(userId).length, 0);
+}));
+
+test('a completed run cannot slip between the final history snapshot and its persistence', async () => fixture(async ({ userId, history }) => {
+  const provider = providerRegistry.resolveProvider('claude');
+  let reads = 0;
+  provider.sessions.fetchHistory = async () => {
+    const messages = [...history];
+    if (++reads === 2) {
+      // The provider captured its snapshot before another tab's turn completed.
+      const run = chatRunRegistry.startRun({ appSessionId: 'source', provider: 'claude', providerSessionId: 'source', connection: null, userId });
+      assert.ok(run);
+      history.push(message('u2', 'user', 'New completed turn.'));
+      chatRunRegistry.completeRun('source', { exitCode: 0 });
+    }
+    return { messages, total: messages.length, hasMore: false, offset: 0, limit: null };
+  };
+  await assert.rejects(sessionForkService.fork('source', { targetProvider: 'codex' }, userId), { code: 'FORK_SOURCE_CHANGED' });
+  assert.equal((getConnection().prepare('SELECT COUNT(*) AS n FROM sessions').get() as { n: number }).n, 1);
+  assert.equal(sessionDraftsDb.getDrafts(userId).length, 0);
+}));
+
+test('unchanged history remains forkable when an old completed run is evicted', async () => fixture(async ({ userId }) => {
+  assert.ok(chatRunRegistry.startRun({ appSessionId: 'source', provider: 'claude', providerSessionId: 'source', connection: null, userId }));
+  chatRunRegistry.completeRun('source', { exitCode: 0 });
+  let scans = 0;
+  sessionsService.listRunningSessions = async () => {
+    if (++scans === 3) chatRunRegistry.clearAll();
+    return [];
+  };
+  const result = await sessionForkService.fork('source', { targetProvider: 'codex', contextText: 'Reviewed and edited plan.' }, userId);
+  assert.equal(sessionDraftsDb.getDrafts(userId).find((draft) => draft.scope === result.sessionId)?.text, 'Reviewed and edited plan.');
+}));
 
 test('an agent without native fork can copy context while retaining its compatible Plan mode', async () => fixture(async ({ history, userId }) => {
   const cursor = providerRegistry.resolveProvider('cursor');
