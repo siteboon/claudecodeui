@@ -457,6 +457,8 @@ The sidebar's Fork Session action opens a dialog for the title, target agent,
 model and permission mode. The source chat stays on its original provider.
 The dialog defaults to its source's selections and fetches choices from the
 provider registry/capabilities and model catalog, rather than a second provider list.
+An indexed session without a recorded model resolves its transcript-backed model
+before falling back to the catalog default; explicit catalog choices take precedence.
 
 `POST /api/providers/sessions/:id/fork-preview` validates those choices. If the
 target matches the source and supports native forking, the existing native
@@ -485,12 +487,16 @@ copies. Target models and permission modes are validated; switching
 providers starts with the target's default approvals rather than inheriting bypass
 or the source's reasoning effort. A text digest does not transfer provider-native
 state and does not copy files or create a worktree.
+After the final asynchronous busy check, the source's native context identity and
+clear-history generation are checked inside the child/draft transaction. A clear
+or replacement during that wait cannot commit retired context.
 
 Ancestry can span providers within the same project; archived/missing parents and
-cycles retain their existing safeguards. OpenCode indexing waits for active SDK
-session creation to capture its exact native id instead of assigning an unrelated
-project session to an unsent fork. Creation releases that barrier on success, failure
-or cancellation, and has a bounded request timeout.
+cycles retain their existing safeguards. OpenCode indexing defers unknown native ids
+while SDK creation captures its exact app mapping. Known sessions and unrelated
+projects remain available; deferred ids are re-read when creation settles. Older
+snapshots cannot regress indexed activity. Creation releases deferred work on
+success, failure or cancellation, and has a bounded request timeout.
 
 Existing clients that omit the target/selection fields keep the native-fork
 behavior described below, including per-message native fork actions.

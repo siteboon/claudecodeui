@@ -4,7 +4,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 
 import { sessionsDb } from '@/modules/database/index.js';
-import { waitForOpenCodeSessionCreation } from '@/modules/providers/list/opencode/opencode-session-creation.provider.js';
+import { deferOpenCodeSessionIndexing } from '@/modules/providers/list/opencode/opencode-session-creation.provider.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
 import {
   getOpenCodeDatabasePath,
@@ -69,7 +69,7 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
    */
   async synchronize(since?: Date): Promise<number> {
     // The first provider-wide scan also reconciles child rows indexed by older versions.
-    const result = await this.synchronizeRows(since, undefined, !this.childSessionsReconciled);
+    const result = this.synchronizeRows(since, undefined, !this.childSessionsReconciled);
     return result.processed;
   }
 
@@ -81,15 +81,16 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
       return null;
     }
 
-    const result = await this.synchronizeRows(undefined, 1);
+    const result = this.synchronizeRows(undefined, 1);
     return result.firstSessionId;
   }
 
-  private async synchronizeRows(
+  private synchronizeRows(
     since?: Date,
     limit?: number,
     pruneChildSessions = false,
-  ): Promise<SynchronizeRowsResult> {
+    nativeId?: string,
+  ): SynchronizeRowsResult {
     const dbPath = getOpenCodeDatabasePath();
     if (!fsSync.existsSync(dbPath)) {
       return { processed: 0, firstSessionId: null };
@@ -121,6 +122,7 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
         sinceMillis,
         ...forkIdsClause.ids,
         ...pendingForkClause.params,
+        ...(nativeId ? [nativeId] : []),
         ...(limit ? [limit] : []),
       ];
       const rows = db.prepare(`
@@ -139,6 +141,7 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
           ${agentFilterClause}
           ${forkIdsClause.sql}
           ${pendingForkClause.sql}
+          ${nativeId ? 'AND s.id = ?' : ''}
         ORDER BY COALESCE(s.time_updated, s.time_created, 0) DESC, s.id DESC
         ${limitClause}
       `).all(...params) as OpenCodeSessionRow[];
@@ -146,7 +149,7 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
       let processed = 0;
       let firstSessionId: string | null = null;
       for (const row of rows) {
-        const indexedSessionId = await this.upsertSession(db, row);
+        const indexedSessionId = this.upsertSession(db, row);
         if (!indexedSessionId) {
           continue;
         }
@@ -213,22 +216,35 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
     }
   }
 
-  private async upsertSession(db: Database.Database, row: OpenCodeSessionRow): Promise<string | null> {
+  private upsertSession(db: Database.Database, row: OpenCodeSessionRow): string | null {
     const sessionId = readOptionalString(row.id);
     const projectPath = readOptionalString(row.directory) ?? readOptionalString(row.worktree);
     if (!sessionId || !projectPath) {
       return null;
     }
 
-    // The creation response identifies the app row. Never guess from another
-    // pending session in this project: it may be an unsent context fork.
-    await waitForOpenCodeSessionCreation(projectPath);
     const fallbackTitle = 'Untitled OpenCode Session';
 
     // App-created sessions are keyed by an app id, so disk-discovered provider
     // ids must be resolved through the provider-id mapping first.
     const existingSession = sessionsDb.getSessionByProviderSessionId(sessionId)
       ?? sessionsDb.getSessionById(sessionId);
+    // Known ids are safe to index immediately. Reconcile unknown ids from a
+    // fresh native read after creation; never retain this scan's stale row.
+    if (!existingSession && deferOpenCodeSessionIndexing(projectPath, sessionId, () => {
+      const indexed = this.synchronizeRows(undefined, undefined, false, sessionId).firstSessionId;
+      // Registration constructs this indexer; defer the websocket import to
+      // avoid re-entering the provider registry during module initialization.
+      if (indexed) void import('@/modules/websocket/index.js')
+        .then(({ connectedClients, broadcastSessionUpserted }) => {
+          if (connectedClients.size) return broadcastSessionUpserted(indexed);
+        }).catch(() => { console.warn('[OpenCodeProvider] Deferred session announcement failed.'); });
+    })) return null;
+
+    const activity = normalizeProviderTimestamp(row.time_updated ?? row.time_created);
+    if (activity && existingSession && Date.parse(activity) < Date.parse(existingSession.updated_at)) {
+      return existingSession.session_id;
+    }
     const existingName = existingSession?.custom_name;
 
     let nextName: string | undefined;
@@ -248,7 +264,7 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
       projectPath,
       normalizeSessionName(nextName, fallbackTitle),
       normalizeProviderTimestamp(row.time_created),
-      normalizeProviderTimestamp(row.time_updated ?? row.time_created),
+      activity,
       null,
     );
   }

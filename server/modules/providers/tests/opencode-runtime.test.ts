@@ -27,7 +27,7 @@ const {
   toOpenCodePermissionReply,
 } = await import('@/modules/providers/list/opencode/opencode-runtime.provider.js');
 const { OpenCodeSessionsProvider } = await import('@/modules/providers/list/opencode/opencode-sessions.provider.js');
-const { waitForOpenCodeSessionCreation } = await import('@/modules/providers/list/opencode/opencode-session-creation.provider.js');
+const { deferOpenCodeSessionIndexing } = await import('@/modules/providers/list/opencode/opencode-session-creation.provider.js');
 
 type Frame = Record<string, any>;
 type LogEntry = Record<string, any>;
@@ -441,11 +441,10 @@ test('dismissing a question rejects it', async () => {
   assert.equal(turn.frames.some((frame) => frame.kind === 'text'), false);
 });
 
-test('stopping during SDK session creation releases the watcher barrier without sending a prompt', { timeout: TURN_DEADLINE_MS }, async () => {
+test('stopping during SDK session creation reconciles deferred indexing without sending a prompt', { timeout: TURN_DEADLINE_MS }, async () => {
   const logPath = path.join(tempRoot, `requests-${logCounter + 1}.jsonl`);
   const turning = runTurn({ appSessionId: 'app-stop-creating', scenario: { createSessionDelayMs: 10_000, steps: [] } });
-  let waiting: Promise<void> | undefined;
-  let settledBeforeAbort = true;
+  let reconciled = false;
   try {
     const deadline = Date.now() + 5_000;
     let sawCreate = false;
@@ -455,16 +454,15 @@ test('stopping during SDK session creation releases the watcher barrier without 
       if (!sawCreate) await new Promise((resolve) => setTimeout(resolve, 25));
     }
     assert.ok(sawCreate, 'the SDK must reach session creation');
-    settledBeforeAbort = false;
-    waiting = waitForOpenCodeSessionCreation(projectDir).then(() => { settledBeforeAbort = true; });
+    assert.equal(deferOpenCodeSessionIndexing(projectDir, 'pending-native-id', () => { reconciled = true; }), true);
     await new Promise<void>((resolve) => setImmediate(resolve));
-    assert.equal(settledBeforeAbort, false, 'indexing must wait while the creation response is outstanding');
+    assert.equal(reconciled, false, 'an unknown native id is not indexed before creation settles');
   } finally {
     await opencodeRuntime.abort('app-stop-creating');
   }
   const turn = await turning;
-  await waiting;
-  assert.equal(settledBeforeAbort, true);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(reconciled, true);
   assert.equal(turn.error, null);
   assert.equal(findRequest(turn.requests, 'POST', /\/prompt_async$/), undefined);
   assert.equal(turn.frames.some((frame) => frame.kind === 'session_created'), false);

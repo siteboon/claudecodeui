@@ -36,14 +36,17 @@ async function fixture(run: (input: { directory: string; userId: number; history
   const provider = providerRegistry.resolveProvider('claude');
   const originalHistory = provider.sessions.fetchHistory;
   const originalModels = providerModelsService.getProviderModels;
+  const originalSupportedModels = provider.models.getSupportedModels;
   const originalRunning = sessionsService.listRunningSessions;
   sessionsService.listRunningSessions = async () => [];
   provider.sessions.fetchHistory = async () => ({ messages: [...history], total: history.length, hasMore: false, offset: 0, limit: null });
   providerModelsService.getProviderModels = async (id: LLMProvider) => ({ DEFAULT: `${id}-low`, OPTIONS: [{ value: `${id}-low`, label: 'Low' }, { value: `${id}-high`, label: 'High' }] });
+  provider.models.getSupportedModels = () => providerModelsService.getProviderModels('claude');
   try { await run({ directory, userId, history }); }
   finally {
     provider.sessions.fetchHistory = originalHistory;
     providerModelsService.getProviderModels = originalModels;
+    provider.models.getSupportedModels = originalSupportedModels;
     sessionsService.listRunningSessions = originalRunning;
     closeConnection();
     if (previousPath === undefined) delete process.env.DATABASE_PATH; else process.env.DATABASE_PATH = previousPath;
@@ -115,6 +118,38 @@ test('a running source cannot generate a portable context fork', async () => fix
   try { await assert.rejects(sessionForkService.preview('source', { targetProvider: 'codex' }), { code: 'FORK_SOURCE_BUSY' }); }
   finally { chatRunRegistry.isProcessing = original; }
 }));
+
+test('native preview inherits the transcript model when the indexed source has no recorded model', async () => fixture(async ({ directory }) => {
+  const transcript = path.join(directory, 'external.jsonl');
+  await writeFile(transcript, JSON.stringify({ type: 'assistant', uuid: 'external-model', message: { role: 'assistant', model: 'claude-sonnet-4-6', content: [{ type: 'text', text: 'A plan.' }] } }) + '\n');
+  getConnection().prepare('UPDATE sessions SET model = NULL, jsonl_path = ? WHERE session_id = ?').run(transcript, 'source');
+  const preview = await sessionForkService.preview('source', { targetProvider: 'claude' });
+  assert.equal(preview.model, 'claude-sonnet-4-6');
+  const resolveModel = providerModelsService.resolveSessionModel;
+  providerModelsService.resolveSessionModel = async () => { throw new Error('Transcript resolver unavailable'); };
+  try {
+    assert.equal((await sessionForkService.preview('source', { targetProvider: 'claude', model: 'claude-low' })).model, 'claude-low');
+  } finally { providerModelsService.resolveSessionModel = resolveModel; }
+  assert.equal(sessionsDb.getSessionById('source')?.model, null);
+  // Confirmation sends the inherited model explicitly, even if it is absent from today's catalog.
+  assert.equal((await sessionForkService.preview('source', { targetProvider: 'claude', model: preview.model })).model, preview.model);
+}));
+
+test('clearing the source during the final CLI check cannot commit pre-clear context', async () => {
+  for (const reattachSameId of [false, true]) await fixture(async ({ userId }) => {
+    let scans = 0;
+    sessionsService.listRunningSessions = async () => {
+      if (++scans === 3) {
+        sessionsDb.clearProviderSessionContext('source');
+        if (reattachSameId) sessionsDb.assignProviderSessionId('source', 'source');
+      }
+      return [];
+    };
+    await assert.rejects(sessionForkService.fork('source', { targetProvider: 'codex' }, userId), { code: 'FORK_SOURCE_CHANGED' });
+    assert.equal((getConnection().prepare('SELECT COUNT(*) AS n FROM sessions').get() as { n: number }).n, 1);
+    assert.equal(sessionDraftsDb.getDrafts(userId).length, 0);
+  });
+});
 
 test('an agent without native fork can copy context while retaining its compatible Plan mode', async () => fixture(async ({ history, userId }) => {
   const cursor = providerRegistry.resolveProvider('cursor');

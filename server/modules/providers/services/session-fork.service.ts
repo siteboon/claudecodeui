@@ -17,14 +17,28 @@ function readSource(sessionId: string) {
   return source;
 }
 
-async function assertIdle(sessionId: string, provider: LLMProvider) {
-  // The status service also maps external Claude CLI activity to app ids.
-  const externalBusy = provider === 'claude' && (await sessionsService.listRunningSessions())
-    .some((entry) => entry.sessionId === sessionId);
+// Clearing/replacing context changes its identity even if a provider later
+// reuses an id. Names, models and indexer-filled paths are not generations.
+function readSourceGeneration(sessionId: string): string {
+  const source = readSource(sessionId);
+  return JSON.stringify([
+    source.provider, source.provider_session_id, source.project_path,
+    sessionsDb.getClearedContextSegments(sessionId).map((segment) => [segment.providerSessionId, segment.clearedAt]),
+  ]);
+}
+
+function assertIdleNow(sessionId: string, provider: LLMProvider, externalBusy = false) {
   const background = providerRegistry.resolveProvider(provider).runtime.listBackgroundWork?.() ?? [];
   if (externalBusy || chatRunRegistry.isProcessing(sessionId) || background.some((entry) => entry.sessionId === sessionId)) {
     throw new AppError('Wait for the source session to finish before copying its context.', { code: 'FORK_SOURCE_BUSY', statusCode: 409 });
   }
+}
+
+async function assertIdle(sessionId: string, provider: LLMProvider) {
+  // The status service also maps external Claude CLI activity to app ids.
+  const externalBusy = provider === 'claude' && (await sessionsService.listRunningSessions())
+    .some((entry) => entry.sessionId === sessionId);
+  assertIdleNow(sessionId, provider, externalBusy);
 }
 
 /** Providers routes use this to keep native forks and portable draft forks behind one action. */
@@ -37,10 +51,16 @@ export const sessionForkService = {
     const capabilities = providerCapabilitiesService.getProviderCapabilities(targetProvider);
     const native = targetProvider === sourceProvider && Boolean(target.fork) && capabilities.supportsSessionForking;
     const catalog = await providerModelsService.getProviderModels(targetProvider);
-    const inheritedModel = targetProvider === sourceProvider && source.model
-      && (native || catalog.OPTIONS.some((entry) => entry.value === source.model)) ? source.model : null;
+    let sourceModel = targetProvider === sourceProvider ? source.model : null;
+    // Known explicit choices need no transcript lookup. Historical models that
+    // are no longer in the catalog must still be checked against the source.
+    if (targetProvider === sourceProvider && !sourceModel
+      && (!options.model || !catalog.OPTIONS.some((entry) => entry.value === options.model))) {
+      sourceModel = (await providerModelsService.resolveSessionModel(sourceProvider, { sessionId })).model;
+    }
+    const inheritedModel = sourceModel && (native || catalog.OPTIONS.some((entry) => entry.value === sourceModel)) ? sourceModel : null;
     const model = options.model ?? inheritedModel ?? catalog.DEFAULT;
-    if (!model || (!catalog.OPTIONS.some((entry) => entry.value === model) && !(native && model === source.model))) {
+    if (!model || (!catalog.OPTIONS.some((entry) => entry.value === model) && !(native && model === sourceModel))) {
       throw new AppError('Choose a model available for the target agent.', { code: 'INVALID_FORK_MODEL', statusCode: 400 });
     }
     const inheritedMode = targetProvider === sourceProvider && source.permission_mode
@@ -76,6 +96,7 @@ export const sessionForkService = {
     if (!options.targetProvider && !options.model && !options.permissionMode && options.contextText === undefined) {
       return sessionsService.forkSessionById(sessionId, options);
     }
+    const sourceGeneration = readSourceGeneration(sessionId);
     const preview = await sessionForkService.preview(sessionId, options);
     if (preview.mode === 'native') {
       return sessionsService.forkSessionById(sessionId, { ...options, model: preview.model, permissionMode: preview.permissionMode });
@@ -95,6 +116,12 @@ export const sessionForkService = {
     const forkSessionId = randomUUID();
     const sessionName = options.title?.trim() || `${source.custom_name?.trim() || 'Session'} (fork)`;
     getConnection().transaction(() => {
+      assertIdleNow(sessionId, source.provider as LLMProvider);
+      // No await may separate this check from the child/draft writes. In
+      // particular, a context clear during the external CLI scan must win.
+      if (readSourceGeneration(sessionId) !== sourceGeneration) {
+        throw new AppError('The source changed. Refresh the context preview before forking.', { code: 'FORK_SOURCE_CHANGED', statusCode: 409 });
+      }
       sessionsDb.createAppSession(forkSessionId, preview.targetProvider, source.project_path!, sessionName, {
         forkedFromSessionId: sessionId, model: preview.model, permissionMode: preview.permissionMode,
       });
