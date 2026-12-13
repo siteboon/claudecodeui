@@ -1638,11 +1638,39 @@ export type FileTreeLogger = {
 };
 
 /**
+ * Outcome of asking the host to reveal a path.
+ *
+ * `confirmed` is true when the launcher reported a clean exit before the
+ * deadline. It is false when the launcher was still running at the deadline:
+ * the request has to end so the viewer is not left disabled, but a launcher
+ * that has not exited has not proven that it opened anything, so callers must
+ * not present that as a confirmed success.
+ */
+export type FileTreeFileManagerRevealResult = {
+  confirmed: boolean;
+};
+
+/**
+ * Host-shell boundary used to show a file in the operating system's file
+ * manager.
+ *
+ * Production delegates to the platform command that opens the file manager
+ * with the target selected (Explorer on Windows, Finder on macOS, the desktop
+ * file manager on Linux). The file manager that opens belongs to the server
+ * host, so the action is only visible when the browser and server run on the
+ * same computer. Unit tests record the requested path instead of launching a
+ * shell.
+ */
+export type FileTreeFileManager = {
+  reveal(targetPath: string): Promise<FileTreeFileManagerRevealResult>;
+};
+
+/**
  * Required production dependencies for the File Tree application service.
  *
  * Filesystem, project lookup, workspace policy, MIME detection, concurrency,
- * and logging are all explicit so service construction has no hidden process,
- * repository, or machine-wide defaults.
+ * file-manager access, and logging are all explicit so service construction has
+ * no hidden process, repository, or machine-wide defaults.
  */
 export type FileTreeServiceDependencies = {
   fileSystem: FileTreeFileSystem;
@@ -1650,6 +1678,7 @@ export type FileTreeServiceDependencies = {
   workspace: FileTreeWorkspaceGateway;
   resolveMimeType(filePath: string): string;
   fileSystemConcurrency: number;
+  fileManager: FileTreeFileManager;
   logger: FileTreeLogger;
 };
 
@@ -1668,6 +1697,12 @@ export type FileTreeServices = {
   createWorkspaceFolder(folderPath: string): Promise<{ success: true; path: string }>;
   readTextFile(projectId: string, filePath: string): Promise<{ content: string; path: string }>;
   openFile(projectId: string, filePath: string): Promise<{ contentType: string; stream: Readable }>;
+  /**
+   * Selects a readable file in the server host's file manager without opening it.
+   * `confirmed` is false when the launcher had not exited by the deadline, so the
+   * caller can report the unconfirmed launch instead of claiming success.
+   */
+  revealFile(projectId: string, filePath: string): Promise<{ success: true; path: string; confirmed: boolean }>;
   saveTextFile(projectId: string, filePath: string, content: string): Promise<{
     success: true;
     path: string;

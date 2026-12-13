@@ -203,6 +203,19 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
     downloadBlob(await response.blob(), fileName);
   }, [fileName, filePath, fileProjectId]);
 
+  // A binary file has nothing to show in the editor, so the viewer also offers
+  // to select it in the file manager of the machine running CloudCLI. Rejects
+  // with the server's message when that machine has no file manager to open;
+  // resolves with `confirmed: false` when the launcher never reported back.
+  const handleRevealInFileManager = useCallback(async () => {
+    if (!fileProjectId) {
+      throw new Error('Missing project identifier');
+    }
+
+    const response = await api.revealFile(fileProjectId, filePath);
+    return readApiJson<{ success: true; path: string; confirmed: boolean }>(response);
+  }, [filePath, fileProjectId]);
+
   // The baseline only changes on load and save, so it is not re-normalised on
   // every keystroke.
   const normalizedSavedContent = useMemo(() => normalizeLineEndings(savedContent), [savedContent]);
@@ -235,5 +248,6 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
     handleSave,
     handleDownload,
     handleDownloadOriginal,
+    handleRevealInFileManager,
   };
 };
