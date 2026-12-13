@@ -214,6 +214,7 @@ async function readCurrentContextHistory(
   session: { session_id: string; provider: string; provider_session_id: string | null; project_path: string | null; jsonl_path: string | null },
   requestedLimit: number | null,
   requestedOffset: number,
+  bypassCache = false,
 ): Promise<FetchHistoryResult> {
   const sessionId = session.session_id;
 
@@ -242,7 +243,7 @@ async function readCurrentContextHistory(
   const transcriptPath = provider === 'claude' || provider === 'codex'
     ? session.jsonl_path
     : null;
-  const fullHistory = await sessionHistoryCache.getFullHistory({
+  const fullHistory = bypassCache ? null : await sessionHistoryCache.getFullHistory({
     sessionId,
     transcriptPath,
     loadFull: () => providerSessions.fetchHistory(sessionId, {
@@ -718,9 +719,11 @@ export const sessionsService = {
     return { sessionId, cleared };
   },
 
+  // Fork verification bypasses cached/in-flight loads so its final snapshot
+  // belongs to the transcript revision captured immediately before this read.
   async fetchHistory(
     sessionId: string,
-    options: Pick<FetchHistoryOptions, 'limit' | 'offset'> = {},
+    options: Pick<FetchHistoryOptions, 'limit' | 'offset'> & { bypassCache?: boolean } = {},
   ): Promise<FetchHistoryResult> {
     const session = sessionsDb.getSessionById(sessionId);
     if (!session) {
@@ -749,7 +752,7 @@ export const sessionsService = {
       // would let the client keep showing the cleared context's numbers.
       let tokenUsage: unknown = null;
       if (session.provider_session_id) {
-        const current = await readCurrentContextHistory(session, null, 0);
+        const current = await readCurrentContextHistory(session, null, 0, options.bypassCache);
         messages.push(...current.messages);
         tokenUsage = current.tokenUsage;
       }
@@ -765,7 +768,7 @@ export const sessionsService = {
       };
     }
 
-    return readCurrentContextHistory(session, requestedLimit, requestedOffset);
+    return readCurrentContextHistory(session, requestedLimit, requestedOffset, options.bypassCache);
   },
 
   /**

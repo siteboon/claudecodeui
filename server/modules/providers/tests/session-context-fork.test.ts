@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import fsp, { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -230,6 +230,53 @@ test('external parent transcript changes during subagent loading invalidate the 
     } finally { sessionHistoryCache.invalidate('source'); }
   });
 });
+
+test('final verification does not join an older in-flight history load', async () => fixture(async ({ directory, userId, history }) => {
+  const transcript = path.join(directory, 'source.jsonl');
+  await writeFile(transcript, 'initial transcript\n');
+  getConnection().prepare('UPDATE sessions SET jsonl_path = ? WHERE session_id = ?').run(transcript, 'source');
+  sessionHistoryCache.invalidate('source');
+  let release!: () => void;
+  let captured!: () => void;
+  const waiting = new Promise<void>((resolve) => { release = resolve; });
+  const parentCaptured = new Promise<void>((resolve) => { captured = resolve; });
+  let reads = 0;
+  providerRegistry.resolveProvider('claude').sessions.fetchHistory = async () => {
+    const messages = [...history];
+    if (++reads === 2) { captured(); await waiting; }
+    return { messages, total: messages.length, hasMore: false, offset: 0, limit: null };
+  };
+  let scans = 0;
+  let background: ReturnType<typeof sessionsService.fetchHistory> | undefined;
+  let finalRead = false;
+  sessionsService.listRunningSessions = async () => {
+    if (++scans === 3) {
+      sessionHistoryCache.invalidate('source');
+      background = sessionsService.fetchHistory('source', { limit: null });
+      await parentCaptured;
+      history.push(message('u2', 'user', 'An external turn completed after the other request took its snapshot.'));
+      await writeFile(transcript, 'initial transcript\nnew external turn\n');
+      finalRead = true;
+    }
+    return [];
+  };
+  const stat = fsp.stat;
+  fsp.stat = (async (...args: Parameters<typeof fsp.stat>) => {
+    const result = await stat(...args);
+    // Let the cache observe the pending old load before that load finishes.
+    if (finalRead && String(args[0]) === transcript) setImmediate(release);
+    return result;
+  }) as typeof fsp.stat;
+  try {
+    await assert.rejects(sessionForkService.fork('source', { targetProvider: 'codex' }, userId), { code: 'FORK_SOURCE_CHANGED' });
+    assert.equal(sessionsDb.getAllSessions().length, 1);
+    assert.equal(sessionDraftsDb.getDrafts(userId).length, 0);
+  } finally {
+    release(); await background;
+    fsp.stat = stat;
+    sessionHistoryCache.invalidate('source');
+  }
+}));
 
 test('an agent without native fork can copy context while retaining its compatible Plan mode', async () => fixture(async ({ history, userId }) => {
   const cursor = providerRegistry.resolveProvider('cursor');

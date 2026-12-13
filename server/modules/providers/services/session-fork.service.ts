@@ -56,9 +56,9 @@ async function assertIdle(sessionId: string, provider: LLMProvider) {
   assertIdleNow(sessionId, provider, externalBusy);
 }
 
-async function readForkContext(sessionId: string, options: SessionForkOptions) {
+async function readForkContext(sessionId: string, options: SessionForkOptions, bypassCache = false) {
   const source = readSource(sessionId);
-  const history = await sessionsService.fetchHistory(sessionId, { limit: null });
+  const history = await sessionsService.fetchHistory(sessionId, { limit: null, bypassCache });
   // Clearing context is deliberate; a fork must not revive the retired part.
   let lastClear = -1;
   history.messages.forEach((message, index) => { if (message.contextCleared) lastClear = index; });
@@ -138,7 +138,9 @@ export const sessionForkService = {
     // A whole external turn may start and finish during the CLI scan. Read
     // authoritative history again after that wait, preserving edited text.
     const transcriptRevision = readTranscriptRevision(sessionId);
-    const currentContext = await readForkContext(sessionId, options);
+    // Joining an older in-flight cache load could return a snapshot from
+    // before this revision was captured, even if the file is now stable.
+    const currentContext = await readForkContext(sessionId, options, true);
     if (currentContext.historyDigest !== preview.historyDigest) {
       throw new AppError('The source changed. Refresh the context preview before forking.', { code: 'FORK_SOURCE_CHANGED', statusCode: 409 });
     }

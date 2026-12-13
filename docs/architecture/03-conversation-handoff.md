@@ -498,6 +498,8 @@ For Claude/Codex file-backed history, the final read is also bound to the parent
 transcript's path, device, inode, size and nanosecond modification time. The
 transaction checks that revision synchronously, catching external writes during
 subagent/enrichment awaits. Shared SQLite stores do not use a global file stamp.
+The final history read bypasses cached and in-flight loads, which may have
+captured their parent snapshot before that revision. Preview reads retain caching.
 
 Ancestry can span providers within the same project; archived/missing parents and
 cycles retain their existing safeguards. OpenCode indexing defers unknown native ids
