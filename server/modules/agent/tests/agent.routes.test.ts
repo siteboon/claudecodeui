@@ -786,6 +786,10 @@ test('Agent session messages parse serialized JSON tool inputs and tolerate malf
       toolName: 'CustomTool', toolInput: JSON.stringify(['not', 'an', 'object']),
       toolResult: { content: 'ok', isError: false },
     },
+    {
+      id: 'c6', kind: 'tool_use', role: 'assistant', timestamp: '2026-01-01T00:00:06Z',
+      toolName: 'Bash', toolInput: JSON.stringify({ command: 'sleep 30' }),
+    },
   ];
   const deps = createDependencies({
     sessions: {
@@ -808,6 +812,7 @@ test('Agent session messages parse serialized JSON tool inputs and tolerate malf
         '[tool WebSearch codex history format]',
         '[command (ok)]',
         '[tool CustomTool]',
+        '[command sleep 30 (running)]',
       ],
     );
   });

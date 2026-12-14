@@ -922,10 +922,16 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
       const text = (typeof val === 'string' ? val : '').replace(/\s+/g, ' ').trim();
       return text.length > max ? `${text.slice(0, max - 1)}…` : text;
     };
+    const hasResult = msg.toolResult !== undefined && msg.toolResult !== null;
     const isError = Boolean((msg.toolResult as Record<string, unknown> | undefined)?.isError || msg.isError);
-    const status = msg.status === 'cancelled' || msg.status === 'aborted'
+    const rawStatus = typeof msg.status === 'string' ? msg.status.trim().toLowerCase() : '';
+    const status = rawStatus === 'cancelled' || rawStatus === 'aborted'
       ? 'cancelled'
-      : isError ? 'failed' : 'ok';
+      : isError || rawStatus === 'failed' || rawStatus === 'error'
+        ? 'failed'
+        : hasResult || rawStatus === 'completed' || rawStatus === 'done' || rawStatus === 'ok'
+          ? 'ok'
+          : 'running';
 
     if (/^(edit|write|notebookedit|edit_file|write_file|replace_file_content|multi_replace_file_content|apply_patch)$/i.test(name)) {
       const filePath = clip(input.file_path ?? input.path ?? input.Path ?? input.TargetFile, 120);
