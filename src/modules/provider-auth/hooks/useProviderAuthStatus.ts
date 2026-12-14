@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
 import type {
@@ -68,6 +68,10 @@ export function useProviderAuthStatus(
     createInitialProviderAuthStatusMap(initialLoading)
   ));
 
+  // Latest request per provider: a check that overlaps a newer one (e.g. the
+  // forced refresh after a login) must not overwrite the newer status.
+  const requestGenerationRef = useRef<Partial<Record<LLMProvider, number>>>({});
+
   const setProviderLoading = useCallback((provider: LLMProvider) => {
     setProviderAuthStatus((previous) => ({
       ...previous,
@@ -90,6 +94,14 @@ export function useProviderAuthStatus(
     provider: LLMProvider,
     options?: { force?: boolean },
   ): Promise<ProviderAuthStatus> => {
+    const generation = (requestGenerationRef.current[provider] ?? 0) + 1;
+    requestGenerationRef.current[provider] = generation;
+    const commitStatus = (status: ProviderAuthStatus) => {
+      if (requestGenerationRef.current[provider] === generation) {
+        setProviderStatus(provider, status);
+      }
+      return status;
+    };
     setProviderLoading(provider);
 
     try {
@@ -103,14 +115,11 @@ export function useProviderAuthStatus(
           loading: false,
           error: FALLBACK_STATUS_ERROR,
         };
-        setProviderStatus(provider, status);
-        return status;
+        return commitStatus(status);
       }
 
       const payload = (await response.json()) as ProviderAuthStatusApiResponse;
-      const status = toProviderAuthStatus(payload.data);
-      setProviderStatus(provider, status);
-      return status;
+      return commitStatus(toProviderAuthStatus(payload.data));
     } catch (caughtError) {
       console.error(`Error checking ${provider} auth status:`, caughtError);
       const status: ProviderAuthStatus = {
@@ -120,8 +129,7 @@ export function useProviderAuthStatus(
         loading: false,
         error: toErrorMessage(caughtError),
       };
-      setProviderStatus(provider, status);
-      return status;
+      return commitStatus(status);
     }
   }, [setProviderLoading, setProviderStatus]);
 

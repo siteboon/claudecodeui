@@ -57,4 +57,40 @@ describe('useShellBypassPermissions', () => {
     act(() => view.result.current.toggleBypassPermissions());
     expect(view.result.current.bypassPermissions).toBe(false);
   });
+
+  it('keeps showing the launch-time choice when the saved setting changes under a running CLI', () => {
+    const view = renderHook(() => useShellBypassPermissions('claude'));
+
+    act(() => {
+      expect(view.result.current.getBypassPermissionsForProvider('claude')).toBe(true);
+    });
+
+    // The user turns skip permissions off in Settings; the running CLI keeps bypass.
+    readPreference.mockImplementation((key, fallback) => (
+      key === 'claudePermissions' ? { skipPermissions: false } as typeof fallback : fallback
+    ));
+    view.rerender();
+    expect(view.result.current.bypassPermissions).toBe(true);
+
+    // The toggle flips the active choice, and the restart launches with it.
+    act(() => view.result.current.toggleBypassPermissions());
+    expect(view.result.current.bypassPermissions).toBe(false);
+    act(() => {
+      expect(view.result.current.getBypassPermissionsForProvider('claude')).toBe(false);
+    });
+    expect(view.result.current.bypassPermissions).toBe(false);
+  });
+
+  it('applies the saved setting again at the next launch', () => {
+    const view = renderHook(() => useShellBypassPermissions('claude'));
+    act(() => { view.result.current.getBypassPermissionsForProvider('claude'); });
+
+    readPreference.mockImplementation((key, fallback) => (
+      key === 'claudePermissions' ? { skipPermissions: false } as typeof fallback : fallback
+    ));
+    act(() => {
+      expect(view.result.current.getBypassPermissionsForProvider('claude')).toBe(false);
+    });
+    expect(view.result.current.bypassPermissions).toBe(false);
+  });
 });

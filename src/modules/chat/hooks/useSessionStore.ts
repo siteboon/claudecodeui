@@ -330,6 +330,18 @@ function pruneRealtimeSupersededByServer(
   const reconciledRealtimeMessages = removeOptimisticUserEchoes(serverMessages, realtimeMessages);
 
   return reconciledRealtimeMessages.filter((message) => {
+    // Checked before the id match: a live tool row keeps the id of the call it
+    // settled, and history can still hold that call as running.
+    if (message.kind === 'tool_use' && message.toolId) {
+      const serverToolUse = serverMessages.find(
+        (serverMessage) => serverMessage.kind === 'tool_use' && serverMessage.toolId === message.toolId,
+      );
+      if (serverToolUse) {
+        // Keep a terminal live update as an override until history settles the call too.
+        return isTerminalToolStatus(message.status) && !isTerminalToolStatus(serverToolUse.status);
+      }
+    }
+
     if (serverIds.has(message.id)) {
       return false;
     }
@@ -352,18 +364,6 @@ function pruneRealtimeSupersededByServer(
       return true;
     }
 
-    if (message.kind === 'tool_use' && message.toolId) {
-      const serverToolUse = serverMessages.find(
-        (serverMessage) => serverMessage.kind === 'tool_use' && serverMessage.toolId === message.toolId,
-      );
-      if (serverToolUse) {
-        // Keep a terminal live update when the server snapshot still has the call running.
-        if (isTerminalToolStatus(message.status) && !isTerminalToolStatus(serverToolUse.status)) {
-          return true;
-        }
-        return false;
-      }
-    }
 
     return true;
   });
@@ -388,15 +388,20 @@ function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[
   const reconciledRealtime = removeOptimisticUserEchoes(reconciledServer, realtime);
   const extra: NormalizedMessage[] = [];
   for (const message of reconciledRealtime) {
-    if (serverIds.has(message.id)) {
-      continue;
-    }
+    // Merged before the id check, so a live update that shares the history row's
+    // id still overrides a stale running status on that one card.
     if (message.kind === 'tool_use' && message.toolId) {
       const serverIndex = serverToolUseIndexById.get(message.toolId);
       if (serverIndex !== undefined) {
-        reconciledServer[serverIndex] = mergeToolUseMessage(reconciledServer[serverIndex]!, message);
+        const serverToolUse = reconciledServer[serverIndex]!;
+        if (!isTerminalToolStatus(serverToolUse.status)) {
+          reconciledServer[serverIndex] = mergeToolUseMessage(serverToolUse, message);
+        }
         continue;
       }
+    }
+    if (serverIds.has(message.id)) {
+      continue;
     }
     extra.push(message);
   }
@@ -820,11 +825,18 @@ export function useSessionStore() {
         const updatedServer = [...slot.serverMessages];
         updatedServer[existingServerToolUseIndex] = mergeToolUseMessage(existing, normalizedMessage);
         slot.serverMessages = updatedServer;
-        recomputeMergedIfNeeded(slot);
-        notify(sessionId);
-        return;
+        if (!isTerminalToolStatus(normalizedMessage.status)) {
+          recomputeMergedIfNeeded(slot);
+          notify(sessionId);
+          return;
+        }
+        // A history read already in flight may still hold the running snapshot
+        // and would replace serverMessages; keep the settled update as a live
+        // override (same card id) until history settles the call as well.
+        updated = [...slot.realtimeMessages, updatedServer[existingServerToolUseIndex]!];
+      } else {
+        updated = [...slot.realtimeMessages, normalizedMessage];
       }
-      updated = [...slot.realtimeMessages, normalizedMessage];
     }
     if (updated.length > MAX_REALTIME_MESSAGES) {
       updated = updated.slice(-MAX_REALTIME_MESSAGES);
