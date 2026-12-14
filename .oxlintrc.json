@@ -100,7 +100,8 @@
           "src/shared/userSettings.ts",
           "src/shared/chatDrafts.ts",
           "src/shared/syntaxHighlighter.ts",
-          "src/shared/spokenSessionNames.ts"
+          "src/shared/spokenSessionNames.ts",
+          "src/shared/serverClock.ts"
         ],
         "mode": "file"
       },
