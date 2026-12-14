@@ -468,7 +468,11 @@ export function createProviderCliService(dependencyOverrides: Partial<ProviderCl
       const provider = dependencies.resolveProvider(providerName);
       const update = resolveUpdateCommand(provider.id);
       if (!update) {
-        throw new AppError(`${getProviderLabel(provider.id)} ships with CloudCLI and is updated together with it.`, {
+        // Antigravity is an external `agy` that keeps itself up to date; the others ship with CloudCLI.
+        const reason = provider.id === 'antigravity'
+          ? `${getProviderLabel(provider.id)} updates itself; CloudCLI does not run an updater for it.`
+          : `${getProviderLabel(provider.id)} ships with CloudCLI and is updated together with it.`;
+        throw new AppError(reason, {
           code: 'PROVIDER_CLI_UPDATE_UNAVAILABLE',
           statusCode: 400,
         });
