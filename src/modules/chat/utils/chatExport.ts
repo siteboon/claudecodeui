@@ -10,6 +10,7 @@
 import type { ChatMessage, DiffLine, LLMProvider, Project } from '@/shared/types';
 import { buildTranscriptHtml } from '@/modules/chat/export/buildTranscriptHtml';
 import { buildTranscriptMarkdown } from '@/modules/chat/export/buildTranscriptMarkdown';
+import { downloadBlob } from '@/shared/utils';
 
 export type TranscriptExportFormat = 'html' | 'markdown' | 'json';
 
@@ -61,17 +62,6 @@ export function toExportFileStem(sessionTitle: string, exportedAt: Date): string
     .toLowerCase();
 
   return slug ? `${slug}-${date}` : `conversation-${date}`;
-}
-
-function downloadBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
 }
 
 /** Builds the file's text without downloading it, so it can be asserted on. */
