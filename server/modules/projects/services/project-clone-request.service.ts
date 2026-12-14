@@ -22,6 +22,32 @@ type PendingCloneEntry = {
 };
 
 /**
+ * The fields that make a request body a clone request: the current names,
+ * shared by GitHub and Forgejo, and the GitHub-only ones earlier clients send.
+ * `forge` is not one of them: on its own it clones nothing.
+ */
+const CLONE_REQUEST_FIELDS = [
+  'repositoryUrl',
+  'tokenId',
+  'newToken',
+  'githubUrl',
+  'githubTokenId',
+  'newGithubToken',
+] as const;
+
+/**
+ * Whether a request body asks for a repository to be cloned, under any name
+ * the clone route reads.
+ *
+ * Used by the create-project route, which only registers a path: a body that
+ * carries clone fields is refused there and pointed at `/api/projects/clone`,
+ * rather than answered with an empty project where a checkout was expected.
+ */
+export function carriesCloneRequestFields(requestBody: Record<string, unknown>): boolean {
+  return CLONE_REQUEST_FIELDS.some((field) => Boolean(requestBody[field]));
+}
+
+/**
  * Holds clone requests between the POST that submits them and the EventSource
  * GET that runs them. The browser's EventSource can only issue a bare GET, so
  * whatever it needs has to travel in the URL — and a URL is written to access

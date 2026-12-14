@@ -2,7 +2,10 @@ import express from 'express';
 
 import { createProject, updateProjectDisplayName } from '@/modules/projects/services/project-management.service.js';
 import { createProjectCloneRouter } from '@/modules/projects/project-clone.routes.js';
-import { createPendingCloneRequests } from '@/modules/projects/services/project-clone-request.service.js';
+import {
+  carriesCloneRequestFields,
+  createPendingCloneRequests,
+} from '@/modules/projects/services/project-clone-request.service.js';
 import { startCloneProject } from '@/modules/projects/services/project-clone.service.js';
 import { getProjectTaskMaster } from '@/modules/projects/services/projects-has-taskmaster.service.js';
 import { AppError, asyncHandler, createApiSuccessResponse } from '@/shared/utils.js';
@@ -108,7 +111,7 @@ router.post(
       });
     }
 
-    if (requestBody.githubUrl || requestBody.githubTokenId || requestBody.newGithubToken) {
+    if (carriesCloneRequestFields(requestBody)) {
       throw new AppError('Repository cloning is not supported on create-project', {
         code: 'CLONE_NOT_SUPPORTED_ON_CREATE_PROJECT',
         statusCode: 400,

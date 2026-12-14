@@ -10,7 +10,10 @@ import express, {
 } from 'express';
 
 import { createProjectCloneRouter } from '@/modules/projects/project-clone.routes.js';
-import { createPendingCloneRequests } from '@/modules/projects/services/project-clone-request.service.js';
+import {
+  carriesCloneRequestFields,
+  createPendingCloneRequests,
+} from '@/modules/projects/services/project-clone-request.service.js';
 import type { startCloneProject } from '@/modules/projects/services/project-clone.service.js';
 import { AppError } from '@/shared/utils.js';
 
@@ -110,6 +113,28 @@ async function openProgress(baseUrl: string, userId: number, cloneId: string) {
     .map((frame) => JSON.parse(frame.slice('data: '.length)) as { type: string; message?: string });
   return { status: response.status, contentType: response.headers.get('content-type') ?? '', text, events };
 }
+
+test('carriesCloneRequestFields recognises a clone request under the current and the GitHub-only names', () => {
+  for (const cloneBody of [
+    { path: '/workspace', repositoryUrl: 'https://codeberg.org/team/repo' },
+    { path: '/workspace', tokenId: 4 },
+    { path: '/workspace', newToken: 'forgejo-secret' },
+    { path: '/workspace', githubUrl: 'https://github.com/owner/repo' },
+    { path: '/workspace', githubTokenId: 2 },
+    { path: '/workspace', newGithubToken: 'ghp_secret' },
+  ]) {
+    assert.equal(carriesCloneRequestFields(cloneBody), true, JSON.stringify(cloneBody));
+  }
+
+  // What create-project itself sends, and clone fields left empty by a form.
+  for (const plainBody of [
+    { path: '/workspace', customName: 'My project' },
+    { path: '/workspace', repositoryUrl: '', tokenId: null, newToken: null },
+    { path: '/workspace', forge: 'forgejo' },
+  ]) {
+    assert.equal(carriesCloneRequestFields(plainBody), false, JSON.stringify(plainBody));
+  }
+});
 
 test('POST /clone parks the request under a fresh id without spawning anything', async () => {
   await withProjectsServer({ startCloneProject: unexpectedCloneRunner }, async (baseUrl) => {
