@@ -424,6 +424,7 @@ describe('search jump ownership', () => {
           setProviderModel={noop} providerModelCatalog={{}} providerModelsLoading={false}
           textareaRef={createRef<HTMLTextAreaElement>()} tasksEnabled={false} isTaskMasterInstalled={false}
           onWheel={noop} onTouchMove={noop} setInput={noop} sendMessage={noop}
+          onQuoteInReply={noop} onOpenQuoteSource={noop}
           onGrantToolPermission={() => ({ success: true })}
         />
       </UiPreferencesProvider>,
