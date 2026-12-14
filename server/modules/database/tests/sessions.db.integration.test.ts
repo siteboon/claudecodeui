@@ -203,3 +203,30 @@ test('a fork keeps the permission mode of the session it was branched from', asy
     assert.equal(sessionsDb.getSessionById('fork')?.permission_mode, 'plan');
   });
 });
+
+test('a placeholder name gives way to the provider title once, a chosen name never does', async () => {
+  await withIsolatedDatabase(() => {
+    // Named after the first words of the first message, as the sessions service does.
+    sessionsDb.createAppSession('app-placeholder', 'claude', '/workspace/demo-project', 'Look into the most', true);
+    sessionsDb.createAppSession('app-named', 'claude', '/workspace/demo-project', 'Release checklist');
+    sessionsDb.createAppSession('app-renamed', 'claude', '/workspace/demo-project', 'Can we make it', true);
+    sessionsDb.updateSessionCustomName('app-renamed', 'Billing page redesign');
+
+    assert.equal(sessionsDb.getSessionById('app-placeholder')?.name_is_provisional, 1);
+    assert.equal(sessionsDb.getSessionById('app-named')?.name_is_provisional, 0);
+    // A name somebody typed is final.
+    assert.equal(sessionsDb.getSessionById('app-renamed')?.name_is_provisional, 0);
+
+    assert.equal(sessionsDb.adoptProviderSessionTitle('app-placeholder', 'Triage open GitHub issues'), true);
+    assert.equal(sessionsDb.adoptProviderSessionTitle('app-named', 'Some AI title'), false);
+    assert.equal(sessionsDb.adoptProviderSessionTitle('app-renamed', 'Some AI title'), false);
+
+    assert.equal(sessionsDb.getSessionById('app-placeholder')?.custom_name, 'Triage open GitHub issues');
+    assert.equal(sessionsDb.getSessionById('app-named')?.custom_name, 'Release checklist');
+    assert.equal(sessionsDb.getSessionById('app-renamed')?.custom_name, 'Billing page redesign');
+
+    // Adopted once: a later title does not move the name again.
+    assert.equal(sessionsDb.adoptProviderSessionTitle('app-placeholder', 'A different title'), false);
+    assert.equal(sessionsDb.getSessionById('app-placeholder')?.custom_name, 'Triage open GitHub issues');
+  });
+});

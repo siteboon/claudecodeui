@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import nodeFs from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -2285,4 +2285,114 @@ test('extractFirstValidJsonlData closes the file stream on the no-match path', {
     (nodeFs as { createReadStream: typeof nodeFs.createReadStream }).createReadStream = originalCreateReadStream;
     await rm(tempRoot, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------
+// A session started from CloudCLI: the placeholder name and Claude's title
+// ---------------------------------------------------------------------------
+
+/**
+ * Sets up a session the way a chat started in CloudCLI leaves it: an app row
+ * named after the first words of the first message, mapped to the provider
+ * session whose transcript holds `transcriptRows`.
+ */
+async function withAppStartedSession(
+  transcriptRows: string[],
+  runTest: (context: { transcriptPath: string; synchronizer: ClaudeSessionSynchronizer }) => Promise<void>,
+): Promise<void> {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'claude-sync-placeholder-'));
+  const workspacePath = path.join(tmp, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tmp);
+
+  try {
+    await mkdir(path.join(tmp, '.claude'), { recursive: true });
+    const transcriptPath = await writeSessionJsonl(workspacePath, 'test-session-1.jsonl', transcriptRows);
+
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createAppSession('app-session-1', 'claude', workspacePath, 'Look into the most', true);
+      sessionsDb.assignProviderSessionId('app-session-1', 'test-session-1');
+      await runTest({ transcriptPath, synchronizer: new ClaudeSessionSynchronizer() });
+    });
+  } finally {
+    restoreHomeDir();
+    await rm(tmp, { recursive: true, force: true });
+  }
+}
+
+test('a session started from CloudCLI takes the title Claude writes', { concurrency: false }, async () => {
+  await withAppStartedSession([
+    JSON.stringify({ type: 'ai-title', aiTitle: 'Triage open GitHub issues', sessionId: 'test-session-1' }),
+    JSON.stringify({ type: 'last-prompt', lastPrompt: 'use a new branch', sessionId: 'test-session-1' }),
+  ], async ({ transcriptPath, synchronizer }) => {
+    assert.equal(await synchronizer.synchronizeFile(transcriptPath), 'app-session-1');
+
+    const session = sessionsDb.getSessionById('app-session-1');
+    assert.equal(session?.custom_name, 'Triage open GitHub issues');
+    assert.equal(session?.name_is_provisional, 0);
+  });
+});
+
+test('a /rename in the transcript wins over the generated title', { concurrency: false }, async () => {
+  await withAppStartedSession([
+    JSON.stringify({ type: 'custom-title', customTitle: 'Issue sweep', sessionId: 'test-session-1' }),
+    JSON.stringify({ type: 'ai-title', aiTitle: 'Triage open GitHub issues', sessionId: 'test-session-1' }),
+  ], async ({ transcriptPath, synchronizer }) => {
+    await synchronizer.synchronizeFile(transcriptPath);
+
+    assert.equal(sessionsDb.getSessionById('app-session-1')?.custom_name, 'Issue sweep');
+  });
+});
+
+test('the placeholder stays while the transcript has no title, and a prompt never replaces it', { concurrency: false }, async () => {
+  await withAppStartedSession([
+    JSON.stringify({ type: 'last-prompt', lastPrompt: 'use a new branch', sessionId: 'test-session-1' }),
+  ], async ({ transcriptPath, synchronizer }) => {
+    await synchronizer.synchronizeFile(transcriptPath);
+
+    const session = sessionsDb.getSessionById('app-session-1');
+    assert.equal(session?.custom_name, 'Look into the most');
+    // Still a placeholder, so the title is taken when Claude writes it later.
+    assert.equal(session?.name_is_provisional, 1);
+
+    await appendFile(
+      transcriptPath,
+      `${JSON.stringify({ type: 'ai-title', aiTitle: 'Triage open GitHub issues', sessionId: 'test-session-1' })}\n`,
+      'utf8',
+    );
+    await synchronizer.synchronizeFile(transcriptPath);
+
+    assert.equal(sessionsDb.getSessionById('app-session-1')?.custom_name, 'Triage open GitHub issues');
+  });
+});
+
+test('a name typed in CloudCLI is kept when Claude titles the conversation afterwards', { concurrency: false }, async () => {
+  await withAppStartedSession([
+    JSON.stringify({ type: 'ai-title', aiTitle: 'Triage open GitHub issues', sessionId: 'test-session-1' }),
+  ], async ({ transcriptPath, synchronizer }) => {
+    sessionsDb.updateSessionCustomName('app-session-1', 'My own name');
+
+    await synchronizer.synchronizeFile(transcriptPath);
+
+    assert.equal(sessionsDb.getSessionById('app-session-1')?.custom_name, 'My own name');
+  });
+});
+
+test('the title is found at the end of a transcript far longer than the part that is read', { concurrency: false }, async () => {
+  // Three megabytes of conversation, then the title: only the tail is read.
+  const longReply = JSON.stringify({
+    type: 'assistant',
+    sessionId: 'test-session-1',
+    message: { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(64 * 1024) }] },
+  });
+  await withAppStartedSession([
+    JSON.stringify({ type: 'ai-title', aiTitle: 'An early title', sessionId: 'test-session-1' }),
+    ...Array.from({ length: 48 }, () => longReply),
+    JSON.stringify({ type: 'ai-title', aiTitle: 'The latest title', sessionId: 'test-session-1' }),
+    JSON.stringify({ type: 'last-prompt', lastPrompt: 'last words', sessionId: 'test-session-1' }),
+  ], async ({ transcriptPath, synchronizer }) => {
+    await synchronizer.synchronizeFile(transcriptPath);
+
+    assert.equal(sessionsDb.getSessionById('app-session-1')?.custom_name, 'The latest title');
+  });
 });

@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { readFile } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import {
@@ -17,6 +17,9 @@ type ParsedSession = {
   projectPath: string;
   sessionName?: string;
 };
+
+// How much of a transcript's end is searched for Claude's title rows.
+const PROVIDER_TITLE_TAIL_BYTES = 2 * 1024 * 1024;
 
 /**
  * Session indexer for Claude transcript artifacts.
@@ -152,6 +155,18 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     const existingSession = sessionsDb.getSessionByProviderSessionId(parsed.sessionId)
       ?? sessionsDb.getSessionById(parsed.sessionId);
     const existingSessionName = existingSession?.custom_name;
+    // A session started from CloudCLI is named after the first words of its
+    // first message until Claude titles the conversation. That title, or one
+    // set with /rename, replaces the placeholder once. A prompt is never a
+    // replacement: it would be one placeholder for another.
+    if (existingSession?.name_is_provisional) {
+      const providerTitle = await this.extractProviderTitle(filePath, parsed.sessionId);
+      if (providerTitle) {
+        const sessionName = normalizeSessionName(providerTitle, 'Untitled Claude Session');
+        sessionsDb.adoptProviderSessionTitle(existingSession.session_id, sessionName);
+        return { ...parsed, sessionName };
+      }
+    }
     if (existingSessionName && existingSessionName !== 'Untitled Claude Session') {
       return {
         ...parsed,
@@ -168,6 +183,66 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       ...parsed,
       sessionName: normalizeSessionName(sessionName, 'Untitled Claude Session'),
     };
+  }
+
+  /**
+   * Returns the title Claude or the user gave a session, read from the end of
+   * its transcript: the last `custom-title` (a manual `/rename`), else the
+   * last `ai-title`. Never a prompt.
+   *
+   * This runs on every change to the transcript of a session whose name is
+   * still a placeholder, so it reads a bounded tail instead of the whole file.
+   * Claude repeats its title rows as a conversation goes on, and a transcript
+   * shorter than the tail is read in full.
+   */
+  private async extractProviderTitle(filePath: string, sessionId: string): Promise<string | undefined> {
+    let content: string;
+    try {
+      const handle = await open(filePath, 'r');
+      try {
+        const { size } = await handle.stat();
+        const start = Math.max(0, size - PROVIDER_TITLE_TAIL_BYTES);
+        const buffer = Buffer.alloc(size - start);
+        await handle.read(buffer, 0, buffer.length, start);
+        content = buffer.toString('utf8');
+        if (start > 0) {
+          // The tail starts inside a row; drop that partial row.
+          content = content.slice(content.indexOf('\n') + 1);
+        }
+      } finally {
+        await handle.close();
+      }
+    } catch {
+      // Ignore missing/unreadable files so sync can continue.
+      return undefined;
+    }
+
+    let customTitle: string | undefined;
+    let aiTitle: string | undefined;
+    for (const line of content.split(/\r?\n/)) {
+      // Cheap filter: almost every row is a message, and those are not parsed.
+      if (!line.includes('-title"')) {
+        continue;
+      }
+
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      if (data.sessionId !== sessionId) {
+        continue;
+      }
+
+      if (data.type === 'custom-title' && typeof data.customTitle === 'string' && data.customTitle.trim()) {
+        customTitle = data.customTitle;
+      } else if (data.type === 'ai-title' && typeof data.aiTitle === 'string' && data.aiTitle.trim()) {
+        aiTitle = data.aiTitle;
+      }
+    }
+
+    return customTitle || aiTitle;
   }
 
   /**
