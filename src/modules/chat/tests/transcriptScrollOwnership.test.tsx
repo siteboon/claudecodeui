@@ -213,6 +213,58 @@ describe('deferred scroll-to-bottom', () => {
   });
 });
 
+describe('a busy session that keeps adding messages', () => {
+  // Issue #1633: with tool output arriving every second or two, the first few
+  // pixels of a scroll up were still inside the 50px "near bottom" band, so
+  // the next message pulled the view back to the bottom.
+  it('leaves a reader who moved up a few pixels where they are when the next message lands', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([
+      [SESSION_A, [buildMessage(0, '2026-01-01T00:00:00.000Z')]],
+    ]);
+    const store = createStore(messages);
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+
+    const addMessage = (index: number) => {
+      messages.set(SESSION_A, [
+        ...messages.get(SESSION_A)!,
+        buildMessage(index, `2026-01-01T00:00:0${index}.000Z`),
+      ]);
+      act(() => {
+        rerender({ session: { id: SESSION_A } as ProjectSession });
+      });
+    };
+
+    // The session is followed at the bottom while its messages arrive.
+    addMessage(1);
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+
+    // The reader starts to scroll up: 20px, well inside the 50px band.
+    await act(async () => {
+      container.userScrollTo(5000 - 500 - 20);
+    });
+    container.writes.length = 0;
+
+    addMessage(2);
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+
+    assert.deepEqual(
+      container.writes,
+      [],
+      `the next message must not pull a reader who moved up back to the bottom; got ${JSON.stringify(container.writes)}`,
+    );
+  });
+});
+
 describe('following a row that grows in place', () => {
   /** The row a streamed reply is rewritten into on every tick. */
   const streamedRow = (content: string): NormalizedMessage => ({
