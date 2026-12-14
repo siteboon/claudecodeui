@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import '@xterm/xterm/css/xterm.css';
-import type { Project, ProjectSession } from '@/shared/types';
+import type { LLMProvider, Project, ProjectSession } from '@/shared/types';
 import { useShellBypassPermissions } from '@/modules/shell/hooks/useShellBypassPermissions';
 import { useShellRuntime } from '@/modules/shell/hooks/useShellRuntime';
 import { sendSocketMessage } from '@/modules/shell/utils/socket';
@@ -29,6 +29,7 @@ type CliPromptOption = { number: string; label: string };
 type ShellProps = {
   selectedProject?: Project | null;
   selectedSession?: ProjectSession | null;
+  provider?: LLMProvider | null;
   initialCommand?: string | null;
   isPlainShell?: boolean;
   onProcessComplete?: ((exitCode: number) => void) | null;
@@ -41,6 +42,7 @@ type ShellProps = {
 export default function Shell({
   selectedProject = null,
   selectedSession = null,
+  provider = null,
   initialCommand = null,
   isPlainShell = false,
   onProcessComplete = null,
@@ -51,11 +53,12 @@ export default function Shell({
   const { t } = useTranslation('chat');
   const shellProvider = isPlainShell
     ? 'plain-shell'
-    : selectedSession?.__provider || readSelectedProvider();
+    : selectedSession?.__provider || provider || readSelectedProvider();
   const {
     bypassPermissions,
     supportsBypassPermissions,
     toggleBypassPermissions,
+    getBypassPermissionsForProvider,
   } = useShellBypassPermissions(shellProvider);
   const [isRestarting, setIsRestarting] = useState(false);
   const [cliPromptOptions, setCliPromptOptions] = useState<CliPromptOption[] | null>(null);
@@ -77,9 +80,10 @@ export default function Shell({
   } = useShellRuntime({
     selectedProject,
     selectedSession,
+    provider,
     initialCommand,
     isPlainShell,
-    bypassPermissions,
+    getBypassPermissionsForProvider,
     minimal,
     autoConnect,
     isRestarting,

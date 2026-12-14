@@ -436,6 +436,7 @@
       "updateAvailable": "K dispozici je aktualizace: v{{version}}",
       "upToDate": "Aktuální",
       "bundled": "Dodává se s CloudCLI a aktualizuje se spolu s ním.",
+      "selfUpdating": "Nainstalováno vámi; aktualizuje se automaticky na pozadí.",
       "platform": "Spravováno hostingovou platformou.",
       "updateTo": "Aktualizovat na v{{version}}",
       "runUpdater": "Spustit aktualizaci",

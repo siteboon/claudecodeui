@@ -115,7 +115,13 @@ export default function ProviderLoginModal({
         </div>
 
         <div className="flex-1 overflow-hidden">
-          <StandaloneShell project={DEFAULT_PROJECT_FOR_EMPTY_SHELL} command={command} onComplete={handleComplete} minimal={true} />
+          <StandaloneShell
+            project={DEFAULT_PROJECT_FOR_EMPTY_SHELL}
+            provider={provider}
+            command={command}
+            onComplete={handleComplete}
+            minimal={true}
+          />
         </div>
       </div>
     </div>

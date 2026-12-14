@@ -301,6 +301,23 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
  * JSONL indexing lags) stays in `realtimeMessages` so the chat pane never
  * flashes the empty "Continue your conversation" state.
  */
+function isTerminalToolStatus(status: unknown): boolean {
+  return status === 'completed' || status === 'failed';
+}
+
+function mergeToolUseMessage(existing: NormalizedMessage, update: NormalizedMessage): NormalizedMessage {
+  return {
+    ...existing,
+    ...update,
+    // Preserve the original tool card identity, timestamp, name, and input.
+    id: existing.id,
+    timestamp: existing.timestamp,
+    toolName: existing.toolName ?? update.toolName,
+    toolInput: update.toolInput ?? existing.toolInput,
+    status: update.status ?? existing.status,
+  };
+}
+
 function pruneRealtimeSupersededByServer(
   serverMessages: NormalizedMessage[],
   realtimeMessages: NormalizedMessage[],
@@ -336,7 +353,14 @@ function pruneRealtimeSupersededByServer(
     }
 
     if (message.kind === 'tool_use' && message.toolId) {
-      if (serverMessages.some((serverMessage) => serverMessage.kind === 'tool_use' && serverMessage.toolId === message.toolId)) {
+      const serverToolUse = serverMessages.find(
+        (serverMessage) => serverMessage.kind === 'tool_use' && serverMessage.toolId === message.toolId,
+      );
+      if (serverToolUse) {
+        // Keep a terminal live update when the server snapshot still has the call running.
+        if (isTerminalToolStatus(message.status) && !isTerminalToolStatus(serverToolUse.status)) {
+          return true;
+        }
         return false;
       }
     }
@@ -354,28 +378,43 @@ function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[
   }
 
   const serverIds = new Set(server.map((message) => message.id));
-  const reconciledRealtime = removeOptimisticUserEchoes(server, realtime);
-  const extra = reconciledRealtime.filter((message) => {
-    if (serverIds.has(message.id)) {
-      return false;
+  const reconciledServer = [...server];
+  const serverToolUseIndexById = new Map<string, number>();
+  reconciledServer.forEach((message, index) => {
+    if (message.kind === 'tool_use' && message.toolId) {
+      serverToolUseIndexById.set(message.toolId, index);
     }
-    return true;
   });
+  const reconciledRealtime = removeOptimisticUserEchoes(reconciledServer, realtime);
+  const extra: NormalizedMessage[] = [];
+  for (const message of reconciledRealtime) {
+    if (serverIds.has(message.id)) {
+      continue;
+    }
+    if (message.kind === 'tool_use' && message.toolId) {
+      const serverIndex = serverToolUseIndexById.get(message.toolId);
+      if (serverIndex !== undefined) {
+        reconciledServer[serverIndex] = mergeToolUseMessage(reconciledServer[serverIndex]!, message);
+        continue;
+      }
+    }
+    extra.push(message);
+  }
 
   if (extra.length === 0) {
-    return dedupeAdjacentAssistantEchoes(server);
+    return dedupeAdjacentAssistantEchoes(reconciledServer);
   }
 
   // Interleave by timestamp so live rows stay with their turn instead of
   // piling up at the bottom after every refresh. Sorting is stable and the
   // live rows come second, so a replacement that ties with the newest server
   // row still lands after it.
-  const newestServerTime = server.reduce(
+  const newestServerTime = reconciledServer.reduce(
     (newest, message) => Math.max(newest, readMessageTime(message) ?? 0),
     0,
   );
   return dedupeAdjacentAssistantEchoes(
-    [...server, ...extra].sort(
+    [...reconciledServer, ...extra].sort(
       (a, b) => readSortTime(a, newestServerTime) - readSortTime(b, newestServerTime),
     ),
   );
@@ -770,17 +809,21 @@ export function useSessionStore() {
     if (existingToolUseIndex >= 0) {
       const existing = slot.realtimeMessages[existingToolUseIndex]!;
       updated = [...slot.realtimeMessages];
-      updated[existingToolUseIndex] = {
-        ...existing,
-        ...normalizedMessage,
-        // This is an update to the original tool card, not a new timeline row.
-        id: existing.id,
-        timestamp: existing.timestamp,
-        toolName: existing.toolName ?? normalizedMessage.toolName,
-        toolInput: normalizedMessage.toolInput ?? existing.toolInput,
-        status: normalizedMessage.status ?? existing.status,
-      };
+      updated[existingToolUseIndex] = mergeToolUseMessage(existing, normalizedMessage);
     } else {
+      const existingServerToolUseIndex = normalizedMessage.kind === 'tool_use' && normalizedMessage.toolId
+        ? slot.serverMessages.findIndex((message) =>
+          message.kind === 'tool_use' && message.toolId === normalizedMessage.toolId)
+        : -1;
+      if (existingServerToolUseIndex >= 0) {
+        const existing = slot.serverMessages[existingServerToolUseIndex]!;
+        const updatedServer = [...slot.serverMessages];
+        updatedServer[existingServerToolUseIndex] = mergeToolUseMessage(existing, normalizedMessage);
+        slot.serverMessages = updatedServer;
+        recomputeMergedIfNeeded(slot);
+        notify(sessionId);
+        return;
+      }
       updated = [...slot.realtimeMessages, normalizedMessage];
     }
     if (updated.length > MAX_REALTIME_MESSAGES) {

@@ -273,7 +273,7 @@ test('the shell init message tells the server which colour scheme the terminal i
       selectedSessionRef: ref<ProjectSession | null | undefined>(null),
       initialCommandRef: ref<string | null | undefined>(null),
       isPlainShellRef: ref(false),
-      bypassPermissionsRef: ref(false),
+      getBypassPermissionsForProviderRef: ref(() => false),
       isDarkModeRef,
       onProcessCompleteRef: ref<((exitCode: number) => void) | null | undefined>(null),
       isInitialized: true,
@@ -296,6 +296,44 @@ test('the shell init message tells the server which colour scheme the terminal i
   assert.equal(initFrame.colorScheme, 'light');
 });
 
+test('the shell init message snapshots bypassPermissions for the provider actually launched', () => {
+  vi.useFakeTimers();
+  writeUserPreference('selectedProvider', 'claude');
+
+  const view = renderHook(() =>
+    useShellConnection({
+      wsRef: ref<WebSocket | null>(null),
+      terminalRef: ref({ write: vi.fn(), cols: 80, rows: 24 } as unknown as Terminal | null),
+      fitAddonRef: ref({ fit: vi.fn() } as unknown as FitAddon | null),
+      selectedProjectRef: ref<Project | null | undefined>(project),
+      selectedSessionRef: ref<ProjectSession | null | undefined>(null),
+      initialCommandRef: ref<string | null | undefined>(null),
+      isPlainShellRef: ref(false),
+      getBypassPermissionsForProviderRef: ref((provider: string) => provider === 'claude'),
+      isDarkModeRef: ref(true),
+      onProcessCompleteRef: ref<((exitCode: number) => void) | null | undefined>(null),
+      isInitialized: true,
+      autoConnect: false,
+      closeSocket: vi.fn(),
+      clearTerminalScreen: vi.fn(),
+    }),
+  );
+
+  act(() => {
+    view.result.current.connectToShell();
+  });
+  // Simulate hydration updating selectedProvider after mount without re-rendering Shell.
+  writeUserPreference('selectedProvider', 'antigravity');
+  act(() => {
+    FakeSocket.last?.onopen?.();
+    vi.advanceTimersByTime(TERMINAL_INIT_DELAY_MS);
+  });
+
+  const initFrame = JSON.parse(FakeSocket.last?.sent[0] ?? '{}') as Record<string, unknown>;
+  assert.equal(initFrame.provider, 'antigravity');
+  assert.equal(initFrame.bypassPermissions, false);
+});
+
 type ShellRuntimeView = {
   runtime: ReturnType<typeof useShellRuntime>;
   theme: ReturnType<typeof useTheme>;
@@ -309,7 +347,7 @@ function ShellRuntimeHarness({ onRender }: { onRender: (view: ShellRuntimeView) 
     selectedSession: null,
     initialCommand: null,
     isPlainShell: false,
-    bypassPermissions: false,
+    getBypassPermissionsForProvider: () => false,
     minimal: false,
     autoConnect: false,
     isRestarting: false,

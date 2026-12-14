@@ -86,11 +86,14 @@ export function useProviderAuthStatus(
     }));
   }, []);
 
-  const checkProviderAuthStatus = useCallback(async (provider: LLMProvider): Promise<ProviderAuthStatus> => {
+  const checkProviderAuthStatus = useCallback(async (
+    provider: LLMProvider,
+    options?: { force?: boolean },
+  ): Promise<ProviderAuthStatus> => {
     setProviderLoading(provider);
 
     try {
-      const response = await api.providers.authStatus(provider);
+      const response = await api.providers.authStatus(provider, options);
 
       if (!response.ok) {
         const status: ProviderAuthStatus = {
@@ -122,8 +125,11 @@ export function useProviderAuthStatus(
     }
   }, [setProviderLoading, setProviderStatus]);
 
-  const refreshProviderAuthStatuses = useCallback(async (providers: LLMProvider[] = CLI_PROVIDERS) => {
-    await Promise.all(providers.map((provider) => checkProviderAuthStatus(provider)));
+  const refreshProviderAuthStatuses = useCallback(async (
+    providers: LLMProvider[] = CLI_PROVIDERS,
+    options?: { force?: boolean },
+  ) => {
+    await Promise.all(providers.map((provider) => checkProviderAuthStatus(provider, options)));
   }, [checkProviderAuthStatus]);
 
   return {

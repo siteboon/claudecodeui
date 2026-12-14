@@ -464,6 +464,7 @@
       "updateAvailable": "עדכון זמין: v{{version}}",
       "upToDate": "מעודכנת",
       "bundled": "מגיעה עם CloudCLI ומתעדכנת יחד איתו.",
+      "selfUpdating": "הותקנה על ידך; מתעדכנת אוטומטית ברקע.",
       "platform": "מנוהלת על ידי פלטפורמת האירוח.",
       "updateTo": "עדכון ל-v{{version}}",
       "runUpdater": "הפעלת העדכון",

@@ -38,6 +38,17 @@ describe('useShellBypassPermissions', () => {
     expect(view.result.current.bypassPermissions).toBe(true);
   });
 
+  it('reads the bypass setting for the target provider on demand without needing a re-render', () => {
+    const view = renderHook(() => useShellBypassPermissions('claude'));
+
+    expect(view.result.current.bypassPermissions).toBe(true);
+    // Simulates startup hydration switching selectedProvider to antigravity
+    // before Shell re-renders: querying the launched provider returns false, not Claude's true.
+    expect(view.result.current.getBypassPermissionsForProvider('antigravity')).toBe(false);
+    expect(view.result.current.getBypassPermissionsForProvider('claude')).toBe(true);
+    expect(view.result.current.getBypassPermissionsForProvider('codex')).toBe(false);
+  });
+
   it('never enables bypass for a provider without a visible toggle', () => {
     const view = renderHook(() => useShellBypassPermissions('future-provider'));
 
