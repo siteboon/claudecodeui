@@ -1,6 +1,11 @@
 import { readFile, stat } from 'node:fs/promises';
 
-import { readObjectRecord, readStringArray, resolveClaudeUserSettingsPath } from '@/shared/utils.js';
+import {
+  decodeSettingsFile,
+  readObjectRecord,
+  readStringArray,
+  resolveClaudeUserSettingsPath,
+} from '@/shared/utils.js';
 
 /**
  * The permission rules one Claude settings file contributes.
@@ -33,16 +38,6 @@ const managedSettingsPath = (): string => {
 
 // The CLI refuses to load a settings file larger than this (2 MB).
 const MAX_SETTINGS_FILE_BYTES = 2 * 1024 * 1024;
-
-/**
- * Decodes a settings file the way the CLI does: UTF-16LE when it starts with
- * that byte order mark, UTF-8 otherwise, without the leading BOM. Windows
- * editors and PowerShell often save one, and the CLI still applies such files.
- */
-const decodeSettingsFile = (bytes: Buffer): string => {
-  const isUtf16LittleEndian = bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe;
-  return bytes.toString(isUtf16LittleEndian ? 'utf16le' : 'utf8').replace(/^\uFEFF/, '');
-};
 
 /** Keeps non-empty string rules only, without duplicates, in file order. */
 const readRuleList = (value: unknown): string[] => [

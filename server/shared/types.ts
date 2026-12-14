@@ -1941,3 +1941,139 @@ export type CliApplication = {
 export type SandboxCommandService = {
   execute(argumentsList: string[]): Promise<number>;
 };
+
+// ---------------------------
+//----------------- AUTO LEARN MODULE CONTRACTS ------------
+/**
+ * The provider CLIs Auto learn works with: the ones that run a user-level
+ * session hook and have a headless mode for the learner. The Auto learn
+ * service keys its hook targets, models and status rows by it, and the
+ * installed hook script receives it as an argument so one script serves both
+ * CLIs.
+ */
+export type AutoLearnProvider = Extract<LLMProvider, 'claude' | 'codex'>;
+
+/**
+ * The one learner Auto learn analyses every session with, whichever CLI ran
+ * the session: the CLI that runs the learner, and one of that CLI's models in
+ * the form its `--model` flag takes. The Auto learn service stores it and
+ * returns it to Settings, and the installed hook script starts it.
+ */
+export type AutoLearnLearner = {
+  provider: AutoLearnProvider;
+  model: string;
+};
+
+/**
+ * Auto learn's `config.json`. The Auto learn service writes it next to the
+ * installed hook script, and the script reads it at the start of every pass.
+ * A change of learner applies to the next analysis, and no CLI's hooks file
+ * changes for it. The script treats a missing or unreadable file as empty.
+ */
+export type AutoLearnConfig = {
+  /** Absent until Auto learn was turned on or a learner was picked. */
+  learner?: AutoLearnLearner;
+  /**
+   * Program and leading arguments that start each CLI, as the server resolved
+   * them. A CLI with no entry is started by its name from PATH.
+   */
+  commands: Partial<Record<AutoLearnProvider, string[]>>;
+  /**
+   * The instruction file each CLI loads for the user in every project, as the
+   * server resolved it. The script reads Auto learn's notes in it for every
+   * learner, and the whole file for a learner of another CLI, which does not
+   * load that file by itself.
+   */
+  instructionFiles: Partial<Record<AutoLearnProvider, string>>;
+  /** How long a transcript must stay unchanged before its session is analysed, in milliseconds. */
+  quietPeriodMs: number;
+};
+
+/**
+ * One change the Auto learn learner proposed. The installed hook script
+ * writes each proposal as a JSON file of its own in the `proposals` folder of
+ * the Auto learn data directory. The Auto learn proposals service lists them
+ * for Settings, applies one when the user approves it, and deletes its file
+ * either way.
+ *
+ * An `instruction` proposal adds `text` as a note to Auto learn's block of
+ * notes in an instruction file of the session's CLI: the project's
+ * (`scope: 'project'`, found from `cwd`) or the user's. A `revision` proposal
+ * puts `text` in the place of the notes in `replaces`, in that same file, and
+ * removes them when `text` is empty. A `skill` proposal creates a skill from
+ * `name`, `description` and `text`, the body of its `SKILL.md`, in the
+ * project's or the user's skills folder.
+ */
+export type AutoLearnProposal = {
+  /** File name of the proposal without its extension, unique in the folder. */
+  id: string;
+  /** ISO 8601 time the worker stored it. */
+  createdAt: string;
+  /** The CLI whose session produced it, which decides the files it targets. */
+  provider: AutoLearnProvider;
+  sessionId: string;
+  /** Working directory of the session. */
+  cwd: string;
+  /** The learner model that wrote it. */
+  model: string;
+  kind: 'instruction' | 'skill' | 'revision';
+  scope: 'project' | 'user';
+  text: string;
+  /** What in the session supports the proposal, in the learner's words. */
+  reason: string;
+  /** Revisions only: the notes to replace, each as the instruction file held it when the learner read it. */
+  replaces?: string[];
+  /** Skills only: lower-case words joined by hyphens, the skill's folder name. */
+  name?: string;
+  /** Skills only: one sentence on what the skill does and when to use it. */
+  description?: string;
+};
+
+/**
+ * Auto learn's notes in the text of an instruction file, as the installed
+ * hook script reads them for the learner and the Auto learn proposals service
+ * reads them before it changes one. The notes stand between two marker
+ * lines. `bodyStart` and `bodyEnd` are positions in the text: the body starts
+ * after the line of the start marker and ends where the line of the end
+ * marker begins. Everything outside those positions is the user's own, and
+ * no approval changes it.
+ */
+export type AutoLearnNoteSection = {
+  /** How many lines of the text are a start marker. */
+  startMarkers: number;
+  /** How many lines of the text are an end marker. */
+  endMarkers: number;
+  /**
+   * True when the text holds one start marker and one end marker, the start
+   * marker first: the block. Any other set of marker lines gives no notes
+   * and two positions of 0, and no approval writes to such a file.
+   */
+  isIntact: boolean;
+  bodyStart: number;
+  bodyEnd: number;
+  /** The heading the block opens with, as its line stands in the file, or an empty string. It is no note. */
+  heading: string;
+  /** One per paragraph of the body, in the file's order, its lines joined by `\n`. */
+  notes: string[];
+};
+
+/**
+ * One hook as Codex's own inventory lists it (`hooks/list` of the app-server).
+ * The Codex app-server client returns it, and the Auto learn service finds
+ * its session hook in the list to show whether Codex will run it.
+ *
+ * `key` is `<hooks file>:<event in snake case>:<group index>:<handler index>`.
+ * `currentHash` is Codex's hash of the hook as it stands now. Codex runs a
+ * user hook once its config holds that hash for the key: `trusted`. A hook
+ * nobody approved is `untrusted`, one changed after its approval `modified`,
+ * and one an administrator configured `managed`.
+ */
+export type CodexHook = {
+  key: string;
+  currentHash: string;
+  trustStatus: string;
+  /** The event in camel case, as the protocol names it: `stop`, `sessionStart`. */
+  eventName: string;
+  /** The file the hook was read from. */
+  sourcePath: string;
+};

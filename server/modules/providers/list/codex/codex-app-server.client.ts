@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import readline from 'node:readline';
 
 import { createCodexProcessEnv, resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
+import type { CodexHook } from '@/shared/types.js';
 import {
   AppError,
   SIDE_CONVERSATION_BOUNDARY_PROMPT,
@@ -654,3 +655,45 @@ export const codexAppServer = {
     });
   },
 };
+
+/**
+ * Used by the Auto learn module, through the providers barrel, to show
+ * whether Codex will run its session hook: the hooks Codex has loaded for a
+ * working directory, each with the key, hash and trust status Codex itself
+ * computed. User-level hooks are listed for any directory.
+ */
+export async function listCodexHooks(cwd: string, signal?: AbortSignal): Promise<CodexHook[]> {
+  return withAppServer(async ({ call }) => {
+    const result = await call('hooks/list', { cwds: [cwd] }) as { data?: { hooks?: unknown }[] } | undefined;
+    const hooks = result?.data?.[0]?.hooks;
+    if (!Array.isArray(hooks)) {
+      throw new AppError('Codex reported no hook inventory.', { code: 'CODEX_HOOKS_UNAVAILABLE', statusCode: 502 });
+    }
+    return hooks.flatMap((hook: Record<string, unknown> | null) => {
+      const { key, currentHash, trustStatus, eventName, sourcePath } = hook ?? {};
+      return typeof key === 'string' && typeof currentHash === 'string' && typeof trustStatus === 'string'
+        && typeof eventName === 'string' && typeof sourcePath === 'string'
+        ? [{ key, currentHash, trustStatus, eventName, sourcePath }]
+        : [];
+    });
+  }, signal);
+}
+
+/**
+ * Used by the Auto learn module, through the providers barrel, when the user
+ * approves its session hook in Settings: records the approval the way Codex's
+ * own `/hooks` screen does, as the hook's current hash under `hooks.state` of
+ * the user config. Codex writes the file and reloads it.
+ */
+export async function trustCodexHook(hook: Pick<CodexHook, 'key' | 'currentHash'>, signal?: AbortSignal): Promise<void> {
+  await withAppServer(({ call }) => call('config/batchWrite', {
+    edits: [{
+      keyPath: 'hooks.state',
+      value: { [hook.key]: { trusted_hash: hook.currentHash } },
+      mergeStrategy: 'upsert',
+    }],
+    filePath: null,
+    expectedVersion: null,
+    reloadUserConfig: true,
+  }), signal);
+}

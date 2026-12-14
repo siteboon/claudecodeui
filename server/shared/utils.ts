@@ -4,10 +4,13 @@ import {
   access,
   lstat,
   mkdir,
+  open,
   readFile,
   readdir,
   readlink,
   realpath,
+  rename,
+  rm,
   stat,
   writeFile,
 } from 'node:fs/promises';
@@ -49,7 +52,8 @@ export const IS_PLATFORM = process.env.VITE_IS_PLATFORM === 'true';
  * otherwise. The server forwards its whole environment to every CLI it
  * spawns, and the same override applies here. Used by the Claude settings
  * permissions service and the Claude auth adapter, which both read the file
- * the CLI reads. Evaluated on each call: tests change the environment.
+ * the CLI reads, and by the Auto learn module, which installs its session
+ * hook there. Evaluated on each call: tests change the environment.
  */
 export const resolveClaudeUserSettingsPath = (): string => {
   const configDirectory = process.env.CLAUDE_CONFIG_DIR?.trim();
@@ -58,6 +62,87 @@ export const resolveClaudeUserSettingsPath = (): string => {
     : path.join(os.homedir(), '.claude');
   return path.join(baseDirectory, 'settings.json');
 };
+
+/**
+ * Decodes a CLI settings file the way the Claude CLI does: UTF-16LE when it
+ * starts with that byte order mark, UTF-8 otherwise, without the leading BOM.
+ * Windows editors and PowerShell often save one, and the CLI still applies
+ * such files. Used by the Claude settings permissions service, which reads
+ * the file's permission rules, and by the Auto learn module, which reads a
+ * CLI's hooks file before it adds or removes its session hook.
+ */
+export const decodeSettingsFile = (bytes: Buffer): string => {
+  const isUtf16LittleEndian = bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe;
+  const text = bytes.toString(isUtf16LittleEndian ? 'utf16le' : 'utf8');
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+};
+
+// ---------------------------
+//----------------- ATOMIC FILE WRITE UTILITIES ------------
+/**
+ * Replaces a file in one step. The data goes to a temporary file of a unique
+ * name in the same directory, which is then renamed over `filePath`: a reader
+ * finds the old content or the new, and two writers never share a temporary
+ * file. `mode` sets the permission bits of the new file, whatever the
+ * process's umask. The data is on the disk before the rename: a power loss
+ * leaves the old content or the new, whole.
+ *
+ * `beforeReplace` runs when the temporary file is complete, right before the
+ * rename. When it rejects, `filePath` stays as it is. A caller that worked
+ * out the new content from the file's old one checks there that the file
+ * still holds what it read.
+ *
+ * The temporary file is removed when a step fails. Used by the Auto learn
+ * module for its config, for the hook script the CLIs run, for a CLI's hooks
+ * file, and for an instruction file whose notes an approved proposal changes.
+ */
+export async function writeFileAtomically(
+  filePath: string,
+  data: string | Buffer,
+  mode?: number,
+  beforeReplace?: () => Promise<void>,
+): Promise<void> {
+  const temporaryPath = `${filePath}.${randomUUID()}.tmp`;
+  try {
+    const temporaryFile = await open(temporaryPath, 'wx', mode);
+    try {
+      await temporaryFile.writeFile(data);
+      if (mode !== undefined) {
+        // The umask takes bits off the mode a file is created with. The file gets them back here.
+        await temporaryFile.chmod(mode);
+      }
+      await temporaryFile.sync();
+    } finally {
+      await temporaryFile.close();
+    }
+    await beforeReplace?.();
+    await rename(temporaryPath, filePath);
+  } catch (error) {
+    await rm(temporaryPath, { force: true });
+    throw error;
+  }
+}
+
+// ---------------------------
+//----------------- SERIAL OPERATION UTILITIES ------------
+/**
+ * Creates a queue that runs asynchronous operations one after the other, in
+ * the order they are handed in. Each call returns the outcome of its own
+ * operation, and one that rejects does not hold back the ones after it. Put
+ * the operations that read, decide and write the same files on one queue:
+ * two of them at once would each act on what the other is about to change.
+ * Used by the Auto learn service for the changes of its config and of the
+ * CLIs' hooks files, and by the Auto learn proposals service for its
+ * approvals, each of which writes an instruction file or a skill.
+ */
+export function createSerialQueue(): <Result>(operation: () => Promise<Result>) => Promise<Result> {
+  let last: Promise<unknown> = Promise.resolve();
+  return (operation) => {
+    const result = last.then(operation, operation);
+    last = result.catch(() => undefined);
+    return result;
+  };
+}
 
 // ---------------------------
 //----------------- SECRET COMPARISON UTILITIES ------------
@@ -1522,8 +1607,9 @@ function parseCliVersion(output: string): string | null {
  *
  * Synchronous on purpose: provider status checks already ran `--version` this
  * way, and the 5 s timeout bounds the wait. Used by every provider's auth
- * status (`installed` and `installedVersion`) and by the providers module's
- * CLI update service (the version before and after an update).
+ * status (`installed` and `installedVersion`), by the providers module's
+ * CLI update service (the version before and after an update), and by the
+ * Auto learn module (the Claude Code release a hook entry has to suit).
  */
 export function probeCliVersion(command: string, args: string[] = ['--version']): CliVersionProbe {
   const result = spawn.sync(command, args, {
@@ -1564,7 +1650,8 @@ export function isReleaseVersion(version: string): boolean {
  *
  * Used by the providers module's CLI update service (whether npm has a newer
  * release) and its Codex CLI resolver (whether CloudCLI's bundled Codex is
- * newer than the user's own install).
+ * newer than the user's own install), and by the Auto learn service (whether
+ * the machine's Claude Code predates a hook entry with arguments).
  */
 export function isNewerVersion(candidate: string, current: string): boolean {
   const next = RELEASE_VERSION_PATTERN.exec(candidate);

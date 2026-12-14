@@ -1,6 +1,7 @@
-import { Bell, Bot, GitBranch, Info, Key, ListChecks, Mic, MonitorPlay, Palette, Puzzle } from 'lucide-react';
+import { Bell, Bot, GitBranch, GraduationCap, Info, Key, ListChecks, Mic, MonitorPlay, Palette, Puzzle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { useAutoLearnProposalCount } from '@/shared/hooks/useAutoLearnProposalCount';
 import { cn } from '@/shared/utils';
 import { PillBar, Pill } from '@/shared/ui';
 import type { SettingsMainTab } from '@/shared/types';
@@ -21,6 +22,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'appearance', labelKey: 'mainTabs.appearance', icon: Palette },
   { id: 'git', labelKey: 'mainTabs.git', icon: GitBranch },
   { id: 'api', labelKey: 'mainTabs.apiTokens', icon: Key },
+  { id: 'autoLearn', labelKey: 'mainTabs.autoLearn', icon: GraduationCap },
   { id: 'voice', labelKey: 'mainTabs.voice', icon: Mic },
   { id: 'tasks', labelKey: 'mainTabs.tasks', icon: ListChecks },
   { id: 'browser', labelKey: 'mainTabs.browser', icon: MonitorPlay },
@@ -32,6 +34,7 @@ const NAV_ITEMS: NavItem[] = [
 /** Rendered by Settings to switch between the settings dialog's main sections. */
 export default function SettingsSidebar({ activeTab, onChange }: SettingsSidebarProps) {
   const { t } = useTranslation('settings');
+  const proposalCount = useAutoLearnProposalCount();
 
   return (
     <>
@@ -54,7 +57,11 @@ export default function SettingsSidebar({ activeTab, onChange }: SettingsSidebar
                 )}
               >
                 <Icon className="h-4 w-4 flex-shrink-0" />
-                {t(item.labelKey)}
+                <span className="min-w-0 flex-1">{t(item.labelKey)}</span>
+                {/* Proposals that wait for a decision on the Auto learn page. */}
+                {item.id === 'autoLearn' && proposalCount > 0 && (
+                  <span className="rounded-full bg-blue-500 px-1.5 text-xs font-semibold text-white">{proposalCount}</span>
+                )}
               </button>
             );
           })}

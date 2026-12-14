@@ -1293,7 +1293,8 @@ export function useProjectsState({
       isLoading: isLoadingProjects,
       loadingProgress,
       onRefresh: handleSidebarRefresh,
-      onShowSettings: () => setShowSettings(true),
+      // A named tab opens Settings on it: the sidebar's Auto learn cue does. No tab reopens the last one.
+      onShowSettings: (tab?: string) => (tab ? openSettings(tab) : setShowSettings(true)),
       showSettings,
       settingsInitialTab,
       onCloseSettings: () => setShowSettings(false),
