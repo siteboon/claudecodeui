@@ -418,6 +418,7 @@
       "updateAvailable": "有可用更新：v{{version}}",
       "upToDate": "已是最新",
       "bundled": "隨 CloudCLI 一起提供，並與其一同更新。",
+      "selfUpdating": "由你自行安裝，會在背景自動更新。",
       "platform": "由代管平台管理。",
       "updateTo": "更新至 v{{version}}",
       "runUpdater": "執行更新程式",

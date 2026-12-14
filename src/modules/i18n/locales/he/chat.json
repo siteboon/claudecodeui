@@ -240,10 +240,10 @@
     },
     "loading": "טוען טרמינל…",
     "connecting": "מתחבר ל-shell…",
-    "startSession": "התחלת סשן Claude חדש",
+    "startSession": "התחלת סשן {{provider}} חדש",
     "resumeSession": "המשך סשן: {{displayName}}…",
     "runCommand": "הרצת {{command}} ב-{{projectName}}",
-    "startCli": "מפעיל את Claude CLI ב-{{projectName}}",
+    "startCli": "מפעיל את {{provider}} CLI ב-{{projectName}}",
     "defaultCommand": "פקודה"
   },
   "claudeStatus": {

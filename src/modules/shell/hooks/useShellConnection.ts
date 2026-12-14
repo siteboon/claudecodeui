@@ -176,8 +176,8 @@ export function useShellConnection({
               initialCommand: initialCommandRef.current,
               isPlainShell: isPlainShellRef.current,
               forceRestart,
-              // Launch-time flag: bypass mode can only join the CLI's
-              // shift+tab cycle when claude starts with it.
+              // Launch-time flag: supported CLIs must start in bypass mode;
+              // the Shell keeps this choice isolated per provider.
               bypassPermissions: bypassPermissionsRef.current,
               // Launch-time too: a CLI picks its colours when it starts.
               colorScheme: isDarkModeRef.current ? 'dark' : 'light',

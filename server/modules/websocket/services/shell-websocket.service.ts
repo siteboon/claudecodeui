@@ -5,7 +5,7 @@ import path from 'node:path';
 import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
-import { resolveCodexCommandLine } from '@/modules/providers/index.js';
+import { resolveAntigravityBinary, resolveCodexCommandLine } from '@/modules/providers/index.js';
 import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
 
 type ShellIncomingMessage = {
@@ -128,6 +128,8 @@ type ShellWebSocketDependencies = {
   spawnPty?: typeof pty.spawn;
   /** Program and arguments that start Codex; tests replace the real resolver. */
   resolveCodexCommandLine?: () => string[] | null;
+  /** Path (or bare name) of the agy binary; tests replace the real resolver. */
+  resolveAntigravityBinary?: () => string;
 };
 
 /**
@@ -171,6 +173,15 @@ function parseShellMessage(rawMessage: RawData): ShellIncomingMessage | null {
 
   return payload as ShellIncomingMessage;
 }
+
+/** Providers the Shell tab starts a CLI for; any other provider gets a plain shell. */
+const SHELL_PROVIDER_NAMES = new Map<string, string>([
+  ['claude', 'Claude'],
+  ['cursor', 'Cursor'],
+  ['codex', 'Codex'],
+  ['opencode', 'OpenCode'],
+  ['antigravity', 'Antigravity'],
+]);
 
 const SAFE_SESSION_ID_PATTERN = /^[a-zA-Z0-9_.\-:]+$/;
 
@@ -265,6 +276,36 @@ function buildShellCommand(
       return otherProgram(`opencode --session "${resumeSessionId}"`);
     }
     return otherProgram(initialCommand || 'opencode');
+  }
+
+  if (provider === 'antigravity') {
+    // The binary chats run: ~/.local/bin (the installer's target) is often
+    // missing from the PATH a systemd-started CloudCLI hands this shell.
+    const binary = (dependencies.resolveAntigravityBinary ?? resolveAntigravityBinary)() || 'agy';
+    let agy = binary === 'agy' ? binary : quoteShellArgument(binary);
+    if (os.platform() === 'win32' && agy !== binary) {
+      // PowerShell runs a quoted program only through the call operator.
+      agy = `& ${agy}`;
+    }
+    const agyBypassFlag = readBoolean(message.bypassPermissions)
+      ? ' --dangerously-skip-permissions'
+      : '';
+    if (resumeSessionId) {
+      // resolveResumeSessionId only returns ids matching SAFE_SESSION_ID_PATTERN.
+      if (os.platform() === 'win32') {
+        return otherProgram(
+          `${agy} --conversation "${resumeSessionId}"${agyBypassFlag}; if ($LASTEXITCODE -ne 0) { ${agy}${agyBypassFlag} }`,
+        );
+      }
+      return otherProgram(`${agy} --conversation "${resumeSessionId}"${agyBypassFlag} || ${agy}${agyBypassFlag}`);
+    }
+    return otherProgram(initialCommand || `${agy}${agyBypassFlag}`);
+  }
+
+  if (provider !== 'claude') {
+    // A provider this Shell does not know how to start gets a plain shell
+    // rather than Claude Code, so a new provider never launches the wrong CLI.
+    return otherProgram(initialCommand);
   }
 
   // Launching with the flag is what unlocks "bypass permissions" in the CLI's
@@ -841,15 +882,8 @@ export function handleShellConnection(
         });
 
         let welcomeMsg = `\x1b[36mStarting terminal in: ${projectPath}\x1b[0m\r\n`;
-        if (!isPlainShell) {
-          const providerName =
-            provider === 'cursor'
-              ? 'Cursor'
-              : provider === 'codex'
-                ? 'Codex'
-                : provider === 'opencode'
-                    ? 'OpenCode'
-                  : 'Claude';
+        const providerName = SHELL_PROVIDER_NAMES.get(provider);
+        if (!isPlainShell && providerName) {
           welcomeMsg = hasSession && resumeSessionId
             ? `\x1b[36mResuming ${providerName} session ${resumeSessionId} in: ${projectPath}\x1b[0m\r\n`
             : `\x1b[36mStarting new ${providerName} session in: ${projectPath}\x1b[0m\r\n`;

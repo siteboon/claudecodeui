@@ -261,10 +261,10 @@
     },
     "loading": "Carregando terminal...",
     "connecting": "Conectando ao shell...",
-    "startSession": "Iniciar nova sessão do Claude",
+    "startSession": "Iniciar nova sessão do {{provider}}",
     "resumeSession": "Retomar sessão: {{displayName}}...",
     "runCommand": "Executar {{command}} em {{projectName}}",
-    "startCli": "Iniciando CLI do Claude em {{projectName}}",
+    "startCli": "Iniciando CLI do {{provider}} em {{projectName}}",
     "defaultCommand": "comando"
   },
   "claudeStatus": {

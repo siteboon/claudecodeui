@@ -3,11 +3,12 @@ import { useTranslation } from 'react-i18next';
 
 import '@xterm/xterm/css/xterm.css';
 import type { Project, ProjectSession } from '@/shared/types';
+import { useShellBypassPermissions } from '@/modules/shell/hooks/useShellBypassPermissions';
 import { useShellRuntime } from '@/modules/shell/hooks/useShellRuntime';
 import { sendSocketMessage } from '@/modules/shell/utils/socket';
+import { getShellProviderName } from '@/modules/shell/utils/shellProviderName';
 import { getSessionTitle } from '@/shared/utils';
 import { readSelectedProvider } from '@/shared/selectedProvider';
-import { getClaudeSettings } from '@/modules/chat';
 import ShellConnectionOverlay from '@/modules/shell/ShellConnectionOverlay';
 import ShellEmptyState from '@/modules/shell/ShellEmptyState';
 import ShellHeader from '@/modules/shell/ShellHeader';
@@ -48,12 +49,15 @@ export default function Shell({
   isActive = true,
 }: ShellProps) {
   const { t } = useTranslation('chat');
+  const shellProvider = isPlainShell
+    ? 'plain-shell'
+    : selectedSession?.__provider || readSelectedProvider();
+  const {
+    bypassPermissions,
+    supportsBypassPermissions,
+    toggleBypassPermissions,
+  } = useShellBypassPermissions(shellProvider);
   const [isRestarting, setIsRestarting] = useState(false);
-  // Seeded from the chat composer's persisted permission setting; the header
-  // toggle only changes this shell's launches, not the chat setting.
-  const [bypassPermissions, setBypassPermissions] = useState(
-    () => getClaudeSettings().skipPermissions,
-  );
   const [cliPromptOptions, setCliPromptOptions] = useState<CliPromptOption[] | null>(null);
   const promptCheckTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -216,17 +220,15 @@ export default function Shell({
     }, SHELL_RESTART_DELAY_MS);
   }, []);
 
-  const shellProvider = isPlainShell
-    ? 'plain-shell'
-    : selectedSession?.__provider || readSelectedProvider();
+  const shellProviderName = getShellProviderName(shellProvider);
 
   const handleToggleBypassPermissions = useCallback(() => {
-    setBypassPermissions((enabled) => !enabled);
+    toggleBypassPermissions();
     // The flag only applies at launch, so a running CLI must be restarted.
     if (isConnected) {
       handleRestartShell();
     }
-  }, [handleRestartShell, isConnected]);
+  }, [handleRestartShell, isConnected, toggleBypassPermissions]);
 
   const handleDisconnectShell = useCallback(() => {
     restartAfterInitRef.current = false;
@@ -283,14 +285,14 @@ export default function Shell({
       })
     : selectedSession
       ? t('shell.resumeSession', { displayName: sessionDisplayNameLong })
-      : t('shell.startSession');
+      : t('shell.startSession', { provider: shellProviderName });
 
   const connectingDescription = isPlainShell
     ? t('shell.runCommand', {
         command: initialCommand || t('shell.defaultCommand'),
         projectName: selectedProject.displayName,
       })
-    : t('shell.startCli', { projectName: selectedProject.displayName });
+    : t('shell.startCli', { provider: shellProviderName, projectName: selectedProject.displayName });
 
   const overlayMode = !isInitialized ? 'loading' : isConnecting ? 'connecting' : !isConnected ? 'connect' : null;
   const overlayDescription = overlayMode === 'connecting' ? connectingDescription : readyDescription;
@@ -315,7 +317,7 @@ export default function Shell({
         restartLabel={t('shell.actions.restart')}
         restartTitle={t('shell.actions.restartTitle')}
         disableRestart={isRestarting || !isInitialized}
-        showBypassToggle={shellProvider === 'claude'}
+        showBypassToggle={supportsBypassPermissions}
         bypassEnabled={bypassPermissions}
         onToggleBypass={handleToggleBypassPermissions}
         bypassLabel={t('shell.actions.bypass')}

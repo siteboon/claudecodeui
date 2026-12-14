@@ -249,10 +249,10 @@
     },
     "loading": "Memuat terminal...",
     "connecting": "Menghubungkan ke shell...",
-    "startSession": "Mulai sesi Claude baru",
+    "startSession": "Mulai sesi {{provider}} baru",
     "resumeSession": "Lanjutkan sesi: {{displayName}}...",
     "runCommand": "Jalankan {{command}} di {{projectName}}",
-    "startCli": "Memulai Claude CLI di {{projectName}}",
+    "startCli": "Memulai {{provider}} CLI di {{projectName}}",
     "defaultCommand": "perintah"
   },
   "claudeStatus": {

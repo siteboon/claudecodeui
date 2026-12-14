@@ -472,6 +472,7 @@
       "updateAvailable": "Update available: v{{version}}",
       "upToDate": "Up to date",
       "bundled": "Ships with CloudCLI and is updated together with it.",
+      "selfUpdating": "Installed by you; it updates itself in the background.",
       "platform": "Managed by the hosting platform.",
       "updateTo": "Update to v{{version}}",
       "runUpdater": "Run updater",

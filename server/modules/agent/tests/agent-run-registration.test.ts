@@ -335,6 +335,11 @@ test('a non-streaming run answers with the assistant\'s replies, its token usage
         kind: 'status', text: 'token_budget', provider: 'claude', sessionId: 'native-7',
         tokenBudget: { used: 130, total: 160_000, inputTokens: 100, outputTokens: 30, cacheReadTokens: 60, cacheCreationTokens: 10, cacheTokens: 70, breakdown: { input: 100, output: 30 } },
       }));
+      // ACP continuations can emit a later context snapshot. It is not a bill.
+      writer.send(createNormalizedMessage({
+        kind: 'status', text: 'token_budget', provider: 'claude', sessionId: 'native-7',
+        tokenBudget: { used: 4096, total: 1_048_576 },
+      }));
       writer.send(createNormalizedMessage({ kind: 'complete', provider: 'claude', sessionId: 'native-7', exitCode: 0 }));
     });
     await withAgentServer(dependencies, async (baseUrl) => {

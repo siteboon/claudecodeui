@@ -762,7 +762,27 @@ export function useSessionStore() {
       msg.sessionId === sessionId
         ? msg
         : { ...msg, sessionId };
-    let updated = [...slot.realtimeMessages, normalizedMessage];
+    const existingToolUseIndex = normalizedMessage.kind === 'tool_use' && normalizedMessage.toolId
+      ? slot.realtimeMessages.findIndex((message) =>
+        message.kind === 'tool_use' && message.toolId === normalizedMessage.toolId)
+      : -1;
+    let updated: NormalizedMessage[];
+    if (existingToolUseIndex >= 0) {
+      const existing = slot.realtimeMessages[existingToolUseIndex]!;
+      updated = [...slot.realtimeMessages];
+      updated[existingToolUseIndex] = {
+        ...existing,
+        ...normalizedMessage,
+        // This is an update to the original tool card, not a new timeline row.
+        id: existing.id,
+        timestamp: existing.timestamp,
+        toolName: existing.toolName ?? normalizedMessage.toolName,
+        toolInput: normalizedMessage.toolInput ?? existing.toolInput,
+        status: normalizedMessage.status ?? existing.status,
+      };
+    } else {
+      updated = [...slot.realtimeMessages, normalizedMessage];
+    }
     if (updated.length > MAX_REALTIME_MESSAGES) {
       updated = updated.slice(-MAX_REALTIME_MESSAGES);
     }

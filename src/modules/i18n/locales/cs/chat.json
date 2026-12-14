@@ -277,10 +277,10 @@
     },
     "loading": "Načítání terminálu...",
     "connecting": "Připojování k shellu...",
-    "startSession": "Zahájit novou relaci Claude",
+    "startSession": "Zahájit novou relaci {{provider}}",
     "resumeSession": "Pokračovat v relaci: {{displayName}}...",
     "runCommand": "Spustit {{command}} v projektu {{projectName}}",
-    "startCli": "Spouštění Claude CLI v projektu {{projectName}}",
+    "startCli": "Spouštění {{provider}} CLI v projektu {{projectName}}",
     "defaultCommand": "příkaz"
   },
   "claudeStatus": {

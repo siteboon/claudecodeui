@@ -317,10 +317,10 @@
     },
     "loading": "Terminal yükleniyor...",
     "connecting": "Shell'e bağlanılıyor...",
-    "startSession": "Yeni bir Claude oturumu başlat",
+    "startSession": "Yeni bir {{provider}} oturumu başlat",
     "resumeSession": "Oturuma devam et: {{displayName}}...",
     "runCommand": "{{projectName}} içinde {{command}} çalıştır",
-    "startCli": "{{projectName}} içinde Claude CLI başlatılıyor",
+    "startCli": "{{projectName}} içinde {{provider}} CLI başlatılıyor",
     "defaultCommand": "komut"
   },
   "claudeStatus": {

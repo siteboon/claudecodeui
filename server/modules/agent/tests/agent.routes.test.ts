@@ -51,6 +51,7 @@ function createDependencies(
     queryCursor: unexpectedProviderCall as AgentDependencies['queryCursor'],
     queryCodex: unexpectedProviderCall as AgentDependencies['queryCodex'],
     queryOpenCode: unexpectedProviderCall as AgentDependencies['queryOpenCode'],
+    queryAntigravity: unexpectedProviderCall as AgentDependencies['queryAntigravity'],
     GithubClient: class {} as unknown as AgentDependencies['GithubClient'],
     ...overrides,
   };
@@ -249,6 +250,32 @@ test('Agent route starts opencode on the catalog default when the request names 
   });
 
   assert.deepEqual(opencodeCalls.map((call) => call.model), ['opencode-catalog-default']);
+});
+
+test('Agent route starts antigravity with ACP model, effort and permission options', async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  await withAgentServer(createDependencies({
+    fileSystem: { access: async () => undefined } as unknown as AgentDependencies['fileSystem'],
+    models: {
+      getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'gemini-4-hydrogen-high' }),
+    } as unknown as AgentDependencies['models'],
+    queryAntigravity: (async (_prompt: string, options: Record<string, unknown>) => {
+      calls.push(options);
+    }) as AgentDependencies['queryAntigravity'],
+  }), async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        projectPath: '/home/test/project', message: 'Run', provider: 'antigravity',
+        effort: 'xhigh', permissionMode: 'plan', stream: false,
+      }),
+    });
+    assert.equal(response.status, 200);
+  });
+  assert.equal(calls[0]?.model, 'gemini-4-hydrogen-high');
+  assert.equal(calls[0]?.effort, 'xhigh');
+  assert.equal(calls[0]?.permissionMode, 'plan');
 });
 
 test('Agent route starts codex on the catalog default when the request names no model', async () => {
@@ -507,6 +534,7 @@ test('Agent capabilities list the permission modes per provider behind the same 
     assert.deepEqual(body.permissionModes.cursor, ['bypassPermissions']);
     assert.deepEqual(body.permissionModes.codex, ['bypassPermissions', 'acceptEdits']);
     assert.ok(body.permissionModes.claude.includes('acceptEdits'));
+    assert.deepEqual(body.permissionModes.antigravity, ['bypassPermissions', 'default', 'acceptEdits', 'plan']);
   });
   await withAgentServer(createDependencies({ platformMode: false }), async (baseUrl) => {
     assert.equal((await fetch(`${baseUrl}/api/agent/capabilities`)).status, 401);

@@ -917,3 +917,135 @@ test('reattaching cancels the cleanup and replays what the pty printed meanwhile
   shell.tick(1);
   assert.equal(shell.pty.killed, true);
 });
+
+/**
+ * Records spawns with a stubbed agy resolver, so no test depends on the
+ * Antigravity CLI installed on this machine.
+ */
+function antigravityRecorder(resumeSessionId: string | null, agyBinary: string) {
+  const recorder = spawnRecorder(resumeSessionId);
+  return {
+    calls: recorder.calls,
+    dependencies: { ...recorder.dependencies, resolveAntigravityBinary: () => agyBinary },
+  };
+}
+
+const welcomeText = (socket: ReturnType<typeof createFakeSocket>) =>
+  socket.frames
+    .map((frame) => JSON.parse(frame) as { type?: string; data?: unknown })
+    .filter((frame) => frame.type === 'output' && typeof frame.data === 'string')
+    .map((frame) => frame.data as string)
+    .join('');
+
+test('antigravity starts the resolved agy, quoted for bash and for PowerShell', (t) => {
+  if (os.platform() === 'win32') {
+    t.skip('asserts the bash launch first');
+    return;
+  }
+  const { calls, dependencies } = antigravityRecorder(null, "/home/it's me/.local/bin/agy");
+
+  launch(dependencies, { provider: 'antigravity' });
+  t.mock.method(os, 'platform', () => 'win32');
+  launch(dependencies, { provider: 'antigravity' });
+
+  assert.deepEqual(calls.map((call) => [call.shell, ...call.args]), [
+    ['bash', '-c', `'/home/it'\\''s me/.local/bin/agy'`],
+    ['powershell.exe', '-Command', `& '/home/it''s me/.local/bin/agy'`],
+  ]);
+});
+
+test('antigravity falls back to a bare agy when nothing is resolved', (t) => {
+  if (os.platform() === 'win32') {
+    t.skip('asserts the bash launch');
+    return;
+  }
+  const bare = antigravityRecorder(null, 'agy');
+  launch(bare.dependencies, { provider: 'antigravity' });
+  const empty = antigravityRecorder(null, '');
+  launch(empty.dependencies, { provider: 'antigravity' });
+
+  assert.deepEqual([...bare.calls, ...empty.calls].map((call) => call.command), ['agy', 'agy']);
+});
+
+test('antigravity resumes the conversation and falls back to a new one', (t) => {
+  if (os.platform() === 'win32') {
+    t.skip('asserts the bash launch first');
+    return;
+  }
+  const { calls, dependencies } = antigravityRecorder('agy-conversation-1', '/opt/agy/bin/agy');
+
+  launch(dependencies, { provider: 'antigravity', hasSession: true });
+  t.mock.method(os, 'platform', () => 'win32');
+  launch(dependencies, { provider: 'antigravity', hasSession: true });
+
+  assert.deepEqual(calls.map((call) => call.command), [
+    `'/opt/agy/bin/agy' --conversation "agy-conversation-1" || '/opt/agy/bin/agy'`,
+    `& '/opt/agy/bin/agy' --conversation "agy-conversation-1"; if ($LASTEXITCODE -ne 0) { & '/opt/agy/bin/agy' }`,
+  ]);
+});
+
+test('antigravity carries bypassPermissions into new and resumed launches', (t) => {
+  if (os.platform() === 'win32') {
+    t.skip('asserts the bash launch');
+    return;
+  }
+  const fresh = antigravityRecorder(null, 'agy');
+  launch(fresh.dependencies, { provider: 'antigravity', bypassPermissions: true });
+  const resumed = antigravityRecorder('agy-conversation-2', 'agy');
+  launch(resumed.dependencies, { provider: 'antigravity', hasSession: true, bypassPermissions: true });
+
+  assert.deepEqual([...fresh.calls, ...resumed.calls].map((call) => call.command), [
+    'agy --dangerously-skip-permissions',
+    'agy --conversation "agy-conversation-2" --dangerously-skip-permissions || agy --dangerously-skip-permissions',
+  ]);
+});
+
+test('antigravity never resumes an unsafe conversation id', (t) => {
+  if (os.platform() === 'win32') {
+    t.skip('asserts the bash launch');
+    return;
+  }
+  const { calls, dependencies } = antigravityRecorder('bad"; rm -rf ~; echo "', 'agy');
+  launch(dependencies, { provider: 'antigravity', hasSession: true });
+
+  assert.deepEqual(calls.map((call) => call.command), ['agy']);
+});
+
+test('antigravity runs an explicit initial command as given', () => {
+  const { calls, dependencies } = antigravityRecorder(null, '/opt/agy/bin/agy');
+  // hasSession keeps this an agent shell; without a session to resume the
+  // caller's own command is what runs.
+  launch(dependencies, { provider: 'antigravity', hasSession: true, initialCommand: 'agy conversations list' });
+
+  assert.deepEqual(calls.map((call) => call.command), ['agy conversations list']);
+});
+
+test('the welcome line names Antigravity, not Claude', () => {
+  const fresh = antigravityRecorder(null, 'agy');
+  const freshSocket = launch(fresh.dependencies, { provider: 'antigravity' });
+  const resumed = antigravityRecorder('agy-conversation-3', 'agy');
+  const resumedSocket = launch(resumed.dependencies, { provider: 'antigravity', hasSession: true });
+
+  assert.match(welcomeText(freshSocket), /Starting new Antigravity session in:/);
+  assert.match(welcomeText(resumedSocket), /Resuming Antigravity session agy-conversation-3 in:/);
+  assert.doesNotMatch(welcomeText(freshSocket) + welcomeText(resumedSocket), /Claude/);
+});
+
+test('an unknown provider gets a plain shell instead of Claude Code', () => {
+  const { calls, dependencies } = spawnRecorder('some-session');
+  const socket = launch(dependencies, { provider: 'future-provider', hasSession: true });
+  launch(dependencies, { provider: 'toString', hasSession: true, initialCommand: 'echo hi' });
+
+  assert.deepEqual(calls.map((call) => call.command), ['', 'echo hi']);
+  assert.doesNotMatch(welcomeText(socket), /Claude/);
+  assert.match(welcomeText(socket), /Starting terminal in:/);
+});
+
+test('a launch without a provider still starts Claude Code', () => {
+  const { calls, dependencies } = spawnRecorder(null);
+  const socket = launch(dependencies, {});
+
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].command, /^claude\b/);
+  assert.match(welcomeText(socket), /Starting new Claude session in:/);
+});
