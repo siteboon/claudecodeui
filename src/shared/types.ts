@@ -1523,7 +1523,50 @@ export type AgentContext = {
 };
 
 /** Identifier of a top-level section in the settings dialog; use it whenever a tab is stored, compared or requested so deep links, the sidebar and the command palette all agree on the same set of names. */
-export type SettingsMainTab = 'agents' | 'appearance' | 'git' | 'api' | 'voice' | 'tasks' | 'browser' | 'notifications' | 'plugins' | 'about';
+export type SettingsMainTab = 'agents' | 'appearance' | 'git' | 'api' | 'autoLearn' | 'voice' | 'tasks' | 'browser' | 'notifications' | 'plugins' | 'about';
+
+/** A CLI that Auto learn can hook; use it to key the Auto learn settings rows and the learner model each CLI's sessions are analysed with. */
+export type AutoLearnProvider = Extract<LLMProvider, 'claude' | 'codex'>;
+
+/** One CLI's row of the Auto learn settings as `GET /api/auto-learn` returns it: whether the CLI is set up, and whether its session hook is installed, in which file and with which command. `approval` is set on the Codex row while its hook is installed: Codex skips a user hook until the user has approved it (`needed`), and `unknown` means Codex could not be asked. `error` says why the hooks file could not be read, or why a hook would not run on this machine. */
+export type AutoLearnProviderStatus = {
+  provider: AutoLearnProvider;
+  available: boolean;
+  hookInstalled: boolean;
+  hookFilePath: string;
+  hookCommand?: string;
+  approval?: 'approved' | 'needed' | 'unknown';
+  error?: string;
+};
+
+/** The model that analyses the sessions of every CLI, and the CLI that runs it; `model` is an id of that CLI's own model catalog. Send it in a `PUT /api/auto-learn` to change the learner. */
+export type AutoLearnLearner = {
+  provider: AutoLearnProvider;
+  model: string;
+};
+
+/** The Auto learn settings state returned by `GET` and `PUT /api/auto-learn`; `enabled` is true while at least one CLI has the session hook installed, and `learner` is the one model that analyses every session. */
+export type AutoLearnStatus = {
+  enabled: boolean;
+  learner: AutoLearnLearner;
+  providers: AutoLearnProviderStatus[];
+};
+
+/** One change the Auto learn learner proposed, as `GET /api/auto-learn/proposals` returns it for a card in Settings. An `instruction` appends `text` to the instruction file at `targetPath`; a `skill` creates `targetPath` as the `SKILL.md` of a skill called `name`, with `description` and `text` as its body. `scope` says whether the target belongs to the project at `cwd` or to the user, and `reason` is the learner's one line on what in the session supports it. `targetImports` is set when approving an instruction creates `targetPath` as a new `CLAUDE.md` next to an `AGENTS.md`: the new file starts with those import lines, ahead of `text`. Send `id` back to approve or dismiss the proposal. */
+export type AutoLearnProposal = {
+  id: string;
+  createdAt: string;
+  provider: AutoLearnProvider;
+  cwd: string;
+  kind: 'instruction' | 'skill';
+  scope: 'project' | 'user';
+  text: string;
+  reason: string;
+  name?: string;
+  description?: string;
+  targetPath: string;
+  targetImports?: string[];
+};
 
 /** The coding-agent CLI a settings screen is configuring, aliasing LLMProvider so agent-scoped settings read as being about an agent rather than a chat model. */
 export type AgentProvider = LLMProvider;

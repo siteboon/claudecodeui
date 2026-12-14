@@ -1,5 +1,8 @@
-import { Settings, Sparkles, PanelLeftOpen, Bug, AlertTriangle } from 'lucide-react';
+import { Settings, Sparkles, PanelLeftOpen, Bug, AlertTriangle, GraduationCap } from 'lucide-react';
 import type { TFunction } from 'i18next';
+
+import { useAutoLearnProposalCount } from '@/shared/hooks/useAutoLearnProposalCount';
+import type { SettingsMainTab } from '@/shared/types';
 
 const DISCORD_INVITE_URL = 'https://discord.gg/buxwujPNRE';
 const GITHUB_ISSUES_URL = 'https://github.com/siteboon/claudecodeui/issues/new';
@@ -14,7 +17,7 @@ function DiscordIcon({ className }: { className?: string }) {
 
 type SidebarCollapsedProps = {
   onExpand: () => void;
-  onShowSettings: () => void;
+  onShowSettings: (tab?: SettingsMainTab) => void;
   updateAvailable: boolean;
   restartRequired: boolean;
   onShowVersionModal: () => void;
@@ -30,6 +33,8 @@ export default function SidebarCollapsed({
   onShowVersionModal,
   t,
 }: SidebarCollapsedProps) {
+  const proposalCount = useAutoLearnProposalCount();
+
   return (
     <div className="flex h-full w-12 flex-col items-center gap-1 bg-background/80 py-3 backdrop-blur-sm">
       {/* Expand button with brand logo */}
@@ -46,13 +51,26 @@ export default function SidebarCollapsed({
 
       {/* Settings */}
       <button
-        onClick={onShowSettings}
+        onClick={() => onShowSettings()}
         className="group flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-accent/80"
         aria-label={t('actions.settings')}
         title={t('actions.settings')}
       >
         <Settings className="h-4 w-4 text-muted-foreground transition-colors group-hover:text-foreground" />
       </button>
+
+      {/* Auto learn proposals that wait for a decision */}
+      {proposalCount > 0 && (
+        <button
+          onClick={() => onShowSettings('autoLearn')}
+          className="relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-accent/80"
+          aria-label={t('autoLearn.proposalsWaiting', { count: proposalCount })}
+          title={t('autoLearn.proposalsWaiting', { count: proposalCount })}
+        >
+          <GraduationCap className="h-4 w-4 text-blue-500" />
+          <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" />
+        </button>
+      )}
 
       {/* Report Issue */}
       <a
