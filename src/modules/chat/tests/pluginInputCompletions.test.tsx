@@ -1,30 +1,41 @@
 import assert from 'node:assert/strict';
 
-import { useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import type { KeyboardEvent, RefObject } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 
-import type { Plugin } from '@/shared/types';
+import type { Plugin, Project } from '@/shared/types';
 import type { PluginCompletionItem } from '@/modules/plugins';
 
 const testState = vi.hoisted(() => ({
   plugins: [] as Plugin[],
   fetch: vi.fn(),
+  getFiles: vi.fn(),
 }));
+
+const mockMatchPluginInputCompletion = (plugins: Plugin[], text: string) => {
+  if (plugins.length === 0) return null;
+  const match = /(?:^|\s)(#)([^\s]*)$/.exec(text);
+  if (!match) return null;
+  const tokenStart = match.index + match[0].length - match[1].length - match[2].length;
+  return { trigger: '#', query: match[2], tokenStart, plugins };
+};
 
 vi.mock('@/modules/plugins', () => ({
   useOptionalPlugins: () => testState.plugins,
-  matchPluginInputCompletion: (plugins: Plugin[], text: string) => {
-    if (plugins.length === 0) return null;
-    const match = /(?:^|\s)(#)([^\s]*)$/.exec(text);
-    if (!match) return null;
-    return { trigger: '#', query: match[2], tokenStart: match.index + match[0].lastIndexOf('#'), plugins };
-  },
+  matchPluginInputCompletion: mockMatchPluginInputCompletion,
   fetchPluginCompletions: (...args: unknown[]) => testState.fetch(...args),
 }));
 
+vi.mock('@/shared/api', () => ({
+  api: {
+    getFiles: (...args: unknown[]) => testState.getFiles(...args),
+  },
+}));
+
 const { usePluginInputCompletions } = await import('@/modules/chat/hooks/usePluginInputCompletions');
+const { useFileMentions } = await import('@/modules/chat/hooks/useFileMentions');
 
 const plugin: Plugin = {
   name: 'keyboard', displayName: 'Keyboard', version: '1.0.0', description: '', author: '', icon: 'Puzzle',
@@ -48,21 +59,33 @@ const key = (value: string, isComposing = false) => ({
   nativeEvent: { isComposing },
 }) as unknown as KeyboardEvent<HTMLTextAreaElement>;
 
-function useCompletionHarness(initialInput: string) {
+function useCompletionHarness(
+  initialInput: string,
+  options: { debounceMs?: number; textareaRef?: RefObject<HTMLTextAreaElement> } = {},
+) {
   const [input, setInput] = useState(initialInput);
   const [cursorPosition, setCursorPosition] = useState(initialInput.indexOf(' suffix') >= 0
     ? initialInput.indexOf(' suffix')
     : initialInput.length);
   const completion = usePluginInputCompletions({
-    input, cursorPosition, setCursorPosition, setInput,
-    textareaRef: { current: null }, selectedProject: null, sessionId: null, provider: 'codex',
-    isCommandMenuOpen: false, isFileDropdownOpen: false,
+    input,
+    cursorPosition,
+    setCursorPosition,
+    setInput,
+    textareaRef: options.textareaRef ?? { current: null },
+    selectedProject: null,
+    sessionId: null,
+    provider: 'codex',
+    isCommandMenuOpen: false,
+    debounceMs: options.debounceMs ?? 0,
   });
   return {
     input,
-    replaceInput(value: string) {
+    cursorPosition,
+    setCursorPosition,
+    replaceInput(value: string, nextCursor = value.length) {
       setInput(value);
-      setCursorPosition(value.length);
+      setCursorPosition(nextCursor);
     },
     ...completion,
   };
@@ -72,6 +95,15 @@ beforeEach(() => {
   testState.plugins = [plugin];
   testState.fetch.mockReset();
   testState.fetch.mockResolvedValue(items);
+  testState.getFiles.mockReset();
+  testState.getFiles.mockResolvedValue({
+    ok: true,
+    json: async () => [{ type: 'file', name: 'host.ts', path: '/repo/host.ts' }],
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('usePluginInputCompletions', () => {
@@ -84,6 +116,13 @@ describe('usePluginInputCompletions', () => {
     assert.equal(view.result.current.selectedPluginCompletionIndex, 0);
     act(() => { view.result.current.handlePluginCompletionKeyDown(key('Tab')); });
     assert.equal(view.result.current.input, 'prefix #alpha  suffix');
+  });
+
+  it('replaces the complete token when the trigger character repeats inside the query', async () => {
+    const view = renderHook(() => useCompletionHarness('#a#b'));
+    await waitFor(() => assert.equal(view.result.current.showPluginCompletions, true));
+    act(() => { view.result.current.handlePluginCompletionKeyDown(key('Enter')); });
+    assert.equal(view.result.current.input, '#alpha ');
   });
 
   it('handles Enter and Escape, and leaves IME candidate keys untouched', async () => {
@@ -131,5 +170,113 @@ describe('usePluginInputCompletions', () => {
     testState.plugins = [];
     act(() => { view.result.current.replaceInput('#none'); });
     await waitFor(() => assert.equal(view.result.current.showPluginCompletions, false));
+  });
+
+  it('debounces rapid edits and cancels pending timers on unmount', async () => {
+    vi.useFakeTimers();
+    const view = renderHook(
+      ({ input }: { input: string }) => usePluginInputCompletions({
+        input,
+        cursorPosition: input.length,
+        setCursorPosition: () => {},
+        setInput: () => {},
+        textareaRef: { current: null },
+        selectedProject: null,
+        sessionId: null,
+        provider: 'codex',
+        isCommandMenuOpen: false,
+      }),
+      { initialProps: { input: '#a' } },
+    );
+
+    act(() => { vi.advanceTimersByTime(50); });
+    view.rerender({ input: '#ab' });
+    act(() => { vi.advanceTimersByTime(50); });
+    view.rerender({ input: '#abc' });
+    assert.equal(testState.fetch.mock.calls.length, 0);
+
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await Promise.resolve();
+    });
+    assert.equal(testState.fetch.mock.calls.length, 1);
+    assert.equal((testState.fetch.mock.calls[0][0] as { context: { query: string } }).context.query, 'abc');
+
+    view.rerender({ input: '#abcd' });
+    view.unmount();
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+      await Promise.resolve();
+    });
+    assert.equal(testState.fetch.mock.calls.length, 1);
+  });
+
+  it('preserves text after the caret when keyboard navigation moves selectionStart left', async () => {
+    const textarea = document.createElement('textarea');
+    textarea.value = '#ab';
+    textarea.setSelectionRange(3, 3);
+    const textareaRef: RefObject<HTMLTextAreaElement> = { current: textarea };
+
+    const view = renderHook(() => useCompletionHarness('#ab', { textareaRef }));
+    await waitFor(() => assert.equal(view.result.current.showPluginCompletions, true));
+
+    // Simulate ArrowLeft moving the caret before `b` without changing the input text.
+    textarea.setSelectionRange(2, 2);
+    act(() => {
+      view.result.current.handlePluginCompletionKeyDown(key('Enter'));
+    });
+    assert.equal(view.result.current.input, '#alpha b');
+  });
+
+  it('lets plugin-owned tokens containing @ take precedence over file mentions while keeping standalone @host working', async () => {
+    const project: Project = { projectId: 'p1', displayName: 'Repo', fullPath: '/repo' };
+    const view = renderHook(() => {
+      const [input, setInput] = useState('#user@host');
+      const textareaRef = useRef<HTMLTextAreaElement>(null);
+      const isTokenOwnedElsewhere = useCallback(
+        (textBeforeCursor: string) => mockMatchPluginInputCompletion(testState.plugins, textBeforeCursor) !== null,
+        [],
+      );
+      const mentions = useFileMentions({
+        selectedProject: project,
+        input,
+        setInput,
+        textareaRef,
+        isTokenOwnedElsewhere,
+      });
+      const completions = usePluginInputCompletions({
+        input,
+        cursorPosition: mentions.cursorPosition,
+        setCursorPosition: mentions.setCursorPosition,
+        setInput,
+        textareaRef,
+        selectedProject: project,
+        sessionId: null,
+        provider: 'codex',
+        isCommandMenuOpen: false,
+        debounceMs: 0,
+      });
+      return {
+        input,
+        type(next: string) {
+          setInput(next);
+          mentions.setCursorPosition(next.length);
+        },
+        mentions,
+        completions,
+      };
+    });
+
+    act(() => { view.result.current.type('#user@host'); });
+    await waitFor(() => assert.equal(view.result.current.completions.showPluginCompletions, true));
+    assert.equal(view.result.current.mentions.showFileDropdown, false);
+    assert.equal(
+      (testState.fetch.mock.calls.at(-1)?.[0] as { context?: { query?: string } } | undefined)?.context?.query,
+      'user@host',
+    );
+
+    act(() => { view.result.current.type('@host'); });
+    await waitFor(() => assert.equal(view.result.current.mentions.showFileDropdown, true));
+    assert.equal(view.result.current.completions.showPluginCompletions, false);
   });
 });

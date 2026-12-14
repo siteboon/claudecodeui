@@ -23,6 +23,8 @@ type UseFileMentionsOptions = {
   input: string;
   setInput: Dispatch<SetStateAction<string>>;
   textareaRef: RefObject<HTMLTextAreaElement>;
+  /** Returns true when another completion source (such as an enabled plugin trigger) owns the active token. */
+  isTokenOwnedElsewhere?: (textBeforeCursor: string) => boolean;
 };
 
 const flattenFileTree = (files: ProjectFileNode[], basePath = ''): MentionableFile[] => {
@@ -54,7 +56,13 @@ const haveSameFiles = (left: MentionableFile[], right: MentionableFile[]) =>
     (file, index) => file.path === right[index].path && file.relativePath === right[index].relativePath,
   );
 
-export function useFileMentions({ selectedProject, input, setInput, textareaRef }: UseFileMentionsOptions) {
+export function useFileMentions({
+  selectedProject,
+  input,
+  setInput,
+  textareaRef,
+  isTokenOwnedElsewhere,
+}: UseFileMentionsOptions) {
   const projectId = selectedProject?.projectId;
   const [fileList, setFileList] = useState<MentionableFile[]>([]);
   const [fileMentions, setFileMentions] = useState<string[]>([]);
@@ -137,6 +145,14 @@ export function useFileMentions({ selectedProject, input, setInput, textareaRef 
 
   useEffect(() => {
     const textBeforeCursor = input.slice(0, cursorPosition);
+    // Defer to plugin completions whenever an enabled plugin trigger owns the active token
+    // (for example `#user@host`), while leaving standalone `@host` mentions unaffected.
+    if (isTokenOwnedElsewhere?.(textBeforeCursor)) {
+      setShowFileDropdown(false);
+      setAtSymbolPosition(-1);
+      return;
+    }
+
     const lastAtIndex = textBeforeCursor.lastIndexOf('@');
 
     if (lastAtIndex === -1) {
@@ -164,8 +180,10 @@ export function useFileMentions({ selectedProject, input, setInput, textareaRef 
       )
       .slice(0, 10);
 
-    setFilteredFiles(matchingFiles);
-  }, [input, cursorPosition, fileList]);
+    setFilteredFiles((previousFiles) =>
+      haveSameFiles(previousFiles, matchingFiles) ? previousFiles : matchingFiles,
+    );
+  }, [input, cursorPosition, fileList, isTokenOwnedElsewhere]);
 
   const activeFileMentions = useMemo(() => {
     if (!input || fileMentions.length === 0) {

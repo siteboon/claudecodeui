@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -8,6 +8,7 @@ import type {
   MouseEvent,
   ReactNode,
   RefObject,
+  SyntheticEvent,
   TouchEvent,
 } from 'react';
 import { EraserIcon, PaperclipIcon, MessageSquareIcon, XIcon, Loader2, PencilIcon } from 'lucide-react';
@@ -135,6 +136,7 @@ type ChatComposerProps = {
   onVoiceTranscript?: (text: string, send?: boolean) => void;
   onInputChange: (event: ChangeEvent<HTMLTextAreaElement>) => void;
   onTextareaClick: (event: MouseEvent<HTMLTextAreaElement>) => void;
+  onTextareaSelect?: (event: SyntheticEvent<HTMLTextAreaElement>) => void;
   onTextareaKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   onTextareaPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
   onTextareaScrollSync: (target: HTMLTextAreaElement) => void;
@@ -221,6 +223,7 @@ export default function ChatComposer({
   onVoiceTranscript,
   onInputChange,
   onTextareaClick,
+  onTextareaSelect,
   onTextareaKeyDown,
   onTextareaPaste,
   onTextareaScrollSync,
@@ -232,6 +235,17 @@ export default function ChatComposer({
   sendByCtrlEnter,
 }: ChatComposerProps) {
   const { t } = useTranslation('chat');
+  const pluginCompletionListboxId = useId();
+  const hasOpenPluginCompletions = showPluginCompletions && pluginCompletionItems.length > 0;
+  const getPluginCompletionOptionId = useCallback(
+    (index: number) => `${pluginCompletionListboxId}-option-${index}`,
+    [pluginCompletionListboxId],
+  );
+  const activePluginCompletionId = hasOpenPluginCompletions
+    && selectedPluginCompletionIndex >= 0
+    && selectedPluginCompletionIndex < pluginCompletionItems.length
+    ? getPluginCompletionOptionId(selectedPluginCompletionIndex)
+    : undefined;
   const fileDropdownRef = useRef<HTMLDivElement | null>(null);
   const selectedFileRef = useRef<HTMLDivElement | null>(null);
   const commandMenuPosition = useMemo(() => {
@@ -435,6 +449,8 @@ export default function ChatComposer({
           selectedIndex={selectedPluginCompletionIndex}
           onSelect={onSelectPluginCompletion}
           isOpen={showPluginCompletions}
+          listboxId={pluginCompletionListboxId}
+          getOptionId={getPluginCompletionOptionId}
         />
 
         <PromptInput
@@ -499,12 +515,17 @@ export default function ChatComposer({
               value={input}
               onChange={onInputChange}
               onClick={onTextareaClick}
+              onSelect={onTextareaSelect}
+              onKeyUp={onTextareaSelect}
               onKeyDown={onTextareaKeyDown}
               onPaste={onTextareaPaste}
               onScroll={(event) => onTextareaScrollSync(event.target as HTMLTextAreaElement)}
               onFocus={() => onInputFocusChange?.(true)}
               onBlur={() => onInputFocusChange?.(false)}
               onInput={onTextareaInput}
+              aria-expanded={hasOpenPluginCompletions}
+              aria-controls={hasOpenPluginCompletions ? pluginCompletionListboxId : undefined}
+              aria-activedescendant={activePluginCompletionId}
               placeholder={placeholder}
             />
         </PromptInputBody>

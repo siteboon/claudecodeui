@@ -20,10 +20,11 @@ type UsePluginInputCompletionsArgs = {
   provider: LLMProvider | null;
   providerModelCatalog?: Partial<Record<LLMProvider, ProviderModelsDefinition>>;
   isCommandMenuOpen: boolean;
-  isFileDropdownOpen: boolean;
+  debounceMs?: number;
 };
 
 const EMPTY_PROVIDER_MODEL_CATALOG: Partial<Record<LLMProvider, ProviderModelsDefinition>> = {};
+const COMPLETION_DEBOUNCE_MS = 120;
 
 /** Owns plugin completion matching, async loading, selection and keyboard insertion for the chat composer. */
 export function usePluginInputCompletions({
@@ -37,7 +38,7 @@ export function usePluginInputCompletions({
   provider,
   providerModelCatalog = EMPTY_PROVIDER_MODEL_CATALOG,
   isCommandMenuOpen,
-  isFileDropdownOpen,
+  debounceMs = COMPLETION_DEBOUNCE_MS,
 }: UsePluginInputCompletionsArgs) {
   const plugins = useOptionalPlugins();
   // Results are retained for keyboard and pointer selection until the active token changes.
@@ -52,7 +53,10 @@ export function usePluginInputCompletions({
 
   useEffect(() => {
     const requestId = ++requestIdRef.current;
-    if (isCommandMenuOpen || isFileDropdownOpen) {
+    // The slash-command menu can be opened manually regardless of the active token, so it takes priority.
+    // File mentions defer to plugin-owned tokens (e.g. `#user@host`) inside useFileMentions, and `@` is
+    // reserved so standalone `@host` mentions never match a plugin trigger.
+    if (isCommandMenuOpen) {
       matchRef.current = null;
       setShowPluginCompletions(false);
       setPluginCompletionItems([]);
@@ -76,35 +80,51 @@ export function usePluginInputCompletions({
       return;
     }
     suppressedTokenRef.current = null;
-    // Never leave results for the previous token selectable while this request is in flight.
+    // Never leave results for the previous token selectable while this request is pending or in flight.
     setShowPluginCompletions(false);
     setPluginCompletionItems([]);
 
-    void fetchPluginCompletions({
-      plugins: match.plugins,
-      context: {
-        trigger: match.trigger,
-        query: match.query,
-        textBeforeCursor,
-        project: selectedProject
-          ? { name: selectedProject.displayName || selectedProject.projectId, path: selectedProject.fullPath || selectedProject.path || '' }
-          : null,
-        sessionId,
-        provider,
-      },
-      providerModelCatalog,
-    }).then((items) => {
-      if (requestIdRef.current !== requestId) return;
-      setPluginCompletionItems(items);
-      setSelectedPluginCompletionIndex(0);
-      setShowPluginCompletions(items.length > 0);
-    });
-  }, [cursorPosition, input, isCommandMenuOpen, isFileDropdownOpen, plugins, provider, providerModelCatalog, selectedProject, sessionId]);
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled || requestIdRef.current !== requestId) return;
+      void fetchPluginCompletions({
+        plugins: match.plugins,
+        context: {
+          trigger: match.trigger,
+          query: match.query,
+          textBeforeCursor,
+          project: selectedProject
+            ? { name: selectedProject.displayName || selectedProject.projectId, path: selectedProject.fullPath || selectedProject.path || '' }
+            : null,
+          sessionId,
+          provider,
+        },
+        providerModelCatalog,
+      }).then((items) => {
+        if (cancelled || requestIdRef.current !== requestId) return;
+        setPluginCompletionItems(items);
+        setSelectedPluginCompletionIndex(0);
+        setShowPluginCompletions(items.length > 0);
+      });
+    }, debounceMs);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [cursorPosition, debounceMs, input, isCommandMenuOpen, plugins, provider, providerModelCatalog, selectedProject, sessionId]);
 
   const selectPluginCompletion = useCallback((item: PluginCompletionItem) => {
-    const match = matchRef.current;
+    const textarea = textareaRef.current;
+    const hasLiveSelection = textarea !== null
+      && textarea.value === input
+      && typeof textarea.selectionStart === 'number';
+    const effectiveCursor = hasLiveSelection ? textarea.selectionStart : cursorPosition;
+    const match = hasLiveSelection && effectiveCursor !== cursorPosition
+      ? matchPluginInputCompletion(plugins, input.slice(0, effectiveCursor))
+      : matchRef.current;
     if (!match) return;
-    const nextInput = `${input.slice(0, match.tokenStart)}${item.insertText}${input.slice(cursorPosition)}`;
+    const nextInput = `${input.slice(0, match.tokenStart)}${item.insertText}${input.slice(effectiveCursor)}`;
     const nextCursor = match.tokenStart + item.insertText.length;
     suppressedTokenRef.current = item.keepOpen ? null : `${match.tokenStart}:${item.insertText}`;
     setInput(nextInput);
@@ -114,7 +134,7 @@ export function usePluginInputCompletions({
       textareaRef.current?.setSelectionRange(nextCursor, nextCursor);
       textareaRef.current?.focus();
     });
-  }, [cursorPosition, input, setCursorPosition, setInput, textareaRef]);
+  }, [cursorPosition, input, plugins, setCursorPosition, setInput, textareaRef]);
 
   const handlePluginCompletionKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
     if (event.nativeEvent?.isComposing) return false;

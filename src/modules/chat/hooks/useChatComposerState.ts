@@ -7,6 +7,7 @@ import type {
   KeyboardEvent,
   MouseEvent,
   SetStateAction,
+  SyntheticEvent,
   TouchEvent,
 } from 'react';
 import { useDropzone } from 'react-dropzone';
@@ -38,6 +39,7 @@ import { useInputHistory } from '@/modules/chat/hooks/useInputHistory';
 import { useSlashCommands } from '@/modules/chat/hooks/useSlashCommands';
 import { useAskSideQuestion } from '@/modules/chat/hooks/useSideQuestions';
 import { usePluginInputCompletions } from '@/modules/chat/hooks/usePluginInputCompletions';
+import { matchPluginInputCompletion, useOptionalPlugins } from '@/modules/plugins';
 
 type UseChatComposerStateArgs = {
   selectedProject: Project | null;
@@ -707,6 +709,12 @@ export function useChatComposerState({
     onExecuteCommand: executeCommand,
   });
 
+  const plugins = useOptionalPlugins();
+  const isPluginTokenActive = useCallback(
+    (textBeforeCursor: string) => matchPluginInputCompletion(plugins, textBeforeCursor) !== null,
+    [plugins],
+  );
+
   const {
     showFileDropdown,
     filteredFiles,
@@ -721,6 +729,7 @@ export function useChatComposerState({
     input,
     setInput,
     textareaRef,
+    isTokenOwnedElsewhere: isPluginTokenActive,
   });
 
   const {
@@ -740,7 +749,6 @@ export function useChatComposerState({
     provider,
     providerModelCatalog,
     isCommandMenuOpen: showCommandMenu,
-    isFileDropdownOpen: showFileDropdown,
   });
 
   const syncInputOverlayScroll = useCallback((target: HTMLTextAreaElement) => {
@@ -1922,6 +1930,13 @@ export function useChatComposerState({
     [setCursorPosition],
   );
 
+  const handleTextareaSelect = useCallback(
+    (event: SyntheticEvent<HTMLTextAreaElement>) => {
+      setCursorPosition(event.currentTarget.selectionStart);
+    },
+    [setCursorPosition],
+  );
+
   const handleTextareaInput = useCallback(
     (event: FormEvent<HTMLTextAreaElement>) => {
       const target = event.currentTarget;
@@ -2082,6 +2097,7 @@ export function useChatComposerState({
     handleKeyDown,
     handlePaste,
     handleTextareaClick,
+    handleTextareaSelect,
     handleTextareaInput,
     syncInputOverlayScroll,
     handleClearInput,

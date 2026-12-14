@@ -25,7 +25,7 @@ export function matchPluginInputCompletion(
         : new RegExp(`^\\s*(${escapeRegExp(trigger)})([^\\s]*)$`);
       const match = pattern.exec(textBeforeCursor);
       if (!match) continue;
-      const tokenStart = match.index + match[0].lastIndexOf(match[1]);
+      const tokenStart = match.index + match[0].length - match[1].length - match[2].length;
       const key = `${trigger}:${tokenStart}:${match[2]}`;
       const existing = matches.get(key);
       if (existing) {
