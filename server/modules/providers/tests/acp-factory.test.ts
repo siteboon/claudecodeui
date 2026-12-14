@@ -65,6 +65,17 @@ test('resolveCliBinary returns the matched PATH executable before fallback dirs'
   assert.ok(!checked.includes(fallback), 'fallback dirs are not consulted once PATH has the binary');
 });
 
+test('resolveCliBinary resolves a match on a relative PATH entry to an absolute path', () => {
+  const relative = path.join('bin', 'fakeagent');
+  const resolved = resolveCliBinary(spec, {
+    env: { PATH: 'bin' },
+    homeDirectory: '/home/u',
+    isExecutable: (filePath) => filePath === relative,
+  });
+  assert.equal(resolved, path.resolve(relative));
+  assert.ok(path.isAbsolute(resolved));
+});
+
 test('resolveCliBinary tries home fallback dirs in order, then falls back to the bare name', () => {
   const second = path.join('/home/u', '.fake', 'bin', 'fakeagent');
   const checked: string[] = [];
@@ -127,11 +138,17 @@ type Frame = { id?: number | string; method?: string; params?: unknown };
 type Reply = { result?: unknown; error?: { code: number; message: string } };
 
 /** A fake ACP agent that answers each request with `answer(method)` and logs lifecycle events. */
-function fakeAgent(answer: (method: string) => Reply, events: string[] = []) {
+function fakeAgent(
+  answer: (method: string, spawn: number) => Reply,
+  events: string[] = [],
+  /** Optional hold before replying, per spawn (1-based) and method. */
+  gate?: (spawn: number, method: string) => Promise<void> | undefined,
+) {
   const calls: string[] = [];
   let spawns = 0;
   const spawnProcess = (command: string) => {
     spawns += 1;
+    const spawnIndex = spawns;
     events.push(`spawn:${command}`);
     const child = new EventEmitter() as ChildProcess;
     const stdin = new PassThrough();
@@ -153,7 +170,11 @@ function fakeAgent(answer: (method: string) => Reply, events: string[] = []) {
       const frame = JSON.parse(line) as Frame;
       if (frame.id === undefined || !frame.method) return;
       calls.push(frame.method);
-      stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: frame.id, ...answer(frame.method) })}\n`);
+      const method = frame.method;
+      const reply = () => stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: frame.id, ...answer(method, spawnIndex) })}\n`);
+      const hold = gate?.(spawnIndex, method);
+      if (hold) void hold.then(reply);
+      else reply();
     });
     return child;
   };
@@ -248,6 +269,29 @@ test('a signed-out probe uses the sign-in hint and a short cache', async () => {
   });
   assert.equal(other.authenticated, false);
   assert.match(other.error ?? '', /agent crashed/);
+});
+
+test('an older probe that settles after a forced refresh does not overwrite its result', async () => {
+  const probe = createAcpAccountProbe({ preset: fakePreset(), signInHint: 'hint' });
+  let releaseFirst!: () => void;
+  const firstHeld = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  // Spawn 1 is signed out and held on session/new; spawn 2 (the forced refresh) is signed in.
+  const agent = fakeAgent(
+    (method, spawn) => (spawn === 1 ? signedOut(method) : signedIn(method)),
+    [],
+    (spawn, method) => (spawn === 1 && method === 'session/new' ? firstHeld : undefined),
+  );
+  const deps = { spawnProcess: agent.spawnProcess, now: () => 0, deleteSession: noDelete };
+
+  const older = probe.get({}, deps);
+  const forced = await probe.get({ force: true }, deps);
+  assert.equal(forced.authenticated, true);
+  releaseFirst();
+  assert.equal((await older).authenticated, false, 'the older caller still gets its own answer');
+
+  const next = await probe.get({}, deps);
+  assert.equal(next.authenticated, true, 'the cache keeps the newer forced result');
+  assert.equal(agent.spawns(), 2);
 });
 
 test('concurrent callers share one probe; reset clears the cache', async () => {

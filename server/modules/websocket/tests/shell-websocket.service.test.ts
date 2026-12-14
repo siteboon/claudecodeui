@@ -918,6 +918,37 @@ test('reattaching cancels the cleanup and replays what the pty printed meanwhile
   assert.equal(shell.pty.killed, true);
 });
 
+test('a reconnect reattaches only a pty of the same provider', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  t.mock.method(console, 'log', () => undefined);
+  const ptys: ReturnType<typeof createFakePty>[] = [];
+  const providers: string[] = [];
+  const dependencies = {
+    resolveProviderSessionId: () => null,
+    resolveCodexCommandLine: () => null,
+    resolveAntigravityBinary: () => 'agy',
+    spawnPty: (_shell: string, args: string | string[]) => {
+      providers.push(String(Array.isArray(args) ? args[args.length - 1] : args));
+      const pty = createFakePty();
+      ptys.push(pty);
+      return pty as never;
+    },
+  };
+  t.after(() => ptys.forEach((pty) => pty.emitExit()));
+  // No session selected yet: every provider shares the `default` session slot.
+  const init = { sessionId: null, projectPath: path.join(os.tmpdir(), `pty-key-${randomUUID()}`) };
+  fs.mkdirSync(init.projectPath, { recursive: true });
+  t.after(() => fs.rmSync(init.projectPath, { recursive: true, force: true }));
+
+  launch(dependencies, { ...init, provider: 'claude' }, init.projectPath).emit('close');
+  launch(dependencies, { ...init, provider: 'antigravity' }, init.projectPath).emit('close');
+  launch(dependencies, { ...init, provider: 'claude' }, init.projectPath);
+
+  assert.equal(ptys.length, 2, 'antigravity gets its own pty; claude reattaches to the first');
+  assert.match(providers[0], /claude/);
+  assert.match(providers[1], /agy/);
+});
+
 /**
  * Records spawns with a stubbed agy resolver, so no test depends on the
  * Antigravity CLI installed on this machine.

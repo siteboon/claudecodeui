@@ -678,7 +678,10 @@ export function handleShellConnection(
           isPlainShell && initialCommand
             ? `_cmd_${Buffer.from(initialCommand).toString('base64').slice(0, 16)}`
             : '';
-        ptySessionKey = `${projectPath}_${sessionId ?? 'default'}${commandSuffix}`;
+        // The provider (or plain-shell mode) is part of the key so a reconnect never
+        // reattaches, say, a detached Claude CLI when Antigravity was requested.
+        const shellMode = isPlainShell ? 'plain-shell' : provider;
+        ptySessionKey = `${projectPath}_${sessionId ?? 'default'}_${shellMode}${commandSuffix}`;
 
         if (isLoginCommand || forceRestart) {
           const oldSession = ptySessionsMap.get(ptySessionKey);

@@ -47,7 +47,8 @@ export function resolveCliBinary(spec: CliBinarySpec, dependencies: BinaryResolu
     if (!directory) continue;
     for (const extension of extensions) {
       const candidate = path.join(directory, `${spec.name}${extension.toLowerCase()}`);
-      if (isExecutable(candidate)) return candidate;
+      // A relative PATH entry (e.g. `bin`) would break once the agent is spawned from another cwd.
+      if (isExecutable(candidate)) return path.resolve(candidate);
     }
   }
 

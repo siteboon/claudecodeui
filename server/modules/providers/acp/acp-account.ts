@@ -211,6 +211,9 @@ export type AcpAccountProbe = {
 export function createAcpAccountProbe(config: AcpAccountProbeConfig): AcpAccountProbe {
   let cached: { value: AcpAccount; at: number } | null = null;
   let inflight: Promise<AcpAccount> | null = null;
+  // Bumped by every probe start; only the newest probe may write the cache, so an
+  // older probe that settles after a forced refresh cannot overwrite its result.
+  let probeGeneration = 0;
   return {
     signInHint: config.signInHint,
     async get(options = {}, dependencies = {}) {
@@ -222,9 +225,10 @@ export function createAcpAccountProbe(config: AcpAccountProbeConfig): AcpAccount
         if (now - cached.at < ttl) return cached.value;
       }
       if (!options.force && inflight) return inflight;
+      const generation = ++probeGeneration;
       const probeRun = runProbe(config, dependencies)
         .then((value) => {
-          cached = { value, at: (dependencies.now ?? Date.now)() };
+          if (generation === probeGeneration) cached = { value, at: (dependencies.now ?? Date.now)() };
           return value;
         })
         .finally(() => {
@@ -236,6 +240,7 @@ export function createAcpAccountProbe(config: AcpAccountProbeConfig): AcpAccount
     reset() {
       cached = null;
       inflight = null;
+      probeGeneration += 1;
     },
   };
 }
