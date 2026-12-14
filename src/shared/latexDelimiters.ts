@@ -59,7 +59,8 @@ type DelimiterEdit = { start: number; end: number; value: string };
 
 /**
  * Used by chat's <Markdown> on every message body, after
- * normalizeInlineCodeFences has settled the code spans this reads.
+ * normalizeInlineCodeFences has settled the code spans this reads, and by the
+ * code-editor module's MarkdownPreview on the file it previews.
  */
 export function normalizeLatexDelimiters(text: string): string {
   if (!text || typeof text !== 'string' || !LATEX_OPENER_PATTERN.test(text)) {

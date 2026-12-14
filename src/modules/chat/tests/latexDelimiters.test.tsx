@@ -5,7 +5,7 @@ import { test, vi } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { normalizeLatexDelimiters } from '@/modules/chat/utils/latexDelimiters';
+import { normalizeLatexDelimiters } from '@/shared/latexDelimiters';
 import { splitStreamingMarkdown } from '@/modules/chat/utils/streamingMarkdown';
 
 /**
