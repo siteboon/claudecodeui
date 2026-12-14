@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createForgeDetector } from '@/modules/forges/forge-detection.service.js';
-import { createForgejoPullRequest, getBranchWebUrl } from '@/modules/forges/forgejo-api.service.js';
+import {
+  createForgejoPullRequest,
+  getBranchWebUrl,
+  getForgejoDefaultBranch,
+} from '@/modules/forges/forgejo-api.service.js';
 import { buildTokenCredentialEnvironment, getTokenCredentialOrigin } from '@/modules/forges/git-credentials.service.js';
 import {
   getRepositoryWebUrl,
@@ -222,6 +226,114 @@ test('createForgejoPullRequest surfaces Forgejo\'s error message', async () => {
       token: 't', head: 'h', base: 'main', title: 'x', body: 'y',
     }, fakeFetch),
     /Forgejo API error \(409\): pull request already exists/,
+  );
+});
+
+/** A fetch stand-in that answers every request with one JSON response. */
+function createJsonFetch(status: number, payload: unknown): typeof fetch {
+  return (async () => new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })) as unknown as typeof fetch;
+}
+
+test('a rejected token is never echoed back from Forgejo\'s 401 answer', async () => {
+  // What Forgejo 17 really sends for an unknown token: its value, three times over.
+  const forgejoUnauthorizedBody = {
+    message: 'token is malformed: token contains an invalid number of segments\n'
+      + 'access token does not exist [sha: wrong-instance-secret]\n'
+      + 'task with token "wrong-instance-secret": resource does not exist',
+  };
+  const target = {
+    instanceUrl: 'https://codeberg.org',
+    repository: parseRepositoryUrl('https://codeberg.org/team/repo')!,
+    token: 'wrong-instance-secret',
+  };
+
+  for (const call of [
+    () => createForgejoPullRequest(
+      { ...target, head: 'h', base: 'main', title: 'x', body: 'y' },
+      createJsonFetch(401, forgejoUnauthorizedBody),
+    ),
+    () => getForgejoDefaultBranch(target, createJsonFetch(401, forgejoUnauthorizedBody)),
+  ]) {
+    await assert.rejects(call, (error: Error) => {
+      assert.match(error.message, /Forgejo API error \(401\): the access token was rejected/);
+      assert.equal(error.message.includes('wrong-instance-secret'), false);
+      return true;
+    });
+  }
+});
+
+test('Forgejo error explanations are flattened, capped and stripped of the token', async () => {
+  const fakeFetch = createJsonFetch(403, {
+    message: `first line\n  second line mentions forgejo-secret ${'x'.repeat(400)}`,
+  });
+
+  await assert.rejects(
+    getForgejoDefaultBranch({
+      instanceUrl: 'https://codeberg.org',
+      repository: parseRepositoryUrl('https://codeberg.org/team/repo')!,
+      token: 'forgejo-secret',
+    }, fakeFetch),
+    (error: Error) => {
+      assert.match(error.message, /^Forgejo API error \(403\): first line second line mentions \[redacted\] x+$/);
+      assert.equal(error.message.includes('forgejo-secret'), false);
+      assert.equal(error.message.length, 'Forgejo API error (403): '.length + 300);
+      return true;
+    },
+  );
+});
+
+test('createForgejoPullRequest says what a 404 can mean', async () => {
+  await assert.rejects(
+    createForgejoPullRequest({
+      instanceUrl: 'https://codeberg.org',
+      repository: parseRepositoryUrl('https://codeberg.org/team/repo')!,
+      token: 't', head: 'feature/x', base: 'trunk', title: 'x', body: 'y',
+    }, createJsonFetch(404, { message: "The target couldn't be found." })),
+    /Forgejo API error \(404\): The target couldn't be found\. Check that the repository exists, that the token can access it, and that the branches "feature\/x" and "trunk" exist\./,
+  );
+});
+
+test('getForgejoDefaultBranch reads the repository from the instance API with the token', async () => {
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const fakeFetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return new Response(JSON.stringify({ default_branch: 'master', full_name: 'team/repo' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as unknown as typeof fetch;
+
+  const defaultBranch = await getForgejoDefaultBranch({
+    instanceUrl: 'https://example.com/forgejo',
+    repository: parseRepositoryUrl('git@example.com:team/repo.git')!,
+    token: 'forgejo-secret',
+  }, fakeFetch);
+
+  assert.equal(defaultBranch, 'master');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://example.com/forgejo/api/v1/repos/team/repo');
+  assert.equal(calls[0].init.method, undefined);
+  assert.equal((calls[0].init.headers as Record<string, string>).Authorization, 'token forgejo-secret');
+});
+
+test('getForgejoDefaultBranch fails when the repository cannot be read or names no branch', async () => {
+  const target = {
+    instanceUrl: 'https://codeberg.org',
+    repository: parseRepositoryUrl('https://codeberg.org/team/repo')!,
+    token: 't',
+  };
+
+  await assert.rejects(
+    getForgejoDefaultBranch(target, createJsonFetch(404, { message: "The target couldn't be found." })),
+    /Forgejo API error \(404\): The target couldn't be found\.$/,
+  );
+  // An empty repository reports an empty default branch.
+  await assert.rejects(
+    getForgejoDefaultBranch(target, createJsonFetch(200, { default_branch: '' })),
+    /did not report a default branch/,
   );
 });
 
