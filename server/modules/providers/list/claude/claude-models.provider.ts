@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { sessionsDb } from '@/modules/database/index.js';
 import { ClaudeProviderAuth } from '@/modules/providers/list/claude/claude-auth.provider.js';
 import { bedrockModelsService } from '@/modules/providers/services/bedrock-models.service.js';
+import { claudeModelRestrictionsService } from '@/modules/providers/services/claude-model-restrictions.service.js';
+import type { ClaudeModelRestrictions } from '@/modules/providers/services/claude-model-restrictions.service.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
   BedrockFoundationModel,
@@ -480,16 +482,20 @@ const buildClaudeBedrockModelOptions = (
 type ClaudeProviderModelsDependencies = {
   readBedrockTarget?: () => Promise<BedrockTarget | null>;
   loadBedrockCatalog?: typeof bedrockModelsService.loadCatalog;
+  readModelRestrictions?: () => Promise<ClaudeModelRestrictions | null>;
 };
 
 export class ClaudeProviderModels implements IProviderModels {
   private readonly readBedrockTarget: () => Promise<BedrockTarget | null>;
   private readonly loadBedrockCatalog: typeof bedrockModelsService.loadCatalog;
+  private readonly readModelRestrictions: () => Promise<ClaudeModelRestrictions | null>;
 
   constructor(dependencies: ClaudeProviderModelsDependencies = {}) {
     this.readBedrockTarget = dependencies.readBedrockTarget
       ?? (() => new ClaudeProviderAuth().readBedrockTarget());
     this.loadBedrockCatalog = dependencies.loadBedrockCatalog ?? bedrockModelsService.loadCatalog;
+    this.readModelRestrictions = dependencies.readModelRestrictions
+      ?? (() => claudeModelRestrictionsService.read());
   }
 
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
@@ -513,11 +519,23 @@ export class ClaudeProviderModels implements IProviderModels {
   }
 
   /**
+   * The catalog the picker shows: every model CloudCLI knows, less the ones the
+   * CLI's own model restrictions (`availableModels`, `deniedModels`) rule out.
+   */
+  private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
+    const catalog = await this.readUnrestrictedCatalog(refresh);
+    const restrictions = await this.readModelRestrictions();
+    return restrictions
+      ? { ...catalog, OPTIONS: claudeModelRestrictionsService.filterOptions(catalog.OPTIONS, restrictions) }
+      : catalog;
+  }
+
+  /**
    * The built-in catalog, or while the CLI runs on Amazon Bedrock the alias
    * rows followed by the models Bedrock lists. Until a listing has succeeded
    * the built-in catalog stands in.
    */
-  private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
+  private async readUnrestrictedCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
     const target = await this.readBedrockTarget();
     if (!target) {
       return CLAUDE_PREDEFINED_MODELS;
