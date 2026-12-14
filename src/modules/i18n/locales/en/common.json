@@ -221,6 +221,7 @@
       "selectToken": "Select Token",
       "selectTokenPlaceholder": "-- Select a token --",
       "tokenPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tokenPlaceholderForgejo": "Forgejo access token",
       "tokenHelp": "This token will be used only for this operation",
       "publicRepoInfo": "Public repositories don't require authentication. You can skip providing a token if cloning a public repo.",
       "noTokensHelp": "No stored tokens available. You can add tokens in Settings → API Keys for easier reuse.",

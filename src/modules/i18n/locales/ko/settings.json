@@ -408,6 +408,24 @@
       "added": "추가일:",
       "confirmDelete": "이 GitHub 토큰을 삭제하시겠습니까?"
     },
+    "forgejo": {
+      "title": "Forgejo 토큰",
+      "description": "외부 API를 통해 비공개 저장소를 복제하고 풀 리퀘스트를 열 수 있도록 Forgejo 액세스 토큰을 추가하세요.",
+      "descriptionAlt": "비공개 저장소를 복제하고, 소스 관리에서 가져오기, 풀, 푸시를 실행하고, 비공개 플러그인을 설치하고, 풀 리퀘스트를 열 수 있도록 Forgejo 액세스 토큰(Codeberg 또는 자체 인스턴스)을 추가하세요. 각 토큰은 하나의 인스턴스에 속하며 해당 인스턴스에만 전송됩니다. 토큰을 API 요청에 forgejoToken으로 직접 전달할 수도 있습니다.",
+      "addButton": "토큰 추가",
+      "form": {
+        "namePlaceholder": "토큰 이름 (예: Codeberg)",
+        "instanceUrlPlaceholder": "인스턴스 URL (예: https://codeberg.org)",
+        "tokenPlaceholder": "Forgejo 액세스 토큰",
+        "descriptionPlaceholder": "설명 (선택사항)",
+        "addButton": "토큰 추가",
+        "cancelButton": "취소",
+        "howToCreate": "Forgejo 액세스 토큰 만드는 방법 →"
+      },
+      "empty": "추가된 Forgejo 토큰이 없습니다.",
+      "added": "추가일:",
+      "confirmDelete": "이 Forgejo 토큰을 삭제하시겠습니까?"
+    },
     "apiDocsLink": "API 문서",
     "documentation": {
       "title": "외부 API 문서",

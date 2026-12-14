@@ -151,7 +151,7 @@
       },
       "new": {
         "title": "Nuova area di lavoro",
-        "description": "Crea una nuova area di lavoro, opzionalmente clonando da un repository GitHub"
+        "description": "Crea una nuova area di lavoro, opzionalmente clonando da un repository GitHub o Forgejo"
       }
     },
     "step2": {
@@ -161,8 +161,20 @@
       "newPlaceholder": "/percorso/nuova/area-di-lavoro",
       "existingHelp": "Percorso completo della directory dell'area di lavoro esistente",
       "newHelp": "Percorso completo della directory dell'area di lavoro",
+      "repositoryUrl": "URL del repository (opzionale)",
+      "repositoryPlaceholder": "https://github.com/user/repo o https://codeberg.org/user/repo",
+      "repositoryHelp": "Opzionale: un repository GitHub o Forgejo da clonare. L'host viene rilevato automaticamente; sceglilo tu se il rilevamento è sbagliato.",
+      "forgeLabel": "Host del repository",
+      "forgeAuto": "Rileva host automaticamente",
+      "forgeDetecting": "Rilevamento host...",
+      "forgeAutoDetected": "Automatico ({{forge}})",
+      "forgeGithub": "GitHub",
+      "forgeForgejo": "Forgejo",
+      "forgeUnknown": "non riconosciuto",
+      "forgeUnknownHelp": "Questo host non è stato riconosciuto né come GitHub né come Forgejo. I repository pubblici si clonano comunque senza token; per usare un token, scegli l'host qui sopra.",
       "githubAuth": "Autenticazione GitHub (opzionale)",
       "githubAuthHelp": "Richiesta solo per repository privati. I repository pubblici possono essere clonati senza autenticazione.",
+      "forgejoAuth": "Autenticazione Forgejo (opzionale)",
       "loadingTokens": "Caricamento token salvati...",
       "storedToken": "Token salvato",
       "newToken": "Nuovo token",
@@ -170,11 +182,14 @@
       "selectToken": "Seleziona token",
       "selectTokenPlaceholder": "-- Seleziona un token --",
       "tokenPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tokenPlaceholderForgejo": "Token di accesso Forgejo",
       "tokenHelp": "Questo token verrà utilizzato solo per questa operazione",
       "publicRepoInfo": "I repository pubblici non richiedono autenticazione. Puoi saltare il token se stai clonando un repository pubblico.",
       "noTokensHelp": "Nessun token salvato disponibile. Puoi aggiungere token in Impostazioni → Chiavi API per un riutilizzo più semplice.",
       "optionalTokenPublic": "Token GitHub (opzionale per repository pubblici)",
-      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (lascia vuoto per repository pubblici)"
+      "optionalTokenPublicForgejo": "Token Forgejo (opzionale per repository pubblici)",
+      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (lascia vuoto per repository pubblici)",
+      "tokenPublicPlaceholderForgejo": "Token di accesso Forgejo (lascia vuoto per repository pubblici)"
     },
     "step3": {
       "reviewConfig": "Rivedi la tua configurazione",
@@ -182,6 +197,8 @@
       "newWorkspace": "Nuova area di lavoro",
       "path": "Percorso:",
       "cloneFrom": "Clona da:",
+      "host": "Host:",
+      "otherHost": "Altro host git",
       "authentication": "Autenticazione:",
       "usingStoredToken": "Usando token salvato:",
       "usingProvidedToken": "Usando token fornito",

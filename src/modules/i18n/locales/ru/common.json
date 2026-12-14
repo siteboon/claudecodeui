@@ -151,7 +151,7 @@
       },
       "new": {
         "title": "Новое рабочее пространство",
-        "description": "Создать новое рабочее пространство, опционально клонировать из репозитория GitHub"
+        "description": "Создать новое рабочее пространство, опционально клонировать из репозитория GitHub или Forgejo"
       }
     },
     "step2": {
@@ -161,8 +161,20 @@
       "newPlaceholder": "/путь/к/новому/пространству",
       "existingHelp": "Полный путь к каталогу вашего рабочего пространства",
       "newHelp": "Полный путь к каталогу вашего рабочего пространства",
+      "repositoryUrl": "URL репозитория (необязательно)",
+      "repositoryPlaceholder": "https://github.com/user/repo или https://codeberg.org/user/repo",
+      "repositoryHelp": "Необязательно: репозиторий GitHub или Forgejo для клонирования. Хост определяется автоматически; выберите его сами, если он определён неверно.",
+      "forgeLabel": "Хост репозитория",
+      "forgeAuto": "Определить хост автоматически",
+      "forgeDetecting": "Определение хоста...",
+      "forgeAutoDetected": "Автоматически ({{forge}})",
+      "forgeGithub": "GitHub",
+      "forgeForgejo": "Forgejo",
+      "forgeUnknown": "не распознан",
+      "forgeUnknownHelp": "Этот хост не распознан ни как GitHub, ни как Forgejo. Публичные репозитории всё равно клонируются без токена; чтобы использовать токен, выберите хост выше.",
       "githubAuth": "Аутентификация GitHub (необязательно)",
       "githubAuthHelp": "Требуется только для приватных репозиториев. Публичные репозитории можно клонировать без аутентификации.",
+      "forgejoAuth": "Аутентификация Forgejo (необязательно)",
       "loadingTokens": "Загрузка сохраненных токенов...",
       "storedToken": "Сохраненный токен",
       "newToken": "Новый токен",
@@ -170,11 +182,14 @@
       "selectToken": "Выбрать токен",
       "selectTokenPlaceholder": "-- Выберите токен --",
       "tokenPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tokenPlaceholderForgejo": "Токен доступа Forgejo",
       "tokenHelp": "Этот токен будет использован только для этой операции",
       "publicRepoInfo": "Публичные репозитории не требуют аутентификации. Вы можете пропустить токен при клонировании публичного репозитория.",
       "noTokensHelp": "Нет доступных сохраненных токенов. Вы можете добавить токены в Настройки → API ключи для удобного повторного использования.",
       "optionalTokenPublic": "Токен GitHub (необязательно для публичных репозиториев)",
-      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (оставьте пустым для публичных репозиториев)"
+      "optionalTokenPublicForgejo": "Токен Forgejo (необязательно для публичных репозиториев)",
+      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (оставьте пустым для публичных репозиториев)",
+      "tokenPublicPlaceholderForgejo": "Токен доступа Forgejo (оставьте пустым для публичных репозиториев)"
     },
     "step3": {
       "reviewConfig": "Проверьте вашу конфигурацию",
@@ -182,6 +197,8 @@
       "newWorkspace": "Новое рабочее пространство",
       "path": "Путь:",
       "cloneFrom": "Клонировать из:",
+      "host": "Хост:",
+      "otherHost": "Другой git-хост",
       "authentication": "Аутентификация:",
       "usingStoredToken": "Использование сохраненного токена:",
       "usingProvidedToken": "Использование предоставленного токена",

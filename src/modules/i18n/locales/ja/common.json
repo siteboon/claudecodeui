@@ -190,7 +190,7 @@
       },
       "new": {
         "title": "新しいワークスペース",
-        "description": "新しいワークスペースを作成し、必要に応じてGitHubリポジトリからクローンする"
+        "description": "新しいワークスペースを作成し、必要に応じてGitHubまたはForgejoのリポジトリからクローンする"
       }
     },
     "step2": {
@@ -200,8 +200,20 @@
       "newPlaceholder": "/path/to/new/workspace",
       "existingHelp": "既存のワークスペースディレクトリのフルパス",
       "newHelp": "ワークスペースディレクトリのフルパス",
+      "repositoryUrl": "リポジトリURL（任意）",
+      "repositoryPlaceholder": "https://github.com/user/repo または https://codeberg.org/user/repo",
+      "repositoryHelp": "任意: クローンするGitHubまたはForgejoのリポジトリ。ホストは自動で判別されます。判別が誤っている場合は手動で選択してください。",
+      "forgeLabel": "リポジトリのホスト",
+      "forgeAuto": "ホストを自動判別",
+      "forgeDetecting": "ホストを判別中...",
+      "forgeAutoDetected": "自動判別（{{forge}}）",
+      "forgeGithub": "GitHub",
+      "forgeForgejo": "Forgejo",
+      "forgeUnknown": "判別できません",
+      "forgeUnknownHelp": "このホストはGitHubともForgejoとも判別できませんでした。パブリックリポジトリはトークンなしでもクローンできます。トークンを使う場合は、上でホストを選択してください。",
       "githubAuth": "GitHub認証（任意）",
       "githubAuthHelp": "プライベートリポジトリの場合のみ必要です。パブリックリポジトリは認証なしでクローンできます。",
+      "forgejoAuth": "Forgejo認証（任意）",
       "loadingTokens": "保存済みトークンを読み込んでいます...",
       "storedToken": "保存済みトークン",
       "newToken": "新しいトークン",
@@ -209,11 +221,14 @@
       "selectToken": "トークンを選択",
       "selectTokenPlaceholder": "-- トークンを選択 --",
       "tokenPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tokenPlaceholderForgejo": "Forgejoアクセストークン",
       "tokenHelp": "このトークンはこの操作にのみ使用されます",
       "publicRepoInfo": "パブリックリポジトリには認証は不要です。パブリックリポジトリをクローンする場合、トークンは省略できます。",
       "noTokensHelp": "保存済みトークンがありません。設定 → APIキーでトークンを追加すると再利用が簡単になります。",
       "optionalTokenPublic": "GitHubトークン（パブリックリポジトリの場合は任意）",
-      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx（パブリックリポジトリの場合は空欄可）"
+      "optionalTokenPublicForgejo": "Forgejoトークン（パブリックリポジトリの場合は任意）",
+      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx（パブリックリポジトリの場合は空欄可）",
+      "tokenPublicPlaceholderForgejo": "Forgejoアクセストークン（パブリックリポジトリの場合は空欄可）"
     },
     "step3": {
       "reviewConfig": "設定の確認",
@@ -221,6 +236,8 @@
       "newWorkspace": "新しいワークスペース",
       "path": "パス:",
       "cloneFrom": "クローン元:",
+      "host": "ホスト:",
+      "otherHost": "その他のGitホスト",
       "authentication": "認証:",
       "usingStoredToken": "保存済みトークンを使用:",
       "usingProvidedToken": "入力されたトークンを使用",

@@ -357,6 +357,24 @@
       "added": "新增時間：",
       "confirmDelete": "確定要刪除此 GitHub 權杖嗎？"
     },
+    "forgejo": {
+      "title": "Forgejo 權杖",
+      "description": "新增 Forgejo 存取權杖以透過外部 API 複製私有儲存庫並建立拉取請求。",
+      "descriptionAlt": "新增 Forgejo 存取權杖（Codeberg 或您自己的實例）以複製私有儲存庫、在版本控制中執行取得、拉取和推送、安裝私有外掛，以及建立拉取請求。每個權杖屬於一個實例，且只會傳送到該實例。您也可以直接在 API 請求中以 forgejoToken 傳遞權杖。",
+      "addButton": "新增權杖",
+      "form": {
+        "namePlaceholder": "權杖名稱（例如：Codeberg）",
+        "instanceUrlPlaceholder": "實例 URL（例如：https://codeberg.org）",
+        "tokenPlaceholder": "Forgejo 存取權杖",
+        "descriptionPlaceholder": "描述（選填）",
+        "addButton": "新增權杖",
+        "cancelButton": "取消",
+        "howToCreate": "如何建立 Forgejo 存取權杖 →"
+      },
+      "empty": "尚未新增 Forgejo 權杖。",
+      "added": "新增時間：",
+      "confirmDelete": "確定要刪除此 Forgejo 權杖嗎？"
+    },
     "apiDocsLink": "API 文件",
     "documentation": {
       "title": "外部 API 文件",

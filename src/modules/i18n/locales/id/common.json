@@ -152,7 +152,7 @@
       },
       "new": {
         "title": "Workspace Baru",
-        "description": "Buat workspace baru, dengan opsi clone dari repositori GitHub"
+        "description": "Buat workspace baru, dengan opsi clone dari repositori GitHub atau Forgejo"
       }
     },
     "step2": {
@@ -162,8 +162,20 @@
       "newPlaceholder": "/path/to/new/workspace",
       "existingHelp": "Path lengkap ke direktori workspace yang ada",
       "newHelp": "Path lengkap ke direktori workspace",
+      "repositoryUrl": "URL Repositori (Opsional)",
+      "repositoryPlaceholder": "https://github.com/user/repo atau https://codeberg.org/user/repo",
+      "repositoryHelp": "Opsional: repositori GitHub atau Forgejo yang akan di-clone. Host dideteksi otomatis; pilih sendiri jika deteksinya salah.",
+      "forgeLabel": "Host repositori",
+      "forgeAuto": "Deteksi host otomatis",
+      "forgeDetecting": "Mendeteksi host...",
+      "forgeAutoDetected": "Deteksi otomatis ({{forge}})",
+      "forgeGithub": "GitHub",
+      "forgeForgejo": "Forgejo",
+      "forgeUnknown": "tidak dikenali",
+      "forgeUnknownHelp": "Host ini tidak dikenali sebagai GitHub maupun Forgejo. Repositori publik tetap dapat di-clone tanpa token; untuk memakai token, pilih host di atas.",
       "githubAuth": "Autentikasi GitHub (Opsional)",
       "githubAuthHelp": "Hanya diperlukan untuk repositori privat. Repositori publik dapat di-clone tanpa autentikasi.",
+      "forgejoAuth": "Autentikasi Forgejo (Opsional)",
       "loadingTokens": "Memuat token tersimpan...",
       "storedToken": "Token Tersimpan",
       "newToken": "Token Baru",
@@ -171,11 +183,14 @@
       "selectToken": "Pilih Token",
       "selectTokenPlaceholder": "-- Pilih token --",
       "tokenPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tokenPlaceholderForgejo": "Token akses Forgejo",
       "tokenHelp": "Token ini hanya akan digunakan untuk operasi ini",
       "publicRepoInfo": "Repositori publik tidak memerlukan autentikasi. Token dapat dikosongkan saat clone repositori publik.",
       "noTokensHelp": "Tidak ada token tersimpan. Token dapat ditambahkan di Pengaturan → Kunci API agar mudah digunakan kembali.",
       "optionalTokenPublic": "Token GitHub (Opsional untuk Repo Publik)",
-      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (kosongkan untuk repo publik)"
+      "optionalTokenPublicForgejo": "Token Forgejo (Opsional untuk Repo Publik)",
+      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (kosongkan untuk repo publik)",
+      "tokenPublicPlaceholderForgejo": "Token akses Forgejo (kosongkan untuk repo publik)"
     },
     "step3": {
       "reviewConfig": "Tinjau Konfigurasi",
@@ -183,6 +198,8 @@
       "newWorkspace": "Workspace Baru",
       "path": "Path:",
       "cloneFrom": "Clone Dari:",
+      "host": "Host:",
+      "otherHost": "Host git lain",
       "authentication": "Autentikasi:",
       "usingStoredToken": "Menggunakan token tersimpan:",
       "usingProvidedToken": "Menggunakan token yang diberikan",

@@ -372,6 +372,24 @@
       "added": "Přidáno:",
       "confirmDelete": "Opravdu chcete smazat tento token pro GitHub?"
     },
+    "forgejo": {
+      "title": "Tokeny pro Forgejo",
+      "description": "Přidejte přístupové tokeny pro Forgejo a klonujte soukromé repozitáře a otevírejte pull requesty přes externí API.",
+      "descriptionAlt": "Přidejte přístupové tokeny pro Forgejo (Codeberg nebo vlastní instance) a klonujte soukromé repozitáře, používejte fetch, pull a push ve Správě verzí, instalujte soukromé pluginy a otevírejte pull requesty. Každý token patří k jedné instanci a odesílá se pouze na ni. Token můžete předat i přímo v API požadavcích jako forgejoToken.",
+      "addButton": "Přidat token",
+      "form": {
+        "namePlaceholder": "Název tokenu (např. Codeberg)",
+        "instanceUrlPlaceholder": "URL instance (např. https://codeberg.org)",
+        "tokenPlaceholder": "Přístupový token pro Forgejo",
+        "descriptionPlaceholder": "Popis (volitelné)",
+        "addButton": "Přidat token",
+        "cancelButton": "Zrušit",
+        "howToCreate": "Jak vytvořit přístupový token pro Forgejo →"
+      },
+      "empty": "Zatím žádné tokeny pro Forgejo.",
+      "added": "Přidáno:",
+      "confirmDelete": "Opravdu chcete smazat tento token pro Forgejo?"
+    },
     "apiDocsLink": "Dokumentace API",
     "documentation": {
       "title": "Dokumentace externího API",

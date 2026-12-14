@@ -399,6 +399,24 @@
       "added": "Ditambahkan:",
       "confirmDelete": "Yakin ingin menghapus token GitHub ini?"
     },
+    "forgejo": {
+      "title": "Token Forgejo",
+      "description": "Tambahkan token akses Forgejo untuk clone repositori privat dan membuka pull request melalui API eksternal.",
+      "descriptionAlt": "Tambahkan token akses Forgejo (Codeberg atau instance Anda sendiri) untuk clone repositori privat, menjalankan fetch, pull, dan push di Kontrol Sumber, memasang plugin privat, dan membuka pull request. Setiap token milik satu instance dan hanya dikirim ke instance itu. Token juga dapat dikirim langsung dalam permintaan API sebagai forgejoToken.",
+      "addButton": "Tambah Token",
+      "form": {
+        "namePlaceholder": "Nama Token (mis., Codeberg)",
+        "instanceUrlPlaceholder": "URL Instance (mis., https://codeberg.org)",
+        "tokenPlaceholder": "Token akses Forgejo",
+        "descriptionPlaceholder": "Deskripsi (opsional)",
+        "addButton": "Tambah Token",
+        "cancelButton": "Batal",
+        "howToCreate": "Cara membuat token akses Forgejo →"
+      },
+      "empty": "Belum ada token Forgejo.",
+      "added": "Ditambahkan:",
+      "confirmDelete": "Yakin ingin menghapus token Forgejo ini?"
+    },
     "apiDocsLink": "Dokumentasi API",
     "documentation": {
       "title": "Dokumentasi API Eksternal",

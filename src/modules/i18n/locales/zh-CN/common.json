@@ -190,7 +190,7 @@
       },
       "new": {
         "title": "新建工作区",
-        "description": "创建一个新工作区，可选择从 GitHub 仓库克隆"
+        "description": "创建一个新工作区，可选择从 GitHub 或 Forgejo 仓库克隆"
       }
     },
     "step2": {
@@ -200,8 +200,20 @@
       "newPlaceholder": "/path/to/new/workspace",
       "existingHelp": "您现有工作区目录的完整路径",
       "newHelp": "工作区目录的完整路径",
+      "repositoryUrl": "仓库 URL（可选）",
+      "repositoryPlaceholder": "https://github.com/user/repo 或 https://codeberg.org/user/repo",
+      "repositoryHelp": "可选：要克隆的 GitHub 或 Forgejo 仓库。托管服务会自动检测；如果检测有误，请手动选择。",
+      "forgeLabel": "仓库托管服务",
+      "forgeAuto": "自动检测托管服务",
+      "forgeDetecting": "正在检测托管服务...",
+      "forgeAutoDetected": "自动检测（{{forge}}）",
+      "forgeGithub": "GitHub",
+      "forgeForgejo": "Forgejo",
+      "forgeUnknown": "无法识别",
+      "forgeUnknownHelp": "未能将此地址识别为 GitHub 或 Forgejo。公共仓库无需令牌仍可克隆；如需使用令牌，请在上方选择托管服务。",
       "githubAuth": "GitHub 身份验证（可选）",
       "githubAuthHelp": "仅私有仓库需要。公共仓库无需身份验证即可克隆。",
+      "forgejoAuth": "Forgejo 身份验证（可选）",
       "loadingTokens": "正在加载已保存的令牌...",
       "storedToken": "已保存的令牌",
       "newToken": "新令牌",
@@ -209,11 +221,14 @@
       "selectToken": "选择令牌",
       "selectTokenPlaceholder": "-- 选择令牌 --",
       "tokenPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tokenPlaceholderForgejo": "Forgejo 访问令牌",
       "tokenHelp": "此令牌仅用于此操作",
       "publicRepoInfo": "公共仓库不需要身份验证。如果克隆公共仓库，可以跳过提供令牌。",
       "noTokensHelp": "没有可用的已保存令牌。您可以在 设置 → API 密钥 中添加令牌以便重复使用。",
       "optionalTokenPublic": "GitHub 令牌（公共仓库可选）",
-      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx（公共仓库可留空）"
+      "optionalTokenPublicForgejo": "Forgejo 令牌（公共仓库可选）",
+      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx（公共仓库可留空）",
+      "tokenPublicPlaceholderForgejo": "Forgejo 访问令牌（公共仓库可留空）"
     },
     "step3": {
       "reviewConfig": "查看您的配置",
@@ -221,6 +236,8 @@
       "newWorkspace": "新建工作区",
       "path": "路径：",
       "cloneFrom": "克隆自：",
+      "host": "托管服务：",
+      "otherHost": "其他 Git 托管服务",
       "authentication": "身份验证：",
       "usingStoredToken": "使用已保存的令牌：",
       "usingProvidedToken": "使用提供的令牌",

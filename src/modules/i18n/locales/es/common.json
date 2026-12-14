@@ -202,7 +202,7 @@
       },
       "new": {
         "title": "Espacio de trabajo nuevo",
-        "description": "Crea un espacio de trabajo nuevo, opcionalmente clonando un repositorio de GitHub"
+        "description": "Crea un espacio de trabajo nuevo, opcionalmente clonando un repositorio de GitHub o Forgejo"
       }
     },
     "step2": {
@@ -212,8 +212,20 @@
       "newPlaceholder": "/ruta/al/espacio/nuevo",
       "existingHelp": "Ruta completa al directorio de tu espacio de trabajo existente",
       "newHelp": "Ruta completa al directorio de tu espacio de trabajo",
+      "repositoryUrl": "URL del repositorio (opcional)",
+      "repositoryPlaceholder": "https://github.com/user/repo o https://codeberg.org/user/repo",
+      "repositoryHelp": "Opcional: un repositorio de GitHub o Forgejo para clonar. El host se detecta automáticamente; elígelo tú si la detección falla.",
+      "forgeLabel": "Host del repositorio",
+      "forgeAuto": "Detectar host automáticamente",
+      "forgeDetecting": "Detectando host...",
+      "forgeAutoDetected": "Automático ({{forge}})",
+      "forgeGithub": "GitHub",
+      "forgeForgejo": "Forgejo",
+      "forgeUnknown": "no reconocido",
+      "forgeUnknownHelp": "Este host no se ha reconocido como GitHub ni como Forgejo. Los repositorios públicos se pueden clonar igualmente sin token; para usar un token, elige el host arriba.",
       "githubAuth": "Autenticación de GitHub (opcional)",
       "githubAuthHelp": "Solo se requiere para repositorios privados. Los repos públicos se pueden clonar sin autenticación.",
+      "forgejoAuth": "Autenticación de Forgejo (opcional)",
       "loadingTokens": "Cargando tokens guardados...",
       "storedToken": "Token guardado",
       "newToken": "Token nuevo",
@@ -221,11 +233,14 @@
       "selectToken": "Seleccionar token",
       "selectTokenPlaceholder": "-- Selecciona un token --",
       "tokenPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tokenPlaceholderForgejo": "Token de acceso de Forgejo",
       "tokenHelp": "Este token se usará solo para esta operación",
       "publicRepoInfo": "Los repositorios públicos no requieren autenticación. Puedes omitir el token si clonas un repo público.",
       "noTokensHelp": "No hay tokens guardados disponibles. Puedes añadir tokens en Ajustes → Claves API para reutilizarlos fácilmente.",
       "optionalTokenPublic": "Token de GitHub (opcional para repos públicos)",
-      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (déjalo vacío para repos públicos)"
+      "optionalTokenPublicForgejo": "Token de Forgejo (opcional para repos públicos)",
+      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (déjalo vacío para repos públicos)",
+      "tokenPublicPlaceholderForgejo": "Token de acceso de Forgejo (déjalo vacío para repos públicos)"
     },
     "step3": {
       "reviewConfig": "Revisa tu configuración",
@@ -233,6 +248,8 @@
       "newWorkspace": "Espacio de trabajo nuevo",
       "path": "Ruta:",
       "cloneFrom": "Clonar desde:",
+      "host": "Host:",
+      "otherHost": "Otro host de git",
       "authentication": "Autenticación:",
       "usingStoredToken": "Usando token guardado:",
       "usingProvidedToken": "Usando token proporcionado",

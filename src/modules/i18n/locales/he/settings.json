@@ -400,6 +400,24 @@
       "added": "נוסף:",
       "confirmDelete": "למחוק את טוקן ה-GitHub הזה?"
     },
+    "forgejo": {
+      "title": "טוקנים של Forgejo",
+      "description": "הוספת טוקני גישה של Forgejo כדי לשכפל מאגרים פרטיים ולפתוח pull requests דרך ה-API החיצוני.",
+      "descriptionAlt": "הוספת טוקני גישה של Forgejo (Codeberg או שרת Forgejo משלך) כדי לשכפל מאגרים פרטיים, לבצע fetch, pull ו-push בניהול גרסאות, להתקין תוספים פרטיים ולפתוח pull requests. כל טוקן שייך לשרת אחד ונשלח רק אליו. אפשר גם להעביר טוקן ישירות בבקשות API בשדה forgejoToken.",
+      "addButton": "הוספת טוקן",
+      "form": {
+        "namePlaceholder": "שם הטוקן (למשל, Codeberg)",
+        "instanceUrlPlaceholder": "כתובת השרת (למשל, https://codeberg.org)",
+        "tokenPlaceholder": "טוקן גישה של Forgejo",
+        "descriptionPlaceholder": "תיאור (אופציונלי)",
+        "addButton": "הוספת טוקן",
+        "cancelButton": "ביטול",
+        "howToCreate": "איך יוצרים טוקן גישה של Forgejo ←"
+      },
+      "empty": "עדיין לא נוספו טוקנים של Forgejo.",
+      "added": "נוסף:",
+      "confirmDelete": "למחוק את טוקן ה-Forgejo הזה?"
+    },
     "apiDocsLink": "תיעוד API",
     "documentation": {
       "title": "תיעוד ה-API החיצוני",

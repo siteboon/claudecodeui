@@ -154,7 +154,7 @@
       },
       "new": {
         "title": "Yeni Çalışma Alanı",
-        "description": "Yeni bir çalışma alanı oluştur, istersen bir GitHub deposundan klonla"
+        "description": "Yeni bir çalışma alanı oluştur, istersen bir GitHub veya Forgejo deposundan klonla"
       }
     },
     "step2": {
@@ -164,8 +164,20 @@
       "newPlaceholder": "/yeni/calisma-alani/yolu",
       "existingHelp": "Mevcut çalışma alanı dizinine giden tam yol",
       "newHelp": "Çalışma alanı dizinine giden tam yol",
+      "repositoryUrl": "Depo URL'si (İsteğe Bağlı)",
+      "repositoryPlaceholder": "https://github.com/user/repo veya https://codeberg.org/user/repo",
+      "repositoryHelp": "İsteğe bağlı: klonlanacak bir GitHub veya Forgejo deposu. Barındırma hizmeti otomatik algılanır; algılama yanlışsa kendin seç.",
+      "forgeLabel": "Depo barındırma hizmeti",
+      "forgeAuto": "Hizmeti otomatik algıla",
+      "forgeDetecting": "Hizmet algılanıyor...",
+      "forgeAutoDetected": "Otomatik algıla ({{forge}})",
+      "forgeGithub": "GitHub",
+      "forgeForgejo": "Forgejo",
+      "forgeUnknown": "tanınmadı",
+      "forgeUnknownHelp": "Bu adres GitHub veya Forgejo olarak tanınmadı. Genel depolar yine de token olmadan klonlanır; token kullanmak için yukarıdan barındırma hizmetini seç.",
       "githubAuth": "GitHub Kimlik Doğrulama (İsteğe Bağlı)",
       "githubAuthHelp": "Yalnızca özel depolar için gereklidir. Genel depolar kimlik doğrulama olmadan klonlanabilir.",
+      "forgejoAuth": "Forgejo Kimlik Doğrulama (İsteğe Bağlı)",
       "loadingTokens": "Kayıtlı token'lar yükleniyor...",
       "storedToken": "Kayıtlı Token",
       "newToken": "Yeni Token",
@@ -173,11 +185,14 @@
       "selectToken": "Token Seç",
       "selectTokenPlaceholder": "-- Bir token seç --",
       "tokenPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tokenPlaceholderForgejo": "Forgejo erişim token'ı",
       "tokenHelp": "Bu token sadece bu işlem için kullanılacak",
       "publicRepoInfo": "Genel depolar kimlik doğrulama gerektirmez. Genel bir depo klonluyorsan token girmeyi atlayabilirsin.",
       "noTokensHelp": "Kayıtlı token yok. Kolay tekrar kullanım için Ayarlar → API Anahtarları bölümünden token ekleyebilirsin.",
       "optionalTokenPublic": "GitHub Token (Genel Depolar için İsteğe Bağlı)",
-      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (genel depolar için boş bırak)"
+      "optionalTokenPublicForgejo": "Forgejo Token (Genel Depolar için İsteğe Bağlı)",
+      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (genel depolar için boş bırak)",
+      "tokenPublicPlaceholderForgejo": "Forgejo erişim token'ı (genel depolar için boş bırak)"
     },
     "step3": {
       "reviewConfig": "Yapılandırmanı Gözden Geçir",
@@ -185,6 +200,8 @@
       "newWorkspace": "Yeni Çalışma Alanı",
       "path": "Yol:",
       "cloneFrom": "Şuradan Klonla:",
+      "host": "Barındırma hizmeti:",
+      "otherHost": "Başka bir git sunucusu",
       "authentication": "Kimlik Doğrulama:",
       "usingStoredToken": "Kayıtlı token kullanılıyor:",
       "usingProvidedToken": "Girilen token kullanılıyor",

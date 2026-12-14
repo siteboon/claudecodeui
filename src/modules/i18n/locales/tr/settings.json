@@ -405,6 +405,24 @@
       "added": "Eklendi:",
       "confirmDelete": "Bu GitHub token'ını silmek istediğinden emin misin?"
     },
+    "forgejo": {
+      "title": "Forgejo Token'ları",
+      "description": "Harici API üzerinden özel depoları klonlamak ve çekme isteği (pull request) açmak için Forgejo erişim token'ları ekle.",
+      "descriptionAlt": "Özel depoları klonlamak, Kaynak Kontrolü'nde getirme, çekme ve gönderme yapmak, özel eklentiler kurmak ve çekme isteği (pull request) açmak için Forgejo erişim token'ları (Codeberg veya kendi sunucun) ekle. Her token tek bir sunucuya aittir ve yalnızca ona gönderilir. Token'ı API isteklerinde forgejoToken olarak doğrudan da geçebilirsin.",
+      "addButton": "Token Ekle",
+      "form": {
+        "namePlaceholder": "Token Adı (ör. Codeberg)",
+        "instanceUrlPlaceholder": "Sunucu URL'si (ör. https://codeberg.org)",
+        "tokenPlaceholder": "Forgejo erişim token'ı",
+        "descriptionPlaceholder": "Açıklama (isteğe bağlı)",
+        "addButton": "Token Ekle",
+        "cancelButton": "İptal",
+        "howToCreate": "Forgejo erişim token'ı nasıl oluşturulur →"
+      },
+      "empty": "Henüz Forgejo token'ı eklenmemiş.",
+      "added": "Eklendi:",
+      "confirmDelete": "Bu Forgejo token'ını silmek istediğinden emin misin?"
+    },
     "apiDocsLink": "API Dokümantasyonu",
     "documentation": {
       "title": "Harici API Dokümantasyonu",

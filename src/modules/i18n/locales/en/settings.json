@@ -411,7 +411,7 @@
     "forgejo": {
       "title": "Forgejo Tokens",
       "description": "Add Forgejo access tokens to clone private repositories and open pull requests via the external API.",
-      "descriptionAlt": "Add Forgejo access tokens (Codeberg or your own instance) to clone private repositories and open pull requests. Each token belongs to one instance. You can also pass a token directly in API requests as forgejoToken.",
+      "descriptionAlt": "Add Forgejo access tokens (Codeberg or your own instance) to clone private repositories, fetch, pull and push in Source Control, install private plugins and open pull requests. Each token belongs to one instance and is only sent to it. You can also pass a token directly in API requests as forgejoToken.",
       "addButton": "Add Token",
       "form": {
         "namePlaceholder": "Token Name (e.g., Codeberg)",

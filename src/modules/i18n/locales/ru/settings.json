@@ -356,6 +356,24 @@
       "added": "Добавлен:",
       "confirmDelete": "Вы уверены, что хотите удалить этот GitHub токен?"
     },
+    "forgejo": {
+      "title": "Forgejo токены",
+      "description": "Добавьте токены доступа Forgejo для клонирования приватных репозиториев и создания запросов на слияние (pull request) через внешний API.",
+      "descriptionAlt": "Добавьте токены доступа Forgejo (Codeberg или собственный экземпляр) для клонирования приватных репозиториев, выполнения fetch, pull и push в разделе «Система контроля версий», установки приватных плагинов и создания запросов на слияние (pull request). Каждый токен принадлежит одному экземпляру и отправляется только на него. Вы также можете передать токен напрямую в API запросах как forgejoToken.",
+      "addButton": "Добавить токен",
+      "form": {
+        "namePlaceholder": "Имя токена (например, Codeberg)",
+        "instanceUrlPlaceholder": "URL экземпляра (например, https://codeberg.org)",
+        "tokenPlaceholder": "Токен доступа Forgejo",
+        "descriptionPlaceholder": "Описание (необязательно)",
+        "addButton": "Добавить токен",
+        "cancelButton": "Отмена",
+        "howToCreate": "Как создать токен доступа Forgejo →"
+      },
+      "empty": "Forgejo токены еще не добавлены.",
+      "added": "Добавлен:",
+      "confirmDelete": "Вы уверены, что хотите удалить этот Forgejo токен?"
+    },
     "apiDocsLink": "Документация API",
     "documentation": {
       "title": "Документация внешнего API",

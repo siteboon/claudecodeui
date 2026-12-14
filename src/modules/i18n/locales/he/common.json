@@ -200,7 +200,7 @@
       },
       "new": {
         "title": "סביבת עבודה חדשה",
-        "description": "יצירת סביבת עבודה חדשה, עם אפשרות לשכפל מאגר מ-GitHub"
+        "description": "יצירת סביבת עבודה חדשה, עם אפשרות לשכפל מאגר מ-GitHub או מ-Forgejo"
       }
     },
     "step2": {
@@ -210,8 +210,20 @@
       "newPlaceholder": "/path/to/new/workspace",
       "existingHelp": "הנתיב המלא לתיקיית סביבת העבודה הקיימת",
       "newHelp": "הנתיב המלא לתיקיית סביבת העבודה",
+      "repositoryUrl": "כתובת המאגר (אופציונלי)",
+      "repositoryPlaceholder": "https://github.com/user/repo או https://codeberg.org/user/repo",
+      "repositoryHelp": "אופציונלי: מאגר ב-GitHub או ב-Forgejo לשכפול. המארח מזוהה אוטומטית; אם הזיהוי שגוי, אפשר לבחור אותו ידנית.",
+      "forgeLabel": "מארח המאגר",
+      "forgeAuto": "זיהוי מארח אוטומטי",
+      "forgeDetecting": "מזהה את המארח...",
+      "forgeAutoDetected": "זיהוי אוטומטי ({{forge}})",
+      "forgeGithub": "GitHub",
+      "forgeForgejo": "Forgejo",
+      "forgeUnknown": "לא זוהה",
+      "forgeUnknownHelp": "המארח הזה לא זוהה כ-GitHub או כ-Forgejo. מאגרים ציבוריים עדיין אפשר לשכפל בלי טוקן; כדי להשתמש בטוקן, יש לבחור את המארח למעלה.",
       "githubAuth": "אימות מול GitHub (אופציונלי)",
       "githubAuthHelp": "נדרש רק למאגרים פרטיים. אפשר לשכפל מאגרים ציבוריים בלי אימות.",
+      "forgejoAuth": "אימות מול Forgejo (אופציונלי)",
       "loadingTokens": "טוען טוקנים שמורים…",
       "storedToken": "טוקן שמור",
       "newToken": "טוקן חדש",
@@ -219,11 +231,14 @@
       "selectToken": "בחירת טוקן",
       "selectTokenPlaceholder": "-- בחירת טוקן --",
       "tokenPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tokenPlaceholderForgejo": "טוקן גישה של Forgejo",
       "tokenHelp": "הטוקן ישמש רק לפעולה הזו",
       "publicRepoInfo": "מאגרים ציבוריים לא דורשים אימות. אפשר לדלג על הטוקן כשמשכפלים מאגר ציבורי.",
       "noTokensHelp": "אין טוקנים שמורים. אפשר להוסיף טוקנים בהגדרות → מפתחות API לשימוש חוזר נוח.",
       "optionalTokenPublic": "טוקן GitHub (אופציונלי למאגרים ציבוריים)",
-      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (להשאיר ריק למאגרים ציבוריים)"
+      "optionalTokenPublicForgejo": "טוקן Forgejo (אופציונלי למאגרים ציבוריים)",
+      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (להשאיר ריק למאגרים ציבוריים)",
+      "tokenPublicPlaceholderForgejo": "טוקן גישה של Forgejo (להשאיר ריק למאגרים ציבוריים)"
     },
     "step3": {
       "reviewConfig": "סקירת ההגדרות",
@@ -231,6 +246,8 @@
       "newWorkspace": "סביבת עבודה חדשה",
       "path": "נתיב:",
       "cloneFrom": "שכפול מ:",
+      "host": "מארח:",
+      "otherHost": "מארח git אחר",
       "authentication": "אימות:",
       "usingStoredToken": "שימוש בטוקן שמור:",
       "usingProvidedToken": "שימוש בטוקן שהוזן",

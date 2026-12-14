@@ -206,7 +206,7 @@
       },
       "new": {
         "title": "Nový pracovní prostor",
-        "description": "Vytvořit nový pracovní prostor, volitelně naklonovaný z repozitáře na GitHubu"
+        "description": "Vytvořit nový pracovní prostor, volitelně naklonovaný z repozitáře na GitHubu nebo Forgejo"
       }
     },
     "step2": {
@@ -216,8 +216,20 @@
       "newPlaceholder": "/path/to/new/workspace",
       "existingHelp": "Úplná cesta k adresáři vašeho existujícího pracovního prostoru",
       "newHelp": "Úplná cesta k adresáři vašeho pracovního prostoru",
+      "repositoryUrl": "URL repozitáře (volitelné)",
+      "repositoryPlaceholder": "https://github.com/user/repo nebo https://codeberg.org/user/repo",
+      "repositoryHelp": "Volitelné: repozitář na GitHubu nebo Forgejo, který se má naklonovat. Hostitel se rozpozná automaticky; pokud se rozpozná špatně, vyberte ho sami.",
+      "forgeLabel": "Hostitel repozitáře",
+      "forgeAuto": "Rozpoznat hostitele automaticky",
+      "forgeDetecting": "Rozpoznávání hostitele...",
+      "forgeAutoDetected": "Automaticky ({{forge}})",
+      "forgeGithub": "GitHub",
+      "forgeForgejo": "Forgejo",
+      "forgeUnknown": "nerozpoznáno",
+      "forgeUnknownHelp": "Tento hostitel nebyl rozpoznán jako GitHub ani Forgejo. Veřejné repozitáře lze klonovat i bez tokenu; chcete-li použít token, vyberte hostitele výše.",
       "githubAuth": "Ověření pro GitHub (volitelné)",
       "githubAuthHelp": "Vyžaduje se jen u soukromých repozitářů. Veřejné repozitáře lze klonovat bez ověření.",
+      "forgejoAuth": "Ověření pro Forgejo (volitelné)",
       "loadingTokens": "Načítání uložených tokenů...",
       "storedToken": "Uložený token",
       "newToken": "Nový token",
@@ -225,11 +237,14 @@
       "selectToken": "Vybrat token",
       "selectTokenPlaceholder": "-- Vyberte token --",
       "tokenPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tokenPlaceholderForgejo": "Přístupový token pro Forgejo",
       "tokenHelp": "Tento token se použije jen pro tuto operaci",
       "publicRepoInfo": "Veřejné repozitáře ověření nevyžadují. Pokud klonujete veřejný repozitář, zadání tokenu můžete přeskočit.",
       "noTokensHelp": "Nejsou k dispozici žádné uložené tokeny. Pro snazší opakované použití je můžete přidat v Nastavení → API klíče.",
       "optionalTokenPublic": "GitHub token (u veřejných repozitářů volitelný)",
-      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (u veřejných repozitářů ponechte prázdné)"
+      "optionalTokenPublicForgejo": "Forgejo token (u veřejných repozitářů volitelný)",
+      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (u veřejných repozitářů ponechte prázdné)",
+      "tokenPublicPlaceholderForgejo": "Přístupový token pro Forgejo (u veřejných repozitářů ponechte prázdné)"
     },
     "step3": {
       "reviewConfig": "Zkontrolujte nastavení",
@@ -237,6 +252,8 @@
       "newWorkspace": "Nový pracovní prostor",
       "path": "Cesta:",
       "cloneFrom": "Klonovat z:",
+      "host": "Hostitel:",
+      "otherHost": "Jiný git hostitel",
       "authentication": "Ověření:",
       "usingStoredToken": "Použije se uložený token:",
       "usingProvidedToken": "Použije se zadaný token",

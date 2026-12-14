@@ -408,6 +408,24 @@
       "added": "追加日:",
       "confirmDelete": "このGitHubトークンを削除してもよろしいですか？"
     },
+    "forgejo": {
+      "title": "Forgejoトークン",
+      "description": "外部APIからプライベートリポジトリをクローンし、プルリクエストを作成するためのForgejoアクセストークンを追加します。",
+      "descriptionAlt": "プライベートリポジトリのクローン、ソース管理でのフェッチ・プル・プッシュ、プライベートプラグインのインストール、プルリクエストの作成に使うForgejoアクセストークン（Codebergまたは独自のインスタンス）を追加します。トークンはそれぞれ1つのインスタンスに属し、そのインスタンスにのみ送信されます。APIリクエストでforgejoTokenとして直接トークンを渡すこともできます。",
+      "addButton": "トークンを追加",
+      "form": {
+        "namePlaceholder": "トークンの名前（例: Codeberg）",
+        "instanceUrlPlaceholder": "インスタンスURL（例: https://codeberg.org）",
+        "tokenPlaceholder": "Forgejoアクセストークン",
+        "descriptionPlaceholder": "説明（任意）",
+        "addButton": "トークンを追加",
+        "cancelButton": "キャンセル",
+        "howToCreate": "Forgejoアクセストークンの作成方法 →"
+      },
+      "empty": "Forgejoトークンはまだ追加されていません。",
+      "added": "追加日:",
+      "confirmDelete": "このForgejoトークンを削除してもよろしいですか？"
+    },
     "apiDocsLink": "APIドキュメント",
     "documentation": {
       "title": "外部APIドキュメント",

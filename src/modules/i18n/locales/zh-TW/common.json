@@ -151,7 +151,7 @@
       },
       "new": {
         "title": "新建工作區",
-        "description": "建立新工作區，可選擇從 GitHub 儲存庫複製"
+        "description": "建立新工作區，可選擇從 GitHub 或 Forgejo 儲存庫複製"
       }
     },
     "step2": {
@@ -161,8 +161,20 @@
       "newPlaceholder": "/path/to/new/workspace",
       "existingHelp": "您現有工作區目錄的完整路徑",
       "newHelp": "工作區目錄的完整路徑",
+      "repositoryUrl": "儲存庫 URL（選填）",
+      "repositoryPlaceholder": "https://github.com/user/repo 或 https://codeberg.org/user/repo",
+      "repositoryHelp": "選填：要複製的 GitHub 或 Forgejo 儲存庫。系統會自動偵測代管服務；如果偵測有誤，請自行選擇。",
+      "forgeLabel": "儲存庫代管服務",
+      "forgeAuto": "自動偵測代管服務",
+      "forgeDetecting": "正在偵測代管服務...",
+      "forgeAutoDetected": "自動偵測（{{forge}}）",
+      "forgeGithub": "GitHub",
+      "forgeForgejo": "Forgejo",
+      "forgeUnknown": "無法辨識",
+      "forgeUnknownHelp": "無法將此位址辨識為 GitHub 或 Forgejo。公開儲存庫不需權杖仍可複製；若要使用權杖，請在上方選擇代管服務。",
       "githubAuth": "GitHub 身分驗證（選填）",
       "githubAuthHelp": "僅私有儲存庫需要。公開儲存庫無需身分驗證即可複製。",
+      "forgejoAuth": "Forgejo 身分驗證（選填）",
       "loadingTokens": "正在載入已儲存的權杖...",
       "storedToken": "已儲存的權杖",
       "newToken": "新權杖",
@@ -170,11 +182,14 @@
       "selectToken": "選取權杖",
       "selectTokenPlaceholder": "-- 選取權杖 --",
       "tokenPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tokenPlaceholderForgejo": "Forgejo 存取權杖",
       "tokenHelp": "此權杖僅用於此操作",
       "publicRepoInfo": "公開儲存庫不需要身分驗證。如果複製公開儲存庫，可以略過提供權杖。",
       "noTokensHelp": "沒有可用的已儲存權杖。您可以在 設定 → API 金鑰 中新增權杖以便重複使用。",
       "optionalTokenPublic": "GitHub 權杖（公開儲存庫可選）",
-      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx（公開儲存庫可留空）"
+      "optionalTokenPublicForgejo": "Forgejo 權杖（公開儲存庫可選）",
+      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx（公開儲存庫可留空）",
+      "tokenPublicPlaceholderForgejo": "Forgejo 存取權杖（公開儲存庫可留空）"
     },
     "step3": {
       "reviewConfig": "檢閱您的設定",
@@ -182,6 +197,8 @@
       "newWorkspace": "新建工作區",
       "path": "路徑：",
       "cloneFrom": "複製自：",
+      "host": "代管服務：",
+      "otherHost": "其他 Git 代管服務",
       "authentication": "身分驗證：",
       "usingStoredToken": "使用已儲存的權杖：",
       "usingProvidedToken": "使用提供的權杖",

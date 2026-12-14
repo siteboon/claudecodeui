@@ -17,23 +17,27 @@ type RepositoryAuthenticationCardProps = {
   onNewTokenChange: (tokenValue: string) => void;
 };
 
-/** The translation keys and token placeholder that differ between forges. */
+/**
+ * The translation keys that differ between forges. GitHub's token placeholder
+ * is the shape of its tokens (`ghp_...`); a Forgejo token has no prefix to
+ * show, so its placeholder is words and has to be translated.
+ */
 const FORGE_COPY: Record<GitForge, {
   titleKey: string;
   optionalTokenKey: string;
-  tokenPlaceholder: string;
+  tokenPlaceholderKey: string;
   publicTokenPlaceholderKey: string;
 }> = {
   github: {
     titleKey: 'projectWizard.step2.githubAuth',
     optionalTokenKey: 'projectWizard.step2.optionalTokenPublic',
-    tokenPlaceholder: 'ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+    tokenPlaceholderKey: 'projectWizard.step2.tokenPlaceholder',
     publicTokenPlaceholderKey: 'projectWizard.step2.tokenPublicPlaceholder',
   },
   forgejo: {
     titleKey: 'projectWizard.step2.forgejoAuth',
     optionalTokenKey: 'projectWizard.step2.optionalTokenPublicForgejo',
-    tokenPlaceholder: 'Forgejo access token',
+    tokenPlaceholderKey: 'projectWizard.step2.tokenPlaceholderForgejo',
     publicTokenPlaceholderKey: 'projectWizard.step2.tokenPublicPlaceholderForgejo',
   },
 };
@@ -142,7 +146,7 @@ export default function RepositoryAuthenticationCard({
                 type="password"
                 value={newToken}
                 onChange={(event) => onNewTokenChange(event.target.value)}
-                placeholder={copy.tokenPlaceholder}
+                placeholder={t(copy.tokenPlaceholderKey)}
                 className="w-full"
               />
               <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">

@@ -356,6 +356,24 @@
       "added": "Hinzugefügt:",
       "confirmDelete": "Möchtest du diesen GitHub-Token wirklich löschen?"
     },
+    "forgejo": {
+      "title": "Forgejo-Token",
+      "description": "Füge Forgejo-Zugriffstoken hinzu, um über die externe API private Repositories zu klonen und Pull Requests zu öffnen.",
+      "descriptionAlt": "Füge Forgejo-Zugriffstoken (Codeberg oder deine eigene Instanz) hinzu, um private Repositories zu klonen, in der Quellcodeverwaltung Fetch, Pull und Push auszuführen, private Plugins zu installieren und Pull Requests zu öffnen. Jeder Token gehört zu einer Instanz und wird nur an diese gesendet. Du kannst einen Token auch direkt in API-Anfragen als forgejoToken übergeben.",
+      "addButton": "Token hinzufügen",
+      "form": {
+        "namePlaceholder": "Token-Name (z. B. Codeberg)",
+        "instanceUrlPlaceholder": "Instanz-URL (z. B. https://codeberg.org)",
+        "tokenPlaceholder": "Forgejo-Zugriffstoken",
+        "descriptionPlaceholder": "Beschreibung (optional)",
+        "addButton": "Token hinzufügen",
+        "cancelButton": "Abbrechen",
+        "howToCreate": "Wie man einen Forgejo-Zugriffstoken erstellt →"
+      },
+      "empty": "Noch keine Forgejo-Token hinzugefügt.",
+      "added": "Hinzugefügt:",
+      "confirmDelete": "Möchtest du diesen Forgejo-Token wirklich löschen?"
+    },
     "apiDocsLink": "API-Dokumentation",
     "documentation": {
       "title": "Externe API-Dokumentation",

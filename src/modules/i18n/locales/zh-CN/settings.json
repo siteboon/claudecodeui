@@ -405,6 +405,24 @@
       "added": "添加时间：",
       "confirmDelete": "确定要删除此 GitHub 令牌吗？"
     },
+    "forgejo": {
+      "title": "Forgejo 令牌",
+      "description": "添加 Forgejo 访问令牌以通过外部 API 克隆私有仓库并创建拉取请求。",
+      "descriptionAlt": "添加 Forgejo 访问令牌（Codeberg 或您自己的实例）以克隆私有仓库、在源代码管理中执行获取、拉取和推送、安装私有插件并创建拉取请求。每个令牌属于一个实例，且只会发送到该实例。您也可以直接在 API 请求中以 forgejoToken 传递令牌。",
+      "addButton": "添加令牌",
+      "form": {
+        "namePlaceholder": "令牌名称（例如：Codeberg）",
+        "instanceUrlPlaceholder": "实例 URL（例如：https://codeberg.org）",
+        "tokenPlaceholder": "Forgejo 访问令牌",
+        "descriptionPlaceholder": "描述（可选）",
+        "addButton": "添加令牌",
+        "cancelButton": "取消",
+        "howToCreate": "如何创建 Forgejo 访问令牌 →"
+      },
+      "empty": "尚未添加 Forgejo 令牌。",
+      "added": "添加时间：",
+      "confirmDelete": "确定要删除此 Forgejo 令牌吗？"
+    },
     "apiDocsLink": "API 文档",
     "documentation": {
       "title": "外部 API 文档",
