@@ -679,6 +679,20 @@ export function voiceConfigSignature(): string {
 }
 
 /**
+ * The speech-to-text model named when the user's Voice settings leave it empty.
+ * OpenAI shuts `whisper-1` down on 2027-02-26 and recommends `gpt-transcribe`;
+ * local OpenAI-compatible servers (Speaches, LocalAI) only answer to the
+ * `whisper-1` alias, so they keep it.
+ */
+function defaultSttModel(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).hostname === 'api.openai.com' ? 'gpt-transcribe' : 'whisper-1';
+  } catch {
+    return 'whisper-1';
+  }
+}
+
+/**
  * Transcribes recorded audio, posting directly to the user's configured OpenAI-compatible
  * endpoint when one is set and otherwise going through the CloudCLI voice proxy.
  */
@@ -688,7 +702,7 @@ export function transcribeVoice(blob: Blob, filename: string): Promise<Response>
 
   if (config.baseUrl.trim()) {
     body.append('file', blob, filename);
-    body.append('model', config.sttModel || 'whisper-1');
+    body.append('model', config.sttModel || defaultSttModel(config.baseUrl.trim()));
     return fetch(voiceDirectUrl(config.baseUrl.trim(), '/audio/transcriptions'), {
       method: 'POST',
       headers: config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {},

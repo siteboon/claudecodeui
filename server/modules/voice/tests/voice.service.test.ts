@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createVoiceService } from '../voice.service.js';
+import { createVoiceService, defaultSttModelForBaseUrl } from '../voice.service.js';
 
 const defaults = {
   baseUrl: 'https://voice.example/v1',
@@ -96,4 +96,11 @@ test('blocks link-local metadata destinations before calling the fetch adapter',
 
   assert.deepEqual(result, { ok: false, status: 400, error: 'Invalid voice backend URL.' });
   assert.equal(fetchCalls, 0);
+});
+
+test('defaults transcription to gpt-transcribe only on OpenAI, whose whisper-1 shuts down', () => {
+  assert.equal(defaultSttModelForBaseUrl('https://api.openai.com/v1'), 'gpt-transcribe');
+  // Speaches and LocalAI serve Whisper under the whisper-1 alias.
+  assert.equal(defaultSttModelForBaseUrl('http://localhost:8000/v1'), 'whisper-1');
+  assert.equal(defaultSttModelForBaseUrl(''), 'whisper-1');
 });
