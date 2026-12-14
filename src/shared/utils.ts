@@ -605,7 +605,7 @@ export function startSessionReadTracking(sessionId: string, throughTime: number)
   });
 }
 
-/** Copies read progress when the active provider alias is replaced by the app session ID. */
+/** Seeds a fork or canonical session once, before navigation snapshots its read position. */
 export function carrySessionReadPosition(previousSessionId: string, sessionId: string): void {
   if (!previousSessionId || !sessionId || previousSessionId === sessionId || getSessionReadPosition(sessionId)) return;
   const previous = getSessionReadPosition(previousSessionId);

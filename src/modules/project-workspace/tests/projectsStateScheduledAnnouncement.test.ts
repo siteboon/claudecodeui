@@ -227,3 +227,33 @@ test('copied fork history stays untracked until the fork receives real activity'
   assert.equal(result.current.sidebarSharedProps.attentionSessionIds.has(id), true);
   assert.equal(getSessionReadPosition(id)?.throughTime, 0);
 });
+
+test('fork creation snapshots the last seen response and keeps subsequent reads independent', async () => {
+  const { result } = await renderProjectsState();
+  await waitFor(() => assert.equal(result.current.sidebarSharedProps.isLoading, false));
+  const parent = 'fork-source';
+  const history = ['first', 'latest', 'after-fork'].map((content, index) => ({
+    type: 'assistant' as const, responseKind: 'answer' as const, content, responseId: content,
+    timestamp: new Date(1000 + index).toISOString(),
+  }));
+  const announce = (id: string) => emit({
+    kind: 'session_upserted', sessionId: id, provider: 'codex', project, forkCreated: true,
+    session: { id, forkedFromSessionId: parent },
+  });
+
+  markResponsesRead(parent, history, 0);
+  announce('partial-fork');
+  markResponsesRead(parent, history, 1);
+  announce('partial-fork');
+  announce('caught-up-fork');
+
+  const partial = getSessionReadPosition('partial-fork');
+  const caughtUp = getSessionReadPosition('caught-up-fork');
+  assert.ok(partial && caughtUp);
+  assert.equal(findFirstUnreadResponse(history, partial, true), 1);
+  assert.equal(findFirstUnreadResponse(history.slice(0, 2), caughtUp, true), -1);
+  emit({ kind: 'text', sessionId: 'caught-up-fork', content: 'after-fork' });
+  assert.equal(findFirstUnreadResponse(history, getSessionReadPosition('caught-up-fork')!, true), 2);
+  markResponsesRead('caught-up-fork', history, 2);
+  assert.equal(getSessionReadPosition(parent)?.responseId, 'latest');
+});

@@ -813,6 +813,12 @@ export function useProjectsState({
         return;
       }
 
+      // The creation event can precede HTTP navigation or come from another client.
+      // Later activity must never move the fork along with its parent.
+      if (upsert.forkCreated && upsert.session.forkedFromSessionId) {
+        carrySessionReadPosition(upsert.session.forkedFromSessionId, upsert.sessionId);
+      }
+
       // The transcript of the currently viewed session changed on disk while
       // no run is active here (e.g. edited from another client or the CLI):
       // signal the chat view to reload its messages.
