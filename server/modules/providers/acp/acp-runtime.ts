@@ -37,6 +37,10 @@ export type AcpProviderPreset = {
     stdio: ['pipe', 'pipe', 'pipe'];
   }): ChildProcess;
   updateModels?(values: Array<{ value: string; label: string }>, selected?: string): void;
+  /** Test hook: overrides transcript persistence. */
+  appendTranscript?(sessionId: string, message: NormalizedMessage): Promise<void>;
+  /** Test hook: overrides the post-settle continuation deadline. */
+  postSettleTimeoutMs?: number;
 };
 
 type Approval = {
@@ -56,6 +60,7 @@ type ActiveRun = {
 
 const pendingApprovals = new Map<string, Approval>();
 const activeRuns = new Map<string, ActiveRun>();
+const transcriptQueues = new Map<string, Promise<void>>();
 const POST_SETTLE_TIMEOUT_MS = 30 * 60 * 1000;
 
 const record = (value: unknown): AnyRecord => value && typeof value === 'object' && !Array.isArray(value)
@@ -192,35 +197,61 @@ export function createAcpRuntime(preset: AcpProviderPreset): IProviderRuntime {
       // Always drain stderr. It can contain large OAuth URLs and progress logs.
       child.stderr?.on('data', () => undefined);
       const client = new AcpJsonRpcClient(child);
+      const persistTranscript = preset.appendTranscript ?? appendTranscript;
       let aborted = false;
       let failed = false;
       let processExitError: Error | null = null;
+      let asyncError: Error | null = null;
+      const contextBudget: { current: { used: number; total: number } | null } = { current: null };
+      let settleWake: (() => void) | null = null;
+      let runWritesTail: Promise<void> = Promise.resolve();
+      const recordAsyncError = (error: unknown) => {
+        const normalizedError = error instanceof Error ? error : new Error(String(error));
+        if (!asyncError) asyncError = normalizedError;
+        settleWake?.();
+      };
+      const runKey = appSessionId || runId;
       const active: ActiveRun = {
         client,
         providerSessionId: null,
         cancel() {
           aborted = true;
-          if (active.providerSessionId) client.notify('session/cancel', { sessionId: active.providerSessionId });
+          if (active.providerSessionId) {
+            try {
+              client.notify('session/cancel', { sessionId: active.providerSessionId });
+            } catch {
+              // Stdin may already be closed when cancellation runs.
+            }
+          }
           child.kill();
+          settleWake?.();
         },
       };
-      activeRuns.set(appSessionId, active);
+      activeRuns.set(runKey, active);
       let sessionId = resumeSessionId;
       let streamStarted = false;
       const pendingTools = new Set<string>();
       let sawBackgroundWork = false;
       let continuationReplyEnded = false;
-      let settleWake: (() => void) | null = null;
 
       client.on('exit', (code: number | null, signal: NodeJS.Signals | null) => {
-        if (aborted) return;
+        if (aborted) {
+          settleWake?.();
+          return;
+        }
         processExitError = new Error(`ACP process exited (${code ?? signal ?? 'unknown'})`);
         settleWake?.();
       });
 
-      const send = async (message: NormalizedMessage) => {
+      const persist = (targetSessionId: string, message: NormalizedMessage): Promise<void> => {
+        const writePromise = enqueueTranscriptWrite(targetSessionId, message, persistTranscript);
+        runWritesTail = runWritesTail.then(() => writePromise.catch(recordAsyncError));
+        return writePromise;
+      };
+
+      const send = (message: NormalizedMessage): Promise<void> => {
         writer.send(message);
-        if (active.providerSessionId) await appendTranscript(active.providerSessionId, message);
+        return active.providerSessionId ? persist(active.providerSessionId, message) : Promise.resolve();
       };
 
       const handlePermission = async (message: JsonRpcMessage, params: AnyRecord) => {
@@ -249,11 +280,15 @@ export function createAcpRuntime(preset: AcpProviderPreset): IProviderRuntime {
           input: toolCall.rawInput ?? params,
           resolve(decision) {
             pendingApprovals.delete(requestId);
-            select(decision.allow);
+            try {
+              select(decision.allow);
+            } catch (error) {
+              if (!aborted) recordAsyncError(error);
+            }
             void send(createNormalizedMessage({
               kind: decision.allow ? 'permission_resolved' : 'permission_cancelled',
               requestId, sessionId: appSessionId || sessionId, provider,
-            }));
+            })).catch(recordAsyncError);
           },
         };
         pendingApprovals.set(requestId, approval);
@@ -272,13 +307,22 @@ export function createAcpRuntime(preset: AcpProviderPreset): IProviderRuntime {
             pendingTools.add(toolId);
           }
           if (toolId && (update.status === 'completed' || update.status === 'failed')) pendingTools.delete(toolId);
+          if (update.sessionUpdate === 'usage_update') {
+            const updateUsage = record(update.usage);
+            contextBudget.current = {
+              used: Number(update.used ?? updateUsage.used ?? 0),
+              total: Number(update.size ?? updateUsage.size ?? updateUsage.contextWindow ?? 0),
+            };
+          }
           if (sawBackgroundWork && update.sessionUpdate === 'usage_update') continuationReplyEnded = true;
           if (sawBackgroundWork) settleWake?.();
-          for (const normalized of normalizeAcpUpdate(provider, appSessionId || sessionId, update)) void send(normalized);
+          for (const normalized of normalizeAcpUpdate(provider, appSessionId || sessionId, update)) {
+            void send(normalized).catch(recordAsyncError);
+          }
           return;
         }
         if (message.method === 'session/request_permission') {
-          void handlePermission(message, params);
+          void handlePermission(message, params).catch(recordAsyncError);
           return;
         }
         if (message.method === 'fs/read_text_file' && message.id !== undefined) {
@@ -330,7 +374,7 @@ export function createAcpRuntime(preset: AcpProviderPreset): IProviderRuntime {
         await send(createNormalizedMessage({
           kind: 'session_created', newSessionId: sessionId, sessionId, provider,
         }));
-        await appendTranscript(sessionId, createNormalizedMessage({
+        await persist(sessionId, createNormalizedMessage({
           kind: 'text', role: 'user', content: command, sessionId, provider,
         }));
 
@@ -355,10 +399,15 @@ export function createAcpRuntime(preset: AcpProviderPreset): IProviderRuntime {
           const outputTokens = Number(usage.outputTokens ?? 0);
           const cachedReadTokens = Number(usage.cachedReadTokens ?? 0);
           const cachedWriteTokens = Number(usage.cachedWriteTokens ?? 0);
+          const billableTokens = Number(usage.totalTokens ?? inputTokens + outputTokens);
           await send(createNormalizedMessage({
             kind: 'status', text: 'token_budget', sessionId: appSessionId || sessionId, provider,
             tokenBudget: {
-              used: Number(usage.totalTokens ?? inputTokens + outputTokens), total: 0,
+              // Keep the latest context-window snapshot when available so billable
+              // turn usage does not replace the displayed context usage counter.
+              used: contextBudget.current ? contextBudget.current.used : billableTokens,
+              total: contextBudget.current ? contextBudget.current.total : 0,
+              totalTokens: billableTokens,
               inputTokens, outputTokens, cacheReadTokens: cachedReadTokens,
               cacheCreationTokens: cachedWriteTokens, cacheTokens: cachedReadTokens + cachedWriteTokens,
               thoughtTokens: Number(usage.thoughtTokens ?? 0),
@@ -366,14 +415,18 @@ export function createAcpRuntime(preset: AcpProviderPreset): IProviderRuntime {
             },
           }));
         }
-        if (pendingTools.size > 0) {
+        if (pendingTools.size > 0 && !aborted) {
           sawBackgroundWork = true;
           await waitForPostSettleContinuation(
             () => pendingTools.size === 0 && continuationReplyEnded,
+            () => aborted,
             (wake) => { settleWake = wake; },
-            () => processExitError,
+            () => processExitError ?? asyncError,
+            preset.postSettleTimeoutMs,
           );
         }
+        await runWritesTail;
+        if (!aborted && asyncError) throw asyncError;
         streamStarted = true;
         writer.send(createNormalizedMessage({ kind: 'stream_end', sessionId: appSessionId || sessionId, provider }));
       } catch (error) {
@@ -381,13 +434,13 @@ export function createAcpRuntime(preset: AcpProviderPreset): IProviderRuntime {
         if (!aborted) {
           await send(createNormalizedMessage({
             kind: 'error', content: errorMessage(error), sessionId: appSessionId || sessionId, provider,
-          }));
+          })).catch(() => undefined);
           throw error;
         }
       } finally {
         settleWake = null;
-        activeRuns.delete(appSessionId);
-        if (sessionId) activeRuns.delete(sessionId);
+        if (activeRuns.get(runKey) === active) activeRuns.delete(runKey);
+        if (sessionId && activeRuns.get(sessionId) === active) activeRuns.delete(sessionId);
         for (const [id, approval] of pendingApprovals) {
           if (approval.runId === runId) pendingApprovals.delete(id);
         }
@@ -434,6 +487,25 @@ function transcriptPath(sessionId: string): string {
   return path.join(os.homedir(), '.cloudcli', 'acp-sessions', `${safe}.jsonl`);
 }
 
+function enqueueTranscriptWrite(
+  sessionId: string,
+  message: NormalizedMessage,
+  writerFn: (sessionId: string, message: NormalizedMessage) => Promise<void>,
+): Promise<void> {
+  const previous = transcriptQueues.get(sessionId) ?? Promise.resolve();
+  const next = previous.then(() => writerFn(sessionId, message));
+  const tail = next.then(
+    () => undefined,
+    () => undefined,
+  ).finally(() => {
+    if (transcriptQueues.get(sessionId) === tail) {
+      transcriptQueues.delete(sessionId);
+    }
+  });
+  transcriptQueues.set(sessionId, tail);
+  return next;
+}
+
 async function appendTranscript(sessionId: string, message: NormalizedMessage): Promise<void> {
   const filePath = transcriptPath(sessionId);
   await mkdir(path.dirname(filePath), { recursive: true });
@@ -442,20 +514,28 @@ async function appendTranscript(sessionId: string, message: NormalizedMessage): 
 
 async function waitForPostSettleContinuation(
   done: () => boolean,
+  isAborted: () => boolean,
   register: (wake: () => void) => void,
   getError: () => Error | null,
+  timeoutMs = POST_SETTLE_TIMEOUT_MS,
 ): Promise<void> {
-  const deadline = Date.now() + POST_SETTLE_TIMEOUT_MS;
-  while (!done() && Date.now() < deadline) {
+  const deadline = Date.now() + timeoutMs;
+  while (!done() && !isAborted() && Date.now() < deadline) {
     const beforeWaitError = getError();
     if (beforeWaitError) throw beforeWaitError;
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) break;
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, Math.min(30_000, deadline - Date.now()));
-      timer.unref?.();
+      const timer = setTimeout(resolve, Math.min(30_000, remainingMs));
       register(() => { clearTimeout(timer); resolve(); });
     });
     const afterWaitError = getError();
     if (afterWaitError) throw afterWaitError;
+  }
+  if (!done() && !isAborted()) {
+    const finalError = getError();
+    if (finalError) throw finalError;
+    throw new Error('ACP post-settle continuation timed out');
   }
 }
 

@@ -43,9 +43,13 @@ export function resolveCliBinary(spec: CliBinarySpec, dependencies: BinaryResolu
   const extensions = process.platform === 'win32'
     ? (env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';')
     : [''];
-  const onPath = (env.PATH ?? '').split(path.delimiter).some((directory) =>
-    directory && extensions.some((extension) => isExecutable(path.join(directory, `${spec.name}${extension.toLowerCase()}`))));
-  if (onPath) return spec.name;
+  for (const directory of (env.PATH ?? '').split(path.delimiter)) {
+    if (!directory) continue;
+    for (const extension of extensions) {
+      const candidate = path.join(directory, `${spec.name}${extension.toLowerCase()}`);
+      if (isExecutable(candidate)) return candidate;
+    }
+  }
 
   const home = dependencies.homeDirectory ?? os.homedir();
   for (const segments of spec.fallbackDirs ?? []) {

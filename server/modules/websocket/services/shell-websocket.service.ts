@@ -222,6 +222,18 @@ type ShellLaunch = {
   claudeFollowsAppTheme: boolean;
 };
 
+function formatAntigravityBinary(dependencies: ShellWebSocketDependencies): string {
+  // The binary chats run: ~/.local/bin (the installer's target) is often
+  // missing from the PATH a systemd-started CloudCLI hands this shell.
+  const binary = (dependencies.resolveAntigravityBinary ?? resolveAntigravityBinary)() || 'agy';
+  let agy = binary === 'agy' ? binary : quoteShellArgument(binary);
+  if (os.platform() === 'win32' && agy !== binary) {
+    // PowerShell runs a quoted program only through the call operator.
+    agy = `& ${agy}`;
+  }
+  return agy;
+}
+
 /**
  * Resolves provider command line for plain shell and agent-backed shell modes.
  */
@@ -242,6 +254,11 @@ function buildShellCommand(
   const otherProgram = (command: string): ShellLaunch => ({ command, claudeFollowsAppTheme: false });
 
   if (isPlainShell) {
+    // Antigravity login launches a plain shell for `agy`, so resolve it through
+    // the same server-side binary resolver that ACP chats and agent shells use.
+    if (provider === 'antigravity' && initialCommand.trim() === 'agy') {
+      return otherProgram(formatAntigravityBinary(dependencies));
+    }
     return otherProgram(initialCommand);
   }
 
@@ -279,14 +296,7 @@ function buildShellCommand(
   }
 
   if (provider === 'antigravity') {
-    // The binary chats run: ~/.local/bin (the installer's target) is often
-    // missing from the PATH a systemd-started CloudCLI hands this shell.
-    const binary = (dependencies.resolveAntigravityBinary ?? resolveAntigravityBinary)() || 'agy';
-    let agy = binary === 'agy' ? binary : quoteShellArgument(binary);
-    if (os.platform() === 'win32' && agy !== binary) {
-      // PowerShell runs a quoted program only through the call operator.
-      agy = `& ${agy}`;
-    }
+    const agy = formatAntigravityBinary(dependencies);
     const agyBypassFlag = readBoolean(message.bypassPermissions)
       ? ' --dangerously-skip-permissions'
       : '';
@@ -661,7 +671,8 @@ export function handleShellConnection(
           !!initialCommand &&
           (initialCommand.includes('setup-token') ||
             initialCommand.includes('cursor-agent login') ||
-            initialCommand.includes('auth login'));
+            initialCommand.includes('auth login') ||
+            (provider === 'antigravity' && initialCommand.trim() === 'agy'));
 
         const commandSuffix =
           isPlainShell && initialCommand
@@ -737,8 +748,9 @@ export function handleShellConnection(
         const resumeSessionId = resolveResumeSessionId(data, dependencies);
         const claudeColorScheme = claudeFollowsAppTheme ? colorScheme : null;
         const shell = os.platform() === 'win32' ? 'powershell.exe' : 'bash';
-        const shellArgs =
-          os.platform() === 'win32' ? ['-Command', shellCommand] : ['-c', shellCommand];
+        const shellArgs = shellCommand.trim()
+          ? (os.platform() === 'win32' ? ['-Command', shellCommand] : ['-c', shellCommand])
+          : [];
         const termCols = readNumber(data.cols, 80);
         const termRows = readNumber(data.rows, 24);
         const prioritizedPath = prioritizeUserNpmGlobalBin(process.env);

@@ -10,6 +10,7 @@ import test from 'node:test';
 
 import {
   createAcpAccountProbe,
+  execCli,
   type AcpAccount,
   type AcpAccountProbe,
 } from '@/modules/providers/acp/acp-account.js';
@@ -18,6 +19,7 @@ import { createAcpModelCache } from '@/modules/providers/acp/acp-model-cache.js'
 import { AcpProvider, type AcpProviderDefinition } from '@/modules/providers/acp/acp-provider.js';
 import type { AcpProviderPreset } from '@/modules/providers/acp/acp-runtime.js';
 import { antigravityPreset } from '@/modules/providers/list/antigravity/antigravity-preset.js';
+import { antigravityDefinition } from '@/modules/providers/list/antigravity/antigravity.provider.js';
 import type { IProviderMcp } from '@/shared/interfaces.js';
 
 const patchHomeDir = (nextHomeDir: string) => {
@@ -46,7 +48,7 @@ test('resolveCliBinary prefers the first non-empty env override, in order', () =
   );
 });
 
-test('resolveCliBinary returns the bare name when it is on PATH, before fallback dirs', () => {
+test('resolveCliBinary returns the matched PATH executable before fallback dirs', () => {
   const checked: string[] = [];
   const onPath = path.join('/usr', 'bin', 'fakeagent');
   const fallback = path.join('/home/u', '.local', 'bin', 'fakeagent');
@@ -59,7 +61,7 @@ test('resolveCliBinary returns the bare name when it is on PATH, before fallback
     homeDirectory: '/home/u',
     isExecutable,
   });
-  assert.equal(resolved, 'fakeagent');
+  assert.equal(resolved, onPath);
   assert.ok(!checked.includes(fallback), 'fallback dirs are not consulted once PATH has the binary');
 });
 
@@ -306,6 +308,64 @@ test('deleteSession runs after the agent exits, gets the binary, and its failure
   assert.equal((await plain.get({}, { spawnProcess: fakeAgent(signedIn).spawnProcess })).authenticated, true);
 });
 
+test('execCli escalates SIGTERM to SIGKILL and settles within a hard deadline', { skip: process.platform === 'win32' }, async () => {
+  const startedAt = Date.now();
+  await assert.rejects(
+    execCli(
+      process.execPath,
+      ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);'],
+      100,
+      80,
+    ),
+    /timed out/,
+  );
+  assert.ok(Date.now() - startedAt < 2_000, 'SIGTERM-ignoring child should be SIGKILLed promptly');
+});
+
+test('probe cleanup escalates to SIGKILL and waits for confirmed exit before deleting session', async () => {
+  const events: string[] = [];
+  const spawnProcess = () => {
+    events.push('spawn');
+    const child = new EventEmitter() as ChildProcess;
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    Object.assign(child, {
+      stdin,
+      stdout,
+      stderr: new PassThrough(),
+      exitCode: null,
+      signalCode: null,
+      kill: (signal?: NodeJS.Signals | number) => {
+        events.push(`kill:${String(signal ?? 'SIGTERM')}`);
+        if (signal === 'SIGKILL') {
+          setTimeout(() => {
+            Object.assign(child, { signalCode: 'SIGKILL' });
+            events.push('exit');
+            child.emit('exit', null, 'SIGKILL');
+          }, 20);
+        }
+        return true;
+      },
+    });
+    readline.createInterface({ input: stdin }).on('line', (line) => {
+      const frame = JSON.parse(line) as Frame;
+      if (frame.id === undefined || !frame.method) return;
+      stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: frame.id, ...signedIn(frame.method) })}\n`);
+    });
+    return child;
+  };
+  const probe = createAcpAccountProbe({
+    preset: fakePreset(),
+    signInHint: 'hint',
+    async deleteSession() {
+      events.push('delete');
+    },
+  });
+  const account = await probe.get({ force: true }, { spawnProcess, killGraceMs: 25 });
+  assert.equal(account.authenticated, true);
+  assert.deepEqual(events, ['spawn', 'kill:SIGTERM', 'kill:SIGKILL', 'exit', 'delete']);
+});
+
 // ---------------------------------------------------------------------------
 // assertCliVersion and the agy preset's availability check
 // ---------------------------------------------------------------------------
@@ -361,12 +421,17 @@ async function writeVersionScript(dir: string, version: string): Promise<string>
   return script;
 }
 
-function fakeAccountProbe(account: AcpAccount): AcpAccountProbe & { calls: number } {
+function fakeAccountProbe(account: AcpAccount): AcpAccountProbe & {
+  calls: number;
+  forceFlags: Array<boolean | undefined>;
+} {
   const probe = {
     signInHint: 'Not signed in; run fake login',
     calls: 0,
-    async get() {
+    forceFlags: [] as Array<boolean | undefined>,
+    async get(options?: { force?: boolean }) {
       probe.calls += 1;
+      probe.forceFlags.push(options?.force);
       return account;
     },
     reset() {},
@@ -444,6 +509,11 @@ test('AcpProvider auth reports the probed account when the CLI is supported', { 
       account: fakeAccountProbe({ authenticated: false, identity: null, error: 'boom' }),
     }));
     assert.equal((await erroredProvider.auth.getStatus()).error, 'boom');
+
+    const forceProbe = fakeAccountProbe({ authenticated: true, identity: 'Pro plan', error: null });
+    const forceProvider = new AcpProvider(fakeDefinition({ command, account: forceProbe }));
+    await forceProvider.auth.getStatus({ force: true });
+    assert.deepEqual(forceProbe.forceFlags, [true]);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -496,6 +566,15 @@ test('AcpProvider MCP reads and writes user stdio servers in the configured JSON
     assert.equal(removed.removed, true);
     const after = JSON.parse(await fs.readFile(configPath, 'utf8')) as Record<string, any>;
     assert.equal(after.mcpServers.added, undefined);
+
+    // Concurrent upserts against the same JSON file must serialize the full read-modify-write.
+    await Promise.all([
+      provider.mcp.upsertServer({ name: 'concurrent-a', scope: 'user', transport: 'stdio', command: 'node', args: ['a.js'] }),
+      provider.mcp.upsertServer({ name: 'concurrent-b', scope: 'user', transport: 'stdio', command: 'node', args: ['b.js'] }),
+      provider.mcp.upsertServer({ name: 'concurrent-c', scope: 'user', transport: 'stdio', command: 'node', args: ['c.js'] }),
+    ]);
+    const afterConcurrent = JSON.parse(await fs.readFile(configPath, 'utf8')) as Record<string, any>;
+    assert.deepEqual(Object.keys(afterConcurrent.mcpServers).sort(), ['broken', 'concurrent-a', 'concurrent-b', 'concurrent-c', 'existing']);
   } finally {
     restore();
     await fs.rm(home, { recursive: true, force: true });
@@ -566,4 +645,8 @@ test('AcpProvider wires sessions and a no-op synchronizer for the definition pro
   }, 's1');
   assert.ok(messages.length > 0);
   assert.ok(messages.every((message) => message.provider === 'antigravity'));
+  assert.deepEqual(antigravityDefinition.skillDirs, {
+    project: ['.agents', 'skills'],
+    user: ['.gemini', 'config', 'skills'],
+  });
 });

@@ -36,6 +36,7 @@ export class AcpJsonRpcClient extends EventEmitter {
     }
     this.lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
     this.lines.on('line', (line) => this.receiveLine(line));
+    child.stdin.on('error', (error) => this.failAll(error instanceof Error ? error : new Error(String(error))));
     child.on('error', (error) => this.failAll(error));
     child.on('exit', (code, signal) => {
       this.failAll(new Error(`ACP process exited (${code ?? signal ?? 'unknown'})`));
@@ -52,7 +53,13 @@ export class AcpJsonRpcClient extends EventEmitter {
       }, timeoutMs);
       timer.unref?.();
       this.pending.set(id, { resolve, reject, timer });
-      this.write({ jsonrpc: '2.0', id, method, params });
+      try {
+        this.write({ jsonrpc: '2.0', id, method, params });
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(error);
+      }
     });
   }
 

@@ -1031,12 +1031,88 @@ test('the welcome line names Antigravity, not Claude', () => {
   assert.doesNotMatch(welcomeText(freshSocket) + welcomeText(resumedSocket), /Claude/);
 });
 
-test('an unknown provider gets a plain shell instead of Claude Code', () => {
+test('antigravity login resolves the binary server-side and skips bypass flags', (t) => {
+  if (os.platform() === 'win32') {
+    t.skip('asserts the bash launch first');
+    return;
+  }
+  const { calls, dependencies } = antigravityRecorder(null, '/home/user/.local/bin/agy');
+
+  launch(dependencies, {
+    provider: 'antigravity',
+    isPlainShell: true,
+    initialCommand: 'agy',
+    bypassPermissions: true,
+  });
+  launch(dependencies, {
+    provider: 'antigravity',
+    isPlainShell: true,
+    initialCommand: 'agy --custom-login',
+  });
+  t.mock.method(os, 'platform', () => 'win32');
+  launch(dependencies, {
+    provider: 'antigravity',
+    isPlainShell: true,
+    initialCommand: 'agy',
+  });
+
+  assert.deepEqual(calls.map((call) => call.command), [
+    `'/home/user/.local/bin/agy'`,
+    'agy --custom-login',
+    `& '/home/user/.local/bin/agy'`,
+  ]);
+});
+
+test('antigravity preserves the resolver-selected PATH binary even when npm_config_prefix reorders PATH', (t) => {
+  if (os.platform() === 'win32') {
+    t.skip('uses POSIX executable permissions');
+    return;
+  }
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'shell-agy-path-'));
+  const firstBin = path.join(tempRoot, 'first-bin');
+  const npmPrefix = path.join(tempRoot, 'npm');
+  const npmBin = path.join(npmPrefix, 'bin');
+  fs.mkdirSync(firstBin, { recursive: true });
+  fs.mkdirSync(npmBin, { recursive: true });
+  const firstAgy = path.join(firstBin, 'agy');
+  const npmAgy = path.join(npmBin, 'agy');
+  fs.writeFileSync(firstAgy, '#!/bin/sh\n', { mode: 0o755 });
+  fs.writeFileSync(npmAgy, '#!/bin/sh\n', { mode: 0o755 });
+
+  const savedEnv = {
+    PATH: process.env.PATH,
+    npm_config_prefix: process.env.npm_config_prefix,
+    ANTIGRAVITY_BINARY_PATH: process.env.ANTIGRAVITY_BINARY_PATH,
+    AGY_BINARY_PATH: process.env.AGY_BINARY_PATH,
+  };
+  delete process.env.ANTIGRAVITY_BINARY_PATH;
+  delete process.env.AGY_BINARY_PATH;
+  process.env.PATH = `${firstBin}${path.delimiter}${npmBin}${path.delimiter}${savedEnv.PATH ?? ''}`;
+  process.env.npm_config_prefix = npmPrefix;
+
+  try {
+    const { calls, dependencies } = spawnRecorder(null);
+    launch(dependencies, { provider: 'antigravity' });
+    assert.equal(calls[0]!.command, `'${firstAgy}'`);
+    assert.ok(calls[0]!.env.PATH?.startsWith(npmBin), 'shell still prioritized npm bin on PATH');
+  } finally {
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('an unknown provider starts an interactive plain shell instead of Claude Code', () => {
   const { calls, dependencies } = spawnRecorder('some-session');
   const socket = launch(dependencies, { provider: 'future-provider', hasSession: true });
   launch(dependencies, { provider: 'toString', hasSession: true, initialCommand: 'echo hi' });
 
-  assert.deepEqual(calls.map((call) => call.command), ['', 'echo hi']);
+  assert.deepEqual(calls.map((call) => call.args), [
+    [],
+    os.platform() === 'win32' ? ['-Command', 'echo hi'] : ['-c', 'echo hi'],
+  ]);
   assert.doesNotMatch(welcomeText(socket), /Claude/);
   assert.match(welcomeText(socket), /Starting terminal in:/);
 });

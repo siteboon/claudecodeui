@@ -650,7 +650,8 @@ router.get(
   '/:provider/auth/status',
   asyncHandler(async (req: Request, res: Response) => {
     const provider = parseProvider(req.params.provider);
-    const status = await providerAuthService.getProviderAuthStatus(provider);
+    const force = req.query.force === 'true' || req.query.force === '1';
+    const status = await providerAuthService.getProviderAuthStatus(provider, { force });
     res.json(createApiSuccessResponse(status));
   }),
 );

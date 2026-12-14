@@ -218,7 +218,7 @@ test('Antigravity binary resolution falls back from environment to PATH to the u
   assert.equal(resolveAntigravityBinary({
     env: { PATH: `/missing${path.delimiter}/service-bin` },
     homeDirectory: '/user-home', isExecutable,
-  }), 'agy');
+  }), path.join('/service-bin', pathBinaryName));
   assert.equal(resolveAntigravityBinary({
     env: { PATH: '/missing' },
     homeDirectory: '/user-home', isExecutable,
@@ -343,5 +343,236 @@ test('default ACP permission mode waits for approval and writes allow or deny ba
       rm(acpTranscript.path('permission-one'), { force: true }),
       rm(acpTranscript.path('permission-two'), { force: true }),
     ]);
+  }
+});
+
+test('ACP JSON-RPC client handles child stdin errors and fails pending calls', async () => {
+  const child = fakeChild();
+  const client = new AcpJsonRpcClient(child);
+  const pending = client.call('initialize', { protocolVersion: 1 });
+  const epipe = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+  child.stdin!.emit('error', epipe);
+  await assert.rejects(pending, /write EPIPE/);
+  client.close();
+});
+
+test('ACP runtime preserves latest context usage when reporting billable turn usage', async () => {
+  const sessionId = `usage-${Date.now()}`;
+  const scripted = scriptedChild((frame, { send }) => {
+    if (frame.method === 'initialize') send({ id: frame.id, result: { protocolVersion: 1 } });
+    if (frame.method === 'session/new') send({ id: frame.id, result: { sessionId } });
+    if (frame.method === 'session/prompt') {
+      send({
+        method: 'session/update',
+        params: { sessionId, update: { sessionUpdate: 'usage_update', used: 4096, size: 1048576 } },
+      });
+      send({
+        id: frame.id,
+        result: {
+          stopReason: 'end_turn',
+          usage: { inputTokens: 200, outputTokens: 36, totalTokens: 236 },
+        },
+      });
+    }
+  });
+  const preset: AcpProviderPreset = {
+    provider: 'antigravity',
+    command: () => 'fake-acp',
+    args: [],
+    spawnProcess: () => scripted.child,
+  };
+  const { messages, writer } = collectingWriter();
+  try {
+    await createAcpRuntime(preset).run('hello', { sessionId: 'app-usage', cwd: process.cwd() }, writer, runtimeContext);
+    const budgetMessages = messages.filter((message) => message.kind === 'status' && message.text === 'token_budget');
+    const finalBudget = budgetMessages[budgetMessages.length - 1]?.tokenBudget as Record<string, unknown>;
+    assert.equal(finalBudget.used, 4096);
+    assert.equal(finalBudget.total, 1048576);
+    assert.equal(finalBudget.totalTokens, 236);
+    assert.equal(finalBudget.inputTokens, 200);
+    assert.equal(finalBudget.outputTokens, 36);
+  } finally {
+    await rm(acpTranscript.path(sessionId), { force: true });
+  }
+});
+
+test('ACP abort wakes post-settle continuation immediately and preserves replacement run handle', async () => {
+  const appSessionId = `abort-cont-${Date.now()}`;
+  const firstSessionId = `${appSessionId}-first`;
+  const secondSessionId = `${appSessionId}-second`;
+  let firstInContinuation = false;
+  let secondPromptStarted = false;
+  let secondKilled = false;
+
+  const firstAgent = scriptedChild((frame, { send }) => {
+    if (frame.method === 'initialize') send({ id: frame.id, result: { protocolVersion: 1 } });
+    if (frame.method === 'session/new') send({ id: frame.id, result: { sessionId: firstSessionId } });
+    if (frame.method === 'session/prompt') {
+      send({
+        method: 'session/update',
+        params: {
+          sessionId: firstSessionId,
+          update: { sessionUpdate: 'tool_call', toolCallId: 'bg-1', title: 'Background task', status: 'in_progress' },
+        },
+      });
+      send({ id: frame.id, result: { stopReason: 'end_turn' } });
+      firstInContinuation = true;
+    }
+  });
+  const secondAgent = scriptedChild((frame, { send }) => {
+    if (frame.method === 'initialize') send({ id: frame.id, result: { protocolVersion: 1 } });
+    if (frame.method === 'session/new') send({ id: frame.id, result: { sessionId: secondSessionId } });
+    if (frame.method === 'session/prompt') {
+      secondPromptStarted = true;
+    }
+  });
+  const originalSecondKill = secondAgent.child.kill.bind(secondAgent.child);
+  secondAgent.child.kill = ((signal?: NodeJS.Signals | number) => {
+    secondKilled = true;
+    return originalSecondKill(signal);
+  }) as typeof secondAgent.child.kill;
+
+  let spawnIndex = 0;
+  const runtime = createAcpRuntime({
+    provider: 'antigravity',
+    command: () => 'fake-acp',
+    args: [],
+    spawnProcess: () => (spawnIndex++ === 0 ? firstAgent.child : secondAgent.child),
+    appendTranscript: async () => undefined,
+  });
+
+  const first = collectingWriter();
+  const second = collectingWriter();
+  const firstRun = runtime.run('first', { sessionId: appSessionId, cwd: process.cwd() }, first.writer, runtimeContext);
+  await waitFor(() => firstInContinuation);
+
+  const startedAt = Date.now();
+  assert.equal(await runtime.abort(appSessionId), true);
+  // Start replacement run before the first run's cleanup completes.
+  const secondRun = runtime.run('second', { sessionId: appSessionId, cwd: process.cwd() }, second.writer, runtimeContext);
+  await firstRun;
+  assert.ok(Date.now() - startedAt < 2_000, 'abort must wake post-settle continuation promptly');
+
+  await waitFor(() => secondPromptStarted);
+  // First run's finally must not have deleted second run's activeRuns entry.
+  assert.equal(await runtime.abort(appSessionId), true);
+  await secondRun;
+  assert.equal(secondKilled, true);
+});
+
+test('ACP post-settle continuation timeout fails the run with exit code 1', async () => {
+  const sessionId = `timeout-${Date.now()}`;
+  const scripted = scriptedChild((frame, { send }) => {
+    if (frame.method === 'initialize') send({ id: frame.id, result: { protocolVersion: 1 } });
+    if (frame.method === 'session/new') send({ id: frame.id, result: { sessionId } });
+    if (frame.method === 'session/prompt') {
+      send({
+        method: 'session/update',
+        params: {
+          sessionId,
+          update: { sessionUpdate: 'tool_call', toolCallId: 'bg-timeout', title: 'Stuck tool', status: 'in_progress' },
+        },
+      });
+      send({ id: frame.id, result: { stopReason: 'end_turn' } });
+    }
+  });
+  const runtime = createAcpRuntime({
+    provider: 'antigravity',
+    command: () => 'fake-acp',
+    args: [],
+    spawnProcess: () => scripted.child,
+    appendTranscript: async () => undefined,
+    postSettleTimeoutMs: 40,
+  });
+  const { messages, writer } = collectingWriter();
+  await assert.rejects(
+    runtime.run('wait', { sessionId: 'app-timeout', cwd: process.cwd() }, writer, runtimeContext),
+    /timed out/,
+  );
+  assert.equal(messages.find((message) => message.kind === 'complete')?.exitCode, 1);
+});
+
+test('ACP serializes per-session transcript writes in receive order and drains before settle', async () => {
+  const sessionId = `order-${Date.now()}`;
+  const persistedChunks: string[] = [];
+  let pendingWrites = 0;
+  const scripted = scriptedChild((frame, { send }) => {
+    if (frame.method === 'initialize') send({ id: frame.id, result: { protocolVersion: 1 } });
+    if (frame.method === 'session/new') send({ id: frame.id, result: { sessionId } });
+    if (frame.method === 'session/prompt') {
+      for (const token of ['first', 'second', 'third', 'fourth']) {
+        send({
+          method: 'session/update',
+          params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: token } } },
+        });
+      }
+      send({ id: frame.id, result: { stopReason: 'end_turn' } });
+    }
+  });
+  const runtime = createAcpRuntime({
+    provider: 'antigravity',
+    command: () => 'fake-acp',
+    args: [],
+    spawnProcess: () => scripted.child,
+    // Reverse delays: without a per-session queue, "fourth" would land before "first".
+    appendTranscript: async (_sid, message) => {
+      pendingWrites += 1;
+      try {
+        const delayMs = message.content === 'first' ? 35 : message.content === 'second' ? 20 : 5;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        if (message.kind === 'stream_delta' && message.content) {
+          persistedChunks.push(message.content);
+        }
+      } finally {
+        pendingWrites -= 1;
+      }
+    },
+  });
+  const { messages, writer } = collectingWriter();
+  await runtime.run('hello', { sessionId: 'app-order', cwd: process.cwd() }, writer, runtimeContext);
+  assert.equal(pendingWrites, 0, 'all transcript writes must drain before run settles');
+  assert.deepEqual(persistedChunks, ['first', 'second', 'third', 'fourth']);
+  assert.equal(messages.find((message) => message.kind === 'complete')?.exitCode, 0);
+});
+
+test('ACP routes transcript persistence failures from notifications into run error handling', async () => {
+  const sessionId = `write-err-${Date.now()}`;
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  const scripted = scriptedChild((frame, { send }) => {
+    if (frame.method === 'initialize') send({ id: frame.id, result: { protocolVersion: 1 } });
+    if (frame.method === 'session/new') send({ id: frame.id, result: { sessionId } });
+    if (frame.method === 'session/prompt') {
+      send({
+        method: 'session/update',
+        params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'chunk' } } },
+      });
+      send({ id: frame.id, result: { stopReason: 'end_turn' } });
+    }
+  });
+  const runtime = createAcpRuntime({
+    provider: 'antigravity',
+    command: () => 'fake-acp',
+    args: [],
+    spawnProcess: () => scripted.child,
+    appendTranscript: async (_sid, message) => {
+      if (message.kind === 'stream_delta') {
+        throw new Error('disk full');
+      }
+    },
+  });
+  const { messages, writer } = collectingWriter();
+  try {
+    await assert.rejects(
+      runtime.run('hello', { sessionId: 'app-write-err', cwd: process.cwd() }, writer, runtimeContext),
+      /disk full/,
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(unhandled, []);
+    assert.equal(messages.find((message) => message.kind === 'error')?.content, 'disk full');
+    assert.equal(messages.find((message) => message.kind === 'complete')?.exitCode, 1);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
   }
 });

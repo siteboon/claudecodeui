@@ -11,7 +11,7 @@ export const antigravityDefinition: AcpProviderDefinition = {
   account: antigravityAccountProbe,
   authMethod: 'agy',
   mcpConfig: ['.gemini', 'config', 'mcp_config.json'],
-  skillDirs: { project: ['.agents', 'skills'], user: ['.agents', 'skills'] },
+  skillDirs: { project: ['.agents', 'skills'], user: ['.gemini', 'config', 'skills'] },
 };
 
 export class AntigravityProvider extends AcpProvider {

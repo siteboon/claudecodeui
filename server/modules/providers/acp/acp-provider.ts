@@ -80,7 +80,7 @@ class AcpProviderAuth implements IProviderAuth {
     return probeCliVersion(this.definition.preset.command());
   }
 
-  async getStatus(): Promise<ProviderAuthStatus> {
+  async getStatus(options?: { force?: boolean }): Promise<ProviderAuthStatus> {
     const { preset, label, account: probe, authMethod } = this.definition;
     const { installed, exitCode, version: installedVersion } = this.checkInstalled();
     const minimum = preset.minimumVersion;
@@ -91,7 +91,7 @@ class AcpProviderAuth implements IProviderAuth {
         error: !installed || exitCode !== 0 ? `${label} is not installed` : `${label} ${minimum} or newer is required`,
       };
     }
-    const account = await probe.get();
+    const account = await probe.get({ force: options?.force });
     return {
       provider: preset.provider, installed, installedVersion,
       authenticated: account.authenticated,
@@ -127,6 +127,10 @@ class AcpJsonMcpProvider extends McpProvider {
     // ACP agents seldom advertise HTTP MCP; keep them stdio-only until one does.
     super(provider, ['user'], ['stdio']);
     this.configPath = () => path.join(os.homedir(), ...configPath);
+  }
+
+  protected override getConfigLockKey(): string {
+    return path.resolve(this.configPath());
   }
 
   protected async readScopedServers(_scope: McpScope): Promise<Record<string, unknown>> {

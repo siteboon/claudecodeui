@@ -1,4 +1,4 @@
-import { execFile, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -44,29 +44,109 @@ export type AcpAccountProbeDependencies = {
   }) => ChildProcess;
   now?: () => number;
   timeoutMs?: number;
+  /** Grace period between SIGTERM and SIGKILL when stopping the probe child. */
+  killGraceMs?: number;
   /** Overrides `config.deleteSession` (tests). */
   deleteSession?: (sessionId: string) => Promise<void>;
 };
 
-/** Runs `<binary> ...args` and resolves when it exits successfully. */
-export const execCli = (binary: string, args: string[], timeoutMs = 15_000): Promise<void> =>
-  new Promise((resolve, reject) => {
-    execFile(binary, args, { timeout: timeoutMs, env: process.env }, (error) => (error ? reject(error) : resolve()));
-  });
+const DEFAULT_KILL_GRACE_MS = 3_000;
+const DEFAULT_SIGKILL_WAIT_MS = 5_000;
 
-/** Resolves once the child has exited, or after `ms` if it never says so. */
-const waitForExit = (child: ChildProcess, ms: number): Promise<void> => new Promise((resolve) => {
-  if (child.exitCode !== null && child.exitCode !== undefined) {
-    resolve();
-    return;
-  }
-  const timer = setTimeout(resolve, ms);
-  timer.unref?.();
-  child.once('exit', () => {
-    clearTimeout(timer);
-    resolve();
+/**
+ * Runs `<binary> ...args` with a hard deadline: sends SIGTERM on timeout,
+ * escalates to SIGKILL after `killGraceMs`, and settles boundedly even if the
+ * child never reports exit.
+ */
+export const execCli = (
+  binary: string,
+  args: string[],
+  timeoutMs = 15_000,
+  killGraceMs = 1_000,
+): Promise<void> => new Promise((resolve, reject) => {
+  const child = spawn(binary, args, { env: process.env, stdio: 'ignore' });
+  let settled = false;
+  let timedOut = false;
+  let killTimer: NodeJS.Timeout | null = null;
+  let hardTimer: NodeJS.Timeout | null = null;
+
+  const cleanup = () => {
+    clearTimeout(termTimer);
+    if (killTimer) clearTimeout(killTimer);
+    if (hardTimer) clearTimeout(hardTimer);
+  };
+
+  const settle = (error?: Error) => {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    if (error) reject(error);
+    else resolve();
+  };
+
+  const termTimer = setTimeout(() => {
+    timedOut = true;
+    try { child.kill('SIGTERM'); } catch { /* process may already be gone */ }
+    killTimer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch { /* process may already be gone */ }
+      hardTimer = setTimeout(() => {
+        settle(new Error(`${binary} timed out after ${timeoutMs}ms`));
+      }, killGraceMs);
+    }, killGraceMs);
+  }, timeoutMs);
+
+  child.once('error', (error) => settle(error instanceof Error ? error : new Error(String(error))));
+  child.once('exit', (code, signal) => {
+    if (timedOut) {
+      settle(new Error(`${binary} timed out after ${timeoutMs}ms`));
+    } else if (code === 0) {
+      settle();
+    } else {
+      settle(new Error(`${binary} exited (${code ?? signal ?? 'unknown'})`));
+    }
   });
 });
+
+const hasChildExited = (child: ChildProcess): boolean =>
+  (child.exitCode !== null && child.exitCode !== undefined)
+  || (child.signalCode !== null && child.signalCode !== undefined);
+
+/** Resolves `true` once the child exits (or fails to spawn), or `false` if `ms` elapses first. */
+const waitForExit = (child: ChildProcess, ms: number): Promise<boolean> => new Promise((resolve) => {
+  if (hasChildExited(child)) {
+    resolve(true);
+    return;
+  }
+  const onDone = () => {
+    clearTimeout(timer);
+    child.off('exit', onDone);
+    child.off('error', onDone);
+    resolve(true);
+  };
+  const timer = setTimeout(() => {
+    child.off('exit', onDone);
+    child.off('error', onDone);
+    resolve(false);
+  }, ms);
+  child.once('exit', onDone);
+  child.once('error', onDone);
+});
+
+/** Stops the probe child cleanly, escalating to SIGKILL and awaiting confirmed exit if SIGTERM is ignored. */
+async function terminateProbeChild(
+  child: ChildProcess,
+  graceMs = DEFAULT_KILL_GRACE_MS,
+  sigkillWaitMs = DEFAULT_SIGKILL_WAIT_MS,
+): Promise<void> {
+  if (hasChildExited(child)) return;
+  const gracefulExit = waitForExit(child, graceMs);
+  try { child.kill('SIGTERM'); } catch { /* process may already be gone */ }
+  if (await gracefulExit) return;
+
+  const forcedExit = waitForExit(child, sigkillWaitMs);
+  try { child.kill('SIGKILL'); } catch { /* process may already be gone */ }
+  await forcedExit;
+}
 
 /** A signed-in result stays good for a while; a signed-out one is retried soon so a fresh login shows up quickly. */
 const SIGNED_IN_TTL_MS = 5 * 60_000;
@@ -108,9 +188,7 @@ async function runProbe(config: AcpAccountProbeConfig, dependencies: AcpAccountP
     return { authenticated: false, identity: null, error: NOT_SIGNED_IN.test(message) ? config.signInHint : message };
   } finally {
     client.close();
-    const exited = waitForExit(child, 3_000);
-    child.kill();
-    await exited;
+    await terminateProbeChild(child, dependencies.killGraceMs ?? DEFAULT_KILL_GRACE_MS);
     const deleteSession = dependencies.deleteSession
       ?? (config.deleteSession ? (id: string) => config.deleteSession!(binary, id) : null);
     if (probeSessionId && deleteSession) {
@@ -137,19 +215,23 @@ export function createAcpAccountProbe(config: AcpAccountProbeConfig): AcpAccount
     signInHint: config.signInHint,
     async get(options = {}, dependencies = {}) {
       const now = (dependencies.now ?? Date.now)();
-      if (!options.force && cached) {
+      if (options.force) {
+        cached = null;
+      } else if (cached) {
         const ttl = cached.value.authenticated ? SIGNED_IN_TTL_MS : SIGNED_OUT_TTL_MS;
         if (now - cached.at < ttl) return cached.value;
       }
-      inflight ??= runProbe(config, dependencies)
+      if (!options.force && inflight) return inflight;
+      const probeRun = runProbe(config, dependencies)
         .then((value) => {
           cached = { value, at: (dependencies.now ?? Date.now)() };
           return value;
         })
         .finally(() => {
-          inflight = null;
+          if (inflight === probeRun) inflight = null;
         });
-      return inflight;
+      inflight = probeRun;
+      return probeRun;
     },
     reset() {
       cached = null;
