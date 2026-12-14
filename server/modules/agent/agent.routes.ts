@@ -3,9 +3,8 @@ import path from 'path';
 
 import express from 'express';
 
+import { normalizeProjectPath, readJsonRecord } from '@/shared/index.js';
 import type { ProviderRunFunction } from '@/shared/types.js';
-
-import { normalizeProjectPath } from '../../shared/utils.js';
 
 /** The providers an Agent API run can start: the ones with a runtime and a model catalog. */
 const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode'];
@@ -918,7 +917,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
     const rawName = typeof msg.toolName === 'string' ? msg.toolName.trim() : '';
     if (!rawName) return null;
     const name = rawName.replace(/^mcp__([^_]+(?:_[^_]+)*)__/, '');
-    const input = (msg.toolInput && typeof msg.toolInput === 'object' ? msg.toolInput : {}) as Record<string, unknown>;
+    const input = readJsonRecord(msg.toolInput) ?? {};
     const clip = (val: unknown, max: number) => {
       const text = (typeof val === 'string' ? val : '').replace(/\s+/g, ' ').trim();
       return text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -1021,10 +1020,14 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
     }
     try {
       const success = await runtimeGateway.abort(activeRun.provider, row.session_id);
-      runRegistry.completeRunIfCurrent(activeRun, {
-        exitCode: success ? 0 : 1,
-        aborted: true,
-      });
+      // Only mark the run complete when cancellation succeeded; if the provider
+      // returns false (e.g. Claude's interrupt() failed), the run is still active.
+      if (success) {
+        runRegistry.completeRunIfCurrent(activeRun, {
+          exitCode: 0,
+          aborted: true,
+        });
+      }
       return res.json({ sessionId: row.session_id, aborted: Boolean(success), wasProcessing: true });
     } catch (error) {
       return res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to abort session' });

@@ -713,3 +713,102 @@ test('Agent session messages strictly filter transcript rows, support includeToo
     );
   });
 });
+
+test('Agent session abort keeps the run active when runtime cancellation returns false', async () => {
+  const abortedCalls: Array<{ provider: string; sessionId: string }> = [];
+  const completedCalls: Array<{ exitCode?: number; aborted?: boolean }> = [];
+  const activeRun = {
+    appSessionId: 'session-app',
+    provider: 'claude',
+    status: 'running' as const,
+  };
+  const deps = createDependencies({
+    sessions: {
+      getSessionById: (id) => (id === 'session-app' ? SESSION_ROW_CLAUDE : null),
+      getSessionByProviderSessionId: () => null,
+      createAppSession: () => ({ sessionId: 'unused' }),
+    },
+    runs: {
+      ...createDependencies().runs,
+      isProcessing: (id) => id === 'session-app' && activeRun.status === 'running',
+      getRun: ((id: string) => (id === 'session-app' ? activeRun : undefined)) as unknown as AgentDependencies['runs']['getRun'],
+      completeRunIfCurrent: ((_run: unknown, outcome: { exitCode?: number; aborted?: boolean }) => {
+        completedCalls.push(outcome);
+      }) as unknown as AgentDependencies['runs']['completeRunIfCurrent'],
+    },
+    runtime: {
+      abort: async (provider, sessionId) => {
+        abortedCalls.push({ provider, sessionId });
+        return false;
+      },
+      getPendingApprovalsForSession: () => [],
+    },
+  });
+
+  await withAgentServer(deps, async (baseUrl) => {
+    const abortRes = await fetch(`${baseUrl}/api/agent/sessions/session-app/abort`, { method: 'POST' });
+    assert.equal(abortRes.status, 200);
+    assert.deepEqual(await abortRes.json(), { sessionId: 'session-app', aborted: false, wasProcessing: true });
+
+    const statusRes = await fetch(`${baseUrl}/api/agent/sessions/session-app`);
+    assert.equal(statusRes.status, 200);
+    assert.equal(((await statusRes.json()) as { processing: boolean }).processing, true);
+  });
+
+  assert.deepEqual(abortedCalls, [{ provider: 'claude', sessionId: 'session-app' }]);
+  assert.deepEqual(completedCalls, []);
+});
+
+test('Agent session messages parse serialized JSON tool inputs and tolerate malformed strings', async () => {
+  const rawTranscript = [
+    {
+      id: 'c1', kind: 'tool_use', role: 'assistant', timestamp: '2026-01-01T00:00:01Z',
+      toolName: 'Bash', toolInput: JSON.stringify({ command: 'npm run test' }),
+      toolResult: { content: 'ok', isError: false },
+    },
+    {
+      id: 'c2', kind: 'tool_use', role: 'assistant', timestamp: '2026-01-01T00:00:02Z',
+      toolName: 'Edit', toolInput: JSON.stringify({ file_path: 'src/codex.ts' }),
+      toolResult: { content: 'ok', isError: false },
+    },
+    {
+      id: 'c3', kind: 'tool_use', role: 'assistant', timestamp: '2026-01-01T00:00:03Z',
+      toolName: 'WebSearch', toolInput: JSON.stringify({ query: 'codex history format' }),
+      toolResult: { content: 'ok', isError: false },
+    },
+    {
+      id: 'c4', kind: 'tool_use', role: 'assistant', timestamp: '2026-01-01T00:00:04Z',
+      toolName: 'Bash', toolInput: '{invalid json',
+      toolResult: { content: 'ok', isError: false },
+    },
+    {
+      id: 'c5', kind: 'tool_use', role: 'assistant', timestamp: '2026-01-01T00:00:05Z',
+      toolName: 'CustomTool', toolInput: JSON.stringify(['not', 'an', 'object']),
+      toolResult: { content: 'ok', isError: false },
+    },
+  ];
+  const deps = createDependencies({
+    sessions: {
+      getSessionById: (id) => (id === 'worker-app' ? SESSION_ROW_CODEX : null),
+      getSessionByProviderSessionId: () => null,
+      createAppSession: () => ({ sessionId: 'unused' }),
+      fetchHistory: async () => ({ messages: rawTranscript, total: rawTranscript.length, hasMore: false, offset: 0, limit: null }),
+    },
+  });
+
+  await withAgentServer(deps, async (baseUrl) => {
+    const res = await fetch(`${baseUrl}/api/agent/sessions/worker-app/messages?includeToolSummary=1`);
+    assert.equal(res.status, 200);
+    const body = await res.json() as { messages: Array<{ kind: string; text: string }> };
+    assert.deepEqual(
+      body.messages.map((m) => m.text),
+      [
+        '[command npm run test (ok)]',
+        '[edited src/codex.ts]',
+        '[tool WebSearch codex history format]',
+        '[command (ok)]',
+        '[tool CustomTool]',
+      ],
+    );
+  });
+});
