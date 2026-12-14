@@ -1,5 +1,5 @@
 import { FILE_STATUS_GROUPS } from '@/shared/constants';
-import type { FileStatusCode, GitStatusResponse } from '@/shared/types';
+import type { FileStatusCode, GitApiErrorResponse, GitStatusResponse } from '@/shared/types';
 
 const FILE_STATUS_LABELS: Record<FileStatusCode, string> = {
   M: 'git:status.modified',
@@ -75,6 +75,35 @@ export function pickDefaultCompareBase(
 
   const otherBranch = [...localBranches, ...remoteRefs].find((name) => name !== currentBranch);
   return otherBranch ?? currentBranch;
+}
+
+// The explanation of a failed remote operation can be git's raw output, which
+// runs to many lines; the banner above the panel carries this much of it.
+const REMOTE_FAILURE_DETAILS_LIMIT = 400;
+
+/**
+ * Used by useGitPanelController to word the banner of a failed fetch, pull,
+ * push or publish: the server's headline (`error`) followed by its explanation
+ * (`details`). The explanation is what says what to do next — for a Forgejo
+ * remote, where its token is added or replaced — so showing the headline alone
+ * left "Authentication failed" with nothing to act on. An explanation that
+ * only repeats the headline is dropped; line breaks are flattened and a long
+ * one is cut.
+ */
+export function describeRemoteOperationFailure(
+  response: GitApiErrorResponse,
+  fallbackHeadline: string,
+): string {
+  const headline = response.error?.trim() || fallbackHeadline;
+  const details = response.details?.replace(/\s+/g, ' ').trim() ?? '';
+  if (!details || details === headline) {
+    return headline;
+  }
+
+  const shownDetails = details.length > REMOTE_FAILURE_DETAILS_LIMIT
+    ? `${details.slice(0, REMOTE_FAILURE_DETAILS_LIMIT - 1)}…`
+    : details;
+  return `${headline}: ${shownDetails}`;
 }
 
 // ---------------------------------------------------------------------------

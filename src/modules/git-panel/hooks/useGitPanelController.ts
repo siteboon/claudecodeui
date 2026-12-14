@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
 import type { FileOpenHandler, GitApiErrorResponse, GitCommitSummary, GitDiffMap, GitFileDiffResponse, GitOperationResponse, GitPanelView, GitRemoteStatus, GitStatusResponse, Project } from '@/shared/types';
-import { getAllChangedFiles } from '@/modules/git-panel/utils/gitPanelUtils';
+import { describeRemoteOperationFailure, getAllChangedFiles } from '@/modules/git-panel/utils/gitPanelUtils';
 import { useSelectedProvider } from '@/shared/hooks/useSelectedProvider';
 
 const DEFAULT_BRANCH = 'main';
@@ -386,7 +386,7 @@ export function useGitPanelController({
         return;
       }
 
-      setOperationError(data.error ?? 'Fetch failed');
+      setOperationError(describeRemoteOperationFailure(data, 'Fetch failed'));
     } catch (error) {
       setOperationError(error instanceof Error ? error.message : 'Fetch failed');
     } finally {
@@ -410,7 +410,7 @@ export function useGitPanelController({
         return;
       }
 
-      setOperationError(data.error ?? 'Pull failed');
+      setOperationError(describeRemoteOperationFailure(data, 'Pull failed'));
     } catch (error) {
       setOperationError(error instanceof Error ? error.message : 'Pull failed');
     } finally {
@@ -434,7 +434,7 @@ export function useGitPanelController({
         return;
       }
 
-      setOperationError(data.error ?? 'Push failed');
+      setOperationError(describeRemoteOperationFailure(data, 'Push failed'));
     } catch (error) {
       setOperationError(error instanceof Error ? error.message : 'Push failed');
     } finally {
@@ -458,9 +458,11 @@ export function useGitPanelController({
         return;
       }
 
-      console.error('Publish failed:', data.error);
+      // Shown like a failed push: a publish that failed over a missing or
+      // rejected token used to leave the panel as if nothing had happened.
+      setOperationError(describeRemoteOperationFailure(data, 'Publish failed'));
     } catch (error) {
-      console.error('Error publishing branch:', error);
+      setOperationError(error instanceof Error ? error.message : 'Publish failed');
     } finally {
       setIsPublishing(false);
     }

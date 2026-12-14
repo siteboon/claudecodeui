@@ -10,6 +10,7 @@ import { AppError, getGitErrorDetails, requireAuthenticatedUserId } from '@/shar
 import { parseGitLogWithStats, parseGitStatusOutput } from './git-parsing.service.js';
 import { deleteLocalBranch } from './git-branch.service.js';
 import { getBranchDiffForFile, listBranchDiffFiles } from './git-branch-diff.service.js';
+import { describeRemoteCredentialFailure } from './git-remote-failure.service.js';
 
 type GitRouterDependencies = {
   fileSystem: typeof import('node:fs/promises');
@@ -30,7 +31,6 @@ const queryClaudeSDK = dependencies.queryClaude;
 const spawnCursor = dependencies.queryCursor;
 const router = express.Router();
 const COMMIT_DIFF_CHARACTER_LIMIT = 500_000;
-const MISSING_REMOTE_CREDENTIAL_DETAILS = 'The remote asked for credentials and none were available. For a Forgejo repository, add a token for its instance in Settings; otherwise configure a git credential helper or use an SSH remote.';
 
 function spawnAsync(command, args, options = {}) {
   return new Promise((resolve, reject) => {
@@ -1383,9 +1383,7 @@ router.post('/fetch', async (req, res) => {
         ? 'Unable to connect to remote repository. Check your internet connection.'
         : gitError.includes('fatal: \'origin\' does not appear to be a git repository')
         ? 'No remote repository configured. Add a remote with: git remote add origin <url>'
-        : gitError.includes('could not read Username')
-        ? MISSING_REMOTE_CREDENTIAL_DETAILS
-        : gitError
+        : describeRemoteCredentialFailure(gitError)?.details ?? gitError
     });
   }
 });
@@ -1431,6 +1429,7 @@ router.post('/pull', async (req, res) => {
   } catch (error) {
     console.error('Git pull error:', error);
     const gitError = getGitErrorDetails(error);
+    const credentialFailure = describeRemoteCredentialFailure(gitError);
 
     // Enhanced error handling for common pull scenarios
     let errorMessage = 'Pull failed';
@@ -1451,9 +1450,9 @@ router.post('/pull', async (req, res) => {
     } else if (gitError.includes('diverged')) {
       errorMessage = 'Branches have diverged';
       details = 'Your local branch and remote branch have diverged. Consider fetching first to review changes.';
-    } else if (gitError.includes('could not read Username')) {
-      errorMessage = 'Authentication failed';
-      details = MISSING_REMOTE_CREDENTIAL_DETAILS;
+    } else if (credentialFailure) {
+      errorMessage = credentialFailure.title;
+      details = credentialFailure.details;
     }
     
     res.status(500).json({ 
@@ -1504,7 +1503,8 @@ router.post('/push', async (req, res) => {
   } catch (error) {
     console.error('Git push error:', error);
     const gitError = getGitErrorDetails(error);
-    
+    const credentialFailure = describeRemoteCredentialFailure(gitError);
+
     // Enhanced error handling for common push scenarios
     let errorMessage = 'Push failed';
     let details = gitError;
@@ -1524,9 +1524,9 @@ router.post('/push', async (req, res) => {
     } else if (gitError.includes('Permission denied')) {
       errorMessage = 'Authentication failed';
       details = 'Permission denied. Check your credentials or SSH keys.';
-    } else if (gitError.includes('could not read Username')) {
-      errorMessage = 'Authentication failed';
-      details = MISSING_REMOTE_CREDENTIAL_DETAILS;
+    } else if (credentialFailure) {
+      errorMessage = credentialFailure.title;
+      details = credentialFailure.details;
     } else if (gitError.includes('no upstream branch')) {
       errorMessage = 'No upstream branch';
       details = 'No upstream branch configured. Use: git push --set-upstream origin <branch>';
@@ -1594,7 +1594,8 @@ router.post('/publish', async (req, res) => {
   } catch (error) {
     console.error('Git publish error:', error);
     const gitError = getGitErrorDetails(error);
-    
+    const credentialFailure = describeRemoteCredentialFailure(gitError);
+
     // Enhanced error handling for common publish scenarios
     let errorMessage = 'Publish failed';
     let details = gitError;
@@ -1611,9 +1612,9 @@ router.post('/publish', async (req, res) => {
     } else if (gitError.includes('fatal:') && gitError.includes('does not appear to be a git repository')) {
       errorMessage = 'Remote not configured';
       details = 'Remote repository not properly configured. Check your remote URL.';
-    } else if (gitError.includes('could not read Username')) {
-      errorMessage = 'Authentication failed';
-      details = MISSING_REMOTE_CREDENTIAL_DETAILS;
+    } else if (credentialFailure) {
+      errorMessage = credentialFailure.title;
+      details = credentialFailure.details;
     }
     
     res.status(500).json({ 
