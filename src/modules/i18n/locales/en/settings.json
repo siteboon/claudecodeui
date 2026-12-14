@@ -226,6 +226,13 @@
       }
     }
   },
+  "keepAwake": {
+    "title": "Keep the CloudCLI computer awake while agents work",
+    "description": "Stops the computer running CloudCLI from going to sleep on its own while an agent is working, including while it waits for your answer or a tool approval, so long runs are not cut off. Closing a laptop's lid can still put it to sleep.",
+    "unsupported": "Not available on the computer running CloudCLI. Linux needs systemd (systemd-inhibit); WSL is not supported.",
+    "loadFailed": "Could not load this setting.",
+    "saveFailed": "Could not save this setting. Please try again."
+  },
   "appearanceSettings": {
     "darkMode": {
       "label": "Dark Mode",
