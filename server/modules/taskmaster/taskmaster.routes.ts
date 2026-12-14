@@ -958,7 +958,7 @@ Brief description of what this web application will do and why it's needed.
 
 ### Infrastructure
 - Hosting: Cloud provider (AWS, Azure, GCP)
-- CI/CD: GitHub Actions/GitLab CI
+- CI/CD: GitHub Actions/Forgejo Actions/GitLab CI
 - Monitoring: Application monitoring tools
 - Security: HTTPS, input validation, rate limiting
 
