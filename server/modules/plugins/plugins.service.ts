@@ -18,8 +18,17 @@ type PluginDependencies = {
   resolveAsset(pluginName: string, assetPath: string): string | null;
   assetIsFile(assetPath: string): boolean;
   contentType(assetPath: string): string;
-  install(url: string): Promise<unknown>;
-  update(pluginName: string): Promise<unknown>;
+  /**
+   * The environment git runs in to clone or pull `remoteUrl` for one user:
+   * their stored forge token when the repository is on that Forgejo instance,
+   * the server user's own credentials otherwise.
+   */
+  resolveGitEnvironment(remoteUrl: string, userId: number): NodeJS.ProcessEnv;
+  /** The URL an installed plugin's checkout pulls from, or null when it has no remote. */
+  getRemoteUrl(pluginName: string): Promise<string | null>;
+  install(url: string, gitEnvironment: NodeJS.ProcessEnv): Promise<unknown>;
+  /** `gitEnvironment` is undefined for a checkout without a remote: git then explains what is missing. */
+  update(pluginName: string, gitEnvironment: NodeJS.ProcessEnv | undefined): Promise<unknown>;
   uninstall(pluginName: string): Promise<unknown>;
   startServer(pluginName: string, pluginDirectory: string, serverConfig: unknown): Promise<number>;
   stopServer(pluginName: string): Promise<void>;
@@ -104,22 +113,28 @@ export function createPluginsService(dependencies: PluginDependencies) {
       }
       return { success: true, name: pluginName, enabled };
     },
-    async install(urlInput: unknown) {
+    /** `userId` is the user installing the plugin: their stored Forgejo token authenticates a private repository on that instance. */
+    async install(urlInput: unknown, userId: number) {
       const url = typeof urlInput === 'string' ? urlInput.trim() : '';
       if (!url || (!url.startsWith('https://') && !url.startsWith('git@'))) {
         throw new AppError('URL must start with https:// or git@', { code: 'INVALID_PLUGIN_URL', statusCode: 400 });
       }
-      const plugin = normalizePluginManifest(await dependencies.install(url));
+      const gitEnvironment = dependencies.resolveGitEnvironment(url, userId);
+      const plugin = normalizePluginManifest(await dependencies.install(url, gitEnvironment));
       await startServerIfAvailable(plugin);
       return { success: true, plugin };
     },
-    async update(pluginName: string) {
+    /** `userId` is the user updating the plugin; see `install`. */
+    async update(pluginName: string, userId: number) {
       validatePluginName(pluginName);
+      // Resolved before the server is stopped: reading the remote cannot fail the update.
+      const remoteUrl = await dependencies.getRemoteUrl(pluginName);
+      const gitEnvironment = remoteUrl ? dependencies.resolveGitEnvironment(remoteUrl, userId) : undefined;
       const wasRunning = dependencies.isServerRunning(pluginName);
       if (wasRunning) await dependencies.stopServer(pluginName);
       let updatedManifest: unknown;
       try {
-        updatedManifest = await dependencies.update(pluginName);
+        updatedManifest = await dependencies.update(pluginName, gitEnvironment);
       } catch (error) {
         // A failed update must not leave the plugin's server stopped. It is
         // restarted from whatever is on disk: the previous version when the

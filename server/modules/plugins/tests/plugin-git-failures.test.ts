@@ -36,7 +36,16 @@ delete process.env.GIT_TERMINAL_PROMPT;
 delete process.env.GIT_ASKPASS;
 delete process.env.SSH_ASKPASS;
 
-const { getPluginsDir, installPluginFromGit, updatePluginFromGit } = await import(
+// The install and update routes ask the credentials database which forge
+// tokens the caller stored, so the route test needs one: an empty database of
+// its own, never the developer's.
+savedEnvironment.DATABASE_PATH = process.env.DATABASE_PATH;
+process.env.DATABASE_PATH = path.join(fixtureHome, 'auth.db');
+const { closeConnection, initializeDatabase } = await import('@/modules/database/index.js');
+await initializeDatabase();
+
+const { buildTokenCredentialEnvironment } = await import('@/modules/forges/index.js');
+const { getPluginRemoteUrl, getPluginsDir, installPluginFromGit, updatePluginFromGit } = await import(
   '@/modules/plugins/plugin-registry.service.js'
 );
 const { createPluginGitError, createPluginGitSpawnError, stopPluginGitOnServerExit } = await import(
@@ -45,6 +54,7 @@ const { createPluginGitError, createPluginGitSpawnError, stopPluginGitOnServerEx
 const { pluginsRoutes } = await import('@/modules/plugins/index.js');
 
 process.on('exit', () => {
+  closeConnection();
   for (const [name, value] of Object.entries(savedEnvironment)) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
@@ -100,10 +110,15 @@ const EXPECTED_AUTHORIZATION = `Basic ${Buffer.from(`${PLUGIN_USER}:${PLUGIN_PAS
 /**
  * A private smart-HTTP git host: `git http-backend` behind HTTP Basic auth. Any
  * request without the right credentials gets the 401 GitHub answers with.
+ * `expectedAuthorization` is the one credential it accepts: the server user's
+ * by default, or the token a forge credential helper sends.
  */
-function privateGitHost(projectRoot: string): http.RequestListener {
+function privateGitHost(
+  projectRoot: string,
+  expectedAuthorization: string = EXPECTED_AUTHORIZATION,
+): http.RequestListener {
   return (request, response) => {
-    if (request.headers.authorization !== EXPECTED_AUTHORIZATION) {
+    if (request.headers.authorization !== expectedAuthorization) {
       response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="private"' });
       response.end('authentication required');
       return;
@@ -242,9 +257,89 @@ test('a credential helper of the server user still installs a private plugin; wi
   }
 });
 
+test('a forge token in the git environment installs and updates a private plugin the server user has no credentials for', { timeout: 60_000 }, async () => {
+  const FORGE_TOKEN = 'forgejo-plugin-secret';
+  // What the forges credential helper sends: the token as the password.
+  const tokenAuthorization = `Basic ${Buffer.from(`x-access-token:${FORGE_TOKEN}`).toString('base64')}`;
+  const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-git-forge-'));
+  const commitManifest = async (seed: string, version: string) => {
+    await writeFile(path.join(seed, 'manifest.json'), JSON.stringify({
+      name: 'token-demo', displayName: 'Token Demo', entry: 'index.js', version,
+    }));
+    await execFileAsync('git', ['-C', seed, 'add', '.']);
+    await execFileAsync('git', [
+      '-C', seed, '-c', 'user.email=plugin@example.test', '-c', 'user.name=Plugin Test',
+      'commit', '-q', '-m', `version ${version}`,
+    ]);
+  };
+
+  try {
+    const seed = path.join(projectRoot, 'seed');
+    const bareRepository = path.join(projectRoot, 'token-demo.git');
+    await execFileAsync('git', ['init', '-q', seed]);
+    await writeFile(path.join(seed, 'index.js'), 'export function mount() {}\n');
+    await commitManifest(seed, '1.0.0');
+    await execFileAsync('git', ['clone', '-q', '--bare', seed, bareRepository]);
+
+    await withServer(privateGitHost(projectRoot, tokenAuthorization), async (baseUrl) => {
+      // The server user has no helper at all: only the environment authenticates.
+      await writeFile(gitConfigPath, '');
+      const forgeEnvironment = buildTokenCredentialEnvironment(FORGE_TOKEN, baseUrl);
+
+      const withoutToken = await rejection(installPluginFromGit(`${baseUrl}/token-demo.git`));
+      assert.equal(withoutToken.code, 'PLUGIN_GIT_AUTH_REQUIRED');
+      assert.match(withoutToken.message, /add an access token for that instance in Settings > API & Tokens/);
+
+      const manifest = await installPluginFromGit(`${baseUrl}/token-demo.git`, forgeEnvironment) as { version: string };
+      assert.equal(manifest.version, '1.0.0');
+      const pluginDirectory = path.join(getPluginsDir(), 'token-demo');
+      // The token authenticated the clone without being written to the checkout.
+      assert.equal(fs.readFileSync(path.join(pluginDirectory, '.git', 'config'), 'utf8').includes(FORGE_TOKEN), false);
+      assert.equal(await getPluginRemoteUrl('token-demo'), `${baseUrl}/token-demo.git`);
+
+      // A new version is published; the update pulls it with the same environment.
+      await commitManifest(seed, '2.0.0');
+      await execFileAsync('git', ['-C', seed, 'push', '-q', bareRepository, 'HEAD']);
+      const updated = await updatePluginFromGit('token-demo', forgeEnvironment) as { version: string };
+      assert.equal(updated.version, '2.0.0');
+
+      // A helper scoped to another host is not offered to this one.
+      await commitManifest(seed, '3.0.0');
+      await execFileAsync('git', ['-C', seed, 'push', '-q', bareRepository, 'HEAD']);
+      const otherHost = await rejection(updatePluginFromGit(
+        'token-demo',
+        buildTokenCredentialEnvironment(FORGE_TOKEN, 'https://other.example.test'),
+      ));
+      assert.equal(otherHost.code, 'PLUGIN_GIT_AUTH_REQUIRED');
+
+      // A token the host no longer accepts is reported as rejected, with where to replace it.
+      const rejected = await rejection(updatePluginFromGit(
+        'token-demo',
+        buildTokenCredentialEnvironment('revoked-token', baseUrl),
+      ));
+      assert.equal(rejected.code, 'PLUGIN_GIT_AUTH_REJECTED');
+      assert.match(rejected.message, /that token was rejected: replace it in Settings > API & Tokens/);
+    });
+  } finally {
+    await writeFile(gitConfigPath, '');
+    fs.rmSync(path.join(getPluginsDir(), 'token-demo'), { recursive: true, force: true });
+    fs.rmSync(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test('getPluginRemoteUrl is null for a plugin that is not installed', async () => {
+  assert.equal(await getPluginRemoteUrl('not-installed'), null);
+});
+
 test('the install route answers a git failure with its code and message instead of a bare 500', { timeout: 30_000 }, async () => {
   const app = express();
   app.use(express.json());
+  // The server mounts these routes behind authentication; the install and
+  // update routes read the user it attaches.
+  app.use((request, _response, next) => {
+    (request as express.Request & { user?: { id: number } }).user = { id: 1 };
+    next();
+  });
   app.use('/api/plugins', pluginsRoutes);
   // Same translation as the global error middleware in server/index.ts.
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {

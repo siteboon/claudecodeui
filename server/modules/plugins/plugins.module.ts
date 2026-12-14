@@ -3,8 +3,10 @@ import path from 'node:path';
 
 import mime from 'mime-types';
 
+import { buildRemoteCredentialEnvironment } from '@/modules/forges/index.js';
+
 import {
-  getPluginDir, getPluginsConfig, getPluginsDir, installPluginFromGit,
+  getPluginDir, getPluginRemoteUrl, getPluginsConfig, getPluginsDir, installPluginFromGit,
   resolvePluginAssetPath, savePluginsConfig, scanPlugins, uninstallPlugin, updatePluginFromGit,
 } from './plugin-registry.service.js';
 import {
@@ -19,6 +21,11 @@ const pluginsService = createPluginsService({
   resolveAsset: resolvePluginAssetPath,
   assetIsFile: (assetPath) => { try { return fs.statSync(assetPath).isFile(); } catch { return false; } },
   contentType: (assetPath) => mime.lookup(assetPath) || 'application/octet-stream',
+  // The same rule as Source Control: a stored Forgejo token goes to an https
+  // repository on its own instance only; every other host keeps the server
+  // user's credential helpers and SSH keys.
+  resolveGitEnvironment: (remoteUrl, userId) => buildRemoteCredentialEnvironment(remoteUrl, userId),
+  getRemoteUrl: getPluginRemoteUrl,
   install: installPluginFromGit,
   update: updatePluginFromGit,
   uninstall: async (pluginName) => { await uninstallPlugin(pluginName); },

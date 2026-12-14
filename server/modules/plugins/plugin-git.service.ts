@@ -21,8 +21,13 @@ type PluginGitFailureRule = {
 const RUN_GIT_WITHOUT_TERMINAL = process.platform !== 'win32';
 
 const SERVER_USER = 'the user the CloudCLI server runs as';
+// A Forgejo instance has no `gh`: the token stored for it in Settings is what
+// the registry hands git for an https repository there.
+const FORGEJO_TOKEN_SETUP = 'For a repository on a Forgejo instance, add an access token for that instance '
+  + 'in Settings > API & Tokens instead.';
 const CREDENTIAL_SETUP = 'Set up a credential helper for that user (for example "gh auth setup-git" or '
-  + '~/.git-credentials), or an SSH key and known_hosts entry for git@ URLs, then try again.';
+  + '~/.git-credentials), or an SSH key and known_hosts entry for git@ URLs, then try again. '
+  + FORGEJO_TOKEN_SETUP;
 
 // Matched in order against git's output; the first match wins.
 const PLUGIN_GIT_FAILURE_RULES: PluginGitFailureRule[] = [
@@ -34,7 +39,8 @@ const PLUGIN_GIT_FAILURE_RULES: PluginGitFailureRule[] = [
     statusCode: 422,
     reason: () => `the git host rejected the credentials of ${SERVER_USER} (wrong, expired or revoked). `
       + 'Update or re-create them for that user, for example with "gh auth login" and "gh auth setup-git", '
-      + 'or in ~/.git-credentials, then try again.',
+      + 'or in ~/.git-credentials, then try again. If the repository is on a Forgejo instance you stored '
+      + 'an access token for, that token was rejected: replace it in Settings > API & Tokens.',
   },
   {
     // ssh could not log in for a git@ URL. This says nothing about the
@@ -160,10 +166,17 @@ function summarizeGitOutput(gitOutput: string): string | null {
  * GIT_ASKPASS, SSH keys and agent), but must fail instead of prompting on the
  * server's terminal: GIT_TERMINAL_PROMPT=0 for git, and on POSIX no
  * controlling terminal at all for git and the ssh it starts.
+ *
+ * `environment` is what git starts from: the server's own by default, or the
+ * one the plugins service resolved for the repository's host, which carries
+ * the installing user's stored Forgejo token for an https repository on that
+ * instance (and nothing extra for any other host).
  */
-export function getPluginGitSpawnOptions(): Pick<SpawnOptions, 'env' | 'detached'> {
+export function getPluginGitSpawnOptions(
+  environment: NodeJS.ProcessEnv = process.env,
+): Pick<SpawnOptions, 'env' | 'detached'> {
   return {
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    env: { ...environment, GIT_TERMINAL_PROMPT: '0' },
     detached: RUN_GIT_WITHOUT_TERMINAL,
   };
 }

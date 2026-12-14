@@ -131,8 +131,9 @@ export function asyncHandler(
  * Reads the numeric id of the user the auth middleware attached to `req`, or
  * throws a 401 `AUTHENTICATION_REQUIRED` AppError when there is none.
  *
- * Use it in routes mounted behind `authenticateToken` (the forges routes and
- * the projects clone routes) instead of reading `req.user` ad hoc; the id is
+ * Use it in routes mounted behind `authenticateToken` (the forges routes, the
+ * projects clone routes, the git routes, the plugins install/update routes
+ * and the system update route) instead of reading `req.user` ad hoc; the id is
  * always a number, so ownership checks compare like with like.
  */
 export function requireAuthenticatedUserId(req: Request): number {

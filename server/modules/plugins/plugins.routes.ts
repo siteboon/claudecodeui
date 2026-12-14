@@ -3,6 +3,8 @@ import http from 'node:http';
 
 import express from 'express';
 
+import { requireAuthenticatedUserId } from '@/shared/utils.js';
+
 import type { createPluginsService } from './plugins.service.js';
 
 function wildcardPath(req: express.Request): string {
@@ -34,8 +36,11 @@ export function createPluginsRouter(service: ReturnType<typeof createPluginsServ
     } catch (error) { next(error); }
   });
   router.put('/:name/enable', respond((req) => service.setEnabled(routeParameter(req.params.name), req.body?.enabled)));
-  router.post('/install', respond((req) => service.install(req.body?.url)));
-  router.post('/:name/update', respond((req) => service.update(routeParameter(req.params.name))));
+  // The authenticated user decides which stored forge token git may use for the plugin's repository.
+  router.post('/install', respond((req) => service.install(req.body?.url, requireAuthenticatedUserId(req))));
+  router.post('/:name/update', respond((req) => service.update(
+    routeParameter(req.params.name), requireAuthenticatedUserId(req),
+  )));
   router.all('/:name/rpc/*', async (req, res, next) => {
     try {
       const { port, secrets } = await service.prepareRpc(routeParameter(req.params.name));

@@ -137,8 +137,15 @@ const UNOFFICIAL_PLUGIN_RECOMMENDATIONS: PluginRecommendation[] = [
   },
 ];
 
+/**
+ * The short label of a plugin's repository link: `owner/repo` for github.com,
+ * where the recommended plugins live, and `host/owner/repo` for any other
+ * host, such as a Forgejo instance, so the link still says where it leads.
+ */
 function repoSlug(repoUrl: string) {
-  return repoUrl.replace(/^https?:\/\/(www\.)?github\.com\//, '');
+  return repoUrl
+    .replace(/^https?:\/\/(www\.)?github\.com\//, '')
+    .replace(/^https?:\/\//, '');
 }
 
 function normalizeRepoUrl(repoUrl: string | null) {
@@ -278,7 +285,7 @@ function PluginCard({
                   >
                     <GitBranch className="h-3 w-3" />
                     <span className="max-w-[200px] truncate">
-                      {plugin.repoUrl.replace(/^https?:\/\/(www\.)?github\.com\//, '')}
+                      {repoSlug(plugin.repoUrl)}
                     </span>
                   </a>
                 )}

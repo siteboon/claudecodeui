@@ -72,7 +72,9 @@ export function buildTokenCredentialEnvironment(
  * Prompts are always disabled, so a missing credential fails at once instead
  * of git waiting on the server's terminal.
  *
- * Used by the git module's Source Control fetch, pull, push and publish routes.
+ * Used by the git module's Source Control fetch, pull, push and publish
+ * routes, by the plugins module for a plugin's `git clone` and `git pull`, and
+ * by the system module for the `git pull` of a git installation's own update.
  */
 export function buildRemoteCredentialEnvironment(
   remoteUrl: string,

@@ -263,7 +263,38 @@ export function resolvePluginAssetPath(name, assetPath) {
   return realResolved;
 }
 
-export function installPluginFromGit(url) {
+/**
+ * The URL `git pull` talks to in an installed plugin's checkout, with any
+ * `url.<base>.insteadOf` rewrite applied, or null when the plugin is unknown
+ * or has no remote. Asks git without contacting the remote.
+ *
+ * Used by the plugins service to resolve the credentials of an update before
+ * `updatePluginFromGit` runs.
+ */
+export function getPluginRemoteUrl(name: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const pluginDir = getPluginDir(name);
+    if (!pluginDir) {
+      return resolve(null);
+    }
+
+    const gitProcess = spawn('git', ['ls-remote', '--get-url'], {
+      cwd: pluginDir,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    let stdout = '';
+    gitProcess.stdout.on('data', (data) => { stdout += data.toString(); });
+    gitProcess.on('close', (code) => resolve(code === 0 && stdout.trim() ? stdout.trim() : null));
+    // No git: the update itself reports that.
+    gitProcess.on('error', () => resolve(null));
+  });
+}
+
+/**
+ * `gitEnvironment` is the environment git starts from (see
+ * `getPluginGitSpawnOptions`): omitted, the server's own.
+ */
+export function installPluginFromGit(url, gitEnvironment?: NodeJS.ProcessEnv) {
   return new Promise((resolve, reject) => {
     if (typeof url !== 'string' || !url.trim()) {
       return reject(new Error('Invalid URL: must be a non-empty string'));
@@ -311,7 +342,7 @@ export function installPluginFromGit(url) {
 
     const gitProcess = spawn('git', ['clone', '--depth', '1', '--', url, tempDir], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      ...getPluginGitSpawnOptions(),
+      ...getPluginGitSpawnOptions(gitEnvironment),
     });
     stopPluginGitOnServerExit(gitProcess);
 
@@ -392,7 +423,11 @@ export function installPluginFromGit(url) {
   });
 }
 
-export function updatePluginFromGit(name) {
+/**
+ * `gitEnvironment` is the environment git starts from (see
+ * `getPluginGitSpawnOptions`): omitted, the server's own.
+ */
+export function updatePluginFromGit(name, gitEnvironment?: NodeJS.ProcessEnv) {
   return new Promise((resolve, reject) => {
     const pluginDir = getPluginDir(name);
     if (!pluginDir) {
@@ -403,7 +438,7 @@ export function updatePluginFromGit(name) {
     const gitProcess = spawn('git', ['pull', '--ff-only', '--'], {
       cwd: pluginDir,
       stdio: ['ignore', 'pipe', 'pipe'],
-      ...getPluginGitSpawnOptions(),
+      ...getPluginGitSpawnOptions(gitEnvironment),
     });
     stopPluginGitOnServerExit(gitProcess);
 

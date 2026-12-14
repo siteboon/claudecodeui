@@ -10,6 +10,18 @@ type SystemUpdateDependencies = {
   installMode: 'git' | 'npm';
   isPlatform: boolean;
   environment: NodeJS.ProcessEnv;
+  /**
+   * The environment a git installation's `git pull` runs in for the user who
+   * asked for the update: `environment`, with that user's stored forge token
+   * when the installation's git remote is on that Forgejo instance. An
+   * installation cloned from a private Forgejo repository could otherwise
+   * never update itself.
+   */
+  resolveGitUpdateEnvironment(
+    workingDirectory: string,
+    userId: number,
+    environment: NodeJS.ProcessEnv,
+  ): Promise<NodeJS.ProcessEnv>;
   runShellCommand(
     command: string,
     workingDirectory: string,
@@ -27,8 +39,13 @@ type SystemUpdateDependencies = {
  */
 export function createSystemUpdateService(dependencies: SystemUpdateDependencies) {
   return {
-    /** Selects and executes the correct update workflow for this installation. */
-    async updateSystem() {
+    /**
+     * Selects and executes the correct update workflow for this installation.
+     * `userId` is the user who asked for it: a git installation pulls with
+     * that user's stored forge token when its remote needs one.
+     */
+    async updateSystem(userId: number) {
+      const pullsFromGit = !dependencies.isPlatform && dependencies.installMode === 'git';
       const updateCommand = dependencies.isPlatform
         ? 'npm run update:platform'
         : dependencies.installMode === 'git'
@@ -41,10 +58,13 @@ export function createSystemUpdateService(dependencies: SystemUpdateDependencies
       dependencies.logInfo('Starting system update from directory:', workingDirectory);
 
       try {
+        const environment = pullsFromGit
+          ? await dependencies.resolveGitUpdateEnvironment(workingDirectory, userId, dependencies.environment)
+          : dependencies.environment;
         const result = await dependencies.runShellCommand(
           updateCommand,
           workingDirectory,
-          dependencies.environment,
+          environment,
           (output) => dependencies.logInfo('Update output:', output),
           (errorOutput) => dependencies.logError('Update error:', errorOutput),
         );
