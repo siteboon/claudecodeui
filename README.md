@@ -59,6 +59,7 @@
 - **Integrated Shell Terminal** - Direct access to the Agents CLI through built-in shell functionality
 - **File Explorer** - Interactive file tree with syntax highlighting and live editing
 - **Git Explorer** - View, stage and commit your changes. You can also switch branches 
+- **GitHub and Forgejo** - Clone private repositories, push and pull, and open pull requests on GitHub or on a Forgejo instance such as Codeberg. [Details ↓](#github-and-forgejo)
 - **Browser Use** - Open browser sessions for web research, testing, and agent-driven browser tasks
 - **Session Management** - Resume conversations, manage multiple sessions, and track history
 - **Plugin System** - Extend CloudCLI with custom plugins — add new tabs, backend services, and integrations. [Build your own →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)
@@ -166,6 +167,34 @@ To use Claude Code's full functionality, you'll need to manually enable tools:
 
 ---
 
+## GitHub and Forgejo
+
+Everything this fork does with a GitHub repository it also does with a repository on a [Forgejo](https://forgejo.org) instance, such as [Codeberg](https://codeberg.org) or one you host yourself.
+
+Add tokens in **Settings > API & Tokens**. A Forgejo token is stored together with the URL of the instance that issued it and is only ever sent to that instance, over `https`.
+
+| Where | GitHub | Forgejo |
+|---|---|---|
+| **New project > clone a repository** | Stored or typed GitHub token | Stored or typed Forgejo token for the repository's instance |
+| **Source Control** (fetch, pull, push, publish) | The git credentials of the server's user, for example `gh auth setup-git` | The token stored for the remote's instance |
+| **Plugins** (install, update) | The git credentials of the server's user | The token stored for the repository's instance |
+| **Update Now** on a git installation (`git pull`) | The git credentials of the server's user | The token stored for the instance the installation was cloned from |
+| **Agent API** (`POST /api/agent`: clone, push a branch, open a pull request) | `githubToken` or the stored token | `forgejoToken` or the token stored for the instance |
+
+The host of a repository is detected from its URL: `github.com` is GitHub; `codeberg.org`, every instance you stored a token for, and any public host that answers Forgejo's version API are Forgejo. In the project wizard you can pick the host yourself, and the Agent API takes a `forge` field.
+
+A Forgejo access token needs the `read:repository` scope to clone and pull, and `write:repository` to push and open pull requests. Create one under **Settings > Applications** on your instance ([token scopes](https://forgejo.org/docs/latest/user/token-scope/)).
+
+Limits worth knowing:
+
+- A token is never sent over plain `http`, so an instance has to be reachable over `https` for token use. `ssh` remotes keep using the SSH keys of the server's user.
+- An instance on `localhost` or a private IP address is not probed. Store a token for it, or pick **Forgejo** as the host, and it is treated as Forgejo.
+- GitHub Enterprise Server is not supported; `github.com` is.
+
+See the API documentation in **Settings > API & Tokens** for the Agent API fields (`repositoryUrl`, `forge`, `forgejoToken`, `baseBranch`).
+
+---
+
 ## Plugins
 
 CloudCLI has a plugin system that lets you add custom tabs with their own frontend UI and optional Node.js backend. Install plugins from git repos directly in **Settings > Plugins**, or build your own.
@@ -197,6 +226,7 @@ CloudCLI has a plugin system that lets you add custom tabs with their own fronte
 The server installs and updates plugins with `git clone` and `git pull`, using the git credentials of the operating-system user it runs as (for a systemd service, the unit's `User=`). The server cannot answer a password or passphrase prompt during an install, so set up credentials for that user before installing from a private repository:
 
 - **`https://` URLs:** configure a git credential helper, for example `gh auth login` followed by `gh auth setup-git`, or a token in `~/.git-credentials` with `git config --global credential.helper store`.
+- **`https://` URLs on a Forgejo instance:** add an access token for that instance in **Settings > API & Tokens** instead. The server hands it to git for that instance only, so nothing has to be configured for the server's user.
 - **`git@` URLs:** give that user an SSH key the git host accepts and that works without a prompt: either it has no passphrase, or it is loaded into an `ssh-agent` whose `SSH_AUTH_SOCK` the server process inherits. Also add the host to that user's `~/.ssh/known_hosts`, for example by running `ssh -T git@github.com` once as that user.
 
 Without credentials, an `https://` install fails with a message saying that the repository is private or does not exist. Most git hosts, GitHub included, answer the same way for both. If the host rejects the credentials (wrong, expired or revoked), or ssh cannot log in for a `git@` URL, the message says so.

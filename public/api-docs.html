@@ -462,7 +462,8 @@
                     <section id="credentials">
                         <h3>GitHub &amp; Forgejo Credentials</h3>
                         <p>For private repositories and for branch/PR creation, store a token in Settings → API &amp; Tokens or pass it with each request: <code>githubToken</code> for GitHub, <code>forgejoToken</code> for Forgejo.</p>
-                        <p>A Forgejo token belongs to one instance (for example <code>https://codeberg.org</code>), so it is stored together with that instance's URL and only ever sent to it, over https.</p>
+                        <p>A Forgejo token belongs to one instance (for example <code>https://codeberg.org</code>), so it is stored together with that instance's URL and only ever sent to it, over https. It needs the <code>read:repository</code> scope to clone and pull, and <code>write:repository</code> to push a branch and open a pull request.</p>
+                        <p>Outside this API, the stored Forgejo token is also what Source Control (fetch, pull, push, publish) and plugin installs and updates use for an https repository on that instance.</p>
 
                         <div class="note">
                             <strong>Note:</strong> Tokens in the request override stored tokens. The repository host is detected automatically: <code>github.com</code> is GitHub; <code>codeberg.org</code>, any instance you stored a Forgejo token for, and any host that answers Forgejo's version API are Forgejo. <code>localhost</code> and private IP addresses are never probed. Pass <code>forge</code> to override detection (it must match the host: <code>github</code> only for github.com, <code>forgejo</code> never for it). Links to a page of a repository (<code>.../tree/main</code>, <code>.../src/branch/main</code>) are refused; use the repository URL.
@@ -600,6 +601,12 @@
                                         <td>boolean</td>
                                         <td><span class="badge badge-optional">Optional</span></td>
                                         <td>Create a pull request after successful completion (default: <code>false</code>). PR title and description auto-generated from commit messages. Works with <code>repositoryUrl</code> or <code>projectPath</code> (if it has a GitHub or Forgejo remote).</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>baseBranch</code></td>
+                                        <td>string</td>
+                                        <td><span class="badge badge-optional">Optional</span></td>
+                                        <td>The branch the pull request targets, on GitHub or Forgejo (default: the repository's default branch, asked from the forge; <code>main</code> if it cannot be read). Validated against Git naming rules before the agent runs; the branch must exist on the remote.</td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -762,6 +769,7 @@ data: {"type":"done"}</code></pre>
 
                         <h3>Create Branch and Pull Request</h3>
                         <p>Automatically create a new branch and pull request after the agent completes its work, on GitHub or Forgejo. Branch names are auto-generated from the message, and PR title/description are auto-generated from commit messages. Streaming responses report the result as <code>github-branch</code> / <code>github-pr</code> / <code>github-error</code> events, or their <code>forgejo-</code> counterparts, each with a <code>forge</code> field.</p>
+                        <p>The pull request targets <code>baseBranch</code>, or the repository's default branch when it is omitted. Branch and pull request links follow the forge: <code>/tree/&lt;branch&gt;</code> and <code>/pull/&lt;number&gt;</code> on GitHub, <code>/src/branch/&lt;branch&gt;</code> and <code>/pulls/&lt;number&gt;</code> on Forgejo. <code>GET /api/agent/capabilities</code> lists the forges this server supports as <code>forges</code>.</p>
                     </section>
                 </div>
 
