@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import fsPromises, { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -89,9 +90,16 @@ test('the list names the file each proposal would change, oldest first', async (
     // Files that are no proposal give no card.
     await writeFile(path.join(proposalsDirectory, 'half-written.json'), '{ "id": "half');
     await writeFile(path.join(proposalsDirectory, 'bad-skill.json'), JSON.stringify({ id: 'bad-skill', provider: 'claude', kind: 'skill', scope: 'user', cwd: project, text: 'x', name: '../escape' }));
+    // A proposal that names no time of its own, as a file another program stored may: it stands first.
+    await writeFile(path.join(proposalsDirectory, 'undated.json'), JSON.stringify({ id: 'undated', provider: 'claude', kind: 'instruction', scope: 'user', cwd: project, text: 'x' }));
+    // Files whose name is no id a request could carry: no card, and no part of the count.
+    for (const name of ['not an id.json', 'a.b.json', 'under_score.json', '.json']) {
+      await writeFile(path.join(proposalsDirectory, name), JSON.stringify({ id: 'other', provider: 'claude', kind: 'instruction', scope: 'user', cwd: project, text: 'x' }));
+    }
 
     const { proposals } = await service.list();
     assert.deepEqual(proposals.map((proposal) => [proposal.id, proposal.targetPath]), [
+      ['undated', path.join(home, '.claude', 'CLAUDE.md')],
       ['proposal-1', path.join(repository, 'CLAUDE.md')],
       ['proposal-2', path.join(home, '.claude', 'CLAUDE.md')],
       // No AGENTS.md anywhere in the repository: one would be created where the session ran.
@@ -99,8 +107,12 @@ test('the list names the file each proposal would change, oldest first', async (
       ['proposal-4', path.join(project, '.agents', 'skills', 'release-notes', 'SKILL.md')],
       ['proposal-5', path.join(home, '.claude', 'skills', 'release-notes', 'SKILL.md')],
     ]);
-    assert.equal(proposals[0].text, 'Use pnpm in this project, never npm.');
-    assert.deepEqual(await service.count(), { count: 7 });
+    assert.equal(proposals[1].text, 'Use pnpm in this project, never npm.');
+    assert.deepEqual(await service.count(), { count: 8 });
+    // It is dismissed as any other.
+    assert.deepEqual((await service.dismiss('undated')).proposals.map((proposal) => proposal.id), [
+      'proposal-1', 'proposal-2', 'proposal-3', 'proposal-4', 'proposal-5',
+    ]);
   } finally {
     await cleanup();
   }
@@ -280,7 +292,7 @@ test('a skill whose file cannot be written leaves no folder behind, and the appr
     // New folders get no permissions at all: the skill's folder is created, and the file in it is refused.
     const previousMask = process.umask(0o777);
     try {
-      await assert.rejects(approveAsReviewed(service)(skill), { code: 'EACCES' });
+      await assert.rejects(approveAsReviewed(service)(skill), { code: 'AUTO_LEARN_FILE_UNWRITABLE', statusCode: 409 });
     } finally {
       process.umask(previousMask);
     }
@@ -291,6 +303,187 @@ test('a skill whose file cannot be written leaves no folder behind, and the appr
     await approveAsReviewed(service)(skill);
     assert.match(await readFile(path.join(skillsDirectory, 'release-notes', 'SKILL.md'), 'utf8'), /^---\nname: release-notes\n/);
   } finally {
+    await cleanup();
+  }
+});
+
+/**
+ * Makes a call of `node:fs/promises` fail for the paths `isTarget` picks, on
+ * any platform and for any user. Returns what puts the real call back.
+ */
+function failFileCalls(
+  method: 'rm' | 'appendFile' | 'readFile',
+  isTarget: (target: string) => boolean,
+  failure: (target: string) => Error,
+): () => void {
+  const builtIns = fsPromises as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  const callForReal = builtIns[method];
+  builtIns[method] = (...args: unknown[]) => (
+    isTarget(String(args[0])) ? Promise.reject(failure(String(args[0]))) : callForReal(...args)
+  );
+  syncBuiltinESMExports();
+  return () => {
+    builtIns[method] = callForReal;
+    syncBuiltinESMExports();
+  };
+}
+
+/** What Node rejects a file call with: the error names its code and the system call that failed. */
+const fileSystemError = (code: string, syscall: string, target: string): Error => (
+  Object.assign(new Error(`${code}: ${syscall} '${target}'`), { code, syscall })
+);
+
+test('an approval that cannot write its file is refused with the file and the cause, and the proposal stays', async () => {
+  const { home, proposalsDirectory, service, store, cleanup } = await setup();
+  let restore = (): void => undefined;
+  try {
+    // A file stands where the folder of the user's Codex files belongs.
+    await rm(path.join(home, '.codex'), { recursive: true });
+    await writeFile(path.join(home, '.codex'), '');
+    const instruction = await store({ provider: 'codex', scope: 'user', text: 'Answer briefly.' });
+    const skill = await store({ provider: 'codex', scope: 'user', kind: 'skill', name: 'release-notes', description: 'Writes release notes.', text: '1. Read the log.' });
+
+    const targets = [
+      [instruction, path.join(home, '.codex', 'AGENTS.md')],
+      [skill, path.join(home, '.codex', 'skills', 'release-notes', 'SKILL.md')],
+    ];
+    for (const [id, targetPath] of targets) {
+      await assert.rejects(approveAsReviewed(service)(id), (error: { code?: string; statusCode?: number; message: string }) => {
+        assert.equal(error.code, 'AUTO_LEARN_FILE_UNWRITABLE');
+        assert.equal(error.statusCode, 409);
+        assert.ok(error.message.startsWith(`${targetPath} cannot be written: `), error.message);
+        return true;
+      });
+    }
+    assert.deepEqual((await readdir(proposalsDirectory)).sort(), [`${instruction}.json`, `${skill}.json`]);
+    assert.equal(await readFile(path.join(home, '.codex'), 'utf8'), '');
+
+    // A disk that takes no more data refuses the write of an instruction the same way.
+    const userFile = path.join(home, '.claude', 'CLAUDE.md');
+    const isUserFile = (target: string): boolean => target.endsWith(path.join('.claude', 'CLAUDE.md'));
+    const unwritten = await store({ scope: 'user', text: 'Answer briefly.' });
+    restore = failFileCalls('appendFile', isUserFile, () => fileSystemError('ENOSPC', 'write', userFile));
+    await assert.rejects(approveAsReviewed(service)(unwritten), {
+      code: 'AUTO_LEARN_FILE_UNWRITABLE',
+      statusCode: 409,
+      message: `${userFile} cannot be written: ENOSPC: write '${userFile}'`,
+    });
+    restore();
+
+    // A fault of the code is no refusal of the file system, and is passed on as it is.
+    restore = failFileCalls('appendFile', isUserFile, () => new TypeError('a fault of the code'));
+    await assert.rejects(approveAsReviewed(service)(unwritten), (error: Error & { code?: string }) => {
+      assert.equal(error.name, 'TypeError');
+      assert.equal(error.code, undefined);
+      return true;
+    });
+    restore();
+
+    // A file that cannot be read is not taken for an empty one: what it holds is unknown, and it stays as it is.
+    await writeFile(userFile, 'Answer briefly.');
+    restore = failFileCalls('readFile', isUserFile, () => fileSystemError('EIO', 'read', userFile));
+    await assert.rejects(approveAsReviewed(service)(unwritten), { code: 'AUTO_LEARN_FILE_UNWRITABLE', statusCode: 409 });
+    restore();
+    assert.equal(await readFile(userFile, 'utf8'), 'Answer briefly.');
+    assert.equal((await readdir(proposalsDirectory)).length, 3);
+  } finally {
+    restore();
+    await cleanup();
+  }
+});
+
+test('an instruction the file already holds on lines of its own is refused, and the file stays as it is', async () => {
+  const { repository, proposalsDirectory, service, store, cleanup } = await setup();
+  const filePath = path.join(repository, 'CLAUDE.md');
+  try {
+    // The learner's text comes with blanks around it. The approval writes it without them.
+    const proposal = await store({ text: '  Use pnpm in this project,\nnever npm.\n' });
+    const heldTexts = [
+      // Between other paragraphs, in a file with Windows line endings.
+      '# Repo\r\n\r\nUse pnpm in this project,\r\nnever npm.\r\n\r\nRun make check.\r\n',
+      // As the first lines of the file, as its last with no line break behind them, and as its last with blanks behind them.
+      'Use pnpm in this project,\nnever npm.\n\n\nRun make check.\n',
+      '# Repo\n\nUse pnpm in this project,\nnever npm.',
+      '# Repo\n\nUse pnpm in this project,\nnever npm.  ',
+    ];
+    for (const held of heldTexts) {
+      await writeFile(filePath, held);
+      await assert.rejects(approveAsReviewed(service)(proposal), {
+        code: 'AUTO_LEARN_INSTRUCTION_EXISTS',
+        statusCode: 409,
+        message: `${filePath} already holds this instruction. Dismiss the proposal.`,
+      });
+      assert.equal(await readFile(filePath, 'utf8'), held);
+    }
+    assert.deepEqual(await readdir(proposalsDirectory), [`${proposal}.json`]);
+
+    // Inside a longer paragraph the words are not the instruction on its own, and the approval appends it.
+    await writeFile(filePath, '# Repo\n\nUse pnpm in this project,\nnever npm.\nAnd never yarn.\n');
+    await approveAsReviewed(service)(proposal);
+    assert.equal(
+      await readFile(filePath, 'utf8'),
+      '# Repo\n\nUse pnpm in this project,\nnever npm.\nAnd never yarn.\n\nUse pnpm in this project,\nnever npm.\n',
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a proposal whose file cannot be removed is applied once, however often it is approved', async () => {
+  const { home, repository, proposalsDirectory, service, store, cleanup } = await setup();
+  const filePath = path.join(repository, 'CLAUDE.md');
+  const skillPath = path.join(home, '.claude', 'skills', 'release-notes', 'SKILL.md');
+  let restore = (): void => undefined;
+  try {
+    await writeFile(filePath, '# Repo\n');
+    const instruction = await store({});
+    const skill = await store({ kind: 'skill', scope: 'user', name: 'release-notes', description: 'Writes release notes.', text: '1. Read the log.' });
+    const dismissed = await store({ scope: 'user', text: 'Answer briefly.' });
+
+    // The folder of the proposals is closed to writing, as far as a removal can tell.
+    restore = failFileCalls('rm', (target) => target.endsWith('.json'), (target) => fileSystemError('EACCES', 'unlink', target));
+    for (const [id, targetPath] of [[instruction, filePath], [skill, skillPath]]) {
+      await assert.rejects(approveAsReviewed(service)(id), (error: { code?: string; statusCode?: number; message: string }) => {
+        assert.equal(error.code, 'AUTO_LEARN_PROPOSAL_NOT_REMOVED');
+        assert.equal(error.statusCode, 409);
+        assert.ok(error.message.startsWith(`${targetPath} is written, and the proposal could not be removed: EACCES`), error.message);
+        assert.ok(error.message.endsWith('Dismiss it once its file can be removed.'), error.message);
+        return true;
+      });
+    }
+    await assert.rejects(service.dismiss(dismissed), (error: { code?: string; statusCode?: number; message: string }) => {
+      assert.equal(error.code, 'AUTO_LEARN_PROPOSAL_NOT_REMOVED');
+      assert.equal(error.statusCode, 409);
+      assert.ok(error.message.startsWith('The proposal could not be removed: EACCES'), error.message);
+      return true;
+    });
+    restore();
+
+    // A fault of the code in a removal is no refusal of the file system, and is passed on as it is.
+    restore = failFileCalls('rm', (target) => target.endsWith('.json'), () => new TypeError('a fault of the code'));
+    await assert.rejects(service.dismiss(dismissed), { name: 'TypeError', message: 'a fault of the code' });
+    restore();
+
+    // Both changes are made, and all three proposals still wait.
+    const written = '# Repo\n\nUse pnpm in this project, never npm.\n';
+    assert.equal(await readFile(filePath, 'utf8'), written);
+    const skillText = await readFile(skillPath, 'utf8');
+    assert.equal((await readdir(proposalsDirectory)).length, 3);
+
+    // A second approval of each finds its change made, and writes nothing.
+    await assert.rejects(approveAsReviewed(service)(instruction), { code: 'AUTO_LEARN_INSTRUCTION_EXISTS', statusCode: 409 });
+    await assert.rejects(approveAsReviewed(service)(skill), { code: 'AUTO_LEARN_SKILL_EXISTS', statusCode: 409 });
+    assert.equal(await readFile(filePath, 'utf8'), written);
+    assert.equal(await readFile(skillPath, 'utf8'), skillText);
+
+    // With the folder open again, a dismissal takes each of them off the list.
+    await service.dismiss(instruction);
+    await service.dismiss(skill);
+    const { proposals } = await service.dismiss(dismissed);
+    assert.deepEqual(proposals, []);
+    assert.deepEqual(await readdir(proposalsDirectory), []);
+  } finally {
+    restore();
     await cleanup();
   }
 });
@@ -368,7 +561,8 @@ test('a proposal that is gone, or an id that is no file name, is refused', async
     const outside = path.join(home, 'outside.json');
     await writeFile(outside, JSON.stringify({ id: 'outside', provider: 'claude', kind: 'instruction', scope: 'user', cwd: home, text: 'x' }));
 
-    for (const id of ['missing', '../../outside', '..%2F..%2Foutside', '']) {
+    // Three folders up from the proposals: the file an id of that shape would name.
+    for (const id of ['missing', '../../../outside', '..%2F..%2F..%2Foutside', '']) {
       await assert.rejects(approveAsReviewed(service)(id), { code: 'AUTO_LEARN_PROPOSAL_NOT_FOUND', statusCode: 404 });
       await assert.rejects(service.dismiss(id), { code: 'AUTO_LEARN_PROPOSAL_NOT_FOUND' });
     }

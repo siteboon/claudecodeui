@@ -38,6 +38,27 @@ const notFound = (): AppError => new AppError('This proposal is no longer waitin
   statusCode: 404,
 });
 
+/** A proposal's id, as the worker makes it and as a request may name it. It is the name of the proposal's file. */
+const PROPOSAL_ID = /^[A-Za-z0-9-]+$/;
+
+/**
+ * True for an error of a system call that failed, as a file that cannot be
+ * written gives one: Node names the call on such an error. An error without
+ * one, a fault of the code among them, is passed on as it is.
+ */
+const isFileSystemError = (error: unknown): error is NodeJS.ErrnoException => (
+  error instanceof Error && typeof (error as NodeJS.ErrnoException).syscall === 'string'
+);
+
+/**
+ * True when `text` holds `wanted` on lines of its own: an empty line, or an
+ * end of the text, stands on each side of it. CRLF and LF compare as equal.
+ */
+function holdsParagraph(text: string, wanted: string): boolean {
+  const withUnixLines = (value: string): string => value.replace(/\r\n/g, '\n');
+  return `\n\n${withUnixLines(text).trim()}\n\n`.includes(`\n\n${withUnixLines(wanted).trim()}\n\n`);
+}
+
 /** A stored proposal, or null when the file does not hold one a card can show. */
 function readStoredProposal(value: unknown): AutoLearnProposal | null {
   const stored = readObjectRecord(value);
@@ -109,9 +130,11 @@ function resolveProjectInstructionTarget(
 export function createAutoLearnProposalsService(dependencies: AutoLearnProposalsDependencies) {
   const proposalsDirectory = path.join(dependencies.dataDirectory, AUTO_LEARN_FILES.proposals);
 
+  /** The files of the proposals folder that a request can name. A file of any other name gets no card: nothing could decide it. */
   const readProposalFiles = async (): Promise<string[]> => {
     try {
-      return (await readdir(proposalsDirectory)).filter((name) => name.endsWith('.json'));
+      return (await readdir(proposalsDirectory))
+        .filter((name) => name.endsWith('.json') && PROPOSAL_ID.test(path.basename(name, '.json')));
     } catch {
       // No proposal was ever stored.
       return [];
@@ -120,7 +143,7 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
 
   const readProposal = async (id: string): Promise<AutoLearnProposal> => {
     // The id is a file name. Anything but the worker's own ids could point elsewhere.
-    if (!/^[A-Za-z0-9-]+$/.test(id)) {
+    if (!PROPOSAL_ID.test(id)) {
       throw notFound();
     }
     try {
@@ -161,16 +184,34 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
         // A file the worker is still writing, or one that is not a proposal: no card.
       }
     }
-    proposals.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+    // Oldest first. A stored proposal that names no time of its own stands in front of the others.
+    const readCreatedAt = ({ createdAt }: AutoLearnProposalCard): string => (typeof createdAt === 'string' ? createdAt : '');
+    proposals.sort((left, right) => readCreatedAt(left).localeCompare(readCreatedAt(right)));
     return { proposals };
   };
 
   /**
    * Appends the instruction below what the file holds, with one empty line
-   * between. A file that holds nothing yet starts with the import lines.
+   * between. A file that holds nothing yet starts with the import lines. A
+   * file that holds the instruction already is left as it is, and the
+   * approval is refused.
    */
   const appendInstruction = async (targetPath: string, text: string, imports: string[] = []): Promise<void> => {
-    const existing = await readFile(targetPath, 'utf8').catch(() => '');
+    // A file that is not there yet reads as an empty one. Any other failure leaves unknown what the
+    // file holds, and nothing is appended to it.
+    const existing = await readFile(targetPath, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') {
+        throw error;
+      }
+      return '';
+    });
+    // An approval is applied once: one whose proposal stayed on the list finds its own text here the next time.
+    if (holdsParagraph(existing, text)) {
+      throw new AppError(`${targetPath} already holds this instruction. Dismiss the proposal.`, {
+        code: 'AUTO_LEARN_INSTRUCTION_EXISTS',
+        statusCode: 409,
+      });
+    }
     const importLines = existing === '' && imports.length > 0 ? `${imports.join('\n')}\n\n` : '';
     const separator = existing === '' || existing.endsWith('\n\n') ? '' : existing.endsWith('\n') ? '\n' : '\n\n';
     await mkdir(path.dirname(targetPath), { recursive: true });
@@ -203,6 +244,27 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
       // It is this approval's own folder, and the only one removed.
       await rm(skillDirectory, { recursive: true, force: true });
       throw error;
+    }
+  };
+
+  /**
+   * Takes a decided proposal off the list. `writtenPath` is the file an
+   * approval has written by then: where the proposal's own file cannot be
+   * removed, the answer says that the change is made.
+   */
+  const removeProposal = async (id: string, writtenPath?: string): Promise<void> => {
+    try {
+      await rm(path.join(proposalsDirectory, `${id}.json`), { force: true });
+    } catch (error) {
+      if (!isFileSystemError(error)) {
+        throw error;
+      }
+      throw new AppError(
+        writtenPath
+          ? `${writtenPath} is written, and the proposal could not be removed: ${error.message}. Dismiss it once its file can be removed.`
+          : `The proposal could not be removed: ${error.message}`,
+        { code: 'AUTO_LEARN_PROPOSAL_NOT_REMOVED', statusCode: 409 },
+      );
     }
   };
 
@@ -239,7 +301,8 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
      * proposals still waiting. `reviewed` is what the user's card showed. The
      * project's files may have changed since, and with them the file the
      * proposal goes to: such an approval is refused, and the card is to be
-     * read again.
+     * read again. An approval is refused as well when its file cannot be
+     * written, or holds the instruction already. A refused proposal stays.
      */
     approve(id: string, reviewed: Pick<AutoLearnProposalCard, 'targetPath' | 'targetImports'>) {
       return decide(id, async () => {
@@ -259,12 +322,16 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
             statusCode: 409,
           });
         }
-        if (proposal.kind === 'skill') {
-          await createSkill(targetPath, proposal);
-        } else {
-          await appendInstruction(targetPath, proposal.text, targetImports);
-        }
-        await rm(path.join(proposalsDirectory, `${id}.json`), { force: true });
+        const write = proposal.kind === 'skill'
+          ? createSkill(targetPath, proposal)
+          : appendInstruction(targetPath, proposal.text, targetImports);
+        await write.catch((error: unknown) => {
+          // What the file system refused is answered with the file and the cause, and the proposal stays.
+          throw isFileSystemError(error)
+            ? new AppError(`${targetPath} cannot be written: ${error.message}`, { code: 'AUTO_LEARN_FILE_UNWRITABLE', statusCode: 409 })
+            : error;
+        });
+        await removeProposal(id, targetPath);
         return list();
       });
     },
@@ -273,7 +340,7 @@ export function createAutoLearnProposalsService(dependencies: AutoLearnProposals
     dismiss(id: string) {
       return decide(id, async () => {
         await readProposal(id);
-        await rm(path.join(proposalsDirectory, `${id}.json`), { force: true });
+        await removeProposal(id);
         return list();
       });
     },
