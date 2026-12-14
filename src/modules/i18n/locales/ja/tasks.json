@@ -133,10 +133,26 @@
   "priorities": {
     "high": "高",
     "medium": "中",
-    "low": "低"
+    "low": "低",
+    "highTitle": "優先度：高",
+    "mediumTitle": "優先度：中",
+    "lowTitle": "優先度：低"
   },
   "noMatchingTasks": {
     "title": "フィルターに一致するタスクがありません",
     "description": "検索条件またはフィルター基準を調整してみてください。"
+  },
+  "banner": {
+    "initialize": "初期化",
+    "hideDetails": "詳細を隠す",
+    "whatIsTaskmaster": "TaskMaster とは？",
+    "detailAiPowered": "- 依存関係とサブタスクを備えた、AI を活用したタスク管理。",
+    "detailPrdDriven": "- PRD に基づくタスク生成で、プロジェクトの立ち上げを加速。",
+    "detailKanbanList": "- 日々の作業に使えるカンバンビューとリストビュー。",
+    "startTask": "タスクを開始",
+    "viewTaskDetails": "タスクの詳細を表示",
+    "viewAllTasks": "すべてのタスクを表示",
+    "allComplete": "すべてのタスクが完了しました",
+    "noPending": "保留中のタスクはありません"
   }
 }

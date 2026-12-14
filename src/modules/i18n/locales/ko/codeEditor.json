@@ -3,8 +3,8 @@
     "changes": "변경사항",
     "previousChange": "이전 변경",
     "nextChange": "다음 변경",
-    "hideDiff": "Diff 하이라이트 숨기기",
-    "showDiff": "Diff 하이라이트 표시",
+    "hideDiff": "변경 사항 강조 표시 끄기",
+    "showDiff": "변경 사항 강조 표시 켜기",
     "settings": "에디터 설정",
     "collapse": "에디터 접기",
     "expand": "에디터 전체 너비로 펼치기"
@@ -24,7 +24,8 @@
     "fullscreen": "전체화면",
     "close": "닫기",
     "previewMarkdown": "마크다운 미리보기",
-    "editMarkdown": "마크다운 편집"
+    "editMarkdown": "마크다운 편집",
+    "previewHtml": "새 탭에서 HTML 미리보기 열기"
   },
   "footer": {
     "lines": "줄:",
@@ -33,7 +34,10 @@
   },
   "binaryFile": {
     "title": "바이너리 파일",
-    "message": "파일 \"{{fileName}}\"은(는) 바이너리 파일이므로 텍스트 편집기에서 표시할 수 없습니다."
+    "message": "파일 \"{{fileName}}\"은(는) 바이너리 파일이므로 텍스트 편집기에서 표시할 수 없습니다.",
+    "download": "원본 파일 다운로드",
+    "downloading": "다운로드 중…",
+    "downloadFailed": "파일을 다운로드하지 못했습니다. 다시 시도해 주세요."
   },
   "filePreview": {
     "loading": "미리보기 로딩 중...",

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -13,10 +13,15 @@ import { useDropzone } from 'react-dropzone';
 import { useTranslation } from 'react-i18next';
 
 import { api, ApiRequestError } from '@/shared/api';
-import { PROVIDER_PERMISSION_PREFERENCE_KEYS } from '@/shared/constants';
+import {
+  MAX_CHAT_ATTACHMENT_COUNT,
+  MAX_CHAT_ATTACHMENT_SIZE_BYTES,
+  PROVIDER_PERMISSION_PREFERENCE_KEYS,
+} from '@/shared/constants';
 import { readUserPreference } from '@/shared/userSettings';
-import type { BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, QueuedDraft, SessionActivityMap, StatusCommandData,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
+import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
+import { uploadAttachmentFiles } from '@/modules/chat/utils/uploadAttachmentFiles';
 import {
   appendQueuedMessage,
   clearQueuedMessage,
@@ -31,11 +36,14 @@ import { describeBackgroundTask, ownBackgroundTasks } from '@/modules/chat/utils
 import { useFileMentions } from '@/modules/chat/hooks/useFileMentions';
 import { useInputHistory } from '@/modules/chat/hooks/useInputHistory';
 import { useSlashCommands } from '@/modules/chat/hooks/useSlashCommands';
+import { useAskSideQuestion } from '@/modules/chat/hooks/useSideQuestions';
 
 type UseChatComposerStateArgs = {
   selectedProject: Project | null;
   selectedSession: ProjectSession | null;
   currentSessionId: string | null;
+  /** Bumped on every New Session click; a new chat's session records the value its send started under. */
+  newSessionTrigger?: number;
   provider: LLMProvider;
   permissionMode: PermissionMode | string;
   cyclePermissionMode: () => void;
@@ -51,7 +59,11 @@ type UseChatComposerStateArgs = {
   canAbortSession: boolean;
   tokenBudget: Record<string, unknown> | null;
   sendMessage: (message: unknown) => void;
+  /** Whether the chat socket is currently open; a side-question ask while it is not would send nothing and leave the optimistic entry pending forever. */
+  isConnected?: boolean;
   sendByCtrlEnter?: boolean;
+  /** From the capability matrix, like `supportsSideQuestions`: whether the provider can take a message into a running turn (`chat.steer`). Gates the send menu's Steer choice. */
+  supportsSteering?: boolean;
   onSessionProcessing?: MarkSessionProcessing;
   /**
    * Invoked with the freshly allocated session id when the user sends the
@@ -61,12 +73,27 @@ type UseChatComposerStateArgs = {
    * /session/:id and records it as the current session.
    */
   onSessionEstablished?: (sessionId: string, context: SessionEstablishedContext) => void;
+  /**
+   * The session id the route names, when there is one.
+   *
+   * A `/session/<id>` URL is the user saying which conversation this is. Until
+   * that id is resolved into `selectedSession`, the composer has no session to
+   * send to, and treating that gap as "brand-new chat" allocated a second
+   * session and sent the same message into it, leaving the conversation the
+   * user was looking at untouched (two sessions, one task). Sending is refused
+   * while the route names a session this view has not bound yet.
+   */
+  routeSessionId?: string | null;
   onFileOpen?: (filePath: string, diffInfo?: unknown) => void;
   onShowSettings?: () => void;
+  /** Runs the `/clear` command: clears the open session's context. */
+  onClearContext?: () => void;
   scrollToBottom: () => void;
   addMessage: (msg: ChatMessage) => void;
   setIsUserScrolledUp: (isScrolledUp: boolean) => void;
   setPendingPermissionRequests: Dispatch<SetStateAction<PendingPermissionRequest[]>>;
+  /** From the capability matrix, exactly like `supportsSessionForking`; false until it has loaded. Gates the `/btw` branch. */
+  supportsSideQuestions?: boolean;
 };
 
 type MentionableFile = {
@@ -96,44 +123,51 @@ type SubmitOptions = {
    * run that command instead of being sent.
    */
   skipCommandInterception?: boolean;
+  /**
+   * The send menu already answered the background-work question before
+   * `submitMessage` runs, so the dialog that would ask it again never opens.
+   */
+  presetBackgroundChoice?: 'queue' | 'send';
+  /**
+   * The send menu's Steer row: while a turn runs, send the message into it
+   * (read at the agent's next tool call) instead of queueing it for after.
+   * Falls through to the ordinary send when no turn is running any more.
+   */
+  steerIntoTurn?: boolean;
 };
 
 const createFakeSubmitEvent = () => {
   return { preventDefault: () => undefined } as unknown as FormEvent<HTMLFormElement>;
 };
 
-const MAX_ATTACHMENT_COUNT = 10;
-const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024;
+/**
+ * A v4 UUID for a steered message or attachment upload request. The id becomes the message's transcript
+ * uuid, so it must be a real one. `crypto.randomUUID` only exists in secure
+ * contexts, and the app is often opened over plain http on a LAN address
+ * (a phone on the same network), so this falls back to `getRandomValues`.
+ */
+const createSteerMessageId = (): string => {
+  if (typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
+
+/** Whether a live user message is the echo of the steered message with this id. */
+const isEchoOfSteer = (echoId: string, messageId: string): boolean => (
+  // A text-only message is echoed under its own id; one with images is split
+  // into parts named `<id>_text_<n>` / `<id>_images`.
+  echoId === messageId || echoId.startsWith(`${messageId}_`)
+);
 
 const isImageAttachment = (attachment: ChatAttachment) => {
   if (attachment.mimeType?.startsWith('image/')) return true;
   return /\.(gif|jpe?g|png|svg|webp)$/i.test(attachment.path || attachment.name || '');
 };
-
-const uploadAttachmentFiles = async (files: File[]): Promise<unknown[]> => {
-  if (files.length === 0) {
-    return [];
-  }
-
-  const formData = new FormData();
-  files.forEach((file) => {
-    formData.append('files', file);
-  });
-
-  const response = await api.assets.uploadFiles(formData);
-
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new Error(body?.error || 'Failed to upload files');
-  }
-
-  const result = await response.json();
-  if (!Array.isArray(result.attachments) || result.attachments.length !== files.length) {
-    throw new Error('File upload returned an incomplete result');
-  }
-  return result.attachments;
-};
-
 
 const restoreQueuedDraft = (sessionKey: string): QueuedDraft | null => {
   const saved = readQueuedMessage(sessionKey);
@@ -195,10 +229,26 @@ const getNotificationSessionSummary = (
  */
 const SAFARI_IME_RACE_WINDOW_MS = 30;
 
+/**
+ * A phone or tablet types through an on-screen keyboard: its return key is
+ * labelled "new line", and Shift+Enter — the desktop combination for a newline
+ * in Enter-to-send mode — cannot be typed on it at all. `(pointer: coarse)`
+ * marks exactly those primary inputs; a touch laptop keeps its fine primary
+ * pointer and with it the desktop Enter behaviour.
+ */
+function isSoftKeyboardEnvironment(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(pointer: coarse)').matches;
+}
+
+/** The composer's input state machine — text, drafts, sending, queueing and the keyboard handling around them; used by ChatInterface. */
 export function useChatComposerState({
   selectedProject,
   selectedSession,
   currentSessionId,
+  newSessionTrigger,
   provider,
   permissionMode,
   cyclePermissionMode,
@@ -210,15 +260,20 @@ export function useChatComposerState({
   canAbortSession,
   tokenBudget,
   sendMessage,
+  isConnected = true,
+  supportsSideQuestions = false,
   sendByCtrlEnter,
+  supportsSteering = false,
   onSessionProcessing,
   onSessionEstablished,
   onFileOpen,
   onShowSettings,
+  onClearContext,
   scrollToBottom,
   addMessage,
   setIsUserScrolledUp,
   setPendingPermissionRequests,
+  routeSessionId = null,
 }: UseChatComposerStateArgs) {
   const { t } = useTranslation('chat');
   // The composer text together with the chat scope it belongs to. They are one
@@ -244,7 +299,7 @@ export function useChatComposerState({
     if (typeof window === 'undefined') {
       return { scope: null, value: '' };
     }
-    const initialScope = selectedSession?.id || currentSessionId
+    const initialScope = routeSessionId || selectedSession?.id || currentSessionId
       || (selectedProject ? `project:${selectedProject.projectId}` : null);
     return {
       scope: initialScope,
@@ -253,7 +308,10 @@ export function useChatComposerState({
   });
   const input = inputState.value;
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
-  const [fileErrors, setFileErrors] = useState<Map<string, string>>(new Map());
+  // Files the latest attach attempt refused. They never become attachments, so
+  // the composer lists them in their own notice; without it a refused file just
+  // vanishes from a multi-file pick.
+  const [attachmentRejections, setAttachmentRejections] = useState<AttachmentRejection[]>([]);
   const [isTextareaExpanded, setIsTextareaExpanded] = useState(false);
   const [commandModalPayload, setCommandModalPayload] = useState<CommandModalPayload | null>(null);
 
@@ -269,17 +327,32 @@ export function useChatComposerState({
     ) => Promise<void>) | null
   >(null);
   const inputValueRef = useRef(input);
+  // Read when a send starts, so the established session reports that send's
+  // New Session trigger even if the user clicks New Session while it is out.
+  // Written once committed, never from a render React throws away.
+  const newSessionTriggerRef = useRef(newSessionTrigger);
+  useLayoutEffect(() => {
+    newSessionTriggerRef.current = newSessionTrigger;
+  }, [newSessionTrigger]);
   const selectedProjectId = selectedProject?.projectId;
   // Prefer the stable backend-allocated id (selectedSession.id) but fall back
   // to currentSessionId for a just-established session that hasn't been
   // handed back to the parent's `selectedSession` prop yet.
   const sessionKey = selectedSession?.id || currentSessionId || null;
+  // Always the composer's own `sendMessage`, never `useWebSocket()` directly,
+  // which throws outside a provider and would break the composer's tests.
+  const askSideQuestion = useAskSideQuestion(sendMessage);
   // The chat scope a draft belongs to: the open session, or the project for a
   // chat that has not been sent yet and so has no session id. Drafts used to be
   // keyed by project alone, so every session in a project shared one draft.
-  const draftScope = sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}` : null);
+  const draftScope = routeSessionId ?? sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}` : null);
   const draftScopeRef = useRef(draftScope);
   draftScopeRef.current = draftScope;
+  // Edits made while a submit is in progress are counted per draft scope.
+  const inputRevisionRef = useRef(new Map<string | null, number>());
+  const readInputRevision = useCallback((scope = draftScopeRef.current) => inputRevisionRef.current.get(scope) ?? 0, []);
+  const commandTargetRef = useRef({ routeSessionId, boundSessionId: sessionKey });
+  commandTargetRef.current = { routeSessionId, boundSessionId: sessionKey };
   // Composition is tracked on `window` in the capture phase rather than on the textarea, so a
   // composition that starts in one field and ends after focus moves still closes cleanly.
   const isComposingRef = useRef(false);
@@ -309,11 +382,29 @@ export function useChatComposerState({
   }, []);
 
   const setInput = useCallback<Dispatch<SetStateAction<string>>>((next) => {
+    const scope = draftScopeRef.current;
+    inputRevisionRef.current.set(scope, readInputRevision(scope) + 1);
+    if (typeof next === 'string') inputValueRef.current = next;
     setInputState((previous) => ({
-      scope: draftScopeRef.current,
+      scope,
       value: typeof next === 'function' ? next(previous.value) : next,
     }));
-  }, []);
+  }, [readInputRevision]);
+  const submitDraftAction = useCallback(async (action: (text: string) => Promise<boolean>) => {
+    const scope = draftScopeRef.current;
+    const revision = readInputRevision();
+    const text = inputValueRef.current;
+    if (!text.trim() || !(await action(text.trim()))) return;
+
+    if (draftScopeRef.current !== scope) {
+      if (scope && readInputRevision(scope) === revision && readDraftText(scope) === text) writeDraftText(scope, '');
+      return;
+    }
+    if (readInputRevision() === revision && inputValueRef.current === text) {
+      if (scope) writeDraftText(scope, '');
+      setInput('');
+    }
+  }, [readInputRevision, setInput]);
   const sessionKeyRef = useRef(sessionKey);
   sessionKeyRef.current = sessionKey;
 
@@ -341,6 +432,36 @@ export function useChatComposerState({
   // switch there is one commit where `sessionKey` already points at the new
   // session while `queuedDraft` still holds the old session's draft.
   const queuedDraftSessionRef = useRef<string | null>(sessionKey);
+
+  // Messages this tab sent into a running turn that the agent has not read
+  // yet. Each is a card above the composer until its echo reaches the
+  // transcript; the run ending without it puts the text back in the composer,
+  // and a refusal (the turn had already ended) queues it as the next turn.
+  const [pendingSteers, setPendingSteers] = useState<PendingSteer[]>([]);
+  // Read by the outcome handler, which the realtime listener calls between
+  // renders: a refusal can follow an acceptance before React re-renders.
+  // Written only through `updatePendingSteers` below, with the state.
+  const pendingSteersRef = useRef(pendingSteers);
+
+  // The route names a conversation this view has not bound yet, or names one
+  // while the view still holds another. Shared by normal submits, `/btw`, the
+  // send menu's side-question row, and Alt+Enter so no path can deliver into
+  // the wrong conversation or lose what the user typed once the route binds.
+  const refuseUnresolvedRouteSession = useCallback(
+    (): boolean => {
+      const { routeSessionId, boundSessionId } = commandTargetRef.current;
+      if (!routeSessionId || boundSessionId === routeSessionId) {
+        return false;
+      }
+      addMessage({
+        type: 'error',
+        content: t('input.routeSessionUnresolved'),
+        timestamp: new Date(),
+      });
+      return true;
+    },
+    [addMessage, t],
+  );
 
   const handleBuiltInCommand = useCallback(
     (result: CommandExecutionResult) => {
@@ -399,18 +520,25 @@ export function useChatComposerState({
           onShowSettings?.();
           break;
 
+        case 'clear':
+          onClearContext?.();
+          break;
+
         default:
           console.warn('Unknown built-in command action:', action);
       }
     },
-    [onFileOpen, onShowSettings, addMessage],
+    [onClearContext, onFileOpen, onShowSettings, addMessage],
   );
 
   const closeCommandModal = useCallback(() => {
     setCommandModalPayload(null);
   }, []);
 
-  const handleCustomCommand = useCallback(async (result: CommandExecutionResult) => {
+  const handleCustomCommand = useCallback(async (
+    result: CommandExecutionResult,
+    isCurrentTarget: () => boolean,
+  ) => {
     const { content, hasBashCommands } = result;
 
     if (hasBashCommands) {
@@ -434,7 +562,7 @@ export function useChatComposerState({
     // Defer submit to next tick so the command text is reflected in UI before dispatching.
     // The expanded body is the message itself: it skips slash-command interception.
     setTimeout(() => {
-      if (handleSubmitRef.current) {
+      if (isCurrentTarget() && inputValueRef.current === commandContent && handleSubmitRef.current) {
         handleSubmitRef.current(createFakeSubmitEvent(), undefined, { skipCommandInterception: true });
       }
     }, 0);
@@ -442,12 +570,17 @@ export function useChatComposerState({
 
   const executeCommand = useCallback(
     async (command: SlashCommand, rawInput?: string, options?: { preserveInput?: boolean }) => {
-      if (!command || !selectedProject) {
+      const effectiveInput = rawInput ?? input;
+      if (!command || !selectedProject || refuseUnresolvedRouteSession()) {
         return;
       }
+      const scope = draftScopeRef.current;
+      const originalInput = inputValueRef.current;
+      const route = commandTargetRef.current.routeSessionId;
+      const isCurrentTarget = () => draftScopeRef.current === scope
+        && commandTargetRef.current.routeSessionId === route;
 
       try {
-        const effectiveInput = rawInput ?? input;
         // Everything typed after the command name is its argument text, line
         // breaks included (`[\s\S]`, unlike `.`), trimmed as the Claude Code CLI
         // does. `$ARGUMENTS` gets it verbatim; `$1`, `$2`, … get its tokens.
@@ -465,7 +598,8 @@ export function useChatComposerState({
         const context = {
           projectPath: selectedProject.fullPath || selectedProject.path,
           projectId: selectedProject.projectId,
-          sessionId: currentSessionId || selectedSession?.id || null,
+          // The selected session first: currentSessionId can still name the previous one.
+          sessionId: selectedSession?.id || currentSessionId || null,
           provider,
           model: currentProviderModel,
           tokenUsage: tokenBudget,
@@ -491,6 +625,13 @@ export function useChatComposerState({
         }
 
         const result = (await response.json()) as CommandExecutionResult;
+        if (!isCurrentTarget()) {
+          if (scope && result.type === 'custom') {
+            const saved = readDraftText(scope);
+            if (!saved || saved === originalInput) writeDraftText(scope, result.content || '');
+          }
+          return;
+        }
         if (result.type === 'builtin') {
           handleBuiltInCommand(result);
           if (!options?.preserveInput) {
@@ -498,7 +639,7 @@ export function useChatComposerState({
             inputValueRef.current = '';
           }
         } else if (result.type === 'custom') {
-          await handleCustomCommand(result);
+          await handleCustomCommand(result, isCurrentTarget);
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Unknown error';
@@ -517,6 +658,7 @@ export function useChatComposerState({
       handleCustomCommand,
       input,
       provider,
+      refuseUnresolvedRouteSession,
       selectedProject,
       selectedSession?.id,
       addMessage,
@@ -598,49 +740,56 @@ export function useChatComposerState({
     lastAutosizedInputRef.current = target.value;
   }, []);
 
+  // Picker, drag-and-drop and paste all come through here, so the size and count
+  // limits are checked in one place and every refused file is reported. Each
+  // attempt replaces the notice, so it always describes the latest one.
   const handleAttachmentFiles = useCallback((files: File[]) => {
-    const validFiles = files.filter((file) => {
-      try {
-        if (!file || typeof file !== 'object') {
-          console.warn('Invalid file object:', file);
-          return false;
-        }
+    const accepted: File[] = [];
+    const rejections: AttachmentRejection[] = [];
+    let freeSlots = Math.max(0, MAX_CHAT_ATTACHMENT_COUNT - attachedFiles.length);
 
-        if (file.size > MAX_ATTACHMENT_SIZE) {
-          const fileName = file.name || 'Unknown file';
-          setFileErrors((previous) => {
-            const next = new Map(previous);
-            next.set(fileName, 'File too large (max 10MB)');
-            return next;
-          });
-          return false;
-        }
-
-        return true;
-      } catch (error) {
-        console.error('Error validating file:', error, file);
-        return false;
+    files.forEach((file) => {
+      if (!file || typeof file !== 'object') {
+        console.warn('Invalid file object:', file);
+        return;
       }
+      const fileName = file.name || 'Unknown file';
+      if (file.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
+        rejections.push({ fileName, reason: 'too-large' });
+        return;
+      }
+      if (freeSlots === 0) {
+        rejections.push({ fileName, reason: 'too-many' });
+        return;
+      }
+      freeSlots -= 1;
+      accepted.push(file);
     });
 
-    if (validFiles.length > 0) {
-      setAttachedFiles((previous) => [...previous, ...validFiles].slice(0, MAX_ATTACHMENT_COUNT));
+    setAttachmentRejections(rejections);
+    if (accepted.length > 0) {
+      setAttachedFiles((previous) => [...previous, ...accepted]);
     }
+  }, [attachedFiles]);
+
+  const dismissAttachmentRejections = useCallback(() => {
+    setAttachmentRejections([]);
   }, []);
 
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLTextAreaElement>) => {
       const items = Array.from(event.clipboardData.items);
 
-      items.forEach((item) => {
-        if (!item.type.startsWith('image/')) {
-          return;
-        }
-        const file = item.getAsFile();
-        if (file) {
-          handleAttachmentFiles([file]);
-        }
-      });
+      // One call for the whole paste: the free-slot count is read once per call,
+      // so attaching the images one by one would let a paste overfill the composer.
+      const pastedImages = items
+        .filter((item) => item.type.startsWith('image/'))
+        .map((item) => item.getAsFile())
+        .filter((file): file is File => file !== null);
+      if (pastedImages.length > 0) {
+        handleAttachmentFiles(pastedImages);
+        return;
+      }
 
       if (items.length === 0 && event.clipboardData.files.length > 0) {
         const files = Array.from(event.clipboardData.files);
@@ -653,10 +802,11 @@ export function useChatComposerState({
     [handleAttachmentFiles],
   );
 
+  // No `maxSize` / `maxFiles` here: react-dropzone would set those files aside
+  // before `onDrop` (and `maxFiles` refuses the whole drop, not just the extra
+  // files), so `handleAttachmentFiles` applies both limits itself and reports them.
   const { getRootProps, getInputProps, isDragActive, open } = useDropzone({
-    maxSize: MAX_ATTACHMENT_SIZE,
-    maxFiles: MAX_ATTACHMENT_COUNT,
-    onDrop: handleAttachmentFiles,
+    onDrop: (acceptedFiles) => handleAttachmentFiles(acceptedFiles),
     noClick: true,
     noKeyboard: true,
   });
@@ -729,6 +879,80 @@ export function useChatComposerState({
     backgroundSendResolverRef.current = null;
   }, []);
 
+  // A side question never touches the session: on a successful ask, the
+  // typed text is cleared the same way a sent message is, without the parts
+  // (queued draft, session processing) that belong only to an actual turn.
+  // A side question cannot carry attachments, so they are left untouched — unlike a real
+  // send, which takes them. Called only when `askSideQuestion` returned
+  // `true`; a refusal (no connection) leaves the text in place too, so the
+  // user does not lose what they typed.
+  //
+  // Also ends edit mode, matching `cancelEditMessage`: a side question asked
+  // while editing a sent message must not leave `editingAnchorId` set over
+  // the now-empty composer, which previously turned the next plain send into
+  // a `chat.edit-send` that replaced the edited turn and everything after it.
+  //
+  // `scope` is the chat the question was typed in: a send that waited for an
+  // upload can be answered from the background-work dialog after a chat
+  // switch, and the chat open by then keeps its text. The chat left keeps text edited since, too.
+  const clearComposerAfterSideQuestion = useCallback((text: string, scope: string | null = draftScopeRef.current) => {
+    if (scope !== draftScopeRef.current) {
+      if (scope && readDraftText(scope) === text) {
+        writeDraftText(scope, '');
+      }
+      return;
+    }
+    if (scope) {
+      writeDraftText(scope, '');
+    }
+    setInput('');
+    inputValueRef.current = '';
+    setEditingAnchorId(null);
+    resetCommandMenuState();
+    setIsTextareaExpanded(false);
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+    }
+  }, [resetCommandMenuState, setInput]);
+
+  // Shared by the `/btw` command, Option/Alt+Enter, the background-send
+  // dialog's side question choice and the send menu's side question row: all
+  // four ask the same way and clear the composer the same way on success, and
+  // refuse the same way when there is nothing to ask it on — no connection,
+  // no provider support, or (a brand-new chat) no session yet. Without this
+  // check here, a caller with no session relied on `useAskSideQuestion`
+  // refusing a null `sessionId` on its own, which it does silently: the
+  // keypress did nothing, with no error and no explanation. Checking it once,
+  // here, means every caller gets the same `noSession` message instead of
+  // each needing its own copy of the check.
+  const askSideQuestionAndClear = useCallback(
+    (sessionId: string | null, text: string, scope?: string | null) => {
+      if (refuseUnresolvedRouteSession()) {
+        return;
+      }
+      if (!supportsSideQuestions) {
+        addMessage({
+          type: 'error',
+          content: t('sideQuestion.unsupported'),
+          timestamp: Date.now(),
+        });
+        return;
+      }
+      if (!sessionId) {
+        addMessage({
+          type: 'error',
+          content: t('sideQuestion.noSession'),
+          timestamp: Date.now(),
+        });
+        return;
+      }
+      if (askSideQuestion(sessionId, text, { model: currentProviderModel }, isConnected)) {
+        clearComposerAfterSideQuestion(text, scope);
+      }
+    },
+    [addMessage, askSideQuestion, clearComposerAfterSideQuestion, currentProviderModel, isConnected, refuseUnresolvedRouteSession, supportsSideQuestions, t],
+  );
+
   // Persist a message to send "when this finishes" and show it as the queued
   // card. Used while a turn is in flight and when the user chooses to queue
   // behind background work. Attachments must already be uploaded.
@@ -745,14 +969,29 @@ export function useChatComposerState({
   // server refuses the message, it goes back into the composer, in front of
   // anything typed since, and the composer says so, rather than showing a card
   // nothing will send.
+  //
+  // `fromComposer: false` queues a message that already left the composer — a
+  // steered message refused because its turn had ended — so whatever the user
+  // has typed since stays where it is.
   const queueMessage = useCallback(
-    async (durableDraft: QueuedDraft, queuedSessionKey: string | null) => {
-      const queuedFromOpenComposer = !queuedSessionKey || sessionKeyRef.current === queuedSessionKey;
-      if (queuedFromOpenComposer) {
+    async (durableDraft: QueuedDraft, queuedSessionKey: string | null, {
+      fromComposer = true,
+      submittedScope = fromComposer ? draftScopeRef.current : queuedSessionKey,
+      submittedRevision = readInputRevision(submittedScope),
+    }: { fromComposer?: boolean; submittedScope?: string | null; submittedRevision?: number } = {}) => {
+      const queuedFromOpenComposer = fromComposer && draftScopeRef.current === submittedScope;
+      let clearedSubmittedText = false;
+      // Attachments are not kept per chat: the queued ones leave even when another chat is
+      // open now, or a send from there would take them along.
+      if (fromComposer) {
+        setAttachedFiles((files) => files.filter((file) => !durableDraft.attachments.includes(file)));
+      }
+      if (queuedFromOpenComposer && readInputRevision(submittedScope) === submittedRevision
+        && inputValueRef.current === durableDraft.content) {
+        clearedSubmittedText = true;
         setInput('');
         inputValueRef.current = '';
-        setAttachedFiles([]);
-        setFileErrors(new Map());
+        setAttachmentRejections([]);
         resetCommandMenuState();
         setIsTextareaExpanded(false);
         if (textareaRef.current) {
@@ -761,11 +1000,13 @@ export function useChatComposerState({
         if (draftScopeRef.current) {
           writeDraftText(draftScopeRef.current, '');
         }
-      } else if (queuedSessionKey && readDraftText(queuedSessionKey) === durableDraft.content) {
-        // The user changed sessions during the upload. The composer they left
-        // still holds the text as its draft: clear it, or going back and
-        // pressing Enter would queue the same message a second time.
-        writeDraftText(queuedSessionKey, '');
+      } else if (fromComposer && !queuedFromOpenComposer && submittedScope
+        && readInputRevision(submittedScope) === submittedRevision
+        && readDraftText(submittedScope) === durableDraft.content) {
+        // The route can change during an upload before the bound session does, so
+        // only the draft that was submitted is cleared.
+        clearedSubmittedText = true;
+        writeDraftText(submittedScope, '');
       }
 
       let queuedCard = durableDraft;
@@ -799,19 +1040,21 @@ export function useChatComposerState({
           const withTypedSince = (typedSince: string) => (
             [durableDraft.content, typedSince].filter((part) => part.trim()).join('\n\n')
           );
-          if (sessionKeyRef.current === queuedSessionKey) {
-            const restored = withTypedSince(inputValueRef.current);
+          if (draftScopeRef.current === submittedScope) {
+            const restored = clearedSubmittedText || !fromComposer
+              ? withTypedSince(inputValueRef.current) : inputValueRef.current;
             setInput(restored);
             inputValueRef.current = restored;
-            if (queuedFromOpenComposer) {
-              setAttachedFiles((current) => [...durableDraft.attachments, ...current]);
-            }
+            // The message's files come back with it, also after a switch away and back
+            // and for a refused steer: all were taken from this composer.
+            setAttachedFiles((files) => [...durableDraft.attachments, ...files]);
             if (draftScopeRef.current) {
               writeDraftText(draftScopeRef.current, restored);
             }
           } else {
-            // Browser files cannot follow it into a composer that is not open.
-            writeDraftText(queuedSessionKey, withTypedSince(readDraftText(queuedSessionKey)));
+            if (submittedScope && (clearedSubmittedText || !fromComposer)) {
+              writeDraftText(submittedScope, withTypedSince(readDraftText(submittedScope)));
+            }
           }
           return;
         }
@@ -840,7 +1083,141 @@ export function useChatComposerState({
           : queuedCard.attachments,
       }));
     },
-    [addMessage, recordSentMessage, resetCommandMenuState, setInput, t],
+    [addMessage, readInputRevision, recordSentMessage, resetCommandMenuState, setInput, t],
+  );
+
+  // Every change to the pending steers goes through here so the ref the
+  // outcome handler reads is never behind the state.
+  const updatePendingSteers = useCallback((update: (current: PendingSteer[]) => PendingSteer[]) => {
+    const next = update(pendingSteersRef.current);
+    pendingSteersRef.current = next;
+    setPendingSteers(next);
+  }, []);
+
+  // Sends a message into the session's running turn (`chat.steer`): the agent
+  // reads it at its next tool call, without the turn stopping. It leaves the
+  // composer at once, as a sent message does, and waits as a card until the
+  // agent reads it. Attachments must already be uploaded.
+  const steerIntoRunningTurn = useCallback(
+    (message: { content: string; attachments: File[]; uploadedAttachments: unknown[] }, steerSessionKey: string, submittedScope: string | null, submittedRevision: number) => {
+      const messageId = createSteerMessageId();
+      updatePendingSteers((current) => [...current, {
+        messageId,
+        sessionKey: steerSessionKey,
+        content: message.content,
+        attachments: message.attachments,
+        uploadedAttachments: message.uploadedAttachments,
+        status: 'sending',
+      }]);
+      sendMessage({
+        type: 'chat.steer',
+        sessionId: steerSessionKey,
+        messageId,
+        content: message.content,
+        options: { attachments: message.uploadedAttachments },
+      });
+      recordSentMessage(message.content, steerSessionKey);
+      // Attachments are not kept per chat: the steered ones leave even when another chat is open now.
+      setAttachedFiles((files) => files.filter((file) => !message.attachments.includes(file)));
+
+      if (draftScopeRef.current === submittedScope && readInputRevision(submittedScope) === submittedRevision
+        && inputValueRef.current === message.content) {
+        setInput('');
+        inputValueRef.current = '';
+        setAttachmentRejections([]);
+        resetCommandMenuState();
+        setIsTextareaExpanded(false);
+        if (textareaRef.current) {
+          textareaRef.current.style.height = 'auto';
+        }
+        if (draftScopeRef.current) {
+          writeDraftText(draftScopeRef.current, '');
+        }
+      } else if (draftScopeRef.current !== submittedScope && submittedScope
+        && readInputRevision(submittedScope) === submittedRevision && readDraftText(submittedScope) === message.content) {
+        writeDraftText(submittedScope, '');
+      }
+    },
+    [readInputRevision, recordSentMessage, resetCommandMenuState, sendMessage, setInput, updatePendingSteers],
+  );
+
+  /**
+   * Settles a steered message as the realtime handler reports on it. Used by
+   * ChatInterface, which hands it to the realtime handler.
+   */
+  const handleSteerOutcome = useCallback(
+    (_sessionId: string, messageId: string, outcome: SteerOutcome) => {
+      if (outcome === 'delivered') {
+        if (pendingSteersRef.current.some((steer) => isEchoOfSteer(messageId, steer.messageId))) {
+          updatePendingSteers((current) => current.filter((steer) => !isEchoOfSteer(messageId, steer.messageId)));
+        }
+        return;
+      }
+
+      const steer = pendingSteersRef.current.find((candidate) => candidate.messageId === messageId);
+      if (!steer) {
+        return;
+      }
+      if (outcome === 'accepted') {
+        updatePendingSteers((current) => current.map((candidate) => (
+          candidate.messageId === messageId ? { ...candidate, status: 'accepted' } : candidate
+        )));
+        return;
+      }
+
+      // Refused: the turn had already ended when it arrived. The user meant it
+      // for this conversation now, so it goes out as the next turn — the
+      // queue sends it as soon as the session is idle, which it about is.
+      updatePendingSteers((current) => current.filter((candidate) => candidate.messageId !== messageId));
+      void queueMessage({
+        content: steer.content,
+        attachments: steer.attachments,
+        uploadedAttachments: steer.uploadedAttachments,
+        options: buildSendOptions(steer.content),
+      }, steer.sessionKey, { fromComposer: false });
+    },
+    [buildSendOptions, queueMessage, updatePendingSteers],
+  );
+
+  // The run ended with a steered message the server took but the agent never
+  // read — the user stopped the run, or it failed. Nothing will send it now,
+  // so it goes back into the composer (ahead of anything typed since) rather
+  // than vanishing or being sent behind the user's back after a stop.
+  const wasLoadingRef = useRef(isLoading);
+  useEffect(() => {
+    const wasLoading = wasLoadingRef.current;
+    wasLoadingRef.current = isLoading;
+    if (!wasLoading || isLoading || !sessionKey) {
+      return;
+    }
+    const unread = pendingSteersRef.current.filter(
+      (steer) => steer.sessionKey === sessionKey && steer.status === 'accepted',
+    );
+    if (unread.length === 0) {
+      return;
+    }
+    updatePendingSteers((current) => current.filter((steer) => !unread.includes(steer)));
+    const restored = [...unread.map((steer) => steer.content), inputValueRef.current]
+      .filter((part) => part.trim())
+      .join('\n\n');
+    setInput(restored);
+    inputValueRef.current = restored;
+    setAttachedFiles((current) => [...unread.flatMap((steer) => steer.attachments), ...current]);
+    writeDraftText(sessionKey, restored);
+  }, [isLoading, sessionKey, setInput, updatePendingSteers]);
+
+  // Cards belong to the session they were sent into; switching away drops
+  // them (the messages themselves are already the run's, on the server).
+  useEffect(() => {
+    if (pendingSteersRef.current.some((steer) => steer.sessionKey !== sessionKey)) {
+      updatePendingSteers((current) => current.filter((steer) => steer.sessionKey === sessionKey));
+    }
+  }, [sessionKey, updatePendingSteers]);
+
+  // Only the open session's cards are shown.
+  const visiblePendingSteers = useMemo(
+    () => pendingSteers.filter((steer) => steer.sessionKey === sessionKey),
+    [pendingSteers, sessionKey],
   );
 
   const submitMessage = useCallback(
@@ -850,6 +1227,7 @@ export function useChatComposerState({
       submitOptions?: SubmitOptions,
     ) => {
       event.preventDefault();
+      const sendNewSessionTrigger = newSessionTriggerRef.current;
       const currentInput = queuedSubmission?.content ?? inputValueRef.current;
       const currentAttachments = queuedSubmission?.attachments ?? attachedFiles;
       const previouslyUploadedAttachments = queuedSubmission?.uploadedAttachments ?? [];
@@ -862,6 +1240,34 @@ export function useChatComposerState({
         || !selectedProject
       ) {
         return;
+      }
+      // The chat this send belongs to: the upload and session allocation below can outlast a
+      // chat switch, and the cleanup at the end must not empty whichever chat is open by then.
+      const submittedScope = draftScopeRef.current;
+      const submittedRevision = readInputRevision(submittedScope);
+
+      // Check route binding before `/btw`, queue, steer, and normal send so
+      // neither side questions nor turn submissions can land in a stale chat
+      // or allocate a duplicate session while the routed session resolves.
+      if (refuseUnresolvedRouteSession()) {
+        return;
+      }
+
+      // `/btw <question>` never becomes a turn: checked before the in-flight
+      // queue below, since that branch runs before slash-command
+      // interception ever would. Recognised in every state, including a
+      // brand-new chat that has no session yet — there is nothing to ask it
+      // on the side of, so `askSideQuestionAndClear` refuses it with an error
+      // instead of falling through to the normal send path below, which
+      // would otherwise allocate a session and send the raw `/btw ...` text
+      // as a turn. A queued re-dispatch never carries this prefix, so it is
+      // skipped.
+      if (!queuedSubmission && !submitOptions?.skipCommandInterception) {
+        const btwMatch = currentInput.trim().match(/^\/btw(?:\s+([\s\S]*))?$/i);
+        if (btwMatch) {
+          askSideQuestionAndClear(sessionKey, btwMatch[1] ?? '');
+          return;
+        }
       }
 
       // A turn is already in flight: stash this message instead of sending it.
@@ -877,11 +1283,18 @@ export function useChatComposerState({
           return;
         }
 
+        // Steering sends the message into the running turn instead of after
+        // it, when the send menu asked for that and the provider can take it.
+        // A slash command is a turn of its own, so it always waits in the queue.
+        const steersIntoTurn = submitOptions?.steerIntoTurn === true
+          && supportsSteering
+          && Boolean(sessionKey)
+          && !currentInput.trimStart().startsWith('/');
         const queuedOptions = buildSendOptions(currentInput);
         const queuedSessionKey = sessionKey;
         let uploadedAttachments: unknown[] = [];
         try {
-          uploadedAttachments = await uploadAttachmentFiles(currentAttachments);
+          uploadedAttachments = await uploadAttachmentFiles(currentAttachments, createSteerMessageId());
         } catch (error) {
           const message = error instanceof Error ? error.message : 'Unknown error';
           console.error('Queued file upload failed:', error);
@@ -893,12 +1306,21 @@ export function useChatComposerState({
           return;
         }
 
+        if (steersIntoTurn && queuedSessionKey) {
+          steerIntoRunningTurn({
+            content: currentInput,
+            attachments: currentAttachments,
+            uploadedAttachments,
+          }, queuedSessionKey, submittedScope, submittedRevision);
+          return;
+        }
+
         await queueMessage({
           content: currentInput,
           attachments: currentAttachments,
           uploadedAttachments,
           options: queuedOptions,
-        }, queuedSessionKey);
+        }, queuedSessionKey, { submittedScope, submittedRevision });
         return;
       }
 
@@ -929,7 +1351,7 @@ export function useChatComposerState({
           setInput('');
           inputValueRef.current = '';
           setAttachedFiles([]);
-          setFileErrors(new Map());
+          setAttachmentRejections([]);
           resetCommandMenuState();
           setIsTextareaExpanded(false);
           if (textareaRef.current) {
@@ -944,7 +1366,7 @@ export function useChatComposerState({
       let uploadedAttachments = previouslyUploadedAttachments;
       if (uploadedAttachments.length === 0 && currentAttachments.length > 0) {
         try {
-          uploadedAttachments = await uploadAttachmentFiles(currentAttachments);
+          uploadedAttachments = await uploadAttachmentFiles(currentAttachments, createSteerMessageId());
         } catch (error) {
           const message = error instanceof Error ? error.message : 'Unknown error';
           console.error('File upload failed:', error);
@@ -964,6 +1386,8 @@ export function useChatComposerState({
       // BEFORE the first websocket send: brand-new chats allocate one here
       // via the session gateway. There is no client-visible session-id
       // handoff later — this id stays valid for the conversation's lifetime.
+      // Built once: the new session row records the same selection the send carries.
+      const sendOptions = queuedSubmission?.options ?? buildSendOptions(messageContent);
       let targetSessionId = selectedSession?.id || currentSessionId || null;
       if (!targetSessionId) {
         let createdSessionName = sessionSummary;
@@ -972,6 +1396,9 @@ export function useChatComposerState({
             provider,
             projectPath: resolvedProjectPath,
             initialMessage: messageContent,
+            model: sendOptions.model,
+            effort: sendOptions.effort,
+            permissionMode: sendOptions.permissionMode,
           });
           if (!response.ok) {
             throw new Error(`Failed to create session (${response.status})`);
@@ -1010,6 +1437,12 @@ export function useChatComposerState({
           provider,
           project: selectedProject,
           summary: createdSessionName,
+          newSessionTrigger: sendNewSessionTrigger,
+          selection: {
+            model: sendOptions.model,
+            effort: sendOptions.effort,
+            permissionMode: sendOptions.permissionMode,
+          },
         });
       }
 
@@ -1022,8 +1455,12 @@ export function useChatComposerState({
       if (backgroundActivity?.background) {
         const work = ownBackgroundTasks(backgroundActivity.tasks ?? [])
           .map((task) => describeBackgroundTask(task, t));
-        const choice = await askBeforeSendingOverBackgroundWork(work);
+        const choice = submitOptions?.presetBackgroundChoice ?? await askBeforeSendingOverBackgroundWork(work);
         if (choice === 'cancel') {
+          return;
+        }
+        if (choice === 'sideQuestion') {
+          askSideQuestionAndClear(targetSessionId, currentInput, submittedScope);
           return;
         }
         if (choice === 'queue') {
@@ -1037,8 +1474,8 @@ export function useChatComposerState({
             content: currentInput,
             attachments: currentAttachments,
             uploadedAttachments,
-            options: buildSendOptions(currentInput),
-          }, targetSessionId);
+            options: sendOptions,
+          }, targetSessionId, { submittedScope, submittedRevision });
           return;
         }
       }
@@ -1080,35 +1517,46 @@ export function useChatComposerState({
         ...(editingAnchorId ? { anchorId: editingAnchorId } : {}),
         content: messageContent,
         options: {
-          ...(queuedSubmission?.options ?? buildSendOptions(messageContent)),
+          ...sendOptions,
           attachments: uploadedAttachments,
         },
       });
-      setEditingAnchorId(null);
+      // Only this send's edit: an edit begun in another chat during the upload stays.
+      setEditingAnchorId((current) => (current === editingAnchorId ? null : current));
 
       // Recorded under the (possibly just-allocated) session id, so the first
       // message of a new chat lands in the history of the session the user is
       // navigated to. Queued drafts were recorded when they were queued; the
       // consecutive-duplicate check keeps this second call a no-op.
       recordSentMessage(currentInput, targetSessionId);
+      // Attachments are not kept per chat, so only the ones just sent go.
+      setAttachedFiles((files) => files.filter((file) => !currentAttachments.includes(file)));
+      // A brand-new chat moves from its project scope to its allocated session id meanwhile.
+      const stillOpen = draftScopeRef.current === submittedScope || draftScopeRef.current === targetSessionId;
+      if (!stillOpen) {
+        // The chat left keeps text the user went back and edited during the upload.
+        if (submittedScope && readDraftText(submittedScope) === currentInput) {
+          writeDraftText(submittedScope, '');
+        }
+        return;
+      }
+      if (submittedScope) {
+        writeDraftText(submittedScope, '');
+      }
       setInput('');
       inputValueRef.current = '';
       resetCommandMenuState();
-      setAttachedFiles([]);
-      setFileErrors(new Map());
+      setAttachmentRejections([]);
       setIsTextareaExpanded(false);
 
       if (textareaRef.current) {
         textareaRef.current.style.height = 'auto';
       }
-
-      if (draftScopeRef.current) {
-        writeDraftText(draftScopeRef.current, '');
-      }
     },
     [
       selectedSession,
       askBeforeSendingOverBackgroundWork,
+      askSideQuestionAndClear,
       attachedFiles,
       buildSendOptions,
       currentSessionId,
@@ -1119,6 +1567,7 @@ export function useChatComposerState({
       onSessionEstablished,
       provider,
       queueMessage,
+      readInputRevision,
       recordSentMessage,
       resetCommandMenuState,
       scrollToBottom,
@@ -1128,6 +1577,9 @@ export function useChatComposerState({
       addMessage,
       setIsUserScrolledUp,
       slashCommands,
+      steerIntoRunningTurn,
+      supportsSteering,
+      refuseUnresolvedRouteSession,
       t,
     ],
   );
@@ -1159,6 +1611,26 @@ export function useChatComposerState({
       }
     },
     [submitMessage],
+  );
+
+  // The send menu's entry point: side question never becomes a turn, so it never goes
+  // through `submitMessage`; Queue and Send anyway answer the background-work
+  // question the menu already asked, so the dialog never opens for them; Steer
+  // goes through the submit like Queue does (same upload and validation) and
+  // only diverges once the message is ready to leave the composer.
+  const handleSendMenuChoice = useCallback(
+    async (choice: 'queue' | 'steer' | 'sideQuestion' | 'send'): Promise<void> => {
+      if (choice === 'sideQuestion') {
+        askSideQuestionAndClear(sessionKey, inputValueRef.current);
+        return;
+      }
+      if (choice === 'steer') {
+        await handleSubmit(createFakeSubmitEvent(), undefined, { steerIntoTurn: true });
+        return;
+      }
+      await handleSubmit(createFakeSubmitEvent(), undefined, { presetBackgroundChoice: choice });
+    },
+    [askSideQuestionAndClear, handleSubmit, sessionKey],
   );
 
   useEffect(() => {
@@ -1338,6 +1810,27 @@ export function useChatComposerState({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (event.key === 'Enter') {
+        const endedJustNow =
+          performance.now() - lastCompositionEndAtRef.current < SAFARI_IME_RACE_WINDOW_MS;
+        if (event.nativeEvent.isComposing || isComposingRef.current || endedJustNow) {
+          return;
+        }
+
+        // Option/Alt+Enter asks a side question in every state (loading,
+        // background, idle) and even with the command menu or file-mention
+        // dropdown open, so this has to run ahead of
+        // `handleCommandMenuKeyDown`/`handleFileMentionsKeyDown` below: both
+        // consume a plain Enter to select their highlighted entry and never
+        // check altKey, so they would otherwise run the highlighted command
+        // or mention instead of asking the side question.
+        if (event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault();
+          askSideQuestionAndClear(sessionKey, inputValueRef.current);
+          return;
+        }
+      }
+
       if (handleCommandMenuKeyDown(event)) {
         return;
       }
@@ -1357,28 +1850,33 @@ export function useChatComposerState({
       }
 
       if (event.key === 'Enter') {
-        const endedJustNow =
-          performance.now() - lastCompositionEndAtRef.current < SAFARI_IME_RACE_WINDOW_MS;
-        if (event.nativeEvent.isComposing || isComposingRef.current || endedJustNow) {
-          return;
-        }
-
         if ((event.ctrlKey || event.metaKey) && !event.shiftKey) {
           event.preventDefault();
           handleSubmit(event);
-        } else if (!event.shiftKey && !event.ctrlKey && !event.metaKey && !sendByCtrlEnter) {
+        } else if (
+          !event.shiftKey
+          && !event.ctrlKey
+          && !event.metaKey
+          && !sendByCtrlEnter
+          // Submitting on plain Enter strands the newline on a soft keyboard:
+          // the return key is the only Enter, and no Shift exists to combine
+          // with it. The send button still submits.
+          && !isSoftKeyboardEnvironment()
+        ) {
           event.preventDefault();
           handleSubmit(event);
         }
       }
     },
     [
+      askSideQuestionAndClear,
       cyclePermissionMode,
       handleCommandMenuKeyDown,
       handleFileMentionsKeyDown,
       handleHistoryKeyDown,
       handleSubmit,
       sendByCtrlEnter,
+      sessionKey,
       showCommandMenu,
       showFileDropdown,
     ],
@@ -1490,6 +1988,13 @@ export function useChatComposerState({
 
   const cancelEditMessage = useCallback(() => {
     setEditingAnchorId(null);
+    // The stored draft is cleared here as well as through `setInput`: a
+    // cancel made on the way out of the session (quoting into a new one)
+    // is followed by a scope change before the state write is persisted, and
+    // the edited text would otherwise be waiting as a draft on return.
+    if (draftScopeRef.current) {
+      writeDraftText(draftScopeRef.current, '');
+    }
     setInput('');
     inputValueRef.current = '';
   }, [setInput]);
@@ -1497,6 +2002,7 @@ export function useChatComposerState({
   return {
     input,
     setInput,
+    submitDraftAction,
     editingAnchorId,
     beginEditMessage,
     cancelEditMessage,
@@ -1519,17 +2025,21 @@ export function useChatComposerState({
     selectFile,
     attachedFiles,
     setAttachedFiles,
-    fileErrors,
+    attachmentRejections,
+    dismissAttachmentRejections,
     getRootProps,
     getInputProps,
     isDragActive,
     openAttachmentPicker: open,
     handleSubmit,
+    handleSendMenuChoice,
     backgroundSendPrompt,
     resolveBackgroundSendPrompt,
     queuedDraft,
     editQueuedDraft,
     deleteQueuedDraft,
+    pendingSteers: visiblePendingSteers,
+    handleSteerOutcome,
     handleVoiceTranscript,
     handleInputChange,
     handleKeyDown,

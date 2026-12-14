@@ -89,11 +89,100 @@ export type ProviderModelOption = {
 };
 
 /**
+ * Where a provider CLI that runs on Amazon Bedrock sends its requests, as far
+ * as the CLI's own configuration says. A provider's auth adapter reads it, its
+ * models adapter hands it to the Bedrock models service, and the service fills
+ * a missing field the way the AWS SDK does: `AWS_PROFILE`, `AWS_REGION`, then
+ * the Region of the profile.
+ */
+export type BedrockTarget = {
+  /**
+   * `runtime` lists inference profiles, the ids Bedrock Runtime takes. `mantle`
+   * lists the models of the Mantle endpoint, which Codex's `amazon-bedrock`
+   * provider calls.
+   */
+  endpoint: 'runtime' | 'mantle';
+  /** AWS profile the CLI configuration names, when it names one. */
+  profile?: string;
+  /** AWS Region the CLI configuration names, when it names one. */
+  region?: string;
+  /**
+   * AWS variables the CLI takes from its own configuration over the server
+   * environment, such as the `env` block of Claude's `settings.json`: access
+   * keys, `AWS_PROFILE`, `AWS_REGION`, or `AWS_BEARER_TOKEN_BEDROCK`. The
+   * Bedrock models service applies them over its environment for one listing.
+   * They may hold secrets: nothing stores them, and no API response carries them.
+   */
+  environment?: Record<string, string>;
+  /**
+   * `bearer` when the CLI authenticates with the Bedrock API key in
+   * `AWS_BEARER_TOKEN_BEDROCK`, by its own precedence over the AWS profile.
+   * The list calls then send the key as a bearer token.
+   */
+  authentication?: 'bearer';
+};
+
+/**
+ * One active inference profile of a Region, as the Bedrock models service
+ * lists it for the Claude and Codex model adapters.
+ */
+export type BedrockInferenceProfile = {
+  /** The id a Bedrock Runtime request names as its model, such as `us.anthropic.claude-fable-5-2`. */
+  id: string;
+  /** AWS's own sentence on the Regions the profile routes to. */
+  description: string;
+  /** The foundation model the profile routes to, such as `anthropic.claude-fable-5-2`. */
+  modelId: string;
+  /** ISO 8601 time AWS created the profile. */
+  createdAt: string;
+};
+
+/**
+ * One foundation model of a vendor in a Region, as the Bedrock models service
+ * lists it for the Claude model adapter.
+ */
+export type BedrockFoundationModel = {
+  id: string;
+  /** AWS's display name, such as `Claude Fable 5.2`. */
+  name: string;
+  /** True once AWS has announced the model's end of life. It still answers until then. */
+  legacy: boolean;
+};
+
+/**
+ * State of a model catalog that an adapter builds from Amazon Bedrock. Present
+ * on a catalog only while the provider's CLI runs on Bedrock. The model library
+ * shows it next to its Refresh button.
+ */
+export type ProviderModelsBedrockSource = {
+  /** AWS Region whose models were listed. */
+  region: string;
+  /** ISO 8601 time of the last listing that succeeded; null before the first. */
+  refreshedAt: string | null;
+  /**
+   * Why the last attempt failed: Bedrock could not be asked, or the catalog
+   * could not be stored. It describes the listing attempt alone. Which options
+   * a merged catalog shows depends on the adapter's fallback and on "use only
+   * my models" as well.
+   */
+  error?: string;
+};
+
+/**
  * Provider model catalog returned by `GET /api/providers/:provider/models`.
  */
 export type ProviderModelsDefinition = {
   OPTIONS: ProviderModelOption[];
   DEFAULT: string;
+  /**
+   * Set by the Claude and Codex adapters while their CLI runs on Amazon
+   * Bedrock. It describes the last Bedrock listing: its Region, its time, and
+   * why it failed. It says nothing about which options `OPTIONS` holds: a
+   * failed listing leaves the adapter's fallback there, and "use only my
+   * models" leaves the custom rows alone. The Providers service passes it
+   * through to merged catalogs. Absent everywhere else.
+   */
+  BEDROCK?: ProviderModelsBedrockSource;
   /**
    * Reasoning-effort levels a custom entry of this catalog may declare, weakest
    * first; empty for providers without effort support. The Providers service
@@ -170,9 +259,12 @@ export type CustomProviderModelInput = {
  * `model` must always be populated. Provider adapters should use the
  * provider-specific lookup method requested by the caller, and only fall back
  * to the provider catalog `DEFAULT` value when the active model cannot be read.
+ * `isFallback` marks that case, so a session really running on the catalog
+ * default can be told apart from a lookup that found nothing.
  */
 export type ProviderCurrentActiveModel = {
   model: string;
+  isFallback?: boolean;
 };
 
 /**
@@ -244,6 +336,7 @@ export type GatewayEventKind =
   | 'session_upserted'
   | 'loading_progress'
   | 'protocol_error'
+  | 'side_question'
   | 'scheduled_messages_changed';
 
 /**
@@ -254,6 +347,129 @@ export type GatewayEventKind =
  * `GatewayEventKind` values.
  */
 export type ServerEventKind = MessageKind | GatewayEventKind;
+
+// ---------------------------
+//----------------- SIDE QUESTION TYPES ------------
+/**
+ * Status of a side question being answered on the side in parallel.
+ */
+export type SideQuestionStatus = 'running' | 'done' | 'error';
+
+/**
+ * A question asked while a session runs, with its answer accumulated as it streams.
+ *
+ * Side questions run independently on the provider's runtime and are never
+ * part of the main conversation history. The client can inspect their state
+ * in real time and dismiss them if needed.
+ */
+export type SideQuestion = {
+  id: string;
+  sessionId: string;        // app session id
+  question: string;
+  answer: string;           // '' until text arrives; partial while running
+  status: SideQuestionStatus;
+  error: string | null;
+  model: string | null;
+  createdAt: string;        // ISO
+  finishedAt: string | null;
+};
+
+/**
+ * Real-time event for side question state changes, broadcast to all chat clients.
+ *
+ * `started` and `done` include the whole row; `delta` carries incremental text;
+ * `error` marks failure and may carry the existing row on a duplicate id or null
+ * on other refusals. `dismissed` is sent when a side question is dismissed,
+ * running or not, so every tab drops the id instead of leaving it pending
+ * until a full reload. Every event is broadcast to every connected chat client
+ * so side-by-side tabs stay in sync.
+ */
+export type SideQuestionEvent = {
+  kind: 'side_question';
+  sessionId: string;            // app session id
+  sideQuestionId: string;
+  phase: 'started' | 'delta' | 'done' | 'error' | 'dismissed';
+  text?: string;                // delta only: the next piece of the answer
+  error?: string;               // error only
+  sideQuestion?: SideQuestion;  // started, done, and error when a row exists: the whole row
+  timestamp: string;            // ISO, when the server sent it
+};
+
+/**
+ * Request payload for asking a side question on the provider runtime.
+ *
+ * `appSessionId` is the user-facing session being asked about; `providerSessionId`
+ * is the provider's own native session id needed for context (or null). `projectPath`
+ * is the working directory for read-only tools. `model` is what the client asked for.
+ */
+export type SideQuestionRequest = {
+  appSessionId: string;
+  providerSessionId: string | null;
+  projectPath: string | null;
+  question: string;
+  model: string | null;     // what the client asked for
+  signal: AbortSignal;
+};
+
+/**
+ * Output callback for receiving streamed text of a side question answer.
+ *
+ * Implementations call `delta(text)` each time a piece of the answer arrives.
+ */
+export type SideQuestionSink = { delta(text: string): void };
+
+/**
+ * Result of asking a side question on the provider runtime.
+ *
+ * `status: 'done'` carries the complete final answer; `status: 'error'` carries
+ * what text was delivered before failure plus the error message.
+ */
+export type SideQuestionOutcome =
+  | { status: 'done'; answer: string }
+  | { status: 'error'; error: string; answer: string };
+
+/**
+ * Side-question capability of a provider runtime.
+ *
+ * The service layer calls this method on the runtime to ask a question on the
+ * side while a session is active, using whatever path the provider's own
+ * runtime implements. It never rejects: all failures are returned as error
+ * outcomes.
+ */
+export type SideQuestionRuntime = {
+  askSideQuestion(provider: LLMProvider, request: SideQuestionRequest, sink: SideQuestionSink): Promise<SideQuestionOutcome>;
+};
+
+/**
+ * The one place a side question's mutable state lives.
+ *
+ * It holds `SideQuestion` objects directly, so the service, the history
+ * route and the websocket handler all read and write the same object and no
+ * row-to-wire mapping is needed. Side questions are deliberately in memory
+ * only: a CloudCLI restart is a clean slate, and `createdAt`/`finishedAt` are
+ * ISO strings, not database timestamps. Used by
+ * `server/modules/providers/services/side-questions.store.ts` (the only
+ * implementation) and `side-questions.service.ts` (the only consumer).
+ */
+export type InMemorySideQuestionsStore = {
+  /** Inserts a fresh question as `running` and returns it. */
+  create(input: {
+    id: string;
+    sessionId: string;
+    question: string;
+    model: string | null;
+  }): SideQuestion;
+  /** The whole question, whatever its status, or null once deleted. */
+  getById(id: string): SideQuestion | null;
+  /** Appends streamed text to the answer; a no-op once deleted. */
+  appendAnswer(id: string, text: string): void;
+  /** Settles a running question; a no-op once deleted. */
+  finish(id: string, outcome: SideQuestionOutcome): void;
+  /** The session's questions, oldest first. */
+  listForSession(sessionId: string): SideQuestion[];
+  /** Deletes one question of one session. Reports whether anything went. */
+  delete(sessionId: string, id: string): boolean;
+};
 
 /** The owning project as it appears inside a `session_upserted` delta. */
 export type SessionUpsertedProject = {
@@ -286,9 +502,65 @@ export type SessionUpsertedEvent = {
     summary: string;
     messageCount: number;
     lastActivity: string;
+    /** App-facing parent id; null for a session without a recorded fork source. */
+    forkedFromSessionId?: string | null;
+    /** Active ancestors outside the current page, for the Projects tree only. */
+    forkAncestors?: SessionForkAncestor[];
   };
   project: SessionUpsertedProject | null;
   timestamp: string;
+};
+
+/**
+ * Minimal ancestor context for the Projects sidebar, shared by the database,
+ * projects and WebSocket modules. IDs are canonical app IDs. Only active
+ * ancestors in the same project and provider are included. These rows do not
+ * belong to the paginated session slice and must not advance its offset.
+ */
+export type SessionForkAncestor = {
+  id: string;
+  provider: LLMProvider;
+  summary: string;
+  lastActivity: string;
+  forkedFromSessionId: string | null;
+};
+
+//----------------- SESSION PINS ------------
+
+/**
+ * A visible pinned session joined to its owning project by the Database module.
+ * Providers converts it to a sidebar summary without reading transcripts or
+ * depending on project pagination. IDs are stable app IDs. The database returns
+ * these records in newest-pin-first order, independently of session activity.
+ * Nullable project fields support sessions whose project was removed.
+ */
+export type SessionPinRecord = {
+  session_id: string;
+  /** Canonical app parent id, used with bounded active ancestry in pin summaries. */
+  forked_from_session_id: string | null;
+  provider: LLMProvider;
+  project_id: string | null;
+  project_path: string | null;
+  custom_project_name: string | null;
+  custom_name: string | null;
+  last_activity: string | null;
+};
+
+// ---------------------------
+
+/**
+ * One earlier part of a conversation whose context was cleared, shared by the
+ * database module (which records it) and the providers module (which reads it
+ * back as history). `providerSessionId` and `jsonlPath` address the provider
+ * transcript the session ran on before the clear; `jsonlPath` is null when the
+ * provider keeps no per-session file. `clearedAt` is an ISO timestamp and is
+ * where the "context cleared" marker sits in the stitched history. Segments
+ * are read-only: nothing resumes, edits or forks from them.
+ */
+export type ClearedContextSegment = {
+  providerSessionId: string;
+  jsonlPath: string | null;
+  clearedAt: string;
 };
 
 /**
@@ -363,6 +635,12 @@ export type NormalizedMessage = {
   isCompactSummary?: boolean;
   /** Set on the row that stands in for a compaction, so the UI can draw it as one. */
   compact?: CompactionInfo;
+  /**
+   * Set on the row marking where the session's context was cleared: the model
+   * remembers nothing above it. Synthesized by the sessions service between
+   * two parts of a conversation, never read from a provider transcript.
+   */
+  contextCleared?: boolean;
   images?: unknown;
   /** Non-image files attached to a user turn after provider history normalization. */
   files?: unknown;
@@ -651,8 +929,13 @@ export type ProviderRuntimeContext = {
    * runtime uses the SDK's own; tests supply a scripted stream so the hold
    * and background-work paths can be driven without a CLI process.
    */
+  // `interrupt()`'s return type is `unknown` rather than the SDK's own
+  // `SDKControlInterruptResponse | undefined` (@anthropic-ai/claude-agent-sdk
+  // 0.3.311): no caller here reads the resolved value, and widening it keeps
+  // this structural type assignable from both the real `query()` (whose
+  // return type is the SDK's own `Query`) and a test's scripted stand-in.
   createQuery?: (input: { prompt: AsyncIterable<unknown>; options: AnyRecord }) => AsyncIterable<unknown> & {
-    interrupt(): Promise<void>;
+    interrupt(): Promise<unknown>;
     stopTask?(taskId: string): Promise<void>;
   };
 };
@@ -674,12 +957,18 @@ export type ProviderRunFunction = (
  * must use it — never the app-facing session id they were called with — when
  * matching transcript rows on disk, because app-created sessions use an
  * app-allocated id that the provider has never seen.
+ *
+ * `transcriptPath` reads that transcript file instead of the one the session
+ * row points at. It is how an earlier part of a conversation — one its context
+ * was cleared off — is read back, and must be paired with that part's own
+ * `providerSessionId`. Only readers that parse a per-session file honour it.
  */
 export type FetchHistoryOptions = {
   projectPath?: string;
   limit?: number | null;
   offset?: number;
   providerSessionId?: string;
+  transcriptPath?: string;
 };
 
 /**

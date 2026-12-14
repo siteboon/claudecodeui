@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { api } from '@/shared/api';
 import type { MarkSessionIdle, SessionActivityMap,Project,ProjectSession,LLMProvider,NormalizedMessage,ChatMessage,DiffCalculator } from '@/shared/types';
@@ -8,9 +9,12 @@ import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessageP
 import { createMessageHistoryRefreshCoordinator } from '@/modules/chat/utils/messageHistoryRefreshCoordinator';
 import { createCachedDiffCalculator } from '@/modules/chat/utils/messageTransforms';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
-import { findSearchTargetIndex, resolveSearchWindowSize } from '@/modules/chat/utils/searchTargetLocator';
+import { findSearchTargetIndex, hasCertainQuoteSource, resolveSearchWindowSize } from '@/modules/chat/utils/searchTargetLocator';
 import { readSelectedProvider } from '@/shared/selectedProvider';
 import type { SearchTarget } from '@/modules/chat/utils/searchTargetLocator';
+import { takePendingQuoteJump } from '@/modules/chat/utils/quoteReply';
+import { sideQuestionStore, useSideQuestions } from '@/modules/chat/hooks/useSideQuestions';
+import { mergeSideQuestions } from '@/modules/chat/utils/sideQuestions';
 
 const INITIAL_VISIBLE_MESSAGES = 100;
 
@@ -204,6 +208,7 @@ export function useChatSessionState({
   lastSeqRef,
   sessionStore,
 }: UseChatSessionStateArgs) {
+  const { t } = useTranslation('chat');
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(selectedSession?.id || null);
   const [isLoadingSessionMessages, setIsLoadingSessionMessages] = useState(false);
   const [isLoadingMoreMessages, setIsLoadingMoreMessages] = useState(false);
@@ -413,6 +418,7 @@ export function useChatSessionState({
   }, [activeSessionId, pendingUserMessage, sessionStore]);
 
   const storeMessages = activeSessionId ? sessionStore.getMessages(activeSessionId) : NO_MESSAGES;
+  const sideQuestions = useSideQuestions(activeSessionId);
 
   const chatMessages = useMemo(() => {
     const all = normalizedToChatMessages(storeMessages);
@@ -420,8 +426,14 @@ export function useChatSessionState({
     if (pendingUserMessage && all.length === 0) {
       return [pendingUserMessage];
     }
-    return all;
-  }, [storeMessages, pendingUserMessage]);
+    // Older pages not loaded yet (`hasMoreMessages`) means a pair older than
+    // the oldest loaded row is left out, so it does not jump to the top of
+    // the window and move again once those older pages arrive.
+    return mergeSideQuestions(all, sideQuestions, {
+      hasOlder: hasMoreMessages,
+      failedText: t('sideQuestion.failed'),
+    });
+  }, [storeMessages, pendingUserMessage, sideQuestions, hasMoreMessages, t]);
 
   /* ---------------------------------------------------------------- */
   /*  addMessage                                                       */
@@ -858,6 +870,15 @@ export function useChatSessionState({
         snippet: targetSnippet,
         timestamp: typeof targetTimestamp === 'string' ? targetTimestamp : undefined,
       });
+      return;
+    }
+
+    // A quote whose source is in this session was clicked in another one; the
+    // jump was left waiting for this session to open.
+    const pendingQuoteJump = takePendingQuoteJump(selectedSession?.id);
+    if (pendingQuoteJump) {
+      searchScrollActiveRef.current = true;
+      setSearchTarget(pendingQuoteJump);
     }
   }, [selectedSession]);
 
@@ -869,7 +890,16 @@ export function useChatSessionState({
     setSearchTarget(null);
 
     const scrollToTarget = async () => {
-      if (!allMessagesLoadedRef.current && selectedSession && selectedProject) {
+      // A quote is usually taken from a reply still on screen, so the loaded
+      // page is tried first; a search hit can be anywhere and always needs
+      // the whole transcript. Only a reply that says all of the quote settles
+      // it: one that shares a part of it may be standing in for the real
+      // source further back.
+      const isLoadedQuoteSource = hasCertainQuoteSource(chatMessages, target);
+      // Whether the transcript will still be missing its older pages once
+      // this has run, which decides where side questions are drawn in it.
+      let hasOlderPages = hasMoreMessages;
+      if (!allMessagesLoadedRef.current && !isLoadedQuoteSource && selectedSession && selectedProject) {
           try {
             // Load all messages into the store for search navigation
             const slot = await sessionStore.fetchFromServer(selectedSession.id, {
@@ -885,6 +915,7 @@ export function useChatSessionState({
               // not render all of it — the window below is widened to exactly
               // what the resolved target needs.
               setHasMoreMessages(false);
+              hasOlderPages = false;
               setTotalMessages(slot.total);
               messagesOffsetRef.current = slot.offset;
               setAllMessagesLoaded(true);
@@ -900,9 +931,24 @@ export function useChatSessionState({
       // Resolve the target against the loaded transcript rather than the DOM.
       // The store is the freshest source here: the `fetchFromServer` above has
       // landed but `chatMessages` is from the render that scheduled this effect.
-      const messagesForSearch = activeSessionIdRef.current
-        ? normalizedToChatMessages(sessionStore.getMessages(activeSessionIdRef.current))
+      const searchedSessionId = activeSessionIdRef.current;
+      let messagesForSearch = searchedSessionId
+        ? normalizedToChatMessages(sessionStore.getMessages(searchedSessionId))
         : chatMessages;
+      if (target.quote !== undefined && searchedSessionId) {
+        // A side question's answer can be quoted too, and the store holds only
+        // the session's own turns. They are merged in here, the way the
+        // transcript will draw them, rather than taken from `chatMessages`:
+        // that list predates the fetch above and leaves out the side
+        // questions older than the page that was loaded then. One list also
+        // lets a reply that says the whole quote win over one that shares a
+        // part of it, whichever of the two kinds each is.
+        messagesForSearch = mergeSideQuestions(
+          messagesForSearch,
+          sideQuestionStore.forSession(searchedSessionId),
+          { hasOlder: hasOlderPages, failedText: t('sideQuestion.failed') },
+        );
+      }
       const targetIndex = findSearchTargetIndex(messagesForSearch, target);
       if (targetIndex < 0) {
         // The target is not in the transcript at all. Scrolling somewhere
@@ -1107,8 +1153,15 @@ export function useChatSessionState({
       canRequest: () => activeSessionIdRef.current === sessionId,
     });
 
-    return normalizedToChatMessages(sessionStore.getMessages(sessionId));
-  }, [sessionStore]);
+    // The whole transcript is loaded (`limit: null`), so there is no older
+    // page left to protect a pair against: `hasOlder` is false here even
+    // though the live view may still have more pages pending.
+    return mergeSideQuestions(
+      normalizedToChatMessages(sessionStore.getMessages(sessionId)),
+      sideQuestionStore.forSession(sessionId),
+      { hasOlder: false, failedText: t('sideQuestion.failed') },
+    );
+  }, [sessionStore, t]);
 
   const loadEarlierMessages = useCallback(() => {
     setVisibleMessageCount((prev) => prev + 100);
@@ -1143,6 +1196,15 @@ export function useChatSessionState({
     requestAnimationFrame(() => attempt(10));
   }, [chatMessages]);
 
+  // Scrolls to the reply a quote in a later turn was taken from, and flashes
+  // it. Goes through the search jump because it needs the same things: the
+  // rest of the transcript when the reply is on an older page, a window wide
+  // enough to render it, and no scroll at all when nothing matches.
+  const revealQuoteSource = useCallback((quote: string, quotedAt?: ChatMessage['timestamp']) => {
+    searchScrollActiveRef.current = true;
+    setSearchTarget({ quote, quotedAt });
+  }, []);
+
   return {
     chatMessages,
     addMessage,
@@ -1163,6 +1225,7 @@ export function useChatSessionState({
     visibleMessages,
     loadEarlierMessages,
     revealMessage,
+    revealQuoteSource,
     loadAllMessages,
     loadFullTranscript,
     allMessagesLoaded,
