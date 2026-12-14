@@ -3,8 +3,10 @@ import path from 'path';
 
 import express from 'express';
 
-import { normalizeProjectPath, readJsonRecord } from '@/shared/index.js';
+import { normalizeProjectPath } from '@/shared/index.js';
 import type { ProviderRunFunction } from '@/shared/types.js';
+
+import { filterSessionMessages } from './agent-messages.service.js';
 
 /** The providers an Agent API run can start: the ones with a runtime and a model catalog. */
 const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode'];
@@ -909,67 +911,6 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *     "cleanup": false
    *   }
    */
-  /**
-   * Formats one provider tool-use row into a compact single-line summary without
-   * exposing raw stdout/stderr or large file payloads.
-   */
-  const summarizeToolMessage = (msg: Record<string, unknown>): string | null => {
-    const rawName = typeof msg.toolName === 'string' ? msg.toolName.trim() : '';
-    if (!rawName) return null;
-    const name = rawName.replace(/^mcp__([^_]+(?:_[^_]+)*)__/, '');
-    const input = readJsonRecord(msg.toolInput) ?? {};
-    const clip = (val: unknown, max: number) => {
-      const text = (typeof val === 'string' ? val : '').replace(/\s+/g, ' ').trim();
-      return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-    };
-    const hasResult = msg.toolResult !== undefined && msg.toolResult !== null;
-    const isError = Boolean((msg.toolResult as Record<string, unknown> | undefined)?.isError || msg.isError);
-    const rawStatus = typeof msg.status === 'string' ? msg.status.trim().toLowerCase() : '';
-    const status = rawStatus === 'cancelled' || rawStatus === 'aborted'
-      ? 'cancelled'
-      : isError || rawStatus === 'failed' || rawStatus === 'error'
-        ? 'failed'
-        : hasResult || rawStatus === 'completed' || rawStatus === 'done' || rawStatus === 'ok'
-          ? 'ok'
-          : 'running';
-
-    if (/^(edit|write|notebookedit|edit_file|write_file|replace_file_content|multi_replace_file_content|apply_patch)$/i.test(name)) {
-      const filePath = clip(input.file_path ?? input.path ?? input.Path ?? input.TargetFile, 120);
-      return filePath ? `[edited ${filePath}${isError ? ' (failed)' : ''}]` : `[edited file${isError ? ' (failed)' : ''}]`;
-    }
-    if (/^(bash|shell|run_command|exec_command|terminal)$/i.test(name)) {
-      const cmd = clip(input.command ?? input.CommandLine ?? input.cmd, 100);
-      return cmd ? `[command ${cmd} (${status})]` : `[command (${status})]`;
-    }
-    const target = clip(input.file_path ?? input.path ?? input.Path ?? input.pattern ?? input.query ?? input.url ?? input.worker, 100);
-    return target ? `[tool ${name} ${target}${isError ? ' (failed)' : ''}]` : `[tool ${name}${isError ? ' (failed)' : ''}]`;
-  };
-
-  /**
-   * Filters provider transcript rows down to clean user/assistant text messages
-   * (plus optional one-line tool summaries), stripping thinking/reasoning blocks,
-   * raw tool output, and binary attachments.
-   */
-  const filterSessionMessages = (rawMessages: unknown[], includeToolSummary: boolean) => {
-    const out: { id: string; role: 'user' | 'assistant'; kind: 'text' | 'tool_summary'; timestamp: string | null; text: string }[] = [];
-    for (const entry of rawMessages) {
-      if (!entry || typeof entry !== 'object') continue;
-      const msg = entry as Record<string, unknown>;
-      const id = typeof msg.id === 'string' ? msg.id : String(out.length + 1);
-      const timestamp = typeof msg.timestamp === 'string' ? msg.timestamp : null;
-      if (msg.kind === 'text' && (msg.role === 'user' || msg.role === 'assistant')) {
-        if (msg.contextCleared || msg.isLocalCommandStdout) continue;
-        const text = typeof msg.content === 'string' ? msg.content.trim() : '';
-        if (!text) continue;
-        out.push({ id, role: msg.role, kind: 'text', timestamp, text });
-      } else if (includeToolSummary && msg.kind === 'tool_use') {
-        const summary = summarizeToolMessage(msg);
-        if (summary) out.push({ id, role: 'assistant', kind: 'tool_summary', timestamp, text: summary });
-      }
-    }
-    return out;
-  };
-
   /**
    * What this server's Agent API accepts beyond the basics, so a caller (e.g. a plugin) can detect it instead of
    * probing with failing requests. Same API-key authentication as POST /api/agent.
