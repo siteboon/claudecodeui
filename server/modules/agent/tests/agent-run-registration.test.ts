@@ -73,6 +73,7 @@ function createDependencies(queryClaude: RunFunction): AgentDependencies {
         return { repository, forge, instanceUrl: forge === 'forgejo' ? `${repository.webOrigin}${repository.basePath}` : null };
       },
       createForgejoPullRequest: async () => { throw new Error('Forgejo API should not be called'); },
+      getForgejoDefaultBranch: async () => { throw new Error('Forgejo API should not be called'); },
     },
     projects: { createProjectPath: () => ({ outcome: 'created' }) },
     models: { getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'default-model' }) } as unknown as AgentDependencies['models'],

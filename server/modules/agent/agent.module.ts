@@ -13,7 +13,11 @@ import {
   sessionsDb,
   userDb,
 } from '@/modules/database/index.js';
-import { createForgejoPullRequest, resolveRepositoryForge } from '@/modules/forges/index.js';
+import {
+  createForgejoPullRequest,
+  getForgejoDefaultBranch,
+  resolveRepositoryForge,
+} from '@/modules/forges/index.js';
 import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import type { LLMProvider } from '@/shared/types.js';
@@ -52,6 +56,7 @@ export function createAgentModule(externalDependencies: AgentExternalDependencie
     forges: {
       resolveRepositoryForge,
       createForgejoPullRequest: (input) => createForgejoPullRequest(input),
+      getForgejoDefaultBranch: (target) => getForgejoDefaultBranch(target),
     },
     projects: {
       createProjectPath: (projectPath, customName) =>

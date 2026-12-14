@@ -17,6 +17,12 @@ import { normalizeProjectPath } from '../../shared/utils.js';
 /** The forges a run can clone from and open a pull request on. */
 const AGENT_FORGES: GitForge[] = ['github', 'forgejo'];
 
+/**
+ * The pull request base used when the request names none and the forge cannot
+ * be asked for the repository's default branch: what the route always used.
+ */
+const FALLBACK_PULL_REQUEST_BASE = 'main';
+
 /** The providers an Agent API run can start: the ones with a runtime and a model catalog. */
 const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode'];
 
@@ -62,6 +68,7 @@ type AgentRouterDependencies = {
   forges: {
     resolveRepositoryForge: typeof import('../forges/index.js').resolveRepositoryForge;
     createForgejoPullRequest: typeof import('../forges/index.js').createForgejoPullRequest;
+    getForgejoDefaultBranch: typeof import('../forges/index.js').getForgejoDefaultBranch;
   };
   projects: { createProjectPath(projectPath: string, customName: string | null): unknown };
   models: typeof import('../providers/index.js').providerModelsService;
@@ -425,6 +432,34 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
       number: pr.number,
       url: pr.html_url
     };
+  }
+
+  /**
+   * The branch a pull request targets when the request names no `baseBranch`:
+   * the repository's default branch, asked from its forge with the same token
+   * the pull request is opened with. A repository whose default branch is
+   * `master` or `develop` would otherwise be refused ("base not found").
+   * When the forge cannot be asked, the base stays `main`, as it always was;
+   * opening the pull request then reports the forge's own error.
+   * @param {'github'|'forgejo'} forge - The repository's forge
+   * @param {object} target - `octokit` + `owner`/`repo` for GitHub; `instanceUrl`, `repository`, `token` for Forgejo
+   * @returns {Promise<string>} - The base branch name
+   */
+  async function resolveDefaultPullRequestBase(forge, target) {
+    try {
+      if (forge === 'github') {
+        const { data } = await target.octokit.repos.get({ owner: target.owner, repo: target.repo });
+        return data.default_branch || FALLBACK_PULL_REQUEST_BASE;
+      }
+      return await forgeGateway.getForgejoDefaultBranch({
+        instanceUrl: target.instanceUrl,
+        repository: target.repository,
+        token: target.token,
+      });
+    } catch (error) {
+      console.warn(`⚠️ Could not read the default branch from ${forge}, using '${FALLBACK_PULL_REQUEST_BASE}':`, error.message);
+      return FALLBACK_PULL_REQUEST_BASE;
+    }
   }
 
   /**
@@ -795,9 +830,14 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                            Behavior:
    *                            - PR title: First commit message (or fallback to message parameter)
    *                            - PR description: Auto-generated from all commit messages
-   *                            - Base branch: Always 'main' (currently hardcoded)
+   *                            - Base branch: baseBranch if given, else the repository's default branch
+   *                              (asked from GitHub or Forgejo; 'main' if it cannot be read)
    *                            - If PR already exists: the forge returns an error with details
    *                            - Requires either repositoryUrl OR projectPath with a GitHub or Forgejo remote
+   *
+   * @param {string} baseBranch - (Optional) The branch the pull request targets, on GitHub or Forgejo.
+   *                             Default: the repository's default branch.
+   *                             Validated like branchName before the agent runs; the branch must exist on the remote.
    *
    * ================================================================================================
    * PATH HANDLING BEHAVIOR
@@ -856,6 +896,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *   - provider must be 'claude', 'cursor', 'codex', or 'opencode'
    *   - forge, if given, must be 'github' or 'forgejo'
    *   - createBranch/createPR requires repositoryUrl OR projectPath (not neither)
+   *   - baseBranch, if given, must be a string that passes Git naming rules
    *   - branchName must pass Git naming rules (if provided)
    *
    * Runtime Validations (500 Internal Server Error or specific error in response):
@@ -958,7 +999,8 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    * probing with failing requests. Same API-key authentication as POST /api/agent.
    */
   router.get('/capabilities', validateExternalApiKey, (_req, res) => {
-    res.json({ permissionModes: AGENT_PERMISSION_MODES, unattended: true, sessionStatus: true });
+    // `forges`: where a run can clone from, push a branch to and open a pull request on.
+    res.json({ permissionModes: AGENT_PERMISSION_MODES, unattended: true, sessionStatus: true, forges: AGENT_FORGES });
   });
 
   /**
@@ -992,6 +1034,19 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
     // Omitted: detected from the URL (github.com, a Forgejo instance the user
     // stored a token for, or one that answers Forgejo's version endpoint).
     const requestedForge = req.body.forge ?? null;
+    // The branch a pull request targets. Omitted: the repository's default
+    // branch. Checked now rather than after the run, so a name no forge would
+    // accept does not cost a whole agent run.
+    let requestedBaseBranch = null;
+    if (req.body.baseBranch !== undefined && req.body.baseBranch !== null && req.body.baseBranch !== '') {
+      const baseBranchValidation = typeof req.body.baseBranch === 'string'
+        ? validateBranchName(req.body.baseBranch.trim())
+        : { valid: false, error: 'it must be a string' };
+      if (!baseBranchValidation.valid) {
+        return res.status(400).json({ error: `Invalid baseBranch: ${baseBranchValidation.error}` });
+      }
+      requestedBaseBranch = req.body.baseBranch.trim();
+    }
     // Transport input is typed here, before anything binds it to a query:
     // the lookup below runs outside the try, where a throw would be an
     // unhandled rejection.
@@ -1404,18 +1459,23 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
 
             console.log(`📝 PR Title: ${prTitle}`);
 
-            // Create the pull request
+            // Create the pull request against the branch the caller named,
+            // else the repository's default branch.
             console.log(`🔄 Creating ${forge} pull request...`);
             if (forge === 'github') {
               const octokit = new Octokit({ auth: tokenToUse });
-              prInfo = await createGitHubPR(octokit, owner, repo, finalBranchName, prTitle, prBody, 'main');
+              const baseBranch = requestedBaseBranch
+                ?? await resolveDefaultPullRequestBase('github', { octokit, owner, repo });
+              prInfo = await createGitHubPR(octokit, owner, repo, finalBranchName, prTitle, prBody, baseBranch);
             } else {
+              const baseBranch = requestedBaseBranch
+                ?? await resolveDefaultPullRequestBase('forgejo', { instanceUrl, repository, token: tokenToUse });
               prInfo = await forgeGateway.createForgejoPullRequest({
                 instanceUrl,
                 repository,
                 token: tokenToUse,
                 head: finalBranchName,
-                base: 'main',
+                base: baseBranch,
                 title: prTitle,
                 body: prBody,
               });
