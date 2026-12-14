@@ -30,6 +30,13 @@ const SEARCH_SCROLL_RETRIES = 20;
 const SEARCH_SCROLL_RETRY_DELAY_MS = 150;
 
 /**
+ * How far above the bottom edge still counts as resting on it. Scroll offsets
+ * are fractional on scaled displays while the heights they are compared with
+ * are rounded, so "at the bottom" is never an exact zero.
+ */
+const BOTTOM_REST_TOLERANCE_PX = 2;
+
+/**
  * Finds the rendered row for a resolved search target.
  *
  * Only an exact timestamp match counts while retries remain: the widened window
@@ -548,7 +555,25 @@ export function useChatSessionState({
     if (!container) return;
 
     const nearBottom = isNearBottom();
-    setIsUserScrolledUp(!nearBottom);
+    // The 50px band around the bottom is too coarse to read intent while a
+    // reply streams in: the view is re-pinned ten times a second, so a slow
+    // upward drag never covers 50px between two pins and could not get away.
+    // Direction settles it instead. Moving up off the bottom edge stops the
+    // following at once, and only moving back down (or landing on the edge)
+    // resumes it. A shrinking transcript also lowers scrollTop, as does the
+    // rebound of an overscroll, and neither is the reader moving up: the first
+    // is told apart by the height, the second by ending on the edge.
+    const previousPosition = scrollPositionRef.current;
+    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    const movedUp = container.scrollTop < previousPosition.top
+      && container.scrollHeight >= previousPosition.height;
+    const movedDown = container.scrollTop > previousPosition.top;
+    const restsOnBottom = distanceFromBottom <= BOTTOM_REST_TOLERANCE_PX;
+    setIsUserScrolledUp((wasScrolledUp) => {
+      if (!nearBottom || (movedUp && !restsOnBottom)) return true;
+      if (movedDown || restsOnBottom) return false;
+      return wasScrolledUp;
+    });
     scrollPositionRef.current = {
       height: container.scrollHeight,
       top: container.scrollTop,
@@ -1061,6 +1086,26 @@ export function useChatSessionState({
       }, 50);
     }
   }, [chatMessages.length, isActive, isLoadingMoreMessages, isUserScrolledUp, scrollToBottom]);
+
+  // Follows a row that grows in place. A streamed reply is one row rewritten on
+  // every tick, and a tool result lands inside the row of its call, so neither
+  // changes the row count the effect above waits for: the newest text ran off
+  // the bottom of the view until the next row arrived. `chatMessages` changes
+  // identity only when the transcript's data does, which is the signal here.
+  //
+  // A layout effect, so the view is pinned in the frame the text appears in
+  // rather than a beat later. It reads `isUserScrolledUp` from this render
+  // rather than from the ref, because the ref is only brought up to date in a
+  // passive effect, after this has run.
+  useLayoutEffect(() => {
+    if (!isActive || isUserScrolledUp) return;
+    const container = scrollContainerRef.current;
+    if (!container || chatMessages.length === 0) return;
+    if (isLoadingMoreRef.current || pendingScrollRestoreRef.current) return;
+    if (searchScrollActiveRef.current) return;
+
+    container.scrollTop = container.scrollHeight;
+  }, [chatMessages, isActive, isUserScrolledUp]);
 
   useEffect(() => {
     const container = scrollContainerRef.current;

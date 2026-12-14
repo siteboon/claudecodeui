@@ -60,7 +60,17 @@ function createContainer(scrollHeight: number, clientHeight: number) {
     },
   });
 
-  return { element: element as HTMLDivElement, writes, scrollHeight };
+  /**
+   * Moves the view the way a wheel, a drag or the scrollbar does: the offset
+   * changes without going through the hook's own writes, then the browser
+   * reports it with a scroll event.
+   */
+  const userScrollTo = (next: number) => {
+    scrollTop = next;
+    element.dispatchEvent(new Event('scroll'));
+  };
+
+  return { element: element as HTMLDivElement, writes, scrollHeight, userScrollTo };
 }
 
 function createStore(messagesBySession: Map<string, NormalizedMessage[]>) {
@@ -198,6 +208,108 @@ describe('deferred scroll-to-bottom', () => {
     act(() => {
       vi.advanceTimersByTime(200);
     });
+
+    expect(container.writes).toContain(container.scrollHeight);
+  });
+});
+
+describe('following a row that grows in place', () => {
+  /** The row a streamed reply is rewritten into on every tick. */
+  const streamedRow = (content: string): NormalizedMessage => ({
+    id: `__streaming_${SESSION_A}`,
+    kind: 'stream_delta',
+    role: 'assistant',
+    provider: 'claude',
+    sessionId: SESSION_A,
+    content,
+    timestamp: '2026-01-01T00:00:01.000Z',
+  } as NormalizedMessage);
+
+  /**
+   * Opens session A on a prompt and the first words of its reply, with the
+   * view resting on the bottom edge and the scroll listener attached.
+   */
+  async function openStreamingSession() {
+    const prompt = buildMessage(0, '2026-01-01T00:00:00.000Z');
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, [prompt]]]);
+    const store = createStore(messages);
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+
+    const stream = (content: string) => {
+      messages.set(SESSION_A, [prompt, streamedRow(content)]);
+      act(() => {
+        rerender({ session: { id: SESSION_A } as ProjectSession });
+      });
+    };
+
+    // The reply's row arrives, and its deferred scroll runs out.
+    stream('The first');
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    container.writes.length = 0;
+
+    return { container, result, stream };
+  }
+
+  it('keeps the newest text in view while a reply streams in', async () => {
+    const { container, stream } = await openStreamingSession();
+
+    // Same row, more text: the row count the deferred scroll waits for is unchanged.
+    stream('The first words of a reply that keeps growing past the bottom of the view');
+
+    assert.deepEqual(
+      container.writes,
+      [container.scrollHeight],
+      'the view must be pinned to the bottom in the same commit the text grew in',
+    );
+  });
+
+  it('lets the reader move up a few pixels without being pulled back', async () => {
+    const { container, result, stream } = await openStreamingSession();
+
+    // 20px above the bottom edge: still inside the 50px "near bottom" band.
+    await act(async () => {
+      container.userScrollTo(5000 - 500 - 20);
+    });
+
+    assert.equal(
+      result.current.isUserScrolledUp,
+      true,
+      'moving up off the bottom edge must stop the following, however short the move',
+    );
+
+    stream('The first words of a reply that keeps growing past the bottom of the view');
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+
+    assert.deepEqual(
+      container.writes,
+      [],
+      `a reader who moved up must stay where they are; got ${JSON.stringify(container.writes)}`,
+    );
+  });
+
+  it('follows again once the reader scrolls back down to the bottom', async () => {
+    const { container, result, stream } = await openStreamingSession();
+
+    await act(async () => {
+      container.userScrollTo(5000 - 500 - 20);
+    });
+    await act(async () => {
+      container.userScrollTo(5000 - 500);
+    });
+    assert.equal(result.current.isUserScrolledUp, false);
+    container.writes.length = 0;
+
+    stream('The first words of a reply that keeps growing past the bottom of the view');
 
     expect(container.writes).toContain(container.scrollHeight);
   });
