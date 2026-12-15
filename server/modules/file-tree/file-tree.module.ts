@@ -14,11 +14,23 @@ import type {
   FileTreeProjectGateway,
   FileTreeWorkspaceGateway,
 } from '@/shared/types.js';
-import { WORKSPACES_ROOT, resolveReadOnlyRootPath, validateWorkspacePath } from '@/shared/utils.js';
+import {
+  WORKSPACES_ROOT,
+  readUploadMaxFileSizeMegabytes,
+  resolveReadOnlyRootPath,
+  validateWorkspacePath,
+} from '@/shared/utils.js';
 
-const MAXIMUM_UPLOAD_SIZE_MEGABYTES = 200;
-const MAXIMUM_UPLOAD_SIZE_BYTES = MAXIMUM_UPLOAD_SIZE_MEGABYTES * 1024 * 1024;
+const BYTES_PER_MEGABYTE = 1024 * 1024;
 const MAXIMUM_UPLOAD_FILE_COUNT = 20;
+
+// Read once at startup from `UPLOAD_MAX_FILE_SIZE_MB` (200 MB unless set); it feeds
+// both multer's byte limit and the router's 400 message and `/upload-limits` reply.
+const uploadSizeLimit = readUploadMaxFileSizeMegabytes(process.env);
+if (uploadSizeLimit.warning) {
+  console.warn(uploadSizeLimit.warning);
+}
+const maximumUploadSizeMegabytes = uploadSizeLimit.megabytes;
 
 function readFileSystemConcurrency(): number {
   const configuredConcurrency = Number.parseInt(process.env.FS_CONCURRENCY ?? '', 10);
@@ -97,7 +109,7 @@ const fileUploadMiddleware = multer({
     },
   }),
   limits: {
-    fileSize: MAXIMUM_UPLOAD_SIZE_BYTES,
+    fileSize: maximumUploadSizeMegabytes * BYTES_PER_MEGABYTE,
     files: MAXIMUM_UPLOAD_FILE_COUNT,
   },
 }).array('files', MAXIMUM_UPLOAD_FILE_COUNT);
@@ -110,7 +122,7 @@ export const fileTreeRoutes = createFileTreeRouter(
   fileTreeServices,
   fileUploadMiddleware,
   {
-    maximumFileSizeMegabytes: MAXIMUM_UPLOAD_SIZE_MEGABYTES,
+    maximumFileSizeMegabytes: maximumUploadSizeMegabytes,
     maximumFileCount: MAXIMUM_UPLOAD_FILE_COUNT,
   },
   fileTreeLogger,
