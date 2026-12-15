@@ -134,6 +134,42 @@ afterEach(() => {
 });
 
 describe('deferred scroll-to-bottom', () => {
+  it('follows updates to the same streaming row unless the user scrolls up', async () => {
+    const session = { id: SESSION_A } as ProjectSession;
+    const stream: NormalizedMessage = {
+      id: `__streaming_${SESSION_A}`,
+      sessionId: SESSION_A,
+      provider: 'claude',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      kind: 'stream_delta',
+      content: 'One',
+    };
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, [stream]]]);
+    const { result, rerender } = await renderChatSessionState({ session, store: createStore(messages) });
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+
+    const update = (content: string) => {
+      container.writes.length = 0;
+      messages.set(SESSION_A, [{ ...stream, content }]);
+      rerender({ session });
+      act(() => { vi.advanceTimersByTime(100); });
+      return container.writes;
+    };
+
+    expect(update('One two')).toContain(container.scrollHeight);
+    expect(update('One two three')).toContain(container.scrollHeight);
+
+    container.element.scrollTop = 3000;
+    await act(() => result.current.handleScroll());
+    expect(update('One two three four')).toEqual([]);
+
+    container.element.scrollTop = 4500;
+    await act(() => result.current.handleScroll());
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(update('One two three four five')).toContain(container.scrollHeight);
+  });
+
   it('does not yank the view back down when the user scrolls up inside the delay', async () => {
     const messages = new Map<string, NormalizedMessage[]>([
       [SESSION_A, [buildMessage(0, '2026-01-01T00:00:00.000Z')]],
