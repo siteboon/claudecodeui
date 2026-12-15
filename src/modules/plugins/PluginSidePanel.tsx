@@ -53,6 +53,9 @@ export default function PluginSidePanel({ selectedProject, selectedSession }: Pl
   // preference once, on release, and not on every pointer move.
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  // The width the panel is shown at. CSS can shrink the panel below its stored width in a narrow
+  // window; null until measured (and in environments without ResizeObserver).
+  const [shownWidth, setShownWidth] = useState<number | null>(null);
 
   useEffect(() => subscribeToUserPreferences(() => setPanelState(readSidePanelState())), []);
 
@@ -67,6 +70,25 @@ export default function PluginSidePanel({ selectedProject, selectedSession }: Pl
   // A stored plugin that was since disabled or uninstalled shows as closed, without forgetting it.
   const openPlugin = panelPlugins.find((plugin) => plugin.name === panelState.openPlugin) ?? null;
   const width = dragWidth ?? panelState.width;
+  const isPanelOpen = openPlugin !== null;
+
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!isPanelOpen || !panel || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => {
+      const measured = Math.round(panel.getBoundingClientRect().width);
+      setShownWidth(measured > 0 ? measured : null);
+    });
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [isPanelOpen]);
+
+  /** The width the user sees: the stored width, or less when CSS shrinks the panel. */
+  const readDisplayedWidth = () => {
+    const measured = Math.round(panelRef.current?.getBoundingClientRect().width ?? 0);
+    return measured > 0 ? Math.min(width, measured) : width;
+  };
+  const displayedWidth = shownWidth === null ? width : Math.min(width, shownWidth);
 
   const handleResizePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -88,9 +110,11 @@ export default function PluginSidePanel({ selectedProject, selectedSession }: Pl
   };
 
   const handleResizeKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    // The handle is on the panel's left edge, so ArrowLeft makes the panel wider.
-    if (event.key === 'ArrowLeft') updatePanelState({ width: clampWidth(width + KEYBOARD_RESIZE_STEP) });
-    else if (event.key === 'ArrowRight') updatePanelState({ width: clampWidth(width - KEYBOARD_RESIZE_STEP) });
+    // The handle is on the panel's left edge, so ArrowLeft makes the panel wider. Step from the
+    // displayed width, so a key press changes the panel at once when CSS has shrunk it.
+    const current = readDisplayedWidth();
+    if (event.key === 'ArrowLeft') updatePanelState({ width: clampWidth(current + KEYBOARD_RESIZE_STEP) });
+    else if (event.key === 'ArrowRight') updatePanelState({ width: clampWidth(current - KEYBOARD_RESIZE_STEP) });
     else return;
     event.preventDefault();
   };
@@ -115,7 +139,7 @@ export default function PluginSidePanel({ selectedProject, selectedSession }: Pl
             role="separator"
             aria-orientation="vertical"
             aria-label={t('pluginPanel.resize', { defaultValue: 'Resize plugin panel' })}
-            aria-valuenow={width}
+            aria-valuenow={displayedWidth}
             aria-valuemin={MIN_WIDTH}
             aria-valuemax={MAX_WIDTH}
             tabIndex={0}

@@ -5,12 +5,20 @@ import path from 'node:path';
 import test from 'node:test';
 
 // The registry resolves its plugins directory from the home directory when it loads, so point
-// HOME at a throwaway directory first. The test runner gives each test file its own process.
+// HOME (and USERPROFILE, which os.homedir() reads on Windows) at a throwaway directory first.
+// The test runner gives each test file its own process.
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-slots-'));
 const previousHome = process.env.HOME;
+const previousUserProfile = process.env.USERPROFILE;
 process.env.HOME = home;
+process.env.USERPROFILE = home;
+const restoreEnv = (key: 'HOME' | 'USERPROFILE', value: string | undefined) => {
+  if (value === undefined) delete process.env[key];
+  else process.env[key] = value;
+};
 test.after(() => {
-  process.env.HOME = previousHome;
+  restoreEnv('HOME', previousHome);
+  restoreEnv('USERPROFILE', previousUserProfile);
   fs.rmSync(home, { recursive: true, force: true });
 });
 

@@ -87,6 +87,22 @@ test('restores the stored plugin and width, and resizes from the keyboard', () =
   assert.deepEqual(readUserPreference('pluginSidePanel', null), { openPlugin: 'status', width: 436 });
 });
 
+test('steps from the displayed width when CSS shrinks the panel', () => {
+  installedPlugins = [plugin('status', { slot: 'panel', slots: ['panel'] })];
+  writeUserPreference('pluginSidePanel', { openPlugin: 'status', width: 900 });
+  render(panel());
+
+  // A narrow window: the stored width is 900, but the panel is shown at 360.
+  const section = screen.getByRole('region', { name: 'STATUS' });
+  section.getBoundingClientRect = () => ({ width: 360 }) as DOMRect;
+
+  // ArrowRight narrows the panel from what the user sees, not from the stored 900.
+  const handle = screen.getByRole('separator');
+  fireEvent.keyDown(handle, { key: 'ArrowRight' });
+  assert.equal(handle.getAttribute('aria-valuenow'), '344');
+  assert.deepEqual(readUserPreference('pluginSidePanel', null), { openPlugin: 'status', width: 344 });
+});
+
 test('follows a change stored from another tab or device', () => {
   installedPlugins = [
     plugin('status', { slot: 'panel', slots: ['panel'] }),
