@@ -791,7 +791,7 @@ const MINUTE_MS = 60 * 1000;
  * Starts a plain shell on a fake pty with the clock and timers mocked, so a
  * test can detach it and step through the 30 minute timeout.
  */
-function startShellWithMockedClock(t: TestContext, detachedPtyTimeoutMs?: number) {
+function startShellWithMockedClock(t: TestContext, detachedPtyTimeoutMs: number = 30 * MINUTE_MS) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const log = t.mock.method(console, 'log', () => undefined);
 
