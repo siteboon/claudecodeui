@@ -1,6 +1,6 @@
 import { memo, useCallback } from 'react';
 
-import { useProjectCommandState, useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
+import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import type { SessionEstablishedContext, SessionNavigationOptions,ProjectWorkspaceShellProps } from '@/shared/types';
 import WorkspaceMain from '@/modules/project-workspace/WorkspaceMain';
 
@@ -23,11 +23,11 @@ function ProjectMainRegion({
     newSessionTrigger,
     registerOptimisticSession,
     handleProjectSelect,
+    handleNewSession,
     refreshProjectsSilently,
     renameSession,
     routeSessionId,
   } = useProjectMainState();
-  const { handleNewSession } = useProjectCommandState();
 
   const handleOpenSidebar = useCallback(() => {
     setSidebarOpen(true);
@@ -64,6 +64,7 @@ function ProjectMainRegion({
       onMenuClick={handleOpenSidebar}
       isLoading={isLoadingProjects}
       onNavigateToSession={handleNavigateToSession}
+      onNewSession={handleNewSession}
       onSessionEstablished={handleSessionEstablished}
       onShowSettings={openSettings}
       externalMessageUpdate={externalMessageUpdate}
@@ -71,7 +72,6 @@ function ProjectMainRegion({
       onProjectSelect={handleProjectSelect}
       onProjectsRefresh={handleProjectsRefresh}
       onRenameSession={renameSession}
-      onNewSession={handleNewSession}
     />
   );
 }

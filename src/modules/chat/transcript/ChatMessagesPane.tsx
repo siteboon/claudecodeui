@@ -8,7 +8,8 @@ import type { BackgroundTaskSummary,
   ProjectSession,
   LLMProvider,
   ProviderModelActions,
-  ProviderModelsDefinition } from '@/shared/types';
+  ProviderModelsDefinition,
+  QuoteReference } from '@/shared/types';
 import { getIntrinsicMessageKey } from '@/modules/chat/utils/messageKeys';
 import { groupConsecutiveTools, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
 import { useLazyRowObserver } from '@/modules/chat/hooks/useLazyRowObserver';
@@ -19,6 +20,7 @@ import ToolGroupContainer from '@/modules/chat/transcript/ToolGroupContainer';
 import LoadAllMessagesOverlay from '@/modules/chat/transcript/LoadAllMessagesOverlay';
 import ChatExportMenu from '@/modules/chat/transcript/ChatExportMenu';
 import { BackgroundTasksStrip } from '@/modules/chat/transcript/BackgroundTasksStrip';
+import QuoteSelectionMenu from '@/modules/chat/transcript/QuoteSelectionMenu';
 
 /**
  * How many of the newest rows mount with real content on the first commit,
@@ -83,6 +85,12 @@ type ChatMessagesPaneProps = {
   onLoadFullTranscript?: () => Promise<ChatMessage[]>;
   /** Opens a new chat in the project, for the export menu's "Continue in new chat". */
   onNewSession?: (project: Project) => void;
+  /** Puts text selected in a reply into the composer as a quote. */
+  onQuoteInReply: (selectedText: string) => void;
+  /** Starts a new session with the selected text quoted in its composer; absent when one cannot be started from here. */
+  onQuoteInNewSession?: (selectedText: string) => void;
+  /** Goes to the reply a quote in a sent message was taken from. */
+  onOpenQuoteSource: (reference: QuoteReference, message: ChatMessage) => void;
 };
 
 /**
@@ -142,6 +150,9 @@ function ChatMessagesPane({
   onForkFromMessage,
   onLoadFullTranscript,
   onNewSession,
+  onQuoteInReply,
+  onQuoteInNewSession,
+  onOpenQuoteSource,
   onFileOpen,
   onShowSettings,
   onGrantToolPermission,
@@ -362,6 +373,7 @@ function ChatMessagesPane({
                     provider={provider}
                     onEditMessage={onEditMessage}
                     onForkFromMessage={onForkFromMessage}
+                    onOpenQuoteSource={onOpenQuoteSource}
                   />
                 </LazyMessageRow>
               );
@@ -370,6 +382,11 @@ function ChatMessagesPane({
         </>
       )}
       </div>
+      <QuoteSelectionMenu
+        containerRef={scrollContainerRef}
+        onQuoteInReply={onQuoteInReply}
+        onQuoteInNewSession={onQuoteInNewSession}
+      />
     </div>
   );
 }

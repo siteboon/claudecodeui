@@ -72,6 +72,8 @@ import jaChat from '@/modules/i18n/locales/ja/chat.json';
 import jaCodeEditor from '@/modules/i18n/locales/ja/codeEditor.json';
 // oxlint-disable-next-line importx/order
 import jaTasks from '@/modules/i18n/locales/ja/tasks.json';
+// oxlint-disable-next-line importx/order
+import jaGit from '@/modules/i18n/locales/ja/git.json';
 
 import ruCommon from '@/modules/i18n/locales/ru/common.json';
 import ruSettings from '@/modules/i18n/locales/ru/settings.json';
@@ -246,6 +248,7 @@ git: enGit,
         chat: jaChat,
         codeEditor: jaCodeEditor,
         tasks: jaTasks,
+        git: jaGit,
       },
       ru: {
         common: ruCommon,

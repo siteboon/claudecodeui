@@ -312,6 +312,22 @@ test('model routes expose immutable defaults and full custom model CRUD', async 
   });
 });
 
+test('the refresh route returns the catalog of a provider with nothing to list again', async () => {
+  await withProviderServer(async (baseUrl) => {
+    type CatalogPayload = { success: boolean; data: { provider: string; models: { OPTIONS: unknown[]; DEFAULT: string } } };
+    const read = await (await fetch(`${baseUrl}/api/providers/cursor/models`)).json() as CatalogPayload;
+
+    const response = await fetch(`${baseUrl}/api/providers/cursor/models/refresh`, { method: 'POST' });
+    const refreshed = await response.json() as CatalogPayload;
+
+    assert.equal(response.status, 200);
+    assert.equal(refreshed.success, true);
+    assert.equal(refreshed.data.provider, 'cursor');
+    assert.deepEqual(refreshed.data.models, read.data.models);
+    assert.equal('BEDROCK' in refreshed.data.models, false);
+  });
+});
+
 test('the custom-only route restricts a provider catalog to its custom models', async () => {
   await withProviderServer(async (baseUrl) => {
     type Catalog = {

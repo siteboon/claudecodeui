@@ -29,6 +29,8 @@ type WorkspaceMainProps = {
   onMenuClick: () => void;
   isLoading: boolean;
   onNavigateToSession: (targetSessionId: string, options?: SessionNavigationOptions) => void;
+  /** Opens a blank new session in a project — used by the chat to take a quote into one. */
+  onNewSession: (project: Project) => void;
   onSessionEstablished: (sessionId: string, context: SessionEstablishedContext) => void;
   onShowSettings: (tab?: SettingsMainTab) => void;
   externalMessageUpdate: number;
@@ -39,8 +41,6 @@ type WorkspaceMainProps = {
   onProjectsRefresh: () => void;
   /** Persists a new title for a session; resolves false when the backend refuses it. Used by the header's inline rename. */
   onRenameSession: (sessionId: string, summary: string) => Promise<boolean>;
-  /** Opens a new chat in a project; the chat's "Continue in new chat" uses it. */
-  onNewSession: (project: Project) => void;
 };
 
 /** Rendered by ProjectMainRegion to show the selected project's active tab: chat, files, shell, git, tasks, browser or a plugin. */
@@ -56,6 +56,7 @@ function WorkspaceMain({
   onMenuClick,
   isLoading,
   onNavigateToSession,
+  onNewSession,
   onSessionEstablished,
   onShowSettings,
   externalMessageUpdate,
@@ -63,7 +64,6 @@ function WorkspaceMain({
   onProjectSelect,
   onProjectsRefresh,
   onRenameSession,
-  onNewSession,
 }: WorkspaceMainProps) {
   const preferences = useUiPreferences();
   const { showRawParameters, showThinking, sendByCtrlEnter } = preferences;
@@ -174,6 +174,7 @@ function WorkspaceMain({
                 sendMessage={sendMessage}
                 onFileOpen={handleFileOpen}
                 onNavigateToSession={onNavigateToSession}
+                onStartNewSession={onNewSession}
                 onSessionEstablished={onSessionEstablished}
                 onShowSettings={onShowSettings}
                 showRawParameters={showRawParameters}
