@@ -73,6 +73,26 @@ describe('DesktopWindowManager permissions', () => {
     assert.equal(defaultSession.checkHandler(null, 'notifications', savedOrigin, {}), false);
   });
 
+  it('does not pass a page\'s grant on to a frame from another origin', () => {
+    const frame = 'https://widgets.example.com/embed';
+    const frameCheck = (url, permission, details) => defaultSession.checkHandler(page(url), permission, 'https://widgets.example.com', details);
+    for (const url of [`${savedOrigin}/`, 'http://127.0.0.1:3001/', 'https://env.cloudcli.ai/']) {
+      assert.equal(request(url, 'media', { mediaTypes: ['audio'], requestingUrl: frame, isMainFrame: false }), false, url);
+      assert.equal(request(url, 'notifications', { requestingUrl: frame, isMainFrame: false }), false, url);
+      assert.equal(frameCheck(url, 'media', { mediaType: 'audio' }), false, url);
+      assert.equal(frameCheck(url, 'clipboard-read', {}), false, url);
+    }
+  });
+
+  it('keeps a page\'s grant for the page itself and its own frames', () => {
+    assert.equal(request(`${savedOrigin}/`, 'media', { mediaTypes: ['audio'], requestingUrl: `${savedOrigin}/session/abc`, isMainFrame: true }), true);
+    assert.equal(request(`${savedOrigin}/`, 'media', { mediaTypes: ['video'], requestingUrl: `${savedOrigin}/` }), false);
+    assert.equal(request('http://127.0.0.1:3001/', 'media', { mediaTypes: ['audio', 'video'], requestingUrl: 'http://127.0.0.1:3001/session/abc' }), true);
+    assert.equal(defaultSession.checkHandler(page('http://127.0.0.1:3001/'), 'clipboard-read', 'http://127.0.0.1:3001', {}), true);
+    // Electron leaves the asking frame out of some calls; the page's own answer then stands.
+    assert.equal(defaultSession.checkHandler(page(`${savedOrigin}/`), 'notifications', '', {}), true);
+  });
+
   it('keeps the camera for Local CloudCLI and cloud environments', () => {
     for (const url of ['http://127.0.0.1:3001/', 'http://localhost:3001/', 'https://env.cloudcli.ai/']) {
       assert.equal(request(url, 'media', { mediaTypes: ['audio', 'video'] }), true, url);

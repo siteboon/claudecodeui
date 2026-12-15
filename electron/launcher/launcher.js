@@ -786,7 +786,8 @@ window.__MOCK_STATE__ = {
     var address = (CC.ui.serverAddress || '').trim();
     runServerAction('Connecting to ' + (address || 'server') + '...', function () {
       return bridge.connectServer(address).then(function (state) {
-        CC.ui.serverAddress = '';
+        // The field stays editable while connecting; keep an address typed in the meantime.
+        if ((CC.ui.serverAddress || '').trim() === address) CC.ui.serverAddress = '';
         return state;
       });
     });

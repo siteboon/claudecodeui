@@ -160,7 +160,16 @@ export class ServersController {
 
   async save(servers) {
     await fs.mkdir(path.dirname(this.storePath), { recursive: true });
-    await fs.writeFile(this.storePath, JSON.stringify({ servers }, null, 2), 'utf8');
+    // Written beside the store and renamed over it, so a write that fails part-way (full disk,
+    // crash) leaves the previous list on disk instead of a truncated file that loads as empty.
+    const temporaryPath = `${this.storePath}.${crypto.randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(temporaryPath, JSON.stringify({ servers }, null, 2), 'utf8');
+      await fs.rename(temporaryPath, this.storePath);
+    } catch (error) {
+      await fs.rm(temporaryPath, { force: true }).catch(() => {});
+      throw error;
+    }
     this.servers = servers;
     this.onChange?.();
   }

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before, describe, it } from 'node:test';
+import { after, before, describe, it, mock } from 'node:test';
 
 import {
   ServersController,
@@ -150,9 +150,9 @@ describe('ServersController', () => {
     let changes = 0;
     const controller = new ServersController({
       storePath,
-      fetchImpl: async (url, options) => {
+      fetchImpl: async (url) => {
         probed.push(url);
-        return cloudCliFetch(url, options);
+        return cloudCliFetch();
       },
       onChange: () => { changes += 1; },
     });
@@ -241,6 +241,30 @@ describe('ServersController', () => {
     await reloaded.load();
     assert.deepEqual(reloaded.getServers().map((server) => server.url), ['http://10.0.0.3:3001']);
     assert.deepEqual(controller.getServers(), reloaded.getServers());
+  });
+
+  it('keeps the saved list on disk when a write fails part-way', async () => {
+    const failingStore = path.join(tmpDir, 'failing', 'desktop-servers.json');
+    const controller = new ServersController({ storePath: failingStore, fetchImpl: cloudCliFetch });
+    await controller.load();
+    const kept = await controller.addServer('192.168.1.20:3001');
+
+    // A disk that fills up mid-write: some bytes land, then the write fails.
+    const writeFile = fs.writeFile;
+    const failingWrite = mock.method(fs, 'writeFile', async (file, data, ...rest) => {
+      await writeFile(file, String(data).slice(0, 12), ...rest);
+      throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+    });
+    try {
+      await assert.rejects(controller.addServer('192.168.1.21:3001'), /ENOSPC/);
+    } finally {
+      failingWrite.mock.restore();
+    }
+
+    assert.deepEqual(controller.getServers(), [kept]);
+    const reloaded = new ServersController({ storePath: failingStore, fetchImpl: cloudCliFetch });
+    assert.deepEqual(await reloaded.load(), [kept]);
+    assert.deepEqual(await fs.readdir(path.dirname(failingStore)), ['desktop-servers.json']);
   });
 
   it('drops unreadable or unsafe entries from the store file', async () => {

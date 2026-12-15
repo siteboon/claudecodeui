@@ -688,23 +688,30 @@ export class DesktopWindowManager {
   }
 
   configurePermissions() {
-    const isAllowedPermission = (webContents, permission, mediaTypes = []) => {
-      const sourceUrl = webContents.getURL();
-      const allowedPermissions = new Set(['clipboard-read', 'media', 'notifications']);
-      if (!allowedPermissions.has(permission)) return false;
+    const allowedPermissions = new Set(['clipboard-read', 'media', 'notifications']);
+    const isAllowedSource = (sourceUrl, permission, mediaTypes) => {
       if (isAllowedPermissionOrigin(sourceUrl, this.getCloudState().controlPlaneUrl)) return true;
       // A saved self-hosted server is an origin the user typed in. It gets the same short list as
       // Local CloudCLI and cloud environments, minus the camera: the web UI only records audio.
       return isSavedServerOrigin(sourceUrl, this.getServerOrigins())
         && !(permission === 'media' && mediaTypes.includes('video'));
     };
+    // Electron has no prompt of its own, so these handlers are the only gate. The page in the tab
+    // and the frame that is asking (when Electron names it) must both be allowed: a third-party
+    // frame embedded with allow="microphone" does not inherit the page's grant.
+    const isAllowedPermission = (webContents, permission, mediaTypes = [], requestingUrl = '') => {
+      if (!allowedPermissions.has(permission)) return false;
+      return [webContents.getURL(), requestingUrl]
+        .filter(Boolean)
+        .every((sourceUrl) => isAllowedSource(sourceUrl, permission, mediaTypes));
+    };
 
     session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
-      callback(isAllowedPermission(webContents, permission, details?.mediaTypes || []));
+      callback(isAllowedPermission(webContents, permission, details?.mediaTypes || [], details?.requestingUrl));
     });
-    session.defaultSession.setPermissionCheckHandler((webContents, permission, _requestingOrigin, details) => {
+    session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
       if (!webContents) return false;
-      return isAllowedPermission(webContents, permission, details?.mediaType ? [details.mediaType] : []);
+      return isAllowedPermission(webContents, permission, details?.mediaType ? [details.mediaType] : [], requestingOrigin);
     });
   }
 
