@@ -35,14 +35,16 @@ export function summarizeToolMessage(msg: Record<string, unknown>): string | nul
         : 'running';
 
   if (/^(edit|write|notebookedit|edit_file|write_file|replace_file_content|multi_replace_file_content|apply_patch)$/i.test(name)) {
-    const filePath = clip(input.file_path ?? input.path ?? input.Path ?? input.TargetFile, 120);
-    return filePath ? `[edited ${filePath}${isError ? ' (failed)' : ''}]` : `[edited file${isError ? ' (failed)' : ''}]`;
+    const filePath = clip(input.file_path ?? input.filePath ?? input.path ?? input.Path ?? input.TargetFile, 120);
+    // Only a completed edit reads as plain "edited"; running, failed and cancelled ones say so.
+    const suffix = status === 'ok' ? '' : ` (${status})`;
+    return filePath ? `[edited ${filePath}${suffix}]` : `[edited file${suffix}]`;
   }
   if (/^(bash|shell|run_command|exec_command|terminal)$/i.test(name)) {
     const cmd = clip(input.command ?? input.CommandLine ?? input.cmd, 100);
     return cmd ? `[command ${cmd} (${status})]` : `[command (${status})]`;
   }
-  const target = clip(input.file_path ?? input.path ?? input.Path ?? input.pattern ?? input.query ?? input.url ?? input.worker, 100);
+  const target = clip(input.file_path ?? input.filePath ?? input.path ?? input.Path ?? input.pattern ?? input.query ?? input.url ?? input.worker, 100);
   return target ? `[tool ${name} ${target}${isError ? ' (failed)' : ''}]` : `[tool ${name}${isError ? ' (failed)' : ''}]`;
 }
 
