@@ -372,3 +372,48 @@ test('Codex token usage falls back to the whole file when the tail has no token_
     await rm(tempDirectory, { recursive: true, force: true });
   }
 });
+
+test('the Claude summarizer reports the post-compaction count once a compaction is the newest event', () => {
+  // The newest assistant turn before a compaction is the request that filled
+  // the window. Reading it after the boundary kept the counter at the
+  // pre-compaction figure until the next reply.
+  const usage = summarizeClaudeTokenUsage([
+    { type: 'assistant', message: { usage: { input_tokens: 12, cache_read_input_tokens: 135_000, output_tokens: 687 } } },
+    {
+      type: 'system',
+      subtype: 'compact_boundary',
+      isSidechain: false,
+      compactMetadata: { trigger: 'manual', preTokens: 135_699, postTokens: 10_956 },
+    },
+    { type: 'user', isCompactSummary: true, message: { role: 'user', content: 'This session is being continued…' } },
+  ], '200000');
+
+  assert.equal(usage.used, 10_956);
+  assert.equal(usage.inputTokens, 10_956);
+  assert.equal(usage.outputTokens, 0);
+  assert.equal(usage.total, 200_000);
+});
+
+test('the Claude summarizer prefers an assistant turn recorded after a compaction', () => {
+  const usage = summarizeClaudeTokenUsage([
+    { type: 'assistant', message: { usage: { input_tokens: 135_000, output_tokens: 699 } } },
+    { type: 'system', subtype: 'compact_boundary', compactMetadata: { preTokens: 135_699, postTokens: 10_956 } },
+    { type: 'assistant', message: { usage: { input_tokens: 47_000, output_tokens: 555 } } },
+  ], '200000');
+
+  assert.equal(usage.used, 47_555);
+});
+
+test('the Claude summarizer ignores a compaction that reports no post-compaction count or belongs to a subagent', () => {
+  const beforeCompaction = { type: 'assistant', message: { usage: { input_tokens: 135_000, output_tokens: 699 } } };
+
+  assert.equal(summarizeClaudeTokenUsage([
+    beforeCompaction,
+    { type: 'system', subtype: 'compact_boundary', compactMetadata: { preTokens: 135_699 } },
+  ], '200000').used, 135_699);
+
+  assert.equal(summarizeClaudeTokenUsage([
+    beforeCompaction,
+    { type: 'system', subtype: 'compact_boundary', isSidechain: true, compactMetadata: { preTokens: 90_000, postTokens: 4_000 } },
+  ], '200000').used, 135_699);
+});
