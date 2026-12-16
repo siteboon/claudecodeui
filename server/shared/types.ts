@@ -124,10 +124,11 @@ export type BedrockTarget = {
   environment?: Record<string, string>;
   /**
    * `bearer` when the CLI authenticates with the Bedrock API key in
-   * `AWS_BEARER_TOKEN_BEDROCK`, by its own precedence over the AWS profile.
-   * The list calls then send the key as a bearer token.
+   * `AWS_BEARER_TOKEN_BEDROCK`. `command` means Codex obtains credentials from
+   * `auth.command` or `aws.credential_export.command`. Only the CLI's local
+   * model catalog can be shown for that source. The command stays in Codex's config.
    */
-  authentication?: 'bearer';
+  authentication?: 'bearer' | 'command';
 };
 
 /**

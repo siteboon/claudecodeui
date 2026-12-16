@@ -629,6 +629,33 @@ test('a target that authenticates with a Bedrock API key sends it as a bearer to
   );
 });
 
+test('a Codex credential command blocks AWS listing before credential resolution and keeps CLI options unverified', async () => {
+  let resolutions = 0;
+  await withService({
+    env: { AWS_PROFILE: 'unrelated', AWS_BEARER_TOKEN_BEDROCK: 'unrelated-token' },
+    config: '[profile unrelated]\nregion = eu-west-3\n',
+    resolveProfileCredentials: async () => {
+      resolutions++;
+      throw new Error('Unexpected AWS credential lookup');
+    },
+  }, async ({ service, requests, values }) => {
+    const result = await service.loadCatalog({
+      provider: 'codex',
+      target: { endpoint: 'runtime', authentication: 'command' },
+      build: async (bedrock) => {
+        await assert.rejects(bedrock.listInferenceProfiles(), /credential command/);
+        return { options: [OPTION] };
+      },
+    });
+    assert.equal(resolutions, 0);
+    assert.deepEqual(requests, []);
+    assert.deepEqual(result.options, [OPTION]);
+    assert.equal(result.source.refreshedAt, null);
+    assert.match(result.source.error ?? '', /unverified/);
+    assert.doesNotMatch(values.get('provider_models_bedrock:codex') ?? '', /unrelated|eu-west-3/);
+  });
+});
+
 test('the AWS variables of a target apply over the service environment, for keys and Region alike', async () => {
   await withService(
     {

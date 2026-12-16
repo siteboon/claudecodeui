@@ -119,6 +119,40 @@ test('getStatus: amazon-bedrock-runtime reads aws.profile from its own provider 
   });
 });
 
+for (const table of ['auth', 'aws.credential_export']) {
+  test(`Runtime ${table}.command is the credential source for status and discovery`, async () => {
+    await withTempHome(async (homeDir) => {
+      const providerTable = `model_providers.amazon-bedrock-runtime.${table}`;
+      await writeFile(path.join(homeDir, 'system-config.toml'), [
+        'model_provider = "amazon-bedrock-runtime"',
+        `[${providerTable}]`,
+        'command = "private-helper"',
+      ].join('\n'));
+      await writeCodexFile(homeDir, 'config.toml', [
+        `[${providerTable}]`,
+        'args = ["private-argument"]',
+      ].join('\n'));
+      await writeCodexFile(homeDir, 'auth.json', chatGptLogin);
+      await withEnv({ AWS_PROFILE: 'unrelated' }, async () => {
+        const auth = createAuth();
+        assert.deepEqual(await auth.readBedrockTarget(), {
+          endpoint: 'runtime', authentication: 'command',
+        });
+        const status = await getStatus(auth);
+        assert.equal(status.email, 'Amazon Bedrock, credential command');
+        assert.equal(status.configurationStatus, 'configured');
+        assert.equal(status.authenticated, false);
+        assert.equal(status.method, 'bedrock');
+
+        process.env.AWS_BEARER_TOKEN_BEDROCK = 'example-api-key';
+        assert.deepEqual(await getStatus(auth), status);
+        await writeCodexFile(homeDir, 'config.toml', bedrockConfig('amazon-bedrock', 'mantle-profile'));
+        assert.equal((await getStatus(auth)).email, 'Amazon Bedrock, AWS profile mantle-profile');
+      });
+    });
+  });
+}
+
 test('getStatus: aws.profile in config.toml is named ahead of AWS_BEARER_TOKEN_BEDROCK and AWS_PROFILE', async () => {
   await withTempHome(async (homeDir) => {
     await writeCodexFile(homeDir, 'config.toml', bedrockConfig('amazon-bedrock', 'example-profile'));

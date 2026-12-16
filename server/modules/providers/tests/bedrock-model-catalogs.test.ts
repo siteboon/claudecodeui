@@ -37,7 +37,7 @@ type BedrockAnswers = {
 const withBedrock = async (
   answers: BedrockAnswers,
   run: (bedrock: { loadCatalog: ReturnType<typeof createBedrockModelsService>['loadCatalog']; requests: string[] }) => Promise<void>,
-  { withKeys = true }: { withKeys?: boolean } = {},
+  { withKeys = true, env }: { withKeys?: boolean; env?: NodeJS.ProcessEnv } = {},
 ) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'bedrock-catalogs-test-'));
   const credentialsPath = path.join(directory, 'credentials');
@@ -55,7 +55,7 @@ const withBedrock = async (
         values.set(key, value);
       },
     },
-    env: { AWS_SHARED_CREDENTIALS_FILE: credentialsPath, AWS_CONFIG_FILE: path.join(directory, 'config') },
+    env: { AWS_SHARED_CREDENTIALS_FILE: credentialsPath, AWS_CONFIG_FILE: path.join(directory, 'config'), ...env },
     ...(withKeys
       ? {}
       : {
@@ -368,6 +368,49 @@ test('Codex keeps every model the CLI lists when Bedrock cannot be asked, and ca
   );
 });
 
+test('a Codex credential command isolates CLI-only reads and refreshes from the ambient profile catalog', async () => {
+  const sol = 'us.openai.gpt-6-sol';
+  const luna = 'us.openai.gpt-6-luna';
+  await withBedrock(
+    { inferenceProfiles: [inferenceProfile(sol, 'openai.gpt-6-sol', NOW.toISOString())] },
+    async ({ loadCatalog, requests }) => {
+      const runtime: BedrockTarget = { endpoint: 'runtime', region: 'us-east-1' };
+      let target = runtime;
+      let cliReads = 0;
+      const models = new CodexProviderModels({
+        readBedrockTarget: async () => target,
+        loadBedrockCatalog: loadCatalog,
+        readCliCatalog: async () => {
+          cliReads++;
+          return { models: [cliModel(sol, 'Sol'), cliModel(luna, 'Luna')] };
+        },
+        readConfiguredModel: async () => luna,
+      });
+
+      const verified = await models.getSupportedModels();
+      assert.equal(verified.BEDROCK?.refreshedAt, NOW.toISOString());
+      assert.deepEqual(verified.OPTIONS.map(({ value }) => value), [sol]);
+      assert.equal(requests.length, 1);
+
+      target = { ...runtime, authentication: 'command' };
+      const local = await models.getSupportedModels();
+      assert.deepEqual(local.OPTIONS.map(({ value }) => value), [sol, luna]);
+      assert.equal(local.DEFAULT, luna);
+      assert.equal(local.BEDROCK?.refreshedAt, null);
+      assert.match(local.BEDROCK?.error ?? '', /unverified.*credential command/i);
+      assert.deepEqual(await models.getSupportedModels(), local);
+      assert.equal(cliReads, 2);
+      assert.deepEqual(await models.refreshSupportedModels(), local);
+      assert.equal(cliReads, 3);
+      assert.equal(requests.length, 1);
+
+      target = runtime;
+      assert.deepEqual(await models.getSupportedModels(), verified);
+    },
+    { env: { AWS_PROFILE: 'example-profile' } },
+  );
+});
+
 test('Codex falls back to the built-in catalog when the CLI cannot list its models', async () => {
   await withBedrock(MANTLE_ANSWERS, async ({ loadCatalog }) => {
     const models = new CodexProviderModels({
@@ -388,6 +431,39 @@ test('Codex falls back to the built-in catalog when the CLI cannot list its mode
       refreshedAt: null,
       error: 'The Codex CLI is not installed.',
     });
+  });
+});
+
+test('a Codex credential command keeps the configured default and reports an empty or failed CLI catalog', async () => {
+  await withBedrock({}, async ({ loadCatalog, requests }) => {
+    let cliCatalog: unknown;
+    const model = 'us.openai.gpt-6-sol';
+    const models = new CodexProviderModels({
+      readBedrockTarget: async () => ({ endpoint: 'runtime', authentication: 'command' }),
+      loadBedrockCatalog: loadCatalog,
+      readCliCatalog: async () => {
+        if (!cliCatalog) throw new Error('Codex CLI unavailable');
+        return cliCatalog;
+      },
+      readConfiguredModel: async () => model,
+    });
+    const failed = await models.getSupportedModels();
+    assert.deepEqual(failed.OPTIONS, []);
+    assert.equal(failed.DEFAULT, model);
+    assert.equal(failed.BEDROCK?.refreshedAt, null);
+    assert.equal(failed.BEDROCK?.error, 'Codex CLI unavailable');
+
+    cliCatalog = { models: [] };
+    const empty = await models.refreshSupportedModels();
+    assert.deepEqual(empty.OPTIONS, []);
+    assert.match(empty.BEDROCK?.error ?? '', /Codex CLI lists no models/);
+    assert.equal(empty.BEDROCK?.refreshedAt, null);
+
+    cliCatalog = { models: [cliModel(model, 'Sol')] };
+    const recovered = await models.refreshSupportedModels();
+    assert.deepEqual(recovered.OPTIONS.map(({ value }) => value), [model]);
+    assert.equal(recovered.BEDROCK?.refreshedAt, null);
+    assert.deepEqual(requests, []);
   });
 });
 

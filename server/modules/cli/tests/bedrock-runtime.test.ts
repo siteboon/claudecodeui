@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -128,5 +128,46 @@ test('bedrock-runtime CLI', async (t) => {
     assert.deepEqual(TOML.parse(await readFile(configPath, 'utf8')), {
       ...original, model_provider: 'amazon-bedrock-runtime', model,
     });
+  });
+
+  await t.test('bundled Codex keeps Runtime command auth usable after Mantle migration', async (t) => {
+    const settings = path.join(fixture, 'runtime-command-auth');
+    await mkdir(settings);
+    const configPath = path.join(settings, 'config.toml');
+    const before = [
+      storageConfig,
+      'model_provider = "amazon-bedrock"',
+      '[model_providers.amazon-bedrock.aws]',
+      'profile = "mantle-profile"',
+      'region = "us-east-1"',
+      '[model_providers.amazon-bedrock-runtime.auth]',
+      'command = "runtime-token"',
+      '',
+    ].join('\n');
+    await writeFile(configPath, before);
+    const env = { CODEX_HOME: settings };
+    // Even a temporary CODEX_HOME inherits machine AWS settings. Codex rejects
+    // this fixture at startup if the machine supplies a Runtime aws table.
+    const startup = spawnSync(process.execPath, [
+      fileURLToPath(import.meta.resolve('@openai/codex/bin/codex.js')), 'app-server', '--print-startup-config',
+    ], {
+      cwd: home, env: { ...process.env, ...env, HOME: home, USERPROFILE: home, CODEX_SQLITE_HOME: sqliteHome },
+      encoding: 'utf8', timeout: 30_000,
+    });
+    if (startup.status === 1 && startup.stdout.includes('model_providers.amazon-bedrock-runtime: provider aws cannot be combined with auth')) {
+      return t.skip('Machine Runtime AWS settings conflict with the command-auth fixture');
+    }
+    assert.equal(startup.status, 0, startup.error?.message ?? startup.stdout + startup.stderr);
+
+    const model = 'us.openai.gpt-6-astra';
+    for (const flags of [[], ['--pin-mantle-aws'], ['--use-runtime-aws']]) {
+      await t.test(flags[0] ?? 'default selection', async () => {
+        await writeFile(configPath, before);
+        run([model, ...flags], env);
+        assert.deepEqual(TOML.parse(await readFile(configPath, 'utf8')), {
+          ...TOML.parse(before), model_provider: 'amazon-bedrock-runtime', model,
+        });
+      });
+    }
   });
 });

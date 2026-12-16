@@ -101,8 +101,7 @@ export class CodexProviderAuth implements IProviderAuth {
    * the CLI sends its Bedrock requests, or null when config.toml selects
    * another model provider. `profile` and `region` are the `aws` settings of
    * the provider in config.toml, which the CLI puts ahead of the environment.
-   * With no `aws.profile`, a Bedrock API key in `AWS_BEARER_TOKEN_BEDROCK`
-   * comes next, the order `findBedrockLabel` describes.
+   * A credential command in the selected provider table identifies a CLI-only catalog.
    */
   async readBedrockTarget(): Promise<BedrockTarget | null> {
     const [user, system] = await this.readConfigLayers();
@@ -113,26 +112,36 @@ export class CodexProviderAuth implements IProviderAuth {
 
     // Codex merges provider tables recursively. Each user setting overrides
     // its system counterpart independently, including after a Runtime migration.
-    const [userAws, systemAws] = [user, system].map((config) => {
+    const [userSettings, systemSettings] = [user, system].map((config) => {
       const provider = readObjectRecord(readObjectRecord(config.model_providers)?.[providerId]);
-      return readObjectRecord(provider?.aws);
+      const aws = readObjectRecord(provider?.aws);
+      return {
+        profile: aws?.profile,
+        region: aws?.region,
+        authCommand: readObjectRecord(provider?.auth)?.command,
+        exportCommand: readObjectRecord(aws?.credential_export)?.command,
+      };
     });
-    const profile = readOptionalString(userAws?.profile ?? systemAws?.profile);
-    const region = readOptionalString(userAws?.region ?? systemAws?.region);
-    const usesApiKey = !profile && Boolean(readOptionalString(process.env.AWS_BEARER_TOKEN_BEDROCK));
-    return {
+    const region = readOptionalString(userSettings.region ?? systemSettings.region);
+    const target: BedrockTarget = {
       endpoint: providerId === 'amazon-bedrock' ? 'mantle' : 'runtime',
-      ...(profile ? { profile } : {}),
       ...(region ? { region } : {}),
-      ...(usesApiKey ? { authentication: 'bearer' as const } : {}),
     };
+    if (readOptionalString(userSettings.authCommand ?? systemSettings.authCommand)
+      || readOptionalString(userSettings.exportCommand ?? systemSettings.exportCommand)) {
+      return { ...target, authentication: 'command' };
+    }
+    const profile = readOptionalString(userSettings.profile ?? systemSettings.profile);
+    if (profile) return { ...target, profile };
+    if (readOptionalString(process.env.AWS_BEARER_TOKEN_BEDROCK)) return { ...target, authentication: 'bearer' };
+    return target;
   }
 
   /**
    * Returns the status label for an Amazon Bedrock setup, or null when
    * config.toml selects another model provider. On Bedrock the CLI
    * authenticates with AWS, and the label names the credential in the order
-   * the CLI picks it: `aws.profile` of the provider in config.toml, then a
+   * the CLI picks it: a credential command, then `aws.profile`, then a
    * Bedrock API key, then the AWS SDK credential chain with `AWS_PROFILE`.
    * Only the provider is checked here. The AWS credential itself is not resolved.
    */
@@ -142,11 +151,15 @@ export class CodexProviderAuth implements IProviderAuth {
       return null;
     }
 
+    if (target.authentication === 'command') {
+      return 'Amazon Bedrock, credential command';
+    }
+
     if (target.profile) {
       return `Amazon Bedrock, AWS profile ${target.profile}`;
     }
 
-    if (process.env.AWS_BEARER_TOKEN_BEDROCK?.trim()) {
+    if (target.authentication === 'bearer') {
       return 'Amazon Bedrock, API key';
     }
 

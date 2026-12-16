@@ -315,8 +315,8 @@ export class CodexProviderModels implements IProviderModels {
   /**
    * The built-in catalog, or while config.toml selects a Bedrock model
    * provider the models the CLI lists for that provider and Bedrock reports
-   * as available. The built-in ids are OpenAI's own and Bedrock takes none of
-   * them. They stand in only when the CLI cannot list its models at all.
+   * as available. A credential command limits this to the CLI's catalog.
+   * Other Bedrock targets use the built-ins if the CLI cannot list its models.
    */
   private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
     const target = await this.readBedrockTarget();
@@ -330,6 +330,9 @@ export class CodexProviderModels implements IProviderModels {
       refresh,
       build: async (bedrock) => {
         const cliCatalog = await this.readCliCatalog();
+        if (target.authentication === 'command') {
+          return { options: buildCodexBedrockModelOptions(cliCatalog, null) };
+        }
         try {
           const availableIds = target.endpoint === 'mantle'
             ? await bedrock.listMantleModelIds()
@@ -345,6 +348,10 @@ export class CodexProviderModels implements IProviderModels {
       },
     });
     if (!options) {
+      if (target.authentication === 'command') {
+        // Keep the listing error and any configured default available to the model library.
+        return { OPTIONS: [], DEFAULT: await this.readConfiguredModel() ?? '', BEDROCK: source };
+      }
       return { ...CODEX_PREDEFINED_MODELS, BEDROCK: source };
     }
 

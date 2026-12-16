@@ -163,14 +163,32 @@ test('Mantle migration honours the owner of each Runtime AWS setting', async (t)
     });
   });
 
-  await t.test('a Runtime credential command is an explicit choice of AWS credentials', async () => {
-    await setup({ aws: { credential_export: { command: 'runtime-credentials' }, region: 'us-west-2' } });
+  await t.test('a Runtime credential exporter keeps its credentials and can pin a missing Region', async () => {
+    const exporter = { command: 'runtime-credentials' };
+    await setup({ aws: { credential_export: exporter, region: 'us-west-2' } });
     await codexAppServer.setBedrockRuntimeModel(model);
     assert.deepEqual(await batch(), { expectedVersion: 'user-version', edits: selection });
 
-    await setup({ auth: { command: 'runtime-token' } });
+    await setup({ aws: { credential_export: exporter } });
     await assert.rejects(codexAppServer.setBedrockRuntimeModel(model), /missing region configured in Mantle/);
     await assert.rejects(batch(), { code: 'ENOENT' });
+
+    await setup({ aws: { credential_export: exporter } });
+    await codexAppServer.setBedrockRuntimeModel(model, 'pin-mantle');
+    assert.deepEqual(await batch(), {
+      expectedVersion: 'user-version',
+      edits: [...selection, {
+        keyPath: 'model_providers.amazon-bedrock-runtime.aws.region', value: 'us-east-1', mergeStrategy: 'replace',
+      }],
+    });
+  });
+
+  await t.test('an inherited Runtime auth command keeps AWS settings out of the user batch', async () => {
+    for (const choice of [undefined, 'pin-mantle', 'use-runtime'] as const) {
+      await setup({ auth: { command: 'runtime-token' } });
+      await codexAppServer.setBedrockRuntimeModel(model, choice);
+      assert.deepEqual(await batch(), { expectedVersion: 'user-version', edits: selection });
+    }
   });
 
   await t.test('Mantle-only credential helpers leave a configured Runtime migration free to proceed', async () => {

@@ -309,11 +309,12 @@ export const codexAppServer = {
         { keyPath: 'model_provider', value: runtime, mergeStrategy: 'replace' },
         { keyPath: 'model', value: model, mergeStrategy: 'replace' },
       ];
-      if (config.model_provider === 'amazon-bedrock' && awsChoice !== 'use-runtime') {
+      const target = config.model_providers?.[runtime];
+      // Codex rejects the entire aws table when Runtime has provider auth.
+      if (config.model_provider === 'amazon-bedrock' && awsChoice !== 'use-runtime' && !target?.auth) {
         const mantle = config.model_providers?.['amazon-bedrock'];
-        const target = config.model_providers?.[runtime];
-        // Codex selects either command credential source ahead of an AWS profile.
-        const runtimeCredentials = target?.aws?.profile || target?.aws?.credential_export || target?.auth;
+        // An AWS credential exporter excludes a profile and permits a Region.
+        const runtimeCredentials = target?.aws?.profile || target?.aws?.credential_export;
 
         // expectedVersion checks only the user layer. A machine setting can
         // appear after this read, and a user-level pin will take precedence.
