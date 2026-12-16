@@ -1,8 +1,6 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { promisify } from 'node:util';
 
 import type { CliVersionProbe } from '@/shared/types.js';
 import { isNewerVersion, probeCliVersion } from '@/shared/utils.js';
@@ -25,30 +23,17 @@ import { isNewerVersion, probeCliVersion } from '@/shared/utils.js';
 
 const CODEX_PACKAGE_NAME = '@openai/codex';
 
-async function readWindowsProgramData(): Promise<string> {
-  const powershell = path.win32.join(
-    process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe',
-  );
-  // CommonApplicationData maps to the ProgramData known folder Codex asks Windows for.
-  const { stdout } = await promisify(execFile)(powershell, [
-    '-NoProfile', '-NonInteractive', '-Command',
-    "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n[Console]::Write([Environment]::GetFolderPath('CommonApplicationData'))",
-  ], { encoding: 'utf8', timeout: 5000, windowsHide: true });
-  if (!path.win32.isAbsolute(stdout)) throw new Error('Windows did not return an absolute ProgramData path.');
-  return stdout;
-}
-
-/** Codex auth and model lookups share the machine's known folder across adapter instances. */
-export function createCodexSystemConfigPathResolver(platform = process.platform, readProgramData = readWindowsProgramData) {
-  let programData: Promise<string> | undefined;
+/** Codex auth and model lookups share the Windows system config path reported by the CLI. */
+export function createCodexSystemConfigPathResolver(platform: NodeJS.Platform, readWindowsConfigPath: () => Promise<string>) {
+  let windowsPath: Promise<string> | undefined;
   return async () => {
     if (platform !== 'win32') return '/etc/codex/config.toml';
-    programData ??= readProgramData().catch((cause: unknown) => {
-      // A service may temporarily be unable to launch PowerShell. Allow a later read to retry.
-      programData = undefined;
-      throw new Error('PowerShell could not locate the Windows ProgramData folder for the Codex system configuration.', { cause });
+    windowsPath ??= readWindowsConfigPath().catch((cause: unknown) => {
+      windowsPath = undefined;
+      // Protocol errors can quote config file contents. Only expose the lookup that failed.
+      throw new Error('Codex could not locate its Windows system configuration. Check that the Codex CLI can load its config.', { cause });
     });
-    return path.win32.join(await programData, 'OpenAI', 'Codex', 'config.toml');
+    return windowsPath;
   };
 }
 

@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
+import path from 'node:path';
 import readline from 'node:readline';
 
 import { createCodexProcessEnv, resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
@@ -276,6 +277,18 @@ type BedrockProviderConfig = {
 
 /** Used by the Codex fork, sessions and runtime providers and the CLI's Bedrock Runtime setup command. */
 export const codexAppServer = {
+  /** Used by Codex auth on Windows to discover the system layer through the CLI's native known-folder lookup. */
+  async readSystemConfigPath(): Promise<string> {
+    return withAppServer(async ({ call }) => {
+      const { layers } = await call('config/read', { includeLayers: true }) as {
+        layers: { name: { type: string; file?: string } }[];
+      };
+      const file = layers.find((layer) => layer.name.type === 'system')?.name.file;
+      if (!file || !path.isAbsolute(file)) throw new Error('Codex did not report an absolute system config path.');
+      return file;
+    }, { userConfigOnly: true });
+  },
+
   /** Selects the Runtime model for the CLI and pins missing AWS settings only on request. */
   async setBedrockRuntimeModel(model: string, awsChoice?: BedrockRuntimeAwsChoice): Promise<void> {
     await withAppServer(async ({ call }) => {

@@ -2,8 +2,9 @@ import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import TOML from '@iarna/toml';
+import { parse } from 'smol-toml';
 
+import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { createCodexSystemConfigPathResolver, resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import type { IProviderAuth } from '@/shared/interfaces.js';
 import type { BedrockTarget, CliVersionProbe, ProviderAuthStatus } from '@/shared/types.js';
@@ -16,7 +17,7 @@ import { readObjectRecord, readOptionalString } from '@/shared/utils.js';
  */
 const CODEX_BEDROCK_PROVIDERS = ['amazon-bedrock', 'amazon-bedrock-runtime'];
 
-const resolveSystemConfigPath = createCodexSystemConfigPathResolver();
+const resolveSystemConfigPath = createCodexSystemConfigPathResolver(process.platform, codexAppServer.readSystemConfigPath);
 
 /** The Codex provider uses this adapter for status and its models adapter reads the same config layers. */
 export class CodexProviderAuth implements IProviderAuth {
@@ -68,7 +69,9 @@ export class CodexProviderAuth implements IProviderAuth {
   /** Missing layers are optional. The user layer also retains its historical fallback on read or parse errors. */
   private async loadConfig(configPath: string, layer: 'user' | 'system'): Promise<Record<string, unknown>> {
     try {
-      return readObjectRecord(TOML.parse(await readFile(configPath, 'utf8'))) ?? {};
+      // Codex accepts TOML 1.1 and a leading UTF-8 byte order mark.
+      const contents = await readFile(configPath, 'utf8');
+      return readObjectRecord(parse(contents.replace(/^\uFEFF/, ''), { integersAsBigInt: 'asNeeded' })) ?? {};
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (layer === 'user' || code === 'ENOENT') {

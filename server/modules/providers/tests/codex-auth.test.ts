@@ -231,7 +231,7 @@ test('getStatus: machine-only Bedrock Runtime configuration reports unverified a
 test('getStatus: a system config lookup failure preserves the CLI probe and fails both model reads', async () => {
   await withTempHome(async (homeDir) => {
     await writeCodexFile(homeDir, 'auth.json', chatGptLogin);
-    const failure = new Error('PowerShell could not resolve the Codex system config directory');
+    const failure = new Error('Codex could not resolve the system config directory');
     const auth = new CodexProviderAuth(async () => { throw failure; });
     for (const installed of [true, false]) {
       const version = installed ? '0.173.0' : null;
@@ -243,6 +243,16 @@ test('getStatus: a system config lookup failure preserves the CLI probe and fail
     }
     await assert.rejects(auth.readBedrockTarget(), failure);
     await assert.rejects(auth.readConfiguredModel(), failure);
+  });
+});
+
+test('reads user and machine config with a UTF-8 BOM and TOML 1.1 escapes', async () => {
+  await withTempHome(async (homeDir) => {
+    await writeFile(path.join(homeDir, 'system-config.toml'), '\uFEFFmodel_provider = "amazon-bedro\\x63k-runtime"\n');
+    await writeCodexFile(homeDir, 'config.toml', '\uFEFFmodel = "us.openai.gpt-6-\\x61stra"\n');
+    const auth = createAuth();
+    assert.equal((await auth.readBedrockTarget())?.endpoint, 'runtime');
+    assert.equal(await auth.readConfiguredModel(), 'us.openai.gpt-6-astra');
   });
 });
 
