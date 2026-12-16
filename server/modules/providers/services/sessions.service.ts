@@ -403,6 +403,11 @@ export const sessionsService = {
     });
   },
 
+  /** Confirm a user's saved pin even while the session or project is archived. */
+  isSessionPinned(userId: number, sessionId: string): boolean {
+    return sessionPinsDb.hasPin(userId, sessionId);
+  },
+
   /** Pinning is idempotent and never changes session activity or project starring. */
   setSessionPinned(userId: number, sessionId: string, isPinned: boolean): PinnedSessionListItem[] {
     if (isPinned) {

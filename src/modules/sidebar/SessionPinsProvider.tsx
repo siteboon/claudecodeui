@@ -5,19 +5,33 @@ import { api } from '@/shared/api';
 import { SessionPinsContext } from '@/modules/sidebar/context/SessionPinsContext';
 import type { Project, PinnedConversationListItem } from '@/shared/types';
 
-async function readPins(response: Response): Promise<PinnedConversationListItem[]> {
-  if (!response.ok) throw new Error(`Session pins request failed: ${response.status}`);
-  const payload = await response.json() as { data?: { sessions?: PinnedConversationListItem[] } };
-  if (!Array.isArray(payload.data?.sessions)) throw new Error('Invalid session pins response');
-  return payload.data.sessions;
+class PinsHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`Session pins request failed: ${status}`);
+  }
 }
 
-async function requestPins(request: (signal: AbortSignal) => Promise<Response>, controllers: Set<AbortController>) {
+async function readPins(response: Response) {
+  if (!response.ok) throw new PinsHttpError(response.status);
+  const payload = await response.json() as {
+    data?: { sessions?: PinnedConversationListItem[]; confirmedIsPinned?: unknown };
+  };
+  if (!Array.isArray(payload?.data?.sessions)) throw new Error('Invalid session pins response');
+  const { sessions, confirmedIsPinned } = payload.data;
+  return { sessions, confirmedIsPinned: typeof confirmedIsPinned === 'boolean' ? confirmedIsPinned : undefined };
+}
+
+async function requestPins(
+  request: (signal: AbortSignal) => ReturnType<typeof readPins>,
+  controllers: Set<AbortController>,
+) {
   const controller = new AbortController();
   controllers.add(controller);
   const timer = window.setTimeout(() => controller.abort(), 30_000);
   try {
-    return await readPins(await request(controller.signal));
+    const result = await request(controller.signal);
+    controller.signal.throwIfAborted();
+    return result;
   } finally {
     window.clearTimeout(timer);
     controllers.delete(controller);
@@ -47,13 +61,17 @@ export function SessionPinsProvider({ projects, children }: { projects: Project[
     readingRef.current = true;
     const sequence = ++sequenceRef.current;
     try {
-      const next = await requestPins((signal) => api.pinnedSessions({ signal }), controllersRef.current);
+      const failed = failedSave.current;
+      const { sessions: next, confirmedIsPinned } = await requestPins(async (signal) => (
+        readPins(await api.pinnedSessions({ signal, confirmSessionId: failed && !failed.isPinned ? failed.sessionId : undefined }))
+      ), controllersRef.current);
       if (!mountedRef.current || sequence !== sequenceRef.current) return;
       setSessions((previous) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
       setReady(true);
-      // A poll can confirm a lost response, but cannot retry a failed write.
-      const failed = failedSave.current;
-      if (failed && next.some((row) => row.sessionId === failed.sessionId) === failed.isPinned) {
+      // The visible list can confirm a pin, but an archived pin can be absent.
+      if (failed && (failed.isPinned
+        ? next.some((row) => row.sessionId === failed.sessionId)
+        : confirmedIsPinned === false)) {
         failedSave.current = null;
       }
       setHasError(Boolean(failedSave.current));
@@ -74,15 +92,16 @@ export function SessionPinsProvider({ projects, children }: { projects: Project[
     setPendingSessionId(sessionId);
     const sequence = ++sequenceRef.current;
     try {
-      const next = await requestPins(async (signal) => {
-        const save = () => api.setSessionPinned(sessionId, isPinned, { signal });
-        // PUT sets an absolute state. Retry one transport or gateway failure
-        // within the original deadline, never an abort or a rejected input.
+      const { sessions: next } = await requestPins(async (signal) => {
+        const save = async () => readPins(await api.setSessionPinned(sessionId, isPinned, { signal }));
+        // Include body consumption in the same deadline. An interrupted body
+        // is retryable, while an abort, invalid JSON or a rejected input is not.
         try {
-          const response = await save();
-          if (![502, 503, 504].includes(response.status) || signal.aborted) return response;
+          return await save();
         } catch (error) {
-          if (!(error instanceof TypeError) || signal.aborted) throw error;
+          const retryable = error instanceof TypeError
+            || (error instanceof PinsHttpError && [502, 503, 504].includes(error.status));
+          if (signal.aborted || !retryable) throw error;
         }
         await new Promise((resolve) => window.setTimeout(resolve, 500));
         signal.throwIfAborted();

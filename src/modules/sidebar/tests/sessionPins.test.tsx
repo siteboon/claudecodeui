@@ -70,7 +70,9 @@ const contentProps = (mode: 'projects' | 'conversations'): ComponentProps<typeof
   latestVersion: null, currentVersion: '1.37.4', onShowVersionModal: noop, onShowSettings: noop,
   projectListProps: listProps, t,
 });
-const response = (sessions: RecentConversationListItem[]) => ({ ok: true, json: async () => ({ data: { sessions } }) });
+const response = (sessions: RecentConversationListItem[], confirmedIsPinned?: boolean) => ({
+  ok: true, json: async () => ({ data: { sessions, confirmedIsPinned } }),
+});
 const wrapper = ({ children }: { children: ReactNode }) => <SessionPinsProvider projects={EMPTY_PROJECTS}>{children}</SessionPinsProvider>;
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -373,6 +375,31 @@ test('a failed save keeps the original pin and exposes a retryable error', async
   assert.equal(result.current?.pinnedIds.has('a'), false);
 });
 
+test('a failed unpin survives a hidden pin and clears when persistence confirms removal', async () => {
+  vi.spyOn(console, 'error').mockImplementation(noop);
+  mocks.save.mockResolvedValue({ ok: false, status: 409 });
+  const { result } = renderHook(() => useSessionPins(), { wrapper });
+  await waitFor(() => assert.equal(result.current?.ready, true));
+  await act(async () => { await result.current!.setPinned('a', false); });
+
+  mocks.load.mockResolvedValueOnce(response([], true));
+  await act(async () => { await result.current!.refresh(); });
+  assert.deepEqual(result.current?.sessions, []);
+  assert.equal(result.current?.hasError, true, 'an archived pin still exists and can be retried');
+  assert.equal(mocks.load.mock.lastCall?.[0].confirmSessionId, 'a');
+
+  mocks.load.mockResolvedValueOnce(response([]));
+  await act(async () => { await result.current!.refresh(); });
+  assert.equal(result.current?.hasError, true, 'a server without confirmation cannot confirm removal');
+
+  await act(async () => { await result.current!.retry(); });
+  assert.deepEqual(mocks.save.mock.calls.map(([id, pinned]) => [id, pinned]), [['a', false], ['a', false]]);
+
+  mocks.load.mockResolvedValueOnce(response([], false));
+  await act(async () => { await result.current!.refresh(); });
+  assert.equal(result.current?.hasError, false);
+});
+
 test('a failed initial load shows a retry control even with no pinned sessions', async () => {
   vi.spyOn(console, 'error').mockImplementation(noop);
   mocks.load.mockRejectedValueOnce(new Error('offline'));
@@ -499,6 +526,44 @@ test('Conversations retries the same pin after a gateway error and keeps one cop
   assert.deepEqual(mocks.save.mock.calls.map(([id, pinned]) => [id, pinned]), [['b', true], ['b', true]]);
   assert.equal(screen.getAllByText('Title b').length, 1);
 });
+
+test('retries a network failure while reading a successful save response', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(console, 'error').mockImplementation(noop);
+  mocks.save.mockResolvedValueOnce({
+    ok: true,
+    json: async () => { throw new TypeError('Response stream disconnected'); },
+  }).mockResolvedValue(response([B, A]));
+  const { result, unmount } = renderHook(() => useSessionPins(), { wrapper });
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    let save!: Promise<void>;
+    act(() => { save = result.current!.setPinned('b', true); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); await save; });
+    assert.deepEqual(mocks.save.mock.calls.map(([id, pinned]) => [id, pinned]), [['b', true], ['b', true]]);
+    assert.equal(mocks.save.mock.calls[0][2].signal, mocks.save.mock.calls[1][2].signal);
+    assert.equal(result.current?.hasError, false);
+    assert.deepEqual(result.current?.sessions, [B, A]);
+  } finally { unmount(); vi.useRealTimers(); }
+});
+
+test.each([new SyntaxError('Invalid JSON'), new DOMException('Aborted body', 'AbortError')])(
+  'stops automatic save retries for %s',
+  async (error) => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(noop);
+    mocks.save.mockResolvedValueOnce({ ok: true, json: async () => { throw error; } });
+    const { result, unmount } = renderHook(() => useSessionPins(), { wrapper });
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      let save!: Promise<void>;
+      act(() => { save = result.current!.setPinned('b', true); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(500); await save; });
+      assert.equal(mocks.save.mock.calls.length, 1);
+      assert.equal(result.current?.hasError, true);
+    } finally { unmount(); vi.useRealTimers(); }
+  },
+);
 
 test('Try again repeats the failed Conversations write without automatically retrying a rejection', async () => {
   vi.spyOn(console, 'error').mockImplementation(noop);
