@@ -45,7 +45,8 @@ const buildMessage = (index: number, timestamp: string): NormalizedMessage => ({
  * jsdom has no layout, so scrollHeight/clientHeight are always 0 and assigning
  * scrollTop emits nothing. These are the exact reads the scroll code makes.
  */
-function createContainer(scrollHeight: number, clientHeight: number) {
+function createContainer(initialScrollHeight: number, clientHeight: number) {
+  let scrollHeight = initialScrollHeight;
   const element = document.createElement('div');
   const writes: number[] = [];
   let scrollTop = scrollHeight - clientHeight;
@@ -70,7 +71,23 @@ function createContainer(scrollHeight: number, clientHeight: number) {
     element.dispatchEvent(new Event('scroll'));
   };
 
-  return { element: element as HTMLDivElement, writes, scrollHeight, userScrollTo };
+  /**
+   * Rows above the fold grow after they are on screen, and the browser's scroll
+   * anchoring moves the view by part of that growth, again with a scroll event.
+   */
+  const layoutShift = (grewBy: number, shiftedBy: number) => {
+    scrollHeight += grewBy;
+    scrollTop += shiftedBy;
+    element.dispatchEvent(new Event('scroll'));
+  };
+
+  return {
+    element: element as HTMLDivElement,
+    writes,
+    get scrollHeight() { return scrollHeight; },
+    userScrollTo,
+    layoutShift,
+  };
 }
 
 function createStore(messagesBySession: Map<string, NormalizedMessage[]>) {
@@ -347,6 +364,28 @@ describe('following a row that grows in place', () => {
       [],
       `a reader who moved up must stay where they are; got ${JSON.stringify(container.writes)}`,
     );
+  });
+
+  it('keeps following after late layout leaves a gap the reader did not make', async () => {
+    const { container, result, stream } = await openStreamingSession();
+
+    // Measured in Chromium on a freshly opened session: 93px taller, view moved by 43px.
+    await act(async () => {
+      container.userScrollTo(5000 - 500);
+      container.layoutShift(93, 43);
+      container.layoutShift(60, 0);
+    });
+    assert.equal(result.current.isUserScrolledUp, false, 'the reader has not moved');
+
+    stream('The first words of a reply that keeps growing past the bottom of the view');
+    expect(container.writes).toContain(container.scrollHeight);
+
+    // A real scroll up still stops it, also when rows grow in the same moment.
+    await act(async () => {
+      container.userScrollTo(container.scrollHeight - 500 - 20);
+      container.layoutShift(40, 10);
+    });
+    assert.equal(result.current.isUserScrolledUp, true);
   });
 
   it('follows again once the reader scrolls back down to the bottom', async () => {

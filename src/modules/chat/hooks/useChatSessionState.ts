@@ -569,7 +569,15 @@ export function useChatSessionState({
       && container.scrollHeight >= previousPosition.height;
     const movedDown = container.scrollTop > previousPosition.top;
     const restsOnBottom = distanceFromBottom <= BOTTOM_REST_TOLERANCE_PX;
+    // Rows also grow after they are on screen (highlighting, fonts, images), and
+    // the browser's scroll anchoring then shifts the view down by part of that
+    // growth and reports it as a scroll. That leaves a gap below, but the reader
+    // has not moved, so it must not stop the following.
+    const grewBy = container.scrollHeight - previousPosition.height;
+    const shiftedBy = container.scrollTop - previousPosition.top;
+    const isLayoutShift = grewBy > 0 && shiftedBy >= 0 && shiftedBy <= grewBy;
     setIsUserScrolledUp((wasScrolledUp) => {
+      if (isLayoutShift && !restsOnBottom) return wasScrolledUp;
       if (!nearBottom || (movedUp && !restsOnBottom)) return true;
       if (movedDown || restsOnBottom) return false;
       return wasScrolledUp;
