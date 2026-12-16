@@ -289,6 +289,11 @@ CREATE TABLE IF NOT EXISTS bots (
     session_id TEXT UNIQUE REFERENCES sessions(session_id) ON DELETE SET NULL ON UPDATE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_bots_user ON bots(user_id);
+CREATE TABLE IF NOT EXISTS bot_chat_defaults (
+    bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    effort TEXT NOT NULL
+);
 `;
 
 export const INIT_SCHEMA_SQL = `

@@ -303,9 +303,12 @@ export const api = {
   bots: {
     list: () => get('/api/bots'),
     details: (id: string) => get(`/api/bots/${encodeURIComponent(id)}`),
-    create: (body: { name: string; provider: string; role: string; memory: string }) => post('/api/bots', body),
-    update: (id: string, body: { name: string; role: string; memory: string; revision: string }) =>
+    create: (body: { name: string; provider: string; role: string; memory: string; projectIds?: string[]; model?: string; effort?: string }) => post('/api/bots', body),
+    update: (id: string, body: { name: string; role: string; memory: string; revision: string; projectIds?: string[]; model?: string; effort?: string }) =>
       put(`/api/bots/${encodeURIComponent(id)}`, body),
+    chats: (id: string) => get(`/api/bots/${encodeURIComponent(id)}/chats`),
+    startSideChat: (id: string, provider: string, title: string, selection?: { model: string; effort: string }) =>
+      post(`/api/bots/${encodeURIComponent(id)}/chats`, { provider, title, ...selection }),
     chat: (id: string, fresh: boolean) => post(`/api/bots/${encodeURIComponent(id)}/chat`, { fresh }),
     remove: (id: string) => del(`/api/bots/${encodeURIComponent(id)}`),
   },

@@ -20,9 +20,26 @@ function field(req: Request, key: string, limit: number, optional = false): stri
   return value;
 }
 
+function selection(req: Request) {
+  if (req.body?.model === undefined && req.body?.effort === undefined) return undefined;
+  const model = field(req, 'model', 512, true).trim();
+  const effort = req.body.effort === undefined ? 'default' : field(req, 'effort', 64).trim();
+  if (!model && effort !== 'default') {
+    throw new AppError('Choose a model before setting effort.', { statusCode: 400, code: 'INVALID_EFFORT' });
+  }
+  return { model, effort };
+}
+
 function profile(req: Request) {
+  const ids: unknown = req.body?.projectIds;
+  if (ids !== undefined && (!Array.isArray(ids) || ids.length > 100 ||
+    !ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 128))) {
+    throw new AppError('Invalid linked projects.', { statusCode: 400, code: 'INVALID_PROJECTS' });
+  }
   return {
     name: field(req, 'name', 64).trim(),
+    selection: selection(req),
+    projectIds: ids === undefined ? undefined : [...new Set<string>(ids)],
     role: field(req, 'role', 8000, true),
     memory: field(req, 'memory', 32000, true),
   };
@@ -40,17 +57,28 @@ botsRoutes.get('/:id', asyncHandler(async (req, res) => {
 }));
 
 botsRoutes.post('/', asyncHandler(async (req, res) => {
-  const bot = botsService.create(owner(req), field(req, 'provider', 32), profile(req));
+  const bot = await botsService.create(owner(req), field(req, 'provider', 32), profile(req));
   res.status(201).json(createApiSuccessResponse(bot));
 }));
 
 botsRoutes.put('/:id', asyncHandler(async (req, res) => {
-  const bot = botsService.update(owner(req), String(req.params.id), profile(req), field(req, 'revision', 64));
+  const bot = await botsService.update(owner(req), String(req.params.id), profile(req), field(req, 'revision', 64));
   res.json(createApiSuccessResponse(bot));
 }));
 
+botsRoutes.get('/:id/chats', asyncHandler(async (req, res) => {
+  res.json(createApiSuccessResponse(botsService.chats(owner(req), String(req.params.id))));
+}));
+
+botsRoutes.post('/:id/chats', asyncHandler(async (req, res) => {
+  const sessionId = await botsService.startSideChat(
+    owner(req), String(req.params.id), field(req, 'provider', 32), field(req, 'title', 128).trim(), selection(req),
+  );
+  res.status(201).json(createApiSuccessResponse({ sessionId }));
+}));
+
 botsRoutes.post('/:id/chat', asyncHandler(async (req, res) => {
-  const bot = botsService.open(owner(req), String(req.params.id), req.body?.fresh === true);
+  const bot = await botsService.open(owner(req), String(req.params.id), req.body?.fresh === true);
   res.json(createApiSuccessResponse(bot));
 }));
 

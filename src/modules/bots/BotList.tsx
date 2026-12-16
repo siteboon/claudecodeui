@@ -1,17 +1,22 @@
-import { useEffect, useState } from 'react';
-import { Bot, ChevronDown, ChevronRight, MessageSquarePlus, Plus, Settings2, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { Bot, Plus, Settings2, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { api, ApiRequestError, readApiJson } from '@/shared/api';
-import type { LLMProvider } from '@/shared/types';
+import { BotModelPicker } from '@/modules/bots/BotModelPicker';
+import { useBotCatalog } from '@/modules/bots/context/useBotCatalog';
+import { BOT_AGENTS, DEFAULT_EFFORT_VALUE } from '@/shared/constants';
+import type { BotChat, BotSummary, LLMProvider, Project } from '@/shared/types';
 import { Button, Dialog, DialogContent, DialogTitle, Input, LLMProviderLogo } from '@/shared/ui';
 
-type BotRow = { id: string; name: string; provider: LLMProvider; sessionId: string | null };
-type Profile = BotRow & { role: string; memory: string; revision: string };
-
-const AGENTS: Record<LLMProvider, string> = {
-  claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', opencode: 'OpenCode',
+type Profile = BotSummary & { role: string; memory: string; revision: string; projectIds: string[] };
+type BotListProps = {
+  selectedPath?: string;
+  search?: string;
+  projects?: Project[];
+  onOpen: (id: string) => void;
 };
+
 const FIELD = 'w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-sm font-normal focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
 
 async function request<T>(response: Promise<Response>): Promise<T> {
@@ -19,12 +24,12 @@ async function request<T>(response: Promise<Response>): Promise<T> {
 }
 
 /** The sidebar uses this section to manage bot profiles and navigate to their current chat. */
-export function BotList({ selectedId, onOpen }: { selectedId?: string; onOpen: (id: string) => void }) {
+export function BotList({ selectedPath, search = '', projects = [], onOpen }: BotListProps) {
   const { t } = useTranslation('sidebar', { keyPrefix: 'bots' });
-  // Keep profile contents out of the sidebar until the user opens settings.
-  const [bots, setBots] = useState<BotRow[] | null>(null);
-  // A collapsed section still offers the create action.
-  const [expanded, setExpanded] = useState(true);
+  const { bots, setBots, failed } = useBotCatalog();
+  const visible = bots?.filter((bot) => bot.name.toLowerCase().includes(search.trim().toLowerCase()));
+  // Project filtering stays local to the settings dialog.
+  const [query, setQuery] = useState('');
   // The draft keeps edits local until the user explicitly saves them.
   const [draft, setDraft] = useState<Profile | null>(null);
   // Removal requires a separate confirmation in the settings dialog.
@@ -34,21 +39,9 @@ export function BotList({ selectedId, onOpen }: { selectedId?: string; onOpen: (
   // Keep failures visible where the action was taken.
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    let active = true;
-    void request<BotRow[]>(api.bots.list()).then((rows) => {
-      if (active) setBots(rows);
-    }).catch(() => {
-      if (active) {
-        setBots([]);
-        setError(t('failed'));
-      }
-    });
-    return () => { active = false; };
-  }, [t]);
-
   function close() {
     setDraft(null);
+    setQuery('');
     setRemoving(false);
     setError('');
   }
@@ -66,25 +59,36 @@ export function BotList({ selectedId, onOpen }: { selectedId?: string; onOpen: (
     }
   }
 
-  function store(row: BotRow, open: boolean) {
+  function store(row: BotSummary, open: boolean) {
     setBots((rows) => [...(rows ?? []).filter((item) => item.id !== row.id), row].sort((a, b) => a.name.localeCompare(b.name)));
-    setExpanded(true);
     close();
     if (open && row.sessionId) onOpen(row.sessionId);
   }
 
-  function openChat(id: string, fresh = false) {
-    void act(async () => store(await request<BotRow>(api.bots.chat(id, fresh)), true));
+  function openChat(id: string) {
+    void act(async () => {
+      const row = await request<BotSummary>(api.bots.chat(id, false));
+      const last = sessionStorage.getItem('bot-chat:' + id);
+      if (last && last !== row.sessionId) {
+        const chats = await request<BotChat[]>(api.bots.chats(id));
+        if (chats.some((chat) => chat.sessionId === last)) {
+          store(row, false);
+          onOpen(last);
+          return;
+        }
+      }
+      store(row, true);
+    });
   }
 
-  function openSettings(bot: BotRow) {
+  function openSettings(bot: BotSummary) {
     void act(async () => {
       try {
         setDraft(await request<Profile>(api.bots.details(bot.id)));
       } catch (cause) {
         // A missing home must not leave a permanent entry in the sidebar.
         if (!(cause instanceof ApiRequestError) || cause.status !== 409) throw cause;
-        setDraft({ ...bot, role: '', memory: '', revision: '' });
+        setDraft({ ...bot, role: '', memory: '', revision: '', projectIds: [] });
         setRemoving(true);
         setError(cause.message);
       }
@@ -93,7 +97,7 @@ export function BotList({ selectedId, onOpen }: { selectedId?: string; onOpen: (
 
   function save(profile: Profile) {
     void act(async () => {
-      const { id, provider, name, role, memory, revision } = profile;
+      const { id, provider, name, role, memory, revision, projectIds, model, effort } = profile;
       if (removing) {
         await request(api.bots.remove(id));
         setBots((rows) => (rows ?? []).filter((row) => row.id !== id));
@@ -101,39 +105,33 @@ export function BotList({ selectedId, onOpen }: { selectedId?: string; onOpen: (
         return;
       }
       const response = id
-        ? api.bots.update(id, { name, role, memory, revision })
-        : api.bots.create({ name, provider, role, memory });
-      store(await request<BotRow>(response), !id);
+        ? api.bots.update(id, { name, role, memory, revision, projectIds, model, effort })
+        : api.bots.create({ name, provider, role, memory, projectIds, model, effort });
+      store(await request<BotSummary>(response), !id);
     });
   }
 
   return (
-    <section className="mx-1 mb-2 border-b border-border/60 pb-2" aria-label={t('title')}>
-      <div className="flex items-center">
-        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
-          className="flex flex-1 items-center gap-2 rounded-md px-2 py-2 text-xs font-medium text-muted-foreground hover:text-foreground">
-          <Bot className="size-4" />{t('title')}
-          {expanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-        </button>
-        <Button variant="ghost" size="icon" className="size-8" disabled={busy || !bots} aria-label={t('create')} title={t('create')}
-          onClick={() => {
-            setError('');
-            setDraft({ id: '', name: '', provider: 'claude', sessionId: null, role: '', memory: '', revision: '' });
-          }}><Plus /></Button>
-      </div>
+    <section className="mx-1 space-y-1 p-1" aria-label={t('title')}>
+      <Button className="mb-2 h-8 w-full justify-center" disabled={busy || !bots}
+        onClick={() => {
+          setError('');
+          setDraft({ id: '', name: '', provider: 'claude', sessionId: null, homePath: '', model: '', effort: DEFAULT_EFFORT_VALUE, role: '', memory: '', revision: '', projectIds: [] });
+        }}><Plus />{t('create')}</Button>
+      {failed && <p role="alert" className="px-2 text-xs text-destructive">{t('failed')}</p>}
+      {visible?.length === 0 && <p className="px-3 py-6 text-center text-sm text-muted-foreground">
+        {bots?.length ? t('noResults') : t('empty')}
+      </p>}
       {error && !draft && <p role="alert" className="px-2 text-xs text-destructive">{error}</p>}
-      {expanded && bots?.map((bot) => (
+      {visible?.map((bot) => (
         <div key={bot.id} className="flex items-center gap-1 rounded-md hover:bg-accent/50 has-[[aria-current=page]]:bg-accent">
           <button type="button" disabled={busy} onClick={() => openChat(bot.id)}
-            aria-current={bot.sessionId && selectedId === bot.sessionId ? 'page' : undefined}
+            aria-current={bot.homePath && selectedPath === bot.homePath ? 'page' : undefined}
             title={t('open', { name: bot.name })}
             className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-left text-sm">
             <LLMProviderLogo provider={bot.provider} className="size-4 shrink-0" />
             <span className="truncate">{bot.name}</span>
           </button>
-          <Button variant="ghost" size="icon" className="size-8 text-muted-foreground" disabled={busy}
-            aria-label={t('fresh', { name: bot.name })} title={t('fresh', { name: bot.name })}
-            onClick={() => openChat(bot.id, true)}><MessageSquarePlus /></Button>
           <Button variant="ghost" size="icon" className="size-8 text-muted-foreground" disabled={busy}
             aria-label={t('settings', { name: bot.name })} title={t('settings', { name: bot.name })}
             onClick={() => openSettings(bot)}><Settings2 /></Button>
@@ -157,10 +155,15 @@ export function BotList({ selectedId, onOpen }: { selectedId?: string; onOpen: (
                     <label className="space-y-1 text-sm font-medium">
                       <span>{t('agent')}</span>
                       <select className={FIELD} disabled={Boolean(draft.id)} value={draft.provider}
-                        onChange={(event) => setDraft({ ...draft, provider: event.target.value as LLMProvider })}>
-                        {Object.entries(AGENTS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                        onChange={(event) => setDraft({ ...draft, provider: event.target.value as LLMProvider, model: '', effort: DEFAULT_EFFORT_VALUE })}>
+                        {Object.entries(BOT_AGENTS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
                       </select>
                     </label>
+                  </div>
+                  <div className="space-y-1">
+                    <BotModelPicker key={draft.provider} provider={draft.provider} model={draft.model} effort={draft.effort}
+                      onChange={(choice) => setDraft({ ...draft, ...choice })} />
+                    <p className="text-xs text-muted-foreground">{t('defaultsHint')}</p>
                   </div>
                   <label className="block space-y-1 text-sm font-medium">
                     <span>{t('role')}</span>
@@ -172,6 +175,36 @@ export function BotList({ selectedId, onOpen }: { selectedId?: string; onOpen: (
                     <textarea className={FIELD} rows={4} maxLength={32000} placeholder={t('memoryHint')} value={draft.memory}
                       onChange={(event) => setDraft({ ...draft, memory: event.target.value })} />
                   </label>
+                  {(projects.length > 0 || draft.projectIds.length > 0) && (
+                    <fieldset className="min-w-0 space-y-2">
+                      <legend className="text-sm font-medium">{t('projects')}</legend>
+                      {draft.projectIds.map((id, index) => {
+                        const project = projects.find((item) => item.projectId === id);
+                        return (
+                          <label key={id} className="flex items-center gap-2 text-sm">
+                            <input type="checkbox" checked onChange={() =>
+                              setDraft({ ...draft, projectIds: draft.projectIds.filter((item) => item !== id) })} />
+                            <span className="truncate" title={project?.fullPath}>{project?.displayName ?? t('unavailable')}</span>
+                            {index === 0 && <span className="ml-auto text-xs text-muted-foreground">{t('default')}</span>}
+                          </label>
+                        );
+                      })}
+                      <Input value={query} placeholder={t('findProject')} aria-label={t('findProject')}
+                        onChange={(event) => setQuery(event.target.value)} />
+                      <div className="max-h-28 space-y-1 overflow-y-auto">
+                        {projects.filter((item) => !draft.projectIds.includes(item.projectId)
+                          && (item.displayName + ' ' + item.fullPath).toLowerCase().includes(query.trim().toLowerCase()))
+                          .map((item) => (
+                            <label key={item.projectId} className="flex items-center gap-2 text-sm" title={item.fullPath}>
+                              <input type="checkbox" checked={false} onChange={() =>
+                                setDraft({ ...draft, projectIds: [...draft.projectIds, item.projectId] })} />
+                              <span className="truncate">{item.displayName}</span>
+                              <span dir="rtl" className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{item.fullPath}</span>
+                            </label>
+                          ))}
+                      </div>
+                    </fieldset>
+                  )}
                   <p className="text-xs leading-relaxed text-muted-foreground">{t('hint')}</p>
                 </>
               )}

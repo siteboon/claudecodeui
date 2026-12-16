@@ -8,7 +8,7 @@ import test from 'node:test';
 
 import express from 'express';
 
-import { closeConnection, initializeDatabase, sessionsDb, userDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, projectsDb, sessionsDb, userDb } from '@/modules/database/index.js';
 import { AppError } from '@/shared/index.js';
 
 test('bot homes survive restarts and fresh chats without overwriting edits or deleting history', async (t) => {
@@ -41,7 +41,7 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
   await once(server, 'listening');
   t.after(() => { server.close(); });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/bots`;
-  type BotResponse = { id: string; name: string; sessionId: string; role: string; memory: string };
+  type BotResponse = { id: string; name: string; sessionId: string; role: string; memory: string; projectIds: string[] };
   async function call<T = BotResponse>(method: string, url = '', body?: unknown, status = 200, user = owner) {
     const response = await fetch(base + url, {
       method, body: JSON.stringify(body), headers: { 'content-type': 'application/json', 'x-user': String(user) },
@@ -60,7 +60,16 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     assert.equal(sessionsDb.getSessionById(other.sessionId)?.provider, provider);
     await call('DELETE', '/' + other.id);
   }
-  const bot = await call('POST', '', profile, 201);
+  const { providerModelsService } = await import('@/modules/providers/index.js');
+  const catalog = await providerModelsService.getProviderModels('codex');
+  const model = catalog.OPTIONS.find((item) =>
+    ['high', 'low'].every((level) => item.effort?.values.some((entry) => entry.value === level)))?.value;
+  assert.ok(model);
+  await call('POST', '', { ...profile, model: 'not-a-model' }, 400);
+  await call('POST', '', { ...profile, model, effort: 'unsupported' }, 400);
+  const bot = await call('POST', '', { ...profile, model, effort: 'high' }, 201);
+  assert.equal(sessionsDb.getSessionById(bot.sessionId)?.model, model);
+  assert.equal(sessionsDb.getSessionById(bot.sessionId)?.effort, 'high');
   const url = '/' + bot.id;
   const home = path.join(root, '.cloudcli-bots', bot.id);
   assert.equal(sessionsDb.getSessionById(bot.sessionId)?.project_path, home);
@@ -87,7 +96,59 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
   sessionsDb.deleteSessionById(next.sessionId);
   const restored = await call('POST', url + '/chat');
   assert.ok(restored.sessionId && restored.sessionId !== next.sessionId);
+  assert.equal(sessionsDb.getSessionById(restored.sessionId)?.effort, 'high');
+  const topic = { title: 'Roadmap', provider: 'codex' };
+  const inherited = await call('POST', url + '/chats', topic, 201);
+  assert.equal(sessionsDb.getSessionById(inherited.sessionId)?.effort, 'high');
+  const override = await call('POST', url + '/chats', { ...topic, model, effort: 'low' }, 201);
+  assert.equal(sessionsDb.getSessionById(override.sessionId)?.effort, 'low');
+  const defaults = await call('GET', url);
+  await call('PUT', url, { ...defaults, model, effort: 'low' });
+  await call('PUT', url, defaults, 409);
+  assert.equal(sessionsDb.getSessionById(restored.sessionId)?.effort, 'high');
+  assert.equal(sessionsDb.getSessionById(inherited.sessionId)?.effort, 'high');
+  const later = await call('POST', url + '/chats', topic, 201);
+  assert.equal(sessionsDb.getSessionById(later.sessionId)?.effort, 'low');
+  const side = { title: 'Release notes', provider: 'claude' };
+  await call('GET', url + '/chats', undefined, 404, owner + 1);
+  await call('POST', url + '/chats', side, 404, owner + 1);
+  await call('POST', url + '/chats', { ...side, provider: 'invalid' }, 400);
+  await call('POST', url + '/chats', { ...side, title: ' ' }, 400);
+  const separate = await call('POST', url + '/chats', side, 201);
+  assert.equal(sessionsDb.getSessionById(separate.sessionId)?.model, null);
+  assert.notEqual(separate.sessionId, restored.sessionId);
+  assert.equal(sessionsDb.getSessionById(separate.sessionId)?.project_path, home);
+  assert.equal((await call('POST', url + '/chat')).sessionId, restored.sessionId);
+  const chats = await call<Array<{ sessionId: string; home: boolean; title: string }>>('GET', url + '/chats');
+  assert.deepEqual(chats.filter((chat) => chat.home).map((chat) => chat.sessionId), [restored.sessionId]);
+  assert.equal(chats.find((chat) => chat.sessionId === separate.sessionId)?.title, side.title);
+
+  const first = projectsDb.createProjectPath(path.join(root, 'repo-one')).project;
+  const second = projectsDb.createProjectPath(path.join(root, 'repo-two')).project;
+  assert.ok(first && second);
+  const projectIds = [second.project_id, first.project_id];
+  const instructions = path.join(home, 'AGENTS.md');
+  const oldInstructions = await readFile(instructions, 'utf8');
+  await writeFile(instructions, oldInstructions + 'Local notes');
+  const before = await call('GET', url);
+  await call('PUT', url, { ...before, projectIds: ['invented'] }, 400);
+  await call('PUT', url, { ...before, projectIds: 'bad' }, 400);
+  await call('PUT', url, { ...before, projectIds });
+  const linked = await call('GET', url);
+  assert.deepEqual(linked.projectIds, projectIds);
+  assert.match(await readFile(instructions, 'utf8'), /Local notes[\s\S]*repo-two.*repo-one/);
+  await call('PUT', url, before, 409);
+  await call('PUT', url, { ...linked, projectIds: [] });
+  assert.doesNotMatch(await readFile(instructions, 'utf8'), /repo-one/);
+  assert.match(await readFile(instructions, 'utf8'), /Local notes/);
   const file = path.join(home, 'MEMORY.md');
+  await rm(file);
+  await call('POST', url + '/chat', { fresh: true }, 409);
+  await call('POST', url + '/chat', {}, 409);
+  await call('POST', url + '/chats', side, 409);
+  assert.equal((await call<BotResponse[]>('GET'))[0].sessionId, restored.sessionId);
+  assert.equal((await call<BotResponse[]>('GET', url + '/chats')).length, chats.length);
+  await writeFile(file, 'Run tests');
   const settings = await call('GET', url);
   await writeFile(file, 'Edited outside CloudCLI');
   await call('PUT', url, settings, 409);

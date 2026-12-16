@@ -1,39 +1,46 @@
 import assert from 'node:assert/strict';
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { test, vi } from 'vitest';
+import { beforeEach, test, vi } from 'vitest';
 
-import { BotList } from '@/modules/bots';
+import { BotCatalogProvider, BotChatTabs, BotList } from '@/modules/bots';
 import { api } from '@/shared/api';
 
 const translate = (key: string) => key;
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: translate }) }));
 
-const bot = { id: 'a', sessionId: 'chat1', name: 'Reviewer', provider: 'codex' };
-const details = { ...bot, revision: 'revision', role: 'Review releases', memory: 'One change at a time' };
+const bot = { model: 'test-model', effort: 'high', homePath: '/bot', id: 'a', sessionId: 'chat1', name: 'Reviewer', provider: 'codex' };
+const details = { ...bot, projectIds: [], revision: 'revision', role: 'Review releases', memory: 'One change at a time' };
 const ok = (data: unknown) => new Response(JSON.stringify({ success: true, data }));
 
-test('creating a bot opens its Home Chat and a fresh chat uses the new session ID', async () => {
+beforeEach(() => {
+  vi.spyOn(api.providers, 'models').mockImplementation(async () => ok({ models: {
+    OPTIONS: [{ value: 'test-model', label: 'Demo', effort: { values: [{ value: 'high' }, { value: 'low' }] } }],
+  } }));
+});
+
+test('creating a bot opens its Home Chat and reopening it keeps the same session', async () => {
   vi.spyOn(api.bots, 'list').mockResolvedValue(ok([]));
   const create = vi.spyOn(api.bots, 'create').mockResolvedValue(ok(bot));
   const chat = vi.spyOn(api.bots, 'chat').mockResolvedValueOnce(ok(bot)).mockResolvedValueOnce(ok({ ...bot, sessionId: 'chat2' }));
   const open = vi.fn();
-  render(<BotList onOpen={open} />);
+  render(<BotCatalogProvider><BotList onOpen={open} /></BotCatalogProvider>);
   const createButton = screen.getByRole('button', { name: 'create' });
   await waitFor(() => assert.ok(!createButton.hasAttribute('disabled')));
   fireEvent.click(createButton);
   fireEvent.change(screen.getByLabelText('name'), { target: { value: bot.name } });
   fireEvent.change(screen.getByLabelText('agent'), { target: { value: 'codex' } });
+  await screen.findByText('Demo');
+  fireEvent.change(screen.getByLabelText('model'), { target: { value: 'test-model' } });
+  fireEvent.change(screen.getByLabelText('effort'), { target: { value: 'high' } });
   fireEvent.change(screen.getByLabelText('role'), { target: { value: details.role } });
   fireEvent.click(screen.getByRole('button', { name: 'start' }));
   await waitFor(() => assert.equal(open.mock.calls.length, 1));
-  assert.deepEqual(create.mock.calls[0][0], { name: bot.name, provider: 'codex', role: details.role, memory: '' });
+  assert.deepEqual(create.mock.calls[0][0], { name: bot.name, provider: 'codex', role: details.role, memory: '', projectIds: [], model: 'test-model', effort: 'high' });
   fireEvent.click(screen.getByText(bot.name));
   await waitFor(() => assert.equal(open.mock.calls.length, 2));
-  fireEvent.click(screen.getByRole('button', { name: 'fresh' }));
-  await waitFor(() => assert.equal(open.mock.calls.length, 3));
-  assert.deepEqual(chat.mock.calls, [['a', false], ['a', true]]);
-  assert.deepEqual(open.mock.calls, [['chat1'], ['chat1'], ['chat2']]);
+  assert.deepEqual(chat.mock.calls, [['a', false]]);
+  assert.deepEqual(open.mock.calls, [['chat1'], ['chat1']]);
 });
 
 test('editing preserves the revision and removing a bot requires confirmation', async () => {
@@ -41,13 +48,13 @@ test('editing preserves the revision and removing a bot requires confirmation', 
   vi.spyOn(api.bots, 'details').mockImplementation(async () => ok(details));
   const update = vi.spyOn(api.bots, 'update').mockResolvedValue(ok(bot));
   const remove = vi.spyOn(api.bots, 'remove').mockResolvedValue(ok({ removed: true }));
-  render(<BotList onOpen={vi.fn()} />);
+  render(<BotCatalogProvider><BotList onOpen={vi.fn()} /></BotCatalogProvider>);
   fireEvent.click(await screen.findByRole('button', { name: 'settings' }));
   fireEvent.change(await screen.findByDisplayValue(details.memory), { target: { value: 'Remember this' } });
   fireEvent.click(screen.getByRole('button', { name: 'save' }));
   await waitFor(() => assert.ok(!screen.queryByRole('dialog')));
   assert.deepEqual(update.mock.calls[0], ['a', {
-    name: bot.name, role: details.role, memory: 'Remember this', revision: details.revision,
+    name: bot.name, role: details.role, memory: 'Remember this', revision: details.revision, projectIds: [], model: 'test-model', effort: 'high',
   }]);
   fireEvent.click(screen.getByRole('button', { name: 'settings' }));
   fireEvent.click(await screen.findByRole('button', { name: 'remove' }));
@@ -63,7 +70,7 @@ test('a missing profile still allows explicit removal without saving empty files
     error: { code: 'BOT_HOME_UNAVAILABLE', message: 'Missing profile' },
   }), { status: 409 }));
   const remove = vi.spyOn(api.bots, 'remove').mockResolvedValue(ok({ removed: true }));
-  render(<BotList onOpen={vi.fn()} />);
+  render(<BotCatalogProvider><BotList onOpen={vi.fn()} /></BotCatalogProvider>);
   fireEvent.click(await screen.findByRole('button', { name: 'settings' }));
   assert.equal((await screen.findByRole('alert')).textContent, 'Missing profile');
   assert.ok(!screen.queryByRole('button', { name: 'save' }));
@@ -71,4 +78,30 @@ test('a missing profile still allows explicit removal without saving empty files
   fireEvent.click(screen.getByRole('button', { name: 'confirm' }));
   await waitFor(() => assert.ok(!screen.queryByText(bot.name)));
   assert.deepEqual(remove.mock.calls, [['a']]);
+});
+
+test('a side chat uses a separate session and preserves the Home Chat', async () => {
+  vi.spyOn(api.bots, 'list').mockResolvedValue(ok([bot]));
+  vi.spyOn(api.bots, 'chats').mockResolvedValue(ok([
+    { sessionId: 'chat1', home: true, title: bot.name, provider: 'codex' },
+    { sessionId: 'chat2', home: false, title: 'Prepare release', provider: 'claude' },
+  ]));
+  const create = vi.spyOn(api.bots, 'startSideChat').mockResolvedValue(ok({ sessionId: 'chat3' }));
+  const open = vi.fn();
+  render(<BotCatalogProvider><BotChatTabs project={{ projectId: 'p', displayName: 'Bot', fullPath: '/bot' }}
+    session={{ id: 'chat2' }} onOpen={open} onRefresh={vi.fn()} /></BotCatalogProvider>);
+  await screen.findByText('Prepare release');
+  assert.equal(sessionStorage.getItem('bot-chat:a'), 'chat2');
+  fireEvent.click(screen.getByText('home'));
+  fireEvent.click(screen.getByRole('button', { name: 'side' }));
+  await screen.findByText('Demo');
+  assert.equal((screen.getByLabelText('model') as HTMLSelectElement).value, 'test-model');
+  assert.equal((screen.getByLabelText('effort') as HTMLSelectElement).value, 'high');
+  fireEvent.change(screen.getByLabelText('effort'), { target: { value: 'low' } });
+  fireEvent.change(screen.getByLabelText('topic'), { target: { value: 'Planning' } });
+  fireEvent.click(screen.getByRole('button', { name: 'startSide' }));
+  await waitFor(() => assert.equal(open.mock.calls.length, 2));
+  assert.deepEqual(open.mock.calls, [['chat1'], ['chat3']]);
+  assert.deepEqual(create.mock.calls, [['a', 'codex', 'Planning', { model: 'test-model', effort: 'low' }]]);
+  sessionStorage.removeItem('bot-chat:a');
 });

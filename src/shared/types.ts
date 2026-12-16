@@ -1756,7 +1756,7 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 export type ProjectSortOrder = 'name' | 'date';
 
 /** Which list the sidebar is currently showing: projects, conversation search results, running sessions or archived items. */
-export type SidebarSearchMode = 'projects' | 'conversations' | 'running' | 'archived';
+export type SidebarSearchMode = 'bots' | 'projects' | 'conversations' | 'running' | 'archived';
 
 /** A Project narrowed to the archived state so archived entries can be listed and restored without being mistaken for active projects. */
 export type ArchivedProjectListItem = Project & { isArchived: true };
@@ -2045,3 +2045,14 @@ type TaskStatus =
 
 /** A TaskMaster task's priority; high, medium and low are the known values and the string fallback tolerates anything else TaskMaster emits. */
 type TaskPriority = 'high' | 'medium' | 'low' | string;
+
+//----------------- BOT WORKSPACES ------------
+/** Initial model and reasoning choice for a bot or one new conversation. Empty model follows the agent. */
+export type BotModelChoice = { model: string; effort: string };
+
+/** A registered bot and its current Home Chat, without the editable role or notes. */
+export type BotSummary = BotModelChoice & { id: string; name: string; provider: LLMProvider; sessionId: string | null; homePath: string };
+
+/** One session in a bot's folder. Side chats never replace the primary Home Chat. */
+export type BotChat = { sessionId: string; provider: LLMProvider; title: string; home: boolean };
+// ---------------------------
