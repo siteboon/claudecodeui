@@ -99,7 +99,7 @@ Visit the **[documentation →](https://cloudcli.ai/docs)** for full configurati
 
 Use Bedrock Runtime for both Claude Code and Codex to pick up newer models as AWS adds them to Runtime. Model availability depends on your AWS account, Region and installed agent CLI.
 
-Claude Code already uses Runtime when `CLAUDE_CODE_USE_BEDROCK=1` is set in its settings or in the CloudCLI server environment.
+Claude Code uses Runtime when `CLAUDE_CODE_USE_BEDROCK=1`. A `"0"` in the `env` block of Claude’s `settings.json` overrides a `1` in the CloudCLI server environment. Change it to `"1"` or remove the entry to inherit the server value.
 
 For Codex, run both commands as the account that runs the CloudCLI server. If the server sets `CODEX_HOME`, export the absolute path to that directory in the shell first. A relative service setting resolves from the service’s working directory. List the Runtime model IDs known to the installed Codex CLI, then replace the example ID with one available in your Region.
 
