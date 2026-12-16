@@ -1,0 +1,11 @@
+name: cloudcli
+version: "1.0.0"
+description: Delegate coding tasks to a self-hosted CloudCLI Agent API.
+requires_env:
+  - CLOUDCLI_API_KEY
+provides_tools:
+  - cloudcli_capabilities
+  - cloudcli_run
+  - cloudcli_continue
+  - cloudcli_status
+  - cloudcli_result

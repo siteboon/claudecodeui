@@ -166,6 +166,10 @@ To use Claude Code's full functionality, you'll need to manually enable tools:
 
 ---
 
+## Agent API integrations
+
+[Delegate tasks from Hermes Agent](examples/hermes/README.md) to a self-hosted CloudCLI server and open the same sessions in the web UI. The example plugin runs inside Hermes.
+
 ## Plugins
 
 CloudCLI has a plugin system that lets you add custom tabs with their own frontend UI and optional Node.js backend. Install plugins from git repos directly in **Settings > Plugins**, or build your own.
