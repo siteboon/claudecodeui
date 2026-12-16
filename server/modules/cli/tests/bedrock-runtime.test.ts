@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -17,8 +17,8 @@ test('bedrock-runtime CLI', async (t) => {
   const codexHome = path.join(fixture, 'codex');
   const sqliteHome = path.join(fixture, 'sqlite');
   await Promise.all([home, project, codexHome, sqliteHome].map((directory) => mkdir(directory)));
-  const sqliteConfig = `sqlite_home = ${JSON.stringify(sqliteHome)}\n`;
-  await writeFile(path.join(codexHome, 'config.toml'), sqliteConfig);
+  const storageConfig = `sqlite_home = ${JSON.stringify(sqliteHome)}\nlog_dir = ${JSON.stringify(sqliteHome)}\n`;
+  await writeFile(path.join(codexHome, 'config.toml'), storageConfig);
 
   const run = (args: string[], env: NodeJS.ProcessEnv = {}) => execFileSync(process.execPath, [
     fileURLToPath(import.meta.resolve('tsx/cli')),
@@ -74,11 +74,14 @@ test('bedrock-runtime CLI', async (t) => {
     const settings = 'codex settings';
     await mkdir(path.join(project, settings));
     const configPath = path.join(project, settings, 'config.toml');
-    await writeFile(configPath, `${sqliteConfig}[projects.${JSON.stringify(project)}]\ntrust_level = "trusted"\n`);
+    await writeFile(configPath, `${storageConfig}[projects.${JSON.stringify(project)}]\ntrust_level = "trusted"\n`);
     await mkdir(path.join(project, '.git'));
     await mkdir(path.join(project, '.codex'));
     await writeFile(path.join(project, '.codex', 'config.toml'), '[invalid TOML');
-    await selectListedModel({ CODEX_HOME: settings }, configPath);
+    const fallback = path.join(fixture, 'fallback');
+    await mkdir(fallback);
+    await selectListedModel({ CODEX_HOME: settings, CODEX_SQLITE_HOME: fallback }, configPath);
+    assert.deepEqual(await readdir(fallback), []);
   });
 
   await t.test('an invalid model tells npx users how to list the IDs', () => {

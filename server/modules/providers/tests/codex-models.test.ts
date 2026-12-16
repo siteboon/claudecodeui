@@ -29,7 +29,7 @@ const runChatCodexCli = async (args: string[]): Promise<string> => {
   const { bin } = sdkRequire('@openai/codex/package.json') as { bin: { codex: string } };
   const codexHome = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-codex-models-'));
   try {
-    await writeFile(path.join(codexHome, 'config.toml'), `sqlite_home = ${JSON.stringify(codexHome)}\n`);
+    await writeFile(path.join(codexHome, 'config.toml'), TOML.stringify({ sqlite_home: codexHome, log_dir: codexHome }));
     return execFileSync(process.execPath, [path.join(path.dirname(packageJsonPath), bin.codex), ...args], {
       encoding: 'utf8',
       env: { ...process.env, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: codexHome },
@@ -46,11 +46,11 @@ const runChatCodexCli = async (args: string[]): Promise<string> => {
 test('migrates the active Codex home to Runtime while keeping explicit AWS settings and unrelated configuration', async () => {
   const codexHome = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-bedrock-runtime-'));
   const configPath = path.join(codexHome, 'config.toml');
-  // A system config can already supply Runtime AWS settings or a SQLite path.
-  // Pin all three in the user layer for this native round trip.
+  // System settings can point Runtime and local storage outside the fixture.
   const before = [
     '# Preserve this comment.',
     `sqlite_home = ${JSON.stringify(codexHome)}`,
+    `log_dir = ${JSON.stringify(codexHome)}`,
     'model_provider = "amazon-bedrock"',
     'model = "openai.gpt-6-astra"',
     'model_reasoning_effort = "high"',
@@ -108,7 +108,8 @@ test('copies an inherited Mantle profile and leaves an inherited Runtime region 
   t.mock.method(codexAppServer, 'resolveCommand', () => ({
     command: process.execPath,
     args: ['--import', import.meta.resolve('tsx/esm'), fixture, batchPath],
-    env: process.env,
+    // The fixture has no project imports and runs outside the test runner's cwd.
+    env: { ...process.env, TSX_TSCONFIG_PATH: undefined },
   }));
 
   const model = 'us.openai.gpt-6-astra';

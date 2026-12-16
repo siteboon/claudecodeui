@@ -1,6 +1,4 @@
 import { execFile } from 'node:child_process';
-import { realpathSync } from 'node:fs';
-import path from 'node:path';
 
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { CodexProviderAuth } from '@/modules/providers/list/codex/codex-auth.provider.js';
@@ -18,6 +16,7 @@ import {
   formatBedrockGeography,
   readObjectRecord,
   readOptionalString,
+  resolveCodexUserConfigCommand,
 } from '@/shared/utils.js';
 
 /** Curated Codex catalog shipped as immutable CloudCLI defaults. */
@@ -185,17 +184,12 @@ const readCodexCliCatalog = (configArgs: string[] = []): Promise<unknown> => new
     return;
   }
 
-  const env = createCodexProcessEnv(cli);
-  if (env.CODEX_HOME && !path.isAbsolute(env.CODEX_HOME)) {
-    // Resolve from the caller's directory, as the app-server does when it writes config.toml.
-    env.CODEX_HOME = realpathSync.native(env.CODEX_HOME);
-  }
+  const { command, cwd, env } = resolveCodexUserConfigCommand(cli.executablePath, createCodexProcessEnv(cli));
   const child = execFile(
-    path.resolve(cli.executablePath),
+    command,
     [...configArgs, 'debug', 'models'],
     {
-      // The catalog uses user config. A project cwd would also load its .codex/config.toml.
-      cwd: path.parse(process.cwd()).root,
+      cwd,
       env,
       timeout: CODEX_CLI_CATALOG_TIMEOUT_MS,
       maxBuffer: CODEX_CLI_CATALOG_MAX_BYTES,

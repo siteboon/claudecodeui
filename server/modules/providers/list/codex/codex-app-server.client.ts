@@ -5,6 +5,7 @@ import readline from 'node:readline';
 import { createCodexProcessEnv, resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import {
   AppError,
+  resolveCodexUserConfigCommand,
   SIDE_CONVERSATION_BOUNDARY_PROMPT,
   SIDE_CONVERSATION_DEVELOPER_INSTRUCTIONS,
   SIDE_QUESTION_ANSWER_SEPARATOR,
@@ -91,14 +92,17 @@ async function withAppServer<T>(
      */
     onExit: (handler: (reason: string) => void) => () => void;
   }) => Promise<T>,
-  signal?: AbortSignal,
+  { signal, userConfigOnly }: { signal?: AbortSignal; userConfigOnly?: boolean } = {},
 ): Promise<T> {
   // Resolved through the exported object, not a module-local function, so
   // tests can replace `codexAppServer.resolveCommand` with a fake app-server
   // script the same way they already replace `forkThread`.
   const launch = codexAppServer.resolveCommand();
-  const child = spawn(launch.command, [...launch.args, 'app-server'], {
-    env: launch.env,
+  const { command, ...options } = userConfigOnly
+    ? resolveCodexUserConfigCommand(launch.command, launch.env)
+    : { command: launch.command, env: launch.env };
+  const child = spawn(command, [...launch.args, 'app-server'], {
+    ...options,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
 
@@ -299,7 +303,7 @@ export const codexAppServer = {
       if (result.status !== 'ok') {
         throw new Error(result.overriddenMetadata?.message ?? 'Codex could not make Bedrock Runtime the active user configuration.');
       }
-    });
+    }, { userConfigOnly: true });
   },
 
   /**
@@ -687,7 +691,7 @@ export const codexAppServer = {
           settle(() => reject(error));
         });
       });
-    }, input.signal).catch((error: unknown) => {
+    }, { signal: input.signal }).catch((error: unknown) => {
       // A dismiss during `initialize` surfaces as the killed child's exit;
       // report it as the abort it was.
       throw input.signal.aborted ? abortedError() : error;
