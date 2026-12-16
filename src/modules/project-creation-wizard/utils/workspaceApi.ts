@@ -1,4 +1,5 @@
 import { api } from '@/shared/api';
+import { getNormalizedGithubUrls } from '@/modules/project-creation-wizard/utils/pathUtils';
 import type { FolderSuggestion, GithubTokenCredential, TokenMode } from '@/shared/types';
 
 type CredentialsResponse = {
@@ -46,7 +47,8 @@ type CloneProgressEvent = {
 
 type CloneWorkspaceParams = {
   workspacePath: string;
-  githubUrl: string;
+  githubUrl?: string;
+  githubUrls?: string[];
   tokenMode: TokenMode;
   selectedGithubToken: string;
   newGithubToken: string;
@@ -154,16 +156,30 @@ type StartCloneResponse = {
 const startClone = async ({
   workspacePath,
   githubUrl,
+  githubUrls,
   tokenMode,
   selectedGithubToken,
   newGithubToken,
 }: CloneWorkspaceParams) => {
-  const response = await api.startProjectClone({
-    path: workspacePath.trim(),
-    githubUrl: githubUrl.trim(),
-    githubTokenId: tokenMode === 'stored' && selectedGithubToken ? Number(selectedGithubToken) : null,
-    newGithubToken: tokenMode === 'new' ? newGithubToken.trim() : null,
-  });
+  const normalizedUrls = Array.isArray(githubUrls)
+    ? getNormalizedGithubUrls(githubUrls)
+    : (githubUrl?.trim() ? [githubUrl.trim()] : []);
+
+  const payload = normalizedUrls.length > 1
+    ? {
+        path: workspacePath.trim(),
+        githubUrls: normalizedUrls,
+        githubTokenId: tokenMode === 'stored' && selectedGithubToken ? Number(selectedGithubToken) : null,
+        newGithubToken: tokenMode === 'new' ? newGithubToken.trim() : null,
+      }
+    : {
+        path: workspacePath.trim(),
+        githubUrl: normalizedUrls[0] ?? '',
+        githubTokenId: tokenMode === 'stored' && selectedGithubToken ? Number(selectedGithubToken) : null,
+        newGithubToken: tokenMode === 'new' ? newGithubToken.trim() : null,
+      };
+
+  const response = await api.startProjectClone(payload);
   const data = await parseJson<StartCloneResponse>(response);
 
   if (!response.ok || !data.cloneId) {
@@ -206,19 +222,22 @@ const streamCloneProgress = (
         }
 
         if (payload.type === 'error') {
-          settle(() => reject(new Error(payload.message || 'Failed to clone repository')));
+          settle(() => reject(new Error(payload.message || 'Clone failed')));
         }
-      } catch (error) {
-        console.error('Error parsing clone progress event:', error);
+      } catch {
+        // Ignore malformed SSE chunks and continue listening.
       }
     };
 
     eventSource.onerror = () => {
-      settle(() => reject(new Error('Connection lost during clone')));
+      settle(() => reject(new Error('Connection lost while cloning repository')));
     };
   });
 
 export const cloneWorkspaceWithProgress = async (
   params: CloneWorkspaceParams,
   handlers: CloneProgressHandlers,
-) => streamCloneProgress(await startClone(params), handlers);
+) => {
+  const cloneId = await startClone(params);
+  return streamCloneProgress(cloneId, handlers);
+};

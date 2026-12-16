@@ -11,10 +11,17 @@ import { AppError, validateWorkspacePath } from '@/shared/utils.js';
 
 type CloneProjectInput = {
   workspacePath: string;
-  githubUrl: string;
+  githubUrl?: string;
+  githubUrls?: string[];
   githubTokenId?: number | null;
   newGithubToken?: string | null;
   userId: number | string;
+};
+
+type CloneTarget = {
+  url: string;
+  repoName: string;
+  clonePath: string;
 };
 
 type CloneCompletePayload = {
@@ -202,29 +209,16 @@ function isParsableUrl(url: string): boolean {
   }
 }
 
-export async function startCloneProject(
-  input: CloneProjectInput,
-  handlers: CloneProjectEventHandlers,
-  dependencyOverrides: Partial<CloneProjectDependencies> = {},
-): Promise<CloneProjectOperation> {
-  const dependencies = { ...defaultDependencies, ...dependencyOverrides };
-  const normalizedWorkspacePath = input.workspacePath.trim();
-  const normalizedGithubUrl = input.githubUrl.trim();
-
-  if (!normalizedWorkspacePath) {
-    throw new AppError('workspacePath and githubUrl are required', {
-      code: 'WORKSPACE_PATH_REQUIRED',
-      statusCode: 400,
-    });
+function normalizeGithubUrls(input: CloneProjectInput): string[] {
+  if (Array.isArray(input.githubUrls)) {
+    return input.githubUrls.map((url) => url.trim()).filter((url) => url.length > 0);
   }
 
-  if (!normalizedGithubUrl) {
-    throw new AppError('workspacePath and githubUrl are required', {
-      code: 'GITHUB_URL_REQUIRED',
-      statusCode: 400,
-    });
-  }
+  const singleUrl = typeof input.githubUrl === 'string' ? input.githubUrl.trim() : '';
+  return singleUrl ? [singleUrl] : [];
+}
 
+function validateGithubUrl(normalizedGithubUrl: string): void {
   if (normalizedGithubUrl.startsWith('-')) {
     throw new AppError('Invalid githubUrl', {
       code: 'INVALID_GITHUB_URL',
@@ -249,6 +243,105 @@ export async function startCloneProject(
       code: 'GITHUB_URL_CARRIES_CREDENTIALS',
       statusCode: 400,
     });
+  }
+}
+
+function extractRepoName(normalizedGithubUrl: string): string {
+  const sanitizedGithubUrl = normalizedGithubUrl.replace(/\/+$/, '').replace(/\.git$/, '');
+  return sanitizedGithubUrl.split(/[/:]/).pop() || 'repository';
+}
+
+function runGitCloneProcess(
+  target: CloneTarget,
+  environment: NodeJS.ProcessEnv,
+  dependencies: CloneProjectDependencies,
+  onProgress: (message: string) => void,
+  onProcessStarted: (gitProcess: GitCloneProcess) => void,
+): Promise<void> {
+  const gitProcess = dependencies.spawnGitClone(target.url, target.clonePath, environment);
+  onProcessStarted(gitProcess);
+
+  let lastError = '';
+
+  // `git clone --progress` writes every byte of its progress to stderr. Git
+  // was handed a credential-free URL, so each chunk is forwarded as it arrives.
+  gitProcess.stdout?.on('data', (data: Buffer | string) => {
+    const message = data.toString().trim();
+    if (message) {
+      onProgress(message);
+    }
+  });
+
+  gitProcess.stderr?.on('data', (data: Buffer | string) => {
+    const message = data.toString().trim();
+    if (message) {
+      lastError = message;
+      onProgress(message);
+    }
+  });
+
+  return new Promise<void>((resolve, reject) => {
+    gitProcess.on('close', (code) => {
+      if (code === 0) {
+        resolve();
+        return;
+      }
+
+      reject(
+        new AppError(resolveCloneFailureMessage(lastError), {
+          code: 'GIT_CLONE_FAILED',
+          statusCode: 500,
+        }),
+      );
+    });
+
+    gitProcess.on('error', (error) => {
+      if (error.code === 'ENOENT') {
+        reject(
+          new AppError('Git is not installed or not in PATH', {
+            code: 'GIT_NOT_FOUND',
+            statusCode: 500,
+          }),
+        );
+        return;
+      }
+
+      reject(
+        new AppError(error.message, {
+          code: 'GIT_EXECUTION_FAILED',
+          statusCode: 500,
+        }),
+      );
+    });
+  });
+}
+
+/** Used by project-clone.routes to clone one or more GitHub repositories into a workspace and register the project. */
+export async function startCloneProject(
+  input: CloneProjectInput,
+  handlers: CloneProjectEventHandlers,
+  dependencyOverrides: Partial<CloneProjectDependencies> = {},
+): Promise<CloneProjectOperation> {
+  const dependencies = { ...defaultDependencies, ...dependencyOverrides };
+  const normalizedWorkspacePath = input.workspacePath.trim();
+  const normalizedGithubUrls = normalizeGithubUrls(input);
+
+  if (!normalizedWorkspacePath) {
+    throw new AppError('workspacePath and githubUrl are required', {
+      code: 'WORKSPACE_PATH_REQUIRED',
+      statusCode: 400,
+    });
+  }
+
+  if (normalizedGithubUrls.length === 0) {
+    throw new AppError('workspacePath and githubUrl are required', {
+      code: 'GITHUB_URL_REQUIRED',
+      statusCode: 400,
+    });
+  }
+
+  for (const url of normalizedGithubUrls) {
+    validateGithubUrl(url);
   }
 
   const pathValidation = await dependencies.validatePath(normalizedWorkspacePath);
@@ -286,106 +379,115 @@ export async function startCloneProject(
     githubToken = input.newGithubToken.trim();
   }
 
-  const sanitizedGithubUrl = normalizedGithubUrl.replace(/\/+$/, '').replace(/\.git$/, '');
-  const repoName = sanitizedGithubUrl.split('/').pop() || 'repository';
-  const clonePath = path.join(absolutePath, repoName);
+  const seenRepoNames = new Set<string>();
+  const cloneTargets: CloneTarget[] = [];
 
-  if (await dependencies.pathExists(clonePath)) {
-    throw new AppError(
-      `Directory "${repoName}" already exists. Please choose a different location or remove the existing directory.`,
-      {
-        code: 'CLONE_TARGET_ALREADY_EXISTS',
-        statusCode: 409,
-      },
-    );
+  for (const url of normalizedGithubUrls) {
+    const repoName = extractRepoName(url);
+    const repoKey = repoName.toLowerCase();
+    if (seenRepoNames.has(repoKey)) {
+      throw new AppError(
+        `Duplicate repository name "${repoName}". Each repository in a workspace must have a unique name.`,
+        {
+          code: 'DUPLICATE_CLONE_TARGET',
+          statusCode: 400,
+        },
+      );
+    }
+    seenRepoNames.add(repoKey);
+
+    const clonePath = path.join(absolutePath, repoName);
+    if (await dependencies.pathExists(clonePath)) {
+      throw new AppError(
+        `Directory "${repoName}" already exists. Please choose a different location or remove the existing directory.`,
+        {
+          code: 'CLONE_TARGET_ALREADY_EXISTS',
+          statusCode: 409,
+        },
+      );
+    }
+
+    cloneTargets.push({ url, repoName, clonePath });
   }
 
-  handlers.onProgress(`Cloning into '${repoName}'...`);
-  const gitProcess = dependencies.spawnGitClone(
-    normalizedGithubUrl,
-    clonePath,
-    buildGitCloneEnvironment(githubToken),
-  );
-  let lastError = '';
+  const gitEnvironment = buildGitCloneEnvironment(githubToken);
+  const isMultiRepo = cloneTargets.length > 1;
+  let activeGitProcess: GitCloneProcess | null = null;
+  let cancelled = false;
 
-  // `git clone --progress` writes every byte of its progress to stderr. Git
-  // was handed a credential-free URL, so each chunk is forwarded as it arrives.
-  gitProcess.stdout?.on('data', (data: Buffer | string) => {
-    const message = data.toString().trim();
-    if (message) {
-      handlers.onProgress(message);
-    }
-  });
+  const waitForCompletion = (async () => {
+    const clonedPaths: string[] = [];
 
-  gitProcess.stderr?.on('data', (data: Buffer | string) => {
-    const message = data.toString().trim();
-    if (message) {
-      lastError = message;
-      handlers.onProgress(message);
-    }
-  });
-
-  const waitForCompletion = new Promise<void>((resolve, reject) => {
-    gitProcess.on('close', async (code) => {
-      if (code === 0) {
-        try {
-          const createdProject = await dependencies.registerProject(clonePath, repoName);
-          handlers.onComplete({
-            project: createdProject.project,
-            message: 'Repository cloned successfully',
-          });
-          resolve();
-        } catch (error) {
-          reject(
-            new AppError(`Clone succeeded but failed to add project: ${resolveErrorMessage(error)}`, {
-              code: 'CLONE_PROJECT_REGISTRATION_FAILED',
-              statusCode: 500,
-            }),
-          );
-        }
-        return;
-      }
-
-      const errorMessage = resolveCloneFailureMessage(lastError);
-
-      try {
-        await dependencies.removePath(clonePath);
-      } catch (cleanupError) {
-        dependencies.logError('Failed to clean up after clone failure:', cleanupError);
-      }
-
-      reject(
-        new AppError(errorMessage, {
+    for (let index = 0; index < cloneTargets.length; index += 1) {
+      const target = cloneTargets[index]!;
+      if (cancelled) {
+        throw new AppError('Git clone cancelled', {
           code: 'GIT_CLONE_FAILED',
           statusCode: 500,
-        }),
-      );
-    });
-
-    gitProcess.on('error', (error) => {
-      if (error.code === 'ENOENT') {
-        reject(
-          new AppError('Git is not installed or not in PATH', {
-            code: 'GIT_NOT_FOUND',
-            statusCode: 500,
-          }),
-        );
-        return;
+        });
       }
 
-      reject(
-        new AppError(error.message, {
-          code: 'GIT_EXECUTION_FAILED',
-          statusCode: 500,
-        }),
-      );
-    });
-  });
+      const progressPrefix = isMultiRepo ? `[${index + 1}/${cloneTargets.length}] ` : '';
+      handlers.onProgress(`${progressPrefix}Cloning into '${target.repoName}'...`);
+
+      try {
+        await runGitCloneProcess(
+          target,
+          gitEnvironment,
+          dependencies,
+          (message) => handlers.onProgress(`${progressPrefix}${message}`),
+          (gitProcess) => {
+            activeGitProcess = gitProcess;
+            if (cancelled) {
+              gitProcess.kill();
+            }
+          },
+        );
+        activeGitProcess = null;
+        clonedPaths.push(target.clonePath);
+      } catch (error) {
+        activeGitProcess = null;
+        // Clean up the failed directory and any repositories cloned earlier in the same batch.
+        const pathsToClean = [...clonedPaths, target.clonePath];
+        for (const targetPath of pathsToClean) {
+          try {
+            await dependencies.removePath(targetPath);
+          } catch (cleanupError) {
+            dependencies.logError('Failed to clean up after clone failure:', cleanupError);
+          }
+        }
+        throw error;
+      }
+    }
+
+    // Single-repo clones register the cloned directory itself (existing behavior);
+    // multi-repo clones register the parent workspace so all repos are visible in one session.
+    const registeredPath = isMultiRepo ? absolutePath : cloneTargets[0]!.clonePath;
+    const registeredName = isMultiRepo
+      ? path.basename(absolutePath) || 'workspace'
+      : cloneTargets[0]!.repoName;
+
+    try {
+      const createdProject = await dependencies.registerProject(registeredPath, registeredName);
+      handlers.onComplete({
+        project: createdProject.project,
+        message: isMultiRepo
+          ? `${cloneTargets.length} repositories cloned successfully`
+          : 'Repository cloned successfully',
+      });
+    } catch (error) {
+      throw new AppError(`Clone succeeded but failed to add project: ${resolveErrorMessage(error)}`, {
+        code: 'CLONE_PROJECT_REGISTRATION_FAILED',
+        statusCode: 500,
+      });
+    }
+  })();
 
   return {
     waitForCompletion,
     cancel: () => {
-      gitProcess.kill();
+      cancelled = true;
+      activeGitProcess?.kill();
     },
   };
 }
