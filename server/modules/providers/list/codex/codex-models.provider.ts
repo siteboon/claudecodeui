@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import os from 'node:os';
+import { realpathSync } from 'node:fs';
+import path from 'node:path';
 
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { CodexProviderAuth } from '@/modules/providers/list/codex/codex-auth.provider.js';
@@ -184,12 +185,18 @@ const readCodexCliCatalog = (configArgs: string[] = []): Promise<unknown> => new
     return;
   }
 
+  const env = createCodexProcessEnv(cli);
+  if (env.CODEX_HOME && !path.isAbsolute(env.CODEX_HOME)) {
+    // Resolve from the caller's directory, as the app-server does when it writes config.toml.
+    env.CODEX_HOME = realpathSync.native(env.CODEX_HOME);
+  }
   const child = execFile(
-    cli.executablePath,
+    path.resolve(cli.executablePath),
     [...configArgs, 'debug', 'models'],
     {
-      cwd: os.homedir(),
-      env: createCodexProcessEnv(cli),
+      // The catalog uses user config. A project cwd would also load its .codex/config.toml.
+      cwd: path.parse(process.cwd()).root,
+      env,
       timeout: CODEX_CLI_CATALOG_TIMEOUT_MS,
       maxBuffer: CODEX_CLI_CATALOG_MAX_BYTES,
     },
@@ -278,7 +285,7 @@ export async function configureCodexBedrockRuntime(model?: string): Promise<stri
     return ids;
   }
   if (!ids.includes(model)) {
-    throw new Error(`Codex does not list "${model}" for Bedrock Runtime. Run "cloudcli bedrock-runtime" to list its model IDs.`);
+    throw new Error(`Codex does not list "${model}" for Bedrock Runtime. Run the same command without a model ID to see the list.`);
   }
   await codexAppServer.setBedrockRuntimeModel(model);
 }

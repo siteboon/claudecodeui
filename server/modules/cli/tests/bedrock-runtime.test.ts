@@ -1,24 +1,41 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-test('bedrock-runtime lists Codex models without opening the CloudCLI database', async (t) => {
-  const home = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-bedrock-cli-'));
-  t.after(() => rm(home, { recursive: true, force: true }));
+import TOML from '@iarna/toml';
 
-  const listModels = (databasePath: string) => execFileSync(process.execPath, [
+test('bedrock-runtime CLI', async (t) => {
+  const fixture = await realpath(await mkdtemp(path.join(os.tmpdir(), 'cloudcli-bedrock-cli-')));
+  t.after(() => rm(fixture, { recursive: true, force: true }));
+  const home = path.join(fixture, 'home');
+  const project = path.join(fixture, 'project');
+  const codexHome = path.join(fixture, 'codex');
+  const sqliteHome = path.join(fixture, 'sqlite');
+  await Promise.all([home, project, codexHome, sqliteHome].map((directory) => mkdir(directory)));
+  const sqliteConfig = `sqlite_home = ${JSON.stringify(sqliteHome)}\n`;
+  await writeFile(path.join(codexHome, 'config.toml'), sqliteConfig);
+
+  const run = (args: string[], env: NodeJS.ProcessEnv = {}) => execFileSync(process.execPath, [
     fileURLToPath(import.meta.resolve('tsx/cli')),
-    '--tsconfig', 'server/tsconfig.json',
-    'server/modules/cli/cli.ts', 'bedrock-runtime',
+    '--tsconfig', fileURLToPath(new URL('../../../tsconfig.json', import.meta.url)),
+    fileURLToPath(new URL('../cli.ts', import.meta.url)), 'bedrock-runtime', ...args,
   ], {
-    cwd: fileURLToPath(new URL('../../../../', import.meta.url)),
-    // Use the bundled Codex and an empty home so the developer's config cannot affect the catalog.
-    env: { ...process.env, PATH: '', HOME: home, USERPROFILE: home, CODEX_HOME: home, DATABASE_PATH: databasePath },
+    cwd: project,
+    env: {
+      ...process.env,
+      PATH: '', // Exercise the bundled Codex.
+      HOME: home,
+      USERPROFILE: home,
+      CODEX_HOME: codexHome,
+      CODEX_SQLITE_HOME: sqliteHome,
+      DATABASE_PATH: path.join(fixture, 'auth.db'),
+      ...env,
+    },
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 30_000,
@@ -26,7 +43,7 @@ test('bedrock-runtime lists Codex models without opening the CloudCLI database',
 
   await t.test('a fresh installation leaves auth.db absent', () => {
     const databaseDirectory = path.join(home, '.cloudcli');
-    assert.match(listModels(path.join(databaseDirectory, 'auth.db')), /^\S+\.openai\.\S+$/m);
+    assert.match(run([], { DATABASE_PATH: path.join(databaseDirectory, 'auth.db') }), /^\S+\.openai\.\S+$/m);
     assert.equal(existsSync(databaseDirectory), false);
   });
 
@@ -34,7 +51,37 @@ test('bedrock-runtime lists Codex models without opening the CloudCLI database',
     const databasePath = path.join(home, 'invalid.db');
     const contents = 'This file is not a SQLite database.';
     await writeFile(databasePath, contents);
-    assert.match(listModels(databasePath), /^\S+\.openai\.\S+$/m);
+    assert.match(run([], { DATABASE_PATH: databasePath }), /^\S+\.openai\.\S+$/m);
     assert.equal(await readFile(databasePath, 'utf8'), contents);
+  });
+
+  const selectListedModel = async (env: NodeJS.ProcessEnv, configPath: string) => {
+    const model = run([], env).split(/\r?\n/).find((line) => /^\S+\.openai\.\S+$/.test(line));
+    assert.ok(model, 'The catalog must list a Runtime model');
+    run([model], env);
+    const config = TOML.parse(await readFile(configPath, 'utf8'));
+    assert.equal(config.model_provider, 'amazon-bedrock-runtime');
+    assert.equal(config.model, model);
+  };
+
+  await t.test('lists and selects a model with CODEX_HOME and no account home directory', async () => {
+    const missingHome = path.join(fixture, 'nonexistent');
+    await selectListedModel({ HOME: missingHome, USERPROFILE: missingHome }, path.join(codexHome, 'config.toml'));
+    assert.equal(existsSync(missingHome), false);
+  });
+
+  await t.test('resolves a relative CODEX_HOME from the caller and ignores project configuration', async () => {
+    const settings = 'codex settings';
+    await mkdir(path.join(project, settings));
+    const configPath = path.join(project, settings, 'config.toml');
+    await writeFile(configPath, `${sqliteConfig}[projects.${JSON.stringify(project)}]\ntrust_level = "trusted"\n`);
+    await mkdir(path.join(project, '.git'));
+    await mkdir(path.join(project, '.codex'));
+    await writeFile(path.join(project, '.codex', 'config.toml'), '[invalid TOML');
+    await selectListedModel({ CODEX_HOME: settings }, configPath);
+  });
+
+  await t.test('an invalid model tells npx users how to list the IDs', () => {
+    assert.throws(() => run(['invalid.model']), /Run the same command without a model ID/);
   });
 });
