@@ -29,9 +29,10 @@ const runChatCodexCli = async (args: string[]): Promise<string> => {
   const { bin } = sdkRequire('@openai/codex/package.json') as { bin: { codex: string } };
   const codexHome = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-codex-models-'));
   try {
+    await writeFile(path.join(codexHome, 'config.toml'), `sqlite_home = ${JSON.stringify(codexHome)}\n`);
     return execFileSync(process.execPath, [path.join(path.dirname(packageJsonPath), bin.codex), ...args], {
       encoding: 'utf8',
-      env: { ...process.env, CODEX_HOME: codexHome },
+      env: { ...process.env, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: codexHome },
       // Piped, not inherited: the CLI warns on stderr that it skips its helper
       // binaries under a temp CODEX_HOME, which these commands do not need.
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -42,13 +43,14 @@ const runChatCodexCli = async (args: string[]): Promise<string> => {
   }
 };
 
-test('migrates the active Codex home to Runtime while keeping AWS settings and unrelated configuration', async () => {
+test('migrates the active Codex home to Runtime while keeping explicit AWS settings and unrelated configuration', async () => {
   const codexHome = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-bedrock-runtime-'));
-  const previousHome = process.env.CODEX_HOME;
-  process.env.CODEX_HOME = codexHome;
   const configPath = path.join(codexHome, 'config.toml');
+  // A system config can already supply Runtime AWS settings or a SQLite path.
+  // Pin all three in the user layer for this native round trip.
   const before = [
     '# Preserve this comment.',
+    `sqlite_home = ${JSON.stringify(codexHome)}`,
     'model_provider = "amazon-bedrock"',
     'model = "openai.gpt-6-astra"',
     'model_reasoning_effort = "high"',
@@ -56,10 +58,17 @@ test('migrates the active Codex home to Runtime while keeping AWS settings and u
     'profile = "example"',
     'region = "us-east-1"',
     '[model_providers.amazon-bedrock-runtime.aws]',
+    'profile = "runtime-profile"',
     'region = "us-west-2"',
     '',
   ].join('\n');
+  const previousHomes = {
+    CODEX_HOME: process.env.CODEX_HOME,
+    CODEX_SQLITE_HOME: process.env.CODEX_SQLITE_HOME,
+  };
   try {
+    process.env.CODEX_HOME = codexHome;
+    process.env.CODEX_SQLITE_HOME = codexHome;
     await writeFile(configPath, before);
     const ids = await configureCodexBedrockRuntime();
     const model = 'us.openai.gpt-6-astra';
@@ -68,9 +77,9 @@ test('migrates the active Codex home to Runtime while keeping AWS settings and u
     assert.equal(await readFile(configPath, 'utf8'), before);
 
     await configureCodexBedrockRuntime(model);
-    const auth = new CodexProviderAuth();
-    const models = new CodexProviderModels();
-    assert.deepEqual(await auth.readBedrockTarget(), { endpoint: 'runtime', profile: 'example', region: 'us-west-2' });
+    const auth = new CodexProviderAuth(path.join(codexHome, 'system.toml'));
+    const models = new CodexProviderModels({ readConfiguredModel: () => auth.readConfiguredModel() });
+    assert.deepEqual(await auth.readBedrockTarget(), { endpoint: 'runtime', profile: 'runtime-profile', region: 'us-west-2' });
     assert.equal((await models.getCurrentActiveModel()).model, model);
     const after = await readFile(configPath, 'utf8');
     assert.match(after, /# Preserve this comment\./);
@@ -79,52 +88,38 @@ test('migrates the active Codex home to Runtime while keeping AWS settings and u
       ...config,
       model_provider: 'amazon-bedrock-runtime',
       model,
-      model_providers: {
-        'amazon-bedrock': { aws: { profile: 'example', region: 'us-east-1' } },
-        'amazon-bedrock-runtime': { aws: { profile: 'example', region: 'us-west-2' } },
-      },
     });
     await configureCodexBedrockRuntime(model);
     assert.equal(await readFile(configPath, 'utf8'), after);
   } finally {
-    if (previousHome === undefined) delete process.env.CODEX_HOME;
-    else process.env.CODEX_HOME = previousHome;
+    for (const [key, value] of Object.entries(previousHomes)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     await rm(codexHome, { recursive: true, force: true });
   }
 });
 
 test('copies an inherited Mantle profile and leaves an inherited Runtime region in its own layer', async (t) => {
-  const codexHome = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-bedrock-layers-'));
-  t.after(() => rm(codexHome, { recursive: true, force: true }));
-  const configPath = path.join(codexHome, 'config.toml');
-  await writeFile(configPath, [
-    'model_provider = "amazon-bedrock"',
-    '[model_providers.amazon-bedrock.aws]',
-    'region = "us-east-1"',
-  ].join('\n'));
-
-  // Supply a second layer through Codex itself without writing a system config.
-  const launch = codexAppServer.resolveCommand();
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-bedrock-layers-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const batchPath = path.join(dir, 'batch.json');
+  const fixture = path.join(import.meta.dirname, 'fixtures', `bedrock-config-rpc${path.extname(import.meta.filename)}`);
   t.mock.method(codexAppServer, 'resolveCommand', () => ({
-    ...launch,
-    args: [
-      ...launch.args,
-      '-c', 'model_providers.amazon-bedrock.aws.profile="inherited"',
-      '-c', 'model_providers.amazon-bedrock-runtime.aws.region="us-west-2"',
-    ],
-    env: { ...launch.env, CODEX_HOME: codexHome },
+    command: process.execPath,
+    args: ['--import', import.meta.resolve('tsx/esm'), fixture, batchPath],
+    env: process.env,
   }));
 
   const model = 'us.openai.gpt-6-astra';
   await codexAppServer.setBedrockRuntimeModel(model);
-  const config = TOML.parse(await readFile(configPath, 'utf8'));
-  assert.deepEqual(config, {
-    model_provider: 'amazon-bedrock-runtime',
-    model,
-    model_providers: {
-      'amazon-bedrock': { aws: { region: 'us-east-1' } },
-      'amazon-bedrock-runtime': { aws: { profile: 'inherited' } },
-    },
+  assert.deepEqual(JSON.parse(await readFile(batchPath, 'utf8')), {
+    expectedVersion: 'user-version',
+    edits: [
+      { keyPath: 'model_provider', value: 'amazon-bedrock-runtime', mergeStrategy: 'replace' },
+      { keyPath: 'model', value: model, mergeStrategy: 'replace' },
+      { keyPath: 'model_providers.amazon-bedrock-runtime.aws.profile', value: 'inherited', mergeStrategy: 'replace' },
+    ],
   });
 });
 
