@@ -38,6 +38,7 @@
     "defaultsHint": "Used for new chats only. You can change the model and effort in each chat.",
     "modelsFailed": "Could not load models. You can still use the agent default.",
     "templates": {
+      "label": "Role presets",
       "reviewer": "Code reviewer",
       "reviewerRole": "Check proposed changes for regressions. Cite affected files and suggest a test for each finding.",
       "planner": "Project manager",

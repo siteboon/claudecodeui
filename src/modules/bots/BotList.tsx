@@ -150,14 +150,17 @@ export function BotList({ selectedPath, search = '', projects = [], onOpen }: Bo
               {removing ? <p className="text-sm">{t('keep', { name: draft.name })}</p> : (
                 <>
                   {!draft.id && !draft.role && (
-                    <div className="flex flex-wrap gap-1">
-                      {['reviewer', 'planner', 'writer'].map((key) => (
-                        <Button key={key} type="button" size="sm" variant="outline"
-                          onClick={() => setDraft({ ...draft, name: draft.name || t('templates.' + key), role: t('templates.' + key + 'Role') })}>
-                          {t('templates.' + key)}
-                        </Button>
-                      ))}
-                    </div>
+                    <fieldset className="min-w-0 space-y-2">
+                      <legend className="text-sm font-medium">{t('templates.label')}</legend>
+                      <div className="flex flex-wrap gap-1">
+                        {['reviewer', 'planner', 'writer'].map((key) => (
+                          <Button key={key} type="button" size="sm" variant="outline"
+                            onClick={() => setDraft({ ...draft, name: draft.name || t('templates.' + key), role: t('templates.' + key + 'Role') })}>
+                            {t('templates.' + key)}
+                          </Button>
+                        ))}
+                      </div>
+                    </fieldset>
                   )}
                   <div className="grid gap-3 sm:grid-cols-[1fr_10rem]">
                     <label className="space-y-1 text-sm font-medium">
