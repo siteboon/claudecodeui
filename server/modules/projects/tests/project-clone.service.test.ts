@@ -614,6 +614,53 @@ test('startCloneProject clones multiple repositories sequentially and registers 
   });
 });
 
+test('startCloneProject preserves a destination created during an earlier clone and cleans up cloned repositories', async () => {
+  const existingPaths = new Set<string>();
+  const removedPaths: string[] = [];
+
+  const operation = await startCloneProject(
+    {
+      workspacePath: '/workspace/root',
+      githubUrls: [
+        'https://github.com/example/frontend.git',
+        'https://github.com/example/backend.git',
+      ],
+      userId: 1,
+    },
+    {
+      onProgress: () => undefined,
+      onComplete: () => undefined,
+    },
+    buildDependencies({
+      pathExists: async (targetPath) => existingPaths.has(targetPath),
+      removePath: async (targetPath) => {
+        removedPaths.push(targetPath);
+        existingPaths.delete(targetPath);
+      },
+      spawnGitClone: (_url, clonePath) => {
+        existingPaths.add(clonePath);
+        existingPaths.add(path.join('/workspace/root', 'backend'));
+        const proc = createMockGitProcess();
+        queueMicrotask(() => {
+          proc.emit('close', 0);
+        });
+        return proc;
+      },
+    }),
+  );
+
+  await assert.rejects(operation.waitForCompletion, (error: unknown) => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.code, 'CLONE_TARGET_ALREADY_EXISTS');
+    assert.equal(error.statusCode, 409);
+    return true;
+  });
+
+  assert.deepEqual(removedPaths, [path.join('/workspace/root', 'frontend')]);
+  assert.equal(existingPaths.has(path.join('/workspace/root', 'frontend')), false);
+  assert.equal(existingPaths.has(path.join('/workspace/root', 'backend')), true);
+});
+
 test('startCloneProject rejects duplicate repository names in a multi-repo request before spawning git', async () => {
   await assert.rejects(
     async () =>

@@ -427,6 +427,23 @@ export async function startCloneProject(
         });
       }
 
+      if (await dependencies.pathExists(target.clonePath)) {
+        for (const clonedPath of clonedPaths) {
+          try {
+            await dependencies.removePath(clonedPath);
+          } catch (cleanupError) {
+            dependencies.logError('Failed to clean up after clone failure:', cleanupError);
+          }
+        }
+        throw new AppError(
+          `Directory "${target.repoName}" already exists. Please choose a different location or remove the existing directory.`,
+          {
+            code: 'CLONE_TARGET_ALREADY_EXISTS',
+            statusCode: 409,
+          },
+        );
+      }
+
       const progressPrefix = isMultiRepo ? `[${index + 1}/${cloneTargets.length}] ` : '';
       handlers.onProgress(`${progressPrefix}Cloning into '${target.repoName}'...`);
 
