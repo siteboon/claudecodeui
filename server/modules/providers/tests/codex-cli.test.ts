@@ -7,6 +7,7 @@ import test from 'node:test';
 
 import {
   createCodexProcessEnv,
+  createCodexSystemConfigPathResolver,
   findUserCodexCli,
   resolveCodexCli,
 } from '@/modules/providers/list/codex/codex-cli.js';
@@ -18,6 +19,20 @@ import {
  */
 
 const POSIX_ONLY = { skip: process.platform === 'win32' ? 'POSIX install layouts and executable bits' : false };
+
+test('Windows system config reads retry a failed known-folder lookup and share the successful result', async () => {
+  let lookups = 0;
+  const resolveConfig = createCodexSystemConfigPathResolver('win32', async () => {
+    if (++lookups === 1) throw new Error('PowerShell timed out');
+    return 'D:\\Données partagées';
+  });
+  const fallback = 'C:\\ProgramData\\OpenAI\\Codex\\config.toml';
+  const relocated = 'D:\\Données partagées\\OpenAI\\Codex\\config.toml';
+  assert.deepEqual(await Promise.all([resolveConfig(), resolveConfig()]), [fallback, fallback]);
+  assert.deepEqual(await Promise.all([resolveConfig(), resolveConfig()]), [relocated, relocated]);
+  assert.equal(await resolveConfig(), relocated);
+  assert.equal(lookups, 2);
+});
 
 const TARGETS: Record<string, { triple: string; platformPackage: string }> = {
   'linux-x64': { triple: 'x86_64-unknown-linux-musl', platformPackage: 'codex-linux-x64' },

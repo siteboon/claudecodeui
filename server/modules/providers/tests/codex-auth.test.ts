@@ -280,6 +280,29 @@ test('readBedrockTarget: Refresh uses the system Runtime settings unless the use
   });
 });
 
+test('a Windows service cannot redirect the Codex system config through the ProgramData environment variable', {
+  skip: process.platform !== 'win32',
+}, async () => {
+  await withTempHome(async (homeDir) => {
+    const override = path.join(homeDir, 'redirected');
+    const directory = path.join(override, 'OpenAI', 'Codex');
+    const overrideProfile = path.basename(homeDir);
+    await mkdir(directory, { recursive: true });
+    await writeFile(path.join(directory, 'config.toml'), bedrockConfig('amazon-bedrock-runtime', overrideProfile));
+    await writeCodexFile(homeDir, 'config.toml', 'model_provider = "amazon-bedrock-runtime"\n');
+    const previous = process.env.ProgramData;
+    process.env.ProgramData = override;
+    try {
+      const target = await new CodexProviderAuth().readBedrockTarget();
+      assert.equal(target?.endpoint, 'runtime');
+      assert.notEqual(target.profile, overrideProfile);
+    } finally {
+      if (previous === undefined) delete process.env.ProgramData;
+      else process.env.ProgramData = previous;
+    }
+  });
+});
+
 test('readBedrockTarget: is null for another model provider and with no config.toml', async () => {
   await withTempHome(async (homeDir) => {
     await withEnv({}, async () => {

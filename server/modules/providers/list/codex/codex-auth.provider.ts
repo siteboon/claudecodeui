@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import TOML from '@iarna/toml';
 
-import { resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
+import { createCodexSystemConfigPathResolver, resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import type { IProviderAuth } from '@/shared/interfaces.js';
 import type { BedrockTarget, CliVersionProbe, ProviderAuthStatus } from '@/shared/types.js';
 import { readObjectRecord, readOptionalString } from '@/shared/utils.js';
@@ -23,12 +23,10 @@ type CodexCredentialsStatus = {
  */
 const CODEX_BEDROCK_PROVIDERS = ['amazon-bedrock', 'amazon-bedrock-runtime'];
 
+const resolveSystemConfigPath = createCodexSystemConfigPathResolver();
+
 export class CodexProviderAuth implements IProviderAuth {
-  constructor(
-    private readonly systemConfigPath = process.platform === 'win32'
-      ? path.join(process.env.ProgramData || 'C:\\ProgramData', 'OpenAI', 'Codex', 'config.toml')
-      : '/etc/codex/config.toml',
-  ) {}
+  constructor(private readonly systemConfigPath?: string) {}
 
   /**
    * Checks whether the Codex CLI that chats run is available, and which version
@@ -75,10 +73,11 @@ export class CodexProviderAuth implements IProviderAuth {
     }
   }
 
-  private readConfigLayers() {
+  private async readConfigLayers() {
+    const systemPath = this.systemConfigPath ?? await resolveSystemConfigPath();
     return Promise.all([
       this.loadConfig(path.join(this.resolveCodexHome(), 'config.toml')),
-      this.loadConfig(this.systemConfigPath),
+      this.loadConfig(systemPath),
     ]);
   }
 
