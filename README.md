@@ -117,7 +117,7 @@ cloudcli bedrock-runtime
 cloudcli bedrock-runtime us.openai.gpt-6-astra
 ```
 
-This sets `model_provider = "amazon-bedrock-runtime"` and the default `model` in the Codex user configuration (`$CODEX_HOME/config.toml`, normally `~/.codex/config.toml`). When migrating from Mantle, it copies the AWS profile and Region into any unset Runtime fields. Open the model library and select **Refresh** to list active inference profiles for your Region.
+This sets `model_provider = "amazon-bedrock-runtime"` and the default `model` in the Codex user configuration (`$CODEX_HOME/config.toml`, normally `~/.codex/config.toml`). If Mantle has an AWS profile or Region that Runtime lacks, the command asks you to choose before switching. Append `--use-runtime-aws` after the model ID to use Runtime settings and AWS defaults. Append `--pin-mantle-aws` to copy Mantle values for fields missing when Codex reads the Runtime configuration. Each copy is a user override that takes precedence over concurrent and later machine changes to that field. Open the model library and select **Refresh** to list active inference profiles for your Region.
 
 Existing Codex chats remember their original provider. To continue one in CloudCLI, choose **Fork session** in the sidebar and select a Runtime model in the fork before sending a message. From a terminal on the server, `codex fork -m <runtime-model-id> <original-thread-id>` does this in one step.
 

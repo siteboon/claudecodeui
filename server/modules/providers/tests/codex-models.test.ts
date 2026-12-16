@@ -100,27 +100,84 @@ test('migrates the active Codex home to Runtime while keeping explicit AWS setti
   }
 });
 
-test('copies an inherited Mantle profile and leaves an inherited Runtime region in its own layer', async (t) => {
+test('Mantle migration honours the owner of each Runtime AWS setting', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-bedrock-layers-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
+  const machinePath = path.join(dir, 'machine.json');
   const batchPath = path.join(dir, 'batch.json');
   const fixture = path.join(import.meta.dirname, 'fixtures', `bedrock-config-rpc${path.extname(import.meta.filename)}`);
   t.mock.method(codexAppServer, 'resolveCommand', () => ({
     command: process.execPath,
-    args: ['--import', import.meta.resolve('tsx/esm'), fixture, batchPath],
+    args: ['--import', import.meta.resolve('tsx/esm'), fixture, machinePath, batchPath],
     // The fixture has no project imports and runs outside the test runner's cwd.
     env: { ...process.env, TSX_TSCONFIG_PATH: undefined },
   }));
 
   const model = 'us.openai.gpt-6-astra';
-  await codexAppServer.setBedrockRuntimeModel(model);
-  assert.deepEqual(JSON.parse(await readFile(batchPath, 'utf8')), {
-    expectedVersion: 'user-version',
-    edits: [
-      { keyPath: 'model_provider', value: 'amazon-bedrock-runtime', mergeStrategy: 'replace' },
-      { keyPath: 'model', value: model, mergeStrategy: 'replace' },
-      { keyPath: 'model_providers.amazon-bedrock-runtime.aws.profile', value: 'inherited', mergeStrategy: 'replace' },
-    ],
+  const selection = [
+    { keyPath: 'model_provider', value: 'amazon-bedrock-runtime', mergeStrategy: 'replace' },
+    { keyPath: 'model', value: model, mergeStrategy: 'replace' },
+  ];
+  const batch = async () => JSON.parse(await readFile(batchPath, 'utf8'));
+  const nextRuntime = { aws: { profile: 'admin-runtime', region: 'us-west-2' } };
+  const setup = async (runtime: object, mantle: object = { aws: { profile: 'inherited-mantle' } }) => {
+    await rm(batchPath, { force: true });
+    await writeFile(machinePath, JSON.stringify({ mantle, runtime, nextRuntime }));
+  };
+
+  for (const [key, runtime] of [
+    ['profile', { aws: { region: 'us-west-2' } }],
+    ['region', { aws: { profile: 'admin-runtime' } }],
+  ] as const) {
+    await t.test(`a missing ${key} requires a choice before any write, and a retry inherits the machine update`, async () => {
+      await setup(runtime);
+      await assert.rejects(codexAppServer.setBedrockRuntimeModel(model), (error: Error) => {
+        assert.match(error.message, new RegExp(key));
+        assert.match(error.message, /--pin-mantle-aws/);
+        assert.match(error.message, /--use-runtime-aws/);
+        return true;
+      });
+      await assert.rejects(batch(), { code: 'ENOENT' });
+      assert.deepEqual(JSON.parse(await readFile(machinePath, 'utf8')).runtime, nextRuntime);
+
+      await codexAppServer.setBedrockRuntimeModel(model);
+      assert.deepEqual(await batch(), { expectedVersion: 'user-version', edits: selection });
+    });
+  }
+
+  await t.test('choosing Runtime leaves both AWS keys available to the concurrent machine writer', async () => {
+    await setup({});
+    await codexAppServer.setBedrockRuntimeModel(model, 'use-runtime');
+    assert.deepEqual(await batch(), { expectedVersion: 'user-version', edits: selection });
+    assert.deepEqual(JSON.parse(await readFile(machinePath, 'utf8')).runtime, nextRuntime);
+  });
+
+  await t.test('pinning copies just the missing effective Mantle field into the user batch', async () => {
+    await setup({ aws: { region: 'us-west-2' } });
+    await codexAppServer.setBedrockRuntimeModel(model, 'pin-mantle');
+    assert.deepEqual(await batch(), {
+      expectedVersion: 'user-version',
+      edits: [...selection, {
+        keyPath: 'model_providers.amazon-bedrock-runtime.aws.profile', value: 'inherited-mantle', mergeStrategy: 'replace',
+      }],
+    });
+  });
+
+  await t.test('a Runtime credential command is an explicit choice of AWS credentials', async () => {
+    await setup({ aws: { credential_export: { command: 'runtime-credentials' }, region: 'us-west-2' } });
+    await codexAppServer.setBedrockRuntimeModel(model);
+    assert.deepEqual(await batch(), { expectedVersion: 'user-version', edits: selection });
+
+    await setup({ auth: { command: 'runtime-token' } });
+    await assert.rejects(codexAppServer.setBedrockRuntimeModel(model), /missing region configured in Mantle/);
+    await assert.rejects(batch(), { code: 'ENOENT' });
+  });
+
+  await t.test('Mantle-only credential helpers leave a configured Runtime migration free to proceed', async () => {
+    const mantle = { aws: { credential_export: { command: 'example-helper' }, auth_refresh: { command: 'aws' } } };
+    await setup(nextRuntime, mantle);
+    await codexAppServer.setBedrockRuntimeModel(model);
+    assert.deepEqual(await batch(), { expectedVersion: 'user-version', edits: selection });
   });
 });
 

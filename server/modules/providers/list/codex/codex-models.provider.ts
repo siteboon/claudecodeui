@@ -4,6 +4,7 @@ import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.
 import { CodexProviderAuth } from '@/modules/providers/list/codex/codex-auth.provider.js';
 import { createCodexProcessEnv, resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import { bedrockModelsService } from '@/modules/providers/services/bedrock-models.service.js';
+import type { BedrockRuntimeAwsChoice } from '@/shared/index.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
   BedrockTarget,
@@ -269,7 +270,10 @@ type CodexProviderModelsDependencies = {
 };
 
 /** Used by the CLI's bedrock-runtime command to list Runtime IDs or select one as the Codex default. */
-export async function configureCodexBedrockRuntime(model?: string): Promise<string[] | void> {
+export async function configureCodexBedrockRuntime(
+  model?: string,
+  awsChoice?: BedrockRuntimeAwsChoice,
+): Promise<string[] | void> {
   const catalog = await readCodexCliCatalog(['-c', 'model_provider="amazon-bedrock-runtime"']);
   const ids = buildCodexBedrockModelOptions(catalog, null).map((option) => option.value);
   if (!ids.length) {
@@ -281,7 +285,7 @@ export async function configureCodexBedrockRuntime(model?: string): Promise<stri
   if (!ids.includes(model)) {
     throw new Error(`Codex does not list "${model}" for Bedrock Runtime. Run the same command without a model ID to see the list.`);
   }
-  await codexAppServer.setBedrockRuntimeModel(model);
+  await codexAppServer.setBedrockRuntimeModel(model, awsChoice);
 }
 
 /** Provider registry model adapter for Codex predefined models and active config. */

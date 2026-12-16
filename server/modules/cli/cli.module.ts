@@ -69,9 +69,9 @@ export function createCliApplication(): CliApplication {
     fileSystem,
     output,
     sandboxService,
-    configureCodexBedrockRuntime: async (model) => {
+    configureCodexBedrockRuntime: async (model, awsChoice) => {
       const { configureCodexBedrockRuntime } = await import('@/modules/providers/index.js');
-      return configureCodexBedrockRuntime(model);
+      return configureCodexBedrockRuntime(model, awsChoice);
     },
     getLatestPackageVersion: async () => {
       // Yield first so the default `start` command can begin loading the server

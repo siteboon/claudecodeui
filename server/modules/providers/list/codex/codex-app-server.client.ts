@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import readline from 'node:readline';
 
 import { createCodexProcessEnv, resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
+import type { BedrockRuntimeAwsChoice } from '@/shared/index.js';
 import {
   AppError,
   resolveCodexUserConfigCommand,
@@ -264,15 +265,24 @@ async function withAppServer<T>(
   }
 }
 
-/** Used by the Codex fork, sessions and runtime providers for forks, edits and side questions, which the SDK cannot express. */
+type BedrockProviderConfig = {
+  auth?: { command: string } | null;
+  aws?: {
+    profile?: string | null;
+    region?: string | null;
+    credential_export?: { command: string } | null;
+  } | null;
+};
+
+/** Used by the Codex fork, sessions and runtime providers and the CLI's Bedrock Runtime setup command. */
 export const codexAppServer = {
-  /** Used by the Runtime setup command to update the provider, model and AWS settings in one version-checked write. */
-  async setBedrockRuntimeModel(model: string): Promise<void> {
+  /** Selects the Runtime model for the CLI and pins missing AWS settings only on request. */
+  async setBedrockRuntimeModel(model: string, awsChoice?: BedrockRuntimeAwsChoice): Promise<void> {
     await withAppServer(async ({ call }) => {
       const { config, layers } = await call('config/read', { includeLayers: true }) as {
         config: {
           model_provider?: string | null;
-          model_providers?: Record<string, { aws?: { profile?: string | null; region?: string | null } | null }>;
+          model_providers?: Record<string, BedrockProviderConfig>;
         };
         layers: { name: { type: string }; version: string }[];
       };
@@ -286,15 +296,31 @@ export const codexAppServer = {
         { keyPath: 'model_provider', value: runtime, mergeStrategy: 'replace' },
         { keyPath: 'model', value: model, mergeStrategy: 'replace' },
       ];
-      if (config.model_provider === 'amazon-bedrock') {
-        const providers = config.model_providers;
-        const mantleAws = providers?.['amazon-bedrock']?.aws;
-        const runtimeAws = providers?.[runtime]?.aws;
+      if (config.model_provider === 'amazon-bedrock' && awsChoice !== 'use-runtime') {
+        const mantle = config.model_providers?.['amazon-bedrock'];
+        const target = config.model_providers?.[runtime];
+        // Codex selects either command credential source ahead of an AWS profile.
+        const runtimeCredentials = target?.aws?.profile || target?.aws?.credential_export || target?.auth;
+
+        // expectedVersion checks only the user layer. A machine setting can
+        // appear after this read, and a user-level pin will take precedence.
+        const missing: string[] = [];
         for (const key of ['profile', 'region'] as const) {
-          const value = mantleAws?.[key];
-          if (value && !runtimeAws?.[key]) {
+          const value = mantle?.aws?.[key];
+          const configured = key === 'profile' ? runtimeCredentials : target?.aws?.region;
+          if (!value || configured) continue;
+          if (awsChoice === 'pin-mantle') {
             edits.push({ keyPath: `model_providers.${runtime}.aws.${key}`, value, mergeStrategy: 'replace' });
+          } else {
+            missing.push(key);
           }
+        }
+        if (missing.length) {
+          throw new Error(
+            `Runtime is missing ${missing.join(' and ')} configured in Mantle. Append --pin-mantle-aws after the model ID `
+            + 'to pin fields missing at read time in your user config, overriding concurrent and later machine changes. '
+            + 'Append --use-runtime-aws to use Runtime settings and AWS defaults.',
+          );
         }
       }
       const result = await call('config/batchWrite', { expectedVersion: user.version, edits }) as {

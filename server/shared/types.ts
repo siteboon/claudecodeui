@@ -89,6 +89,14 @@ export type ProviderModelOption = {
 };
 
 /**
+ * The CLI passes this choice to the Codex provider when switching from Mantle.
+ * `use-runtime` inherits Runtime's AWS settings. `pin-mantle` writes user
+ * overrides for the Mantle profile or Region missing from the Runtime snapshot.
+ * An omitted choice requires user input whenever either value would be copied.
+ */
+export type BedrockRuntimeAwsChoice = 'pin-mantle' | 'use-runtime';
+
+/**
  * Where a provider CLI that runs on Amazon Bedrock sends its requests, as far
  * as the CLI's own configuration says. A provider's auth adapter reads it, its
  * models adapter hands it to the Bedrock models service, and the service fills

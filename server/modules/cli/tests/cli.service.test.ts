@@ -100,6 +100,8 @@ test('bedrock-runtime lists candidates or forwards one chosen model to the provi
   assert.match(harness.logMessages[0], /us\.openai\.example/);
   assert.equal(await harness.service.run(['bedrock-runtime', 'us.openai.example']), 0);
   assert.equal(await harness.service.run(['bedrock-runtime', 'us.openai.example', 'extra']), 1);
+  assert.equal(await harness.service.run(['bedrock-runtime', '--pin-mantle-aws']), 1);
+  assert.equal(await harness.service.run(['bedrock-runtime', 'us.openai.example', '--pin-mantle-aws', '--use-runtime-aws']), 1);
   assert.deepEqual(harness.bedrockModels, [undefined, 'us.openai.example']);
   assert.equal(harness.getServerStarts(), 0);
 });

@@ -1,28 +1,8 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
-// The system selects Mantle and supplies the Runtime region. A session flag
-// overrides the user's Mantle profile in the effective configuration.
-const system = {
-  model_provider: 'amazon-bedrock',
-  model_providers: {
-    'amazon-bedrock-runtime': { aws: { region: 'us-west-2' } },
-  },
-};
-const userAws = { profile: 'user-profile', region: 'us-east-1' };
-const sessionAws = { profile: 'inherited' };
-const config = {
-  ...system,
-  model_providers: {
-    ...system.model_providers,
-    'amazon-bedrock': { aws: { ...userAws, ...sessionAws } },
-  },
-};
-const layers = [
-  { name: { type: 'sessionFlags' }, version: 'session-version', config: { model_providers: { 'amazon-bedrock': { aws: sessionAws } } } },
-  { name: { type: 'user' }, version: 'user-version', config: { model_providers: { 'amazon-bedrock': { aws: userAws } } } },
-  { name: { type: 'system' }, version: 'system-version', config: system },
-];
+const [, , machinePath, batchPath] = process.argv;
+const user = { model_providers: { 'amazon-bedrock': { aws: { region: 'us-east-1' } } } };
 
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params } = JSON.parse(line);
@@ -32,11 +12,31 @@ for await (const line of createInterface({ input: process.stdin })) {
     case 'initialize':
       result = {};
       break;
-    case 'config/read':
+    case 'config/read': {
+      const { mantle, runtime, nextRuntime } = JSON.parse(readFileSync(machinePath, 'utf8'));
+      const system = {
+        model_provider: 'amazon-bedrock',
+        model_providers: { 'amazon-bedrock': mantle, 'amazon-bedrock-runtime': runtime },
+      };
+      const config = {
+        ...system,
+        model_providers: {
+          ...system.model_providers,
+          'amazon-bedrock': { ...mantle, aws: { ...mantle.aws, ...user.model_providers['amazon-bedrock'].aws } },
+        },
+      };
+      const layers = [
+        { name: { type: 'user' }, version: 'user-version', config: user },
+        { name: { type: 'system' }, version: JSON.stringify(system), config: system },
+      ];
       result = { config, layers: params.includeLayers ? layers : null };
+      // Install the administrator's change after taking the snapshot. The
+      // following batch can still pass its user-layer version check.
+      writeFileSync(machinePath, JSON.stringify({ mantle, runtime: nextRuntime, nextRuntime }));
       break;
+    }
     case 'config/batchWrite':
-      writeFileSync(process.argv[2], JSON.stringify(params));
+      writeFileSync(batchPath, JSON.stringify(params));
       result = { status: 'ok' };
       break;
     default:

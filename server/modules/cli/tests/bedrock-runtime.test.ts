@@ -87,4 +87,46 @@ test('bedrock-runtime CLI', async (t) => {
   await t.test('an invalid model tells npx users how to list the IDs', () => {
     assert.throws(() => run(['invalid.model']), /Run the same command without a model ID/);
   });
+
+  await t.test('Mantle users can keep their AWS settings with one explicit CLI choice', async () => {
+    const settings = path.join(fixture, 'mantle');
+    await mkdir(settings);
+    const configPath = path.join(settings, 'config.toml');
+    const before = [
+      storageConfig,
+      'model_provider = "amazon-bedrock"',
+      '[model_providers.amazon-bedrock.aws]',
+      'profile = "mantle-profile"',
+      'region = "us-east-1"',
+      // Mask any profile and Region supplied by the host Codex installation.
+      '[model_providers.amazon-bedrock-runtime.aws]',
+      'profile = ""',
+      'region = ""',
+      '',
+    ].join('\n');
+    await writeFile(configPath, before);
+    const env = { CODEX_HOME: settings };
+    const model = run([], env).split(/\r?\n/).find((line) => /^\S+\.openai\.\S+$/.test(line));
+    assert.ok(model);
+    assert.throws(() => run([model], env), /profile.*region.*--pin-mantle-aws.*--use-runtime-aws/s);
+    assert.equal(await readFile(configPath, 'utf8'), before);
+
+    run([model, '--pin-mantle-aws'], env);
+    const original = TOML.parse(before);
+    assert.deepEqual(TOML.parse(await readFile(configPath, 'utf8')), {
+      ...original,
+      model_provider: 'amazon-bedrock-runtime',
+      model,
+      model_providers: {
+        'amazon-bedrock': { aws: { profile: 'mantle-profile', region: 'us-east-1' } },
+        'amazon-bedrock-runtime': { aws: { profile: 'mantle-profile', region: 'us-east-1' } },
+      },
+    });
+
+    await writeFile(configPath, before);
+    run([model, '--use-runtime-aws'], env);
+    assert.deepEqual(TOML.parse(await readFile(configPath, 'utf8')), {
+      ...original, model_provider: 'amazon-bedrock-runtime', model,
+    });
+  });
 });
