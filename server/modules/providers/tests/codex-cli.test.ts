@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -65,6 +66,34 @@ const target = TARGETS[`${process.platform}-${process.arch}`];
 
 const bundledPackageRoot = path.dirname(createRequire(import.meta.url).resolve('@openai/codex/package.json'));
 const bundledVersion = (createRequire(import.meta.url)('@openai/codex/package.json') as { version: string }).version;
+
+test('an npm Codex on a relative PATH still launches from the drive root', async () => {
+  await withTempDir(async (dir) => {
+    const bin = path.join(dir, 'bin');
+    await mkdir(bin);
+    if (process.platform === 'win32') {
+      await writeFile(path.join(bin, 'codex.cmd'), '@echo off\r\n');
+      await symlink(path.dirname(path.dirname(bundledPackageRoot)), path.join(bin, 'node_modules'), 'junction');
+    } else {
+      await symlink(path.join(bundledPackageRoot, 'bin', 'codex.js'), path.join(bin, 'codex'));
+    }
+
+    const originalCwd = process.cwd();
+    try {
+      process.chdir(dir);
+      const cli = findUserCodexCli({ PATH: 'bin' });
+      assert.ok(cli);
+      assert.ok(path.isAbsolute(cli.displayCommand));
+      assert.ok(path.isAbsolute(cli.commandArgs[0]));
+      const output = execFileSync(cli.command, [...cli.commandArgs, '--version'], {
+        cwd: path.parse(dir).root, encoding: 'utf8', timeout: 10_000,
+      });
+      assert.ok(output.includes(bundledVersion), output);
+    } finally {
+      process.chdir(originalCwd);
+    }
+  });
+});
 
 /** A stand-in native binary: prints `codex-cli <version>` for `--version`, or fails when version is null. */
 async function writeFakeNative(filePath: string, version: string | null): Promise<void> {

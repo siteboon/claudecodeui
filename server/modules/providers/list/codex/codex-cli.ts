@@ -191,7 +191,8 @@ function findCodexOnPath(env: NodeJS.ProcessEnv): string | null {
       continue;
     }
     for (const name of names) {
-      const candidate = path.join(directory, name);
+      // User-config commands launch from the drive root, including the Node launcher behind codex.cmd.
+      const candidate = path.resolve(directory, name);
       if (isExecutableFile(candidate)) {
         return candidate;
       }
