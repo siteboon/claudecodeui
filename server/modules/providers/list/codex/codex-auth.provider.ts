@@ -24,6 +24,12 @@ type CodexCredentialsStatus = {
 const CODEX_BEDROCK_PROVIDERS = ['amazon-bedrock', 'amazon-bedrock-runtime'];
 
 export class CodexProviderAuth implements IProviderAuth {
+  constructor(
+    private readonly systemConfigPath = process.platform === 'win32'
+      ? path.join(process.env.ProgramData || 'C:\\ProgramData', 'OpenAI', 'Codex', 'config.toml')
+      : '/etc/codex/config.toml',
+  ) {}
+
   /**
    * Checks whether the Codex CLI that chats run is available, and which version
    * it is: the user's own Codex when it is at least as new as the bundled
@@ -61,18 +67,25 @@ export class CodexProviderAuth implements IProviderAuth {
   }
 
   /** Reads the CLI's config.toml. A missing or unreadable file reads as empty. */
-  private async loadConfig(): Promise<Record<string, unknown>> {
+  private async loadConfig(configPath: string): Promise<Record<string, unknown>> {
     try {
-      const configPath = path.join(this.resolveCodexHome(), 'config.toml');
       return readObjectRecord(TOML.parse(await readFile(configPath, 'utf8'))) ?? {};
     } catch {
       return {};
     }
   }
 
-  /** Used by the models adapter to read the default from the same Codex home as the provider. */
+  private readConfigLayers() {
+    return Promise.all([
+      this.loadConfig(path.join(this.resolveCodexHome(), 'config.toml')),
+      this.loadConfig(this.systemConfigPath),
+    ]);
+  }
+
+  /** Used by the models adapter to read the default from Codex's user and system settings. */
   async readConfiguredModel(): Promise<string | undefined> {
-    return readOptionalString((await this.loadConfig()).model);
+    const [user, system] = await this.readConfigLayers();
+    return readOptionalString(user.model ?? system.model);
   }
 
   /**
@@ -84,16 +97,20 @@ export class CodexProviderAuth implements IProviderAuth {
    * comes next, the order `findBedrockLabel` describes.
    */
   async readBedrockTarget(): Promise<BedrockTarget | null> {
-    const config = await this.loadConfig();
-    const providerId = readOptionalString(config.model_provider);
+    const [user, system] = await this.readConfigLayers();
+    const providerId = readOptionalString(user.model_provider ?? system.model_provider);
     if (!providerId || !CODEX_BEDROCK_PROVIDERS.includes(providerId)) {
       return null;
     }
 
-    const provider = readObjectRecord(readObjectRecord(config.model_providers)?.[providerId]);
-    const aws = readObjectRecord(provider?.aws);
-    const profile = readOptionalString(aws?.profile);
-    const region = readOptionalString(aws?.region);
+    // Codex merges provider tables recursively. Each user setting overrides
+    // its system counterpart independently, including after a Runtime migration.
+    const [userAws, systemAws] = [user, system].map((config) => {
+      const provider = readObjectRecord(readObjectRecord(config.model_providers)?.[providerId]);
+      return readObjectRecord(provider?.aws);
+    });
+    const profile = readOptionalString(userAws?.profile ?? systemAws?.profile);
+    const region = readOptionalString(userAws?.region ?? systemAws?.region);
     const usesApiKey = !profile && Boolean(readOptionalString(process.env.AWS_BEARER_TOKEN_BEDROCK));
     return {
       endpoint: providerId === 'amazon-bedrock' ? 'mantle' : 'runtime',

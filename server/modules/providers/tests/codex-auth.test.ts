@@ -7,6 +7,9 @@ import test from 'node:test';
 import { CodexProviderAuth } from '@/modules/providers/list/codex/codex-auth.provider.js';
 import type { ProviderAuthStatus } from '@/shared/types.js';
 
+// Keep machine-wide settings under the same temporary home as each fixture.
+const createAuth = () => new CodexProviderAuth(path.join(os.homedir(), 'system-config.toml'));
+
 // checkCredentials() is private. It reads env vars and ~/.codex files only and
 // never runs the `codex` CLI. Calling it directly (TypeScript's `private` has
 // no runtime effect) tests the credential order on a host with no Codex install.
@@ -110,7 +113,7 @@ test('checkCredentials: amazon-bedrock with aws.profile in config.toml is authen
     await writeCodexFile(homeDir, 'config.toml', bedrockConfig('amazon-bedrock', 'example-profile'));
 
     await withEnv({}, async () => {
-      const status = await checkCredentials(new CodexProviderAuth());
+      const status = await checkCredentials(createAuth());
       assert.equal(status.authenticated, true);
       assert.equal(status.method, 'bedrock');
       assert.equal(status.email, 'Amazon Bedrock, AWS profile example-profile');
@@ -123,7 +126,7 @@ test('checkCredentials: amazon-bedrock-runtime reads aws.profile from its own pr
     await writeCodexFile(homeDir, 'config.toml', bedrockConfig('amazon-bedrock-runtime', 'example-profile'));
 
     await withEnv({}, async () => {
-      const status = await checkCredentials(new CodexProviderAuth());
+      const status = await checkCredentials(createAuth());
       assert.equal(status.method, 'bedrock');
       assert.equal(status.email, 'Amazon Bedrock, AWS profile example-profile');
     });
@@ -135,7 +138,7 @@ test('checkCredentials: aws.profile in config.toml is named ahead of AWS_BEARER_
     await writeCodexFile(homeDir, 'config.toml', bedrockConfig('amazon-bedrock', 'example-profile'));
 
     await withEnv({ AWS_PROFILE: 'other-profile', AWS_BEARER_TOKEN_BEDROCK: 'test-bedrock-key' }, async () => {
-      const status = await checkCredentials(new CodexProviderAuth());
+      const status = await checkCredentials(createAuth());
       assert.equal(status.email, 'Amazon Bedrock, AWS profile example-profile');
     });
   });
@@ -146,7 +149,7 @@ test('checkCredentials: AWS_BEARER_TOKEN_BEDROCK is named ahead of AWS_PROFILE w
     await writeCodexFile(homeDir, 'config.toml', bedrockConfig('amazon-bedrock'));
 
     await withEnv({ AWS_PROFILE: 'example-profile', AWS_BEARER_TOKEN_BEDROCK: 'test-bedrock-key' }, async () => {
-      const status = await checkCredentials(new CodexProviderAuth());
+      const status = await checkCredentials(createAuth());
       assert.equal(status.method, 'bedrock');
       assert.equal(status.email, 'Amazon Bedrock, API key');
     });
@@ -158,12 +161,12 @@ test('checkCredentials: Bedrock with no aws.profile names AWS_PROFILE, and repor
     await writeCodexFile(homeDir, 'config.toml', 'model_provider = "amazon-bedrock"\n');
 
     await withEnv({ AWS_PROFILE: 'example-profile' }, async () => {
-      const status = await checkCredentials(new CodexProviderAuth());
+      const status = await checkCredentials(createAuth());
       assert.equal(status.email, 'Amazon Bedrock, AWS profile example-profile');
     });
 
     await withEnv({}, async () => {
-      const status = await checkCredentials(new CodexProviderAuth());
+      const status = await checkCredentials(createAuth());
       assert.equal(status.authenticated, true);
       assert.equal(status.method, 'bedrock');
       assert.equal(status.email, 'Amazon Bedrock');
@@ -177,7 +180,7 @@ test('checkCredentials: Bedrock outranks a ChatGPT login in auth.json', async ()
     await writeCodexFile(homeDir, 'auth.json', chatGptLogin);
 
     await withEnv({}, async () => {
-      const status = await checkCredentials(new CodexProviderAuth());
+      const status = await checkCredentials(createAuth());
       assert.equal(status.method, 'bedrock');
       assert.equal(status.email, 'Amazon Bedrock, AWS profile example-profile');
     });
@@ -189,13 +192,13 @@ test('checkCredentials: another model provider leaves auth.json in charge', asyn
     await writeCodexFile(homeDir, 'config.toml', 'model_provider = "openai"\nmodel = "gpt-6-sol"\n');
 
     await withEnv({ AWS_PROFILE: 'example-profile' }, async () => {
-      const missing = await checkCredentials(new CodexProviderAuth());
+      const missing = await checkCredentials(createAuth());
       assert.equal(missing.authenticated, false);
       assert.equal(missing.method, null);
       assert.equal(missing.error, 'Codex not configured');
 
       await writeCodexFile(homeDir, 'auth.json', chatGptLogin);
-      const loggedIn = await checkCredentials(new CodexProviderAuth());
+      const loggedIn = await checkCredentials(createAuth());
       assert.equal(loggedIn.authenticated, true);
       assert.equal(loggedIn.method, 'credentials_file');
     });
@@ -208,7 +211,7 @@ test('checkCredentials: an unreadable config.toml leaves auth.json in charge', a
     await writeCodexFile(homeDir, 'auth.json', JSON.stringify({ OPENAI_API_KEY: 'test-api-key' }));
 
     await withEnv({}, async () => {
-      const status = await checkCredentials(new CodexProviderAuth());
+      const status = await checkCredentials(createAuth());
       assert.equal(status.authenticated, true);
       assert.equal(status.method, 'api_key');
     });
@@ -220,7 +223,7 @@ test('getStatus: a Bedrock setup is served as authenticated with the label as em
     await writeCodexFile(homeDir, 'config.toml', bedrockConfig('amazon-bedrock', 'example-profile'));
 
     await withEnv({}, async () => {
-      const status = await getStatusWithCliInstalled(new CodexProviderAuth());
+      const status = await getStatusWithCliInstalled(createAuth());
       assert.equal(status.provider, 'codex');
       assert.equal(status.installed, true);
       assert.equal(status.authenticated, true);
@@ -238,7 +241,7 @@ test('readBedrockTarget: amazon-bedrock is the Mantle endpoint, with the aws set
     await writeCodexFile(homeDir, 'config.toml', bedrockConfig('amazon-bedrock', 'example-profile'));
 
     await withEnv({ AWS_PROFILE: 'other-profile' }, async () => {
-      assert.deepEqual(await new CodexProviderAuth().readBedrockTarget(), {
+      assert.deepEqual(await createAuth().readBedrockTarget(), {
         endpoint: 'mantle',
         profile: 'example-profile',
         region: 'us-east-1',
@@ -252,7 +255,27 @@ test('readBedrockTarget: amazon-bedrock-runtime is the Runtime endpoint, and uns
     await writeCodexFile(homeDir, 'config.toml', 'model_provider = "amazon-bedrock-runtime"\n');
 
     await withEnv({}, async () => {
-      assert.deepEqual(await new CodexProviderAuth().readBedrockTarget(), { endpoint: 'runtime' });
+      assert.deepEqual(await createAuth().readBedrockTarget(), { endpoint: 'runtime' });
+    });
+  });
+});
+
+test('readBedrockTarget: Refresh uses the system Runtime settings unless the user overrides individual keys', async () => {
+  await withTempHome(async (homeDir) => {
+    const system = 'model = "us.openai.gpt-6-astra"\n' + bedrockConfig('amazon-bedrock-runtime', 'system-profile');
+    await writeFile(path.join(homeDir, 'system-config.toml'), system);
+    await writeCodexFile(homeDir, 'config.toml', [
+      '[model_providers.amazon-bedrock-runtime.aws]',
+      'region = "us-west-2"',
+    ].join('\n'));
+    await withEnv({ AWS_BEARER_TOKEN_BEDROCK: 'example-api-key' }, async () => {
+      const auth = createAuth();
+      assert.deepEqual(await auth.readBedrockTarget(), { endpoint: 'runtime', profile: 'system-profile', region: 'us-west-2' });
+      assert.equal(await auth.readConfiguredModel(), 'us.openai.gpt-6-astra');
+
+      await writeCodexFile(homeDir, 'config.toml', 'model_provider = "openai"\nmodel = "gpt-6-sol"\n');
+      assert.equal(await auth.readBedrockTarget(), null);
+      assert.equal(await auth.readConfiguredModel(), 'gpt-6-sol');
     });
   });
 });
@@ -260,10 +283,10 @@ test('readBedrockTarget: amazon-bedrock-runtime is the Runtime endpoint, and uns
 test('readBedrockTarget: is null for another model provider and with no config.toml', async () => {
   await withTempHome(async (homeDir) => {
     await withEnv({}, async () => {
-      assert.equal(await new CodexProviderAuth().readBedrockTarget(), null);
+      assert.equal(await createAuth().readBedrockTarget(), null);
 
       await writeCodexFile(homeDir, 'config.toml', 'model_provider = "openai"\n');
-      assert.equal(await new CodexProviderAuth().readBedrockTarget(), null);
+      assert.equal(await createAuth().readBedrockTarget(), null);
     });
   });
 });
@@ -272,14 +295,14 @@ test('readBedrockTarget: a Bedrock API key selects bearer authentication only wh
   await withTempHome(async (homeDir) => {
     await withEnv({ AWS_BEARER_TOKEN_BEDROCK: 'example-api-key' }, async () => {
       await writeCodexFile(homeDir, 'config.toml', bedrockConfig('amazon-bedrock'));
-      assert.deepEqual(await new CodexProviderAuth().readBedrockTarget(), {
+      assert.deepEqual(await createAuth().readBedrockTarget(), {
         endpoint: 'mantle',
         region: 'us-east-1',
         authentication: 'bearer',
       });
 
       await writeCodexFile(homeDir, 'config.toml', bedrockConfig('amazon-bedrock', 'example-profile'));
-      assert.equal((await new CodexProviderAuth().readBedrockTarget())?.authentication, undefined);
+      assert.equal((await createAuth().readBedrockTarget())?.authentication, undefined);
     });
   });
 });
@@ -293,9 +316,9 @@ test('readBedrockTarget: reads config.toml from CODEX_HOME when it is set, as th
     await writeFile(path.join(codexHome, 'config.toml'), 'model_provider = "openai"\n');
 
     await withEnv({}, async () => {
-      assert.equal((await new CodexProviderAuth().readBedrockTarget())?.endpoint, 'mantle');
+      assert.equal((await createAuth().readBedrockTarget())?.endpoint, 'mantle');
       process.env.CODEX_HOME = codexHome;
-      assert.equal(await new CodexProviderAuth().readBedrockTarget(), null);
+      assert.equal(await createAuth().readBedrockTarget(), null);
     });
   });
 });
@@ -309,15 +332,15 @@ test('checkCredentials: reads auth.json from the same CODEX_HOME as config.toml'
     await writeFile(path.join(codexHome, 'config.toml'), 'model_provider = "openai"\n');
 
     await withEnv({}, async () => {
-      assert.equal((await checkCredentials(new CodexProviderAuth())).authenticated, true);
+      assert.equal((await checkCredentials(createAuth())).authenticated, true);
 
       process.env.CODEX_HOME = codexHome;
-      const unconfigured = await checkCredentials(new CodexProviderAuth());
+      const unconfigured = await checkCredentials(createAuth());
       assert.equal(unconfigured.authenticated, false);
       assert.equal(unconfigured.error, 'Codex not configured');
 
       await writeFile(path.join(codexHome, 'auth.json'), chatGptLogin);
-      assert.equal((await checkCredentials(new CodexProviderAuth())).authenticated, true);
+      assert.equal((await checkCredentials(createAuth())).authenticated, true);
     });
   });
 });
