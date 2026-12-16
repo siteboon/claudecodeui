@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,11 +9,12 @@ import test from 'node:test';
 
 import express from 'express';
 
-import { closeConnection, initializeDatabase, projectsDb, sessionsDb, userDb } from '@/modules/database/index.js';
+import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
+import { closeConnection, getConnection, initializeDatabase, projectsDb, sessionsDb, userDb } from '@/modules/database/index.js';
 import { AppError } from '@/shared/index.js';
 
 test('bot homes survive restarts and fresh chats without overwriting edits or deleting history', async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-bots-'));
+  const root = await mkdtemp(path.join(process.env.WORKSPACES_ROOT || os.homedir(), '.cloudcli-bots-test-'));
   const previousPath = process.env.DATABASE_PATH;
   closeConnection();
   process.env.DATABASE_PATH = path.join(root, 'auth.db');
@@ -138,6 +140,167 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
   assert.deepEqual(linked.projectIds, projectIds);
   assert.match(await readFile(instructions, 'utf8'), /Local notes[\s\S]*repo-two.*repo-one/);
   await call('PUT', url, before, 409);
+  await t.test('owner-scoped automation dispatch, change detection and proactive replies', async () => {
+    const { botAutomations } = await import('@/modules/bots/services/bot-automations.service.js');
+    const { startBotAutomations, stopBotAutomations } = await import('@/modules/bots/index.js');
+    const endpoint = url + '/automations';
+    type Result = {
+      rules: Array<{ id: string; state: string; enabled: number; nextAt: number }>;
+      notices: Array<{ id: string; message: string }>;
+    };
+    const list = () => call<Result>('GET', endpoint);
+    const add = (body: object) => call<Result>('POST', endpoint, { minutes: 5, prompt: 'Review', ...body }, 201);
+    const control = (id: string, action: string) => call<Result>('PUT', endpoint + '/' + id, { action });
+    let busy = true;
+    let asks = 0;
+    let answer = 'NO_UPDATE';
+    const runtime = {
+      hasBackgroundWork: () => busy,
+      askSideQuestion: async () => {
+        asks++;
+        return { status: 'done', answer };
+      },
+    } as unknown as ProviderRuntimeGateway;
+    const sends: string[] = [];
+    const tick = (now: number) => botAutomations.tick(runtime, now, async (input) => {
+      assert.equal(input.sessionId, restored.sessionId);
+      assert.equal(input.userId, owner);
+      assert.equal(input.options?.effort, 'high');
+      assert.ok(!input.interruptActiveRun);
+      sends.push(input.content);
+      return { started: true, error: null };
+    });
+    await call('GET', endpoint, undefined, 404, owner + 1);
+    await call('POST', endpoint, { kind: 'interval', prompt: 'Wait', minutes: 1 }, 400);
+    await call('POST', endpoint, { kind: 'once', prompt: 'Wait', at: 1 }, 400);
+    const at = Date.now() + 10000;
+    const once = (await add({ kind: 'once', at })).rules[0];
+    await call('PUT', endpoint + '/' + once.id, { action: 'run' }, 404, owner + 1);
+    await tick(at - 1);
+    assert.equal((await list()).rules[0].state, 'waiting');
+    await tick(at);
+    assert.equal((await list()).rules[0].state, 'busy');
+    busy = false;
+    await Promise.all([tick(at + 60000), tick(at + 60000)]);
+    assert.deepEqual(sends, ['Review']);
+    assert.equal((await list()).rules[0].enabled, 0);
+    await call('PUT', endpoint + '/' + once.id, { action: 'run' }, 400);
+    const notice = (await list()).notices[0];
+    const dismiss = url + '/notices/' + notice.id + '/dismiss';
+    await call('POST', dismiss, {}, 404, owner + 1);
+    assert.deepEqual(await call('GET', '/activity', undefined, 200, owner + 1), []);
+    assert.equal((await call<unknown[]>('GET', '/activity')).length, 1);
+    await call('POST', dismiss, {});
+    assert.deepEqual(await call('GET', '/activity'), []);
+    const recurring = (await add({ kind: 'interval' })).rules[0];
+    await control(recurring.id, 'pause');
+    await tick(recurring.nextAt);
+    assert.equal(sends.length, 1);
+    await control(recurring.id, 'resume');
+    await control(recurring.id, 'run');
+    await tick(at);
+    assert.equal(sends.length, 2);
+    getConnection().prepare("UPDATE bot_automations SET state = 'running' WHERE id = ?").run(recurring.id);
+    startBotAutomations(runtime);
+    stopBotAutomations();
+    assert.equal((await list()).rules[0].state, 'interrupted');
+    await control(recurring.id, 'remove');
+
+    await mkdir(first.project_path, { recursive: true });
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+      '-c', 'commit.gpgsign=false', ...args], { cwd: first.project_path, stdio: 'ignore' });
+    git('init');
+    git('commit', '--allow-empty', '-m', 'baseline');
+    const commit = (await add({ kind: 'commit' })).rules[0];
+    await tick(at);
+    assert.equal(sends.length, 2);
+    git('commit', '--allow-empty', '-m', 'new revision');
+    await tick(at + 300000);
+    await tick(at + 600000);
+    assert.equal(sends.length, 3);
+    assert.match(sends[2], /Git observations/);
+    assert.doesNotMatch(sends[2], /new revision/);
+    await control(commit.id, 'remove');
+
+    const passive = (await add({ kind: 'look', prompt: '' })).rules[0];
+    await tick(at);
+    assert.ok((await list()).notices.some((item) => item.message.includes('tracked files')));
+    assert.equal(asks, 0);
+    await control(passive.id, 'remove');
+    const look = (await add({ kind: 'look', proactive: true })).rules[0];
+    await call('POST', endpoint, { kind: 'look', prompt: '', minutes: 10 }, 400);
+    await tick(at);
+    assert.equal((await list()).rules[0].state, 'needsChat');
+    sessionsDb.assignProviderSessionId(restored.sessionId, 'provider-home');
+    await tick(at + 300000);
+    assert.equal((await list()).rules[0].state, 'quiet');
+    await tick(at + 600000);
+    assert.equal(asks, 1);
+    answer = 'Would you like a review?';
+    await writeFile(path.join(home, 'TASKS.md'), 'private task contents');
+    await tick(at + 900000);
+    await tick(at + 1200000);
+    assert.equal(asks, 2);
+    assert.equal(sends.length, 3);
+    const checked = await list();
+    assert.equal(checked.notices.filter((item) => item.message === answer).length, 1);
+    assert.doesNotMatch(JSON.stringify(checked), /private task contents/);
+    await control(look.id, 'remove');
+    const { nextCalendarRun } = await import('@/modules/bots/services/bot-calendar.service.js');
+    const schedule = { time: '09:00', days: [1, 2, 3, 4, 5], zone: 'Asia/Seoul' };
+    const friday = Date.parse('2026-12-18T09:00:00+09:00');
+    assert.equal(nextCalendarRun(JSON.stringify(schedule), friday), Date.parse('2026-12-21T09:00:00+09:00'));
+    await call('POST', endpoint, { ...schedule, kind: 'calendar', days: [], prompt: 'Wait' }, 400);
+    const daily = (await add({ kind: 'calendar', ...schedule })).rules[0];
+    await tick(daily.nextAt);
+    assert.equal(sends.length, 4);
+    assert.ok((await list()).rules[0].nextAt > daily.nextAt);
+    await control(daily.id, 'remove');
+
+    answer = 'Use a separate test branch.';
+    const memory = (await add({ kind: 'memory', ...schedule, prompt: '' })).rules[0];
+    await tick(memory.nextAt);
+    const proposal = (await list()).notices.find((entry) => entry.message === answer);
+    assert.ok(proposal);
+    const review = url + '/notices/' + proposal.id + '/memory';
+    assert.equal((await call('GET', url)).memory, 'Run tests');
+    await call('POST', review, { action: 'apply' }, 404, owner + 1);
+    await call('POST', review, { action: 'apply' });
+    assert.equal((await call('GET', url)).memory, 'Run tests\n\n' + answer);
+    await call('POST', review, { action: 'apply' }, 400);
+    await call('POST', review, { action: 'undo' });
+    assert.equal((await call('GET', url)).memory, 'Run tests');
+    await tick((await list()).rules[0].nextAt);
+    assert.equal(asks, 3);
+    await control(memory.id, 'remove');
+
+    await call('POST', endpoint, { kind: 'worker', projectId: 'unknown', prompt: 'Check' }, 400);
+    const worker = (await add({ kind: 'worker', projectId: first.project_id })).rules[0];
+    let workerId = '';
+    await botAutomations.tick(runtime, worker.nextAt, async ({ sessionId, content }) => {
+      assert.match(content, /Review/);
+      assert.notEqual(sessionId, restored.sessionId);
+      workerId = sessionId;
+      return { started: true, error: null };
+    });
+    assert.equal((await list()).rules[0].state, 'sent');
+    const worktree = sessionsDb.getSessionById(workerId)?.project_path;
+    assert.ok(worktree && worktree !== first.project_path && worktree !== home);
+    assert.equal(execFileSync('git', ['branch', '--show-current'], { cwd: worktree, encoding: 'utf8' }).trim(), 'bot/' + worker.id);
+    await call('PUT', endpoint + '/' + worker.id, { action: 'run' }, 400);
+    const pending = { ...runtime, getPendingApprovalsForSession: (id: string) => id === workerId ? [{}] : [] };
+    startBotAutomations(pending);
+    try {
+      const inbox = await call<{ approvals: Array<{ sessionId: string }> }>('GET', endpoint);
+      assert.deepEqual(inbox.approvals.map((entry) => entry.sessionId), [workerId]);
+    } finally {
+      stopBotAutomations();
+    }
+    await control(worker.id, 'remove');
+    assert.ok(sessionsDb.getSessionById(workerId));
+    git('worktree', 'remove', worktree);
+
+  });
   await call('PUT', url, { ...linked, projectIds: [] });
   assert.doesNotMatch(await readFile(instructions, 'utf8'), /repo-one/);
   assert.match(await readFile(instructions, 'utf8'), /Local notes/);

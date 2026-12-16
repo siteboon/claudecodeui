@@ -244,6 +244,17 @@ export const botsService = {
     })();
   },
 
+  // Apply or undo only the exact memory revision reviewed in the inbox.
+  changeMemory(userId: number, id: string, revision: string, value: string) {
+    const bot = find(userId, id);
+    const current = readProfile(bot).profile;
+    if (current.revision !== revision || value.length > 32000) {
+      throw new AppError('Memory changed or full. Review the bot settings.', { statusCode: 409, code: 'BOT_CHANGED' });
+    }
+    writeProfile(homeOf(bot), 'MEMORY.md', value);
+    return readProfile(bot).profile.revision;
+  },
+
   remove(userId: number, id: string) {
     find(userId, id);
     // The home is also a regular CloudCLI project. Keep its files and history intact.

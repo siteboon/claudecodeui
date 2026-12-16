@@ -6,6 +6,7 @@ import type { TFunction } from 'i18next';
 import { ActionMenu, Tooltip } from '@/shared/ui';
 import { cn } from '@/shared/utils';
 import type { SidebarSearchMode } from '@/shared/types';
+import { useBotCatalog } from '@/modules/bots';
 import { useTabOverflow } from '@/modules/sidebar/hooks/useTabOverflow';
 
 type ModeTab = {
@@ -37,6 +38,7 @@ export default function SidebarModeTabs({
   runningSessionsCount,
   t,
 }: SidebarModeTabsProps) {
+  const { activity } = useBotCatalog();
   const tabs: ModeTab[] = [
     { mode: 'projects', label: t('search.modeProjects'), icon: Folder, showLabel: true },
     { mode: 'conversations', label: t('search.modeConversations'), icon: MessageSquare, showLabel: true },
@@ -82,7 +84,12 @@ export default function SidebarModeTabs({
             )}
           </span>
         ) : (
-          <Icon className="h-3 w-3" />
+          <span className="relative">
+            <Icon className="h-3 w-3" />
+            {tab.mode === 'bots' && activity.length > 0 && (
+              <span aria-label={t('bots.automation.unread')} className="absolute -right-1 -top-1 size-2 rounded-full bg-primary" />
+            )}
+          </span>
         )}
         {tab.showLabel && <span className="truncate">{tab.label}</span>}
       </button>

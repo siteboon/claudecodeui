@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Home, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { BotAutomations } from '@/modules/bots/BotAutomations';
 import { BotModelPicker } from '@/modules/bots/BotModelPicker';
 import { useBotCatalog } from '@/modules/bots/context/useBotCatalog';
 import { api, readApiJson } from '@/shared/api';
@@ -66,8 +67,8 @@ function ChatStrip({ bot, session, onOpen, onRefresh }: Props & { bot: BotSummar
   }
 
   return (
-    <nav aria-label={t('chats', { name: bot.name })} className="flex min-w-0 items-center gap-1 border-b border-border px-2 py-1">
-      <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+    <nav aria-label={t('chats', { name: bot.name })} className="flex min-w-0 flex-wrap items-center gap-1 border-b border-border px-2 py-1">
+      <div className="flex min-w-0 max-w-[calc(100%-5rem)] items-center gap-1 overflow-x-auto">
         {chats.map((chat) => (
           <button key={chat.sessionId} type="button" onClick={() => onOpen(chat.sessionId)}
             aria-current={chat.sessionId === session.id ? 'page' : undefined}
@@ -83,6 +84,7 @@ function ChatStrip({ bot, session, onOpen, onRefresh }: Props & { bot: BotSummar
       </div>
       <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label={t('side')} title={t('side')}
         onClick={() => { setError(''); setDraft({ title: '', provider: bot.provider }); }}><Plus /></Button>
+      <BotAutomations bot={bot} home={session.id === bot.sessionId} onOpen={onOpen} />
       {error && !draft && <span role="alert" className="text-xs text-destructive">{error}</span>}
       <Dialog open={!!draft} onOpenChange={(open) => { if (!open && !busy) { setDraft(null); setError(''); } }}>
         {draft && (

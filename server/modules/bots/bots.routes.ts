@@ -2,6 +2,7 @@ import express, { type Request } from 'express';
 
 import { AppError, asyncHandler, createApiSuccessResponse } from '@/shared/index.js';
 
+import { botAutomations } from './services/bot-automations.service.js';
 import { botsService } from './services/bots.service.js';
 
 function owner(req: Request): number {
@@ -50,6 +51,38 @@ export const botsRoutes = express.Router();
 
 botsRoutes.get('/', asyncHandler(async (req, res) => {
   res.json(createApiSuccessResponse(botsService.list(owner(req))));
+}));
+
+botsRoutes.get('/activity', asyncHandler(async (req, res) => {
+  res.json(createApiSuccessResponse(botAutomations.activity(owner(req))));
+}));
+
+botsRoutes.get('/:id/automations', asyncHandler(async (req, res) => {
+  res.json(createApiSuccessResponse(botAutomations.list(owner(req), String(req.params.id))));
+}));
+
+botsRoutes.post('/:id/automations', asyncHandler(async (req, res) => {
+  const result = botAutomations.create(owner(req), String(req.params.id), req.body ?? {});
+  res.status(201).json(createApiSuccessResponse(result));
+}));
+
+botsRoutes.put('/:id/automations/:rule', asyncHandler(async (req, res) => {
+  const result = botAutomations.control(owner(req), String(req.params.id), String(req.params.rule), req.body?.action);
+  res.json(createApiSuccessResponse(result));
+}));
+
+botsRoutes.post('/:id/notices/:notice/dismiss', asyncHandler(async (req, res) => {
+  const result = botAutomations.dismiss(owner(req), String(req.params.id), String(req.params.notice));
+  res.json(createApiSuccessResponse(result));
+}));
+
+botsRoutes.post('/:id/notices/:notice/memory', asyncHandler(async (req, res) => {
+  const action = field(req, 'action', 8);
+  if (action !== 'apply' && action !== 'undo') {
+    throw new AppError('Invalid memory action.', { statusCode: 400, code: 'INVALID_ACTION' });
+  }
+  const result = botAutomations.reviewMemory(owner(req), String(req.params.id), String(req.params.notice), action === 'undo');
+  res.json(createApiSuccessResponse(result));
 }));
 
 botsRoutes.get('/:id', asyncHandler(async (req, res) => {

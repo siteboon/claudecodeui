@@ -26,7 +26,7 @@ async function request<T>(response: Promise<Response>): Promise<T> {
 /** The sidebar uses this section to manage bot profiles and navigate to their current chat. */
 export function BotList({ selectedPath, search = '', projects = [], onOpen }: BotListProps) {
   const { t } = useTranslation('sidebar', { keyPrefix: 'bots' });
-  const { bots, setBots, failed } = useBotCatalog();
+  const { bots, setBots, failed, activity } = useBotCatalog();
   const visible = bots?.filter((bot) => bot.name.toLowerCase().includes(search.trim().toLowerCase()));
   // Project filtering stays local to the settings dialog.
   const [query, setQuery] = useState('');
@@ -131,6 +131,9 @@ export function BotList({ selectedPath, search = '', projects = [], onOpen }: Bo
             className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-left text-sm">
             <LLMProviderLogo provider={bot.provider} className="size-4 shrink-0" />
             <span className="truncate">{bot.name}</span>
+            {activity.some((item) => item.botId === bot.id) && (
+              <span aria-label={t('automation.unread')} className="size-2 shrink-0 rounded-full bg-primary" />
+            )}
           </button>
           <Button variant="ghost" size="icon" className="size-8 text-muted-foreground" disabled={busy}
             aria-label={t('settings', { name: bot.name })} title={t('settings', { name: bot.name })}
@@ -146,6 +149,16 @@ export function BotList({ selectedPath, search = '', projects = [], onOpen }: Bo
               </DialogTitle>
               {removing ? <p className="text-sm">{t('keep', { name: draft.name })}</p> : (
                 <>
+                  {!draft.id && !draft.role && (
+                    <div className="flex flex-wrap gap-1">
+                      {['reviewer', 'planner', 'writer'].map((key) => (
+                        <Button key={key} type="button" size="sm" variant="outline"
+                          onClick={() => setDraft({ ...draft, name: draft.name || t('templates.' + key), role: t('templates.' + key + 'Role') })}>
+                          {t('templates.' + key)}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
                   <div className="grid gap-3 sm:grid-cols-[1fr_10rem]">
                     <label className="space-y-1 text-sm font-medium">
                       <span>{t('name')}</span>

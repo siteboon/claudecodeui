@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import { BotCatalog } from '@/modules/bots/context/useBotCatalog';
 import { api, readApiJson } from '@/shared/api';
-import type { BotSummary } from '@/shared/types';
+import type { BotSummary, BotUnread } from '@/shared/types';
 
 /** Workspace and sidebar share one list so removing a bot immediately restores its ordinary project. */
 export function BotCatalogProvider({ children }: { children: ReactNode }) {
@@ -17,5 +17,35 @@ export function BotCatalogProvider({ children }: { children: ReactNode }) {
       .catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, []);
-  return <BotCatalog.Provider value={{ bots, setBots, failed }}>{children}</BotCatalog.Provider>;
+  // Poll counts only when this account has bots. Messages stay in the open bot.
+  const [activity, setActivity] = useState<BotUnread[]>([]);
+  // Dismissing a message refreshes counts immediately.
+  const [revision, refresh] = useState(0);
+  useEffect(() => {
+    if (!bots?.length) return;
+    let active = true;
+    let pending = false;
+    async function check() {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const { data } = await readApiJson<{ data: BotUnread[] }>(await api.bots.activity());
+        if (active) setActivity(data);
+      } catch {
+        // Keep the previous count across brief disconnects.
+      } finally {
+        pending = false;
+      }
+    }
+    void check();
+    const timer = window.setInterval(check, 30000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [bots, revision]);
+  const refreshActivity = () => refresh((n) => n + 1);
+  return <BotCatalog.Provider value={{ bots, setBots, failed, activity: bots?.length ? activity : [], refreshActivity }}>{children}</BotCatalog.Provider>;
 }

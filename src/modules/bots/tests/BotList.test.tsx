@@ -14,6 +14,7 @@ const details = { ...bot, projectIds: [], revision: 'revision', role: 'Review re
 const ok = (data: unknown) => new Response(JSON.stringify({ success: true, data }));
 
 beforeEach(() => {
+  vi.spyOn(api.bots, 'activity').mockImplementation(async () => ok([]));
   vi.spyOn(api.providers, 'models').mockImplementation(async () => ok({ models: {
     OPTIONS: [{ value: 'test-model', label: 'Demo', effort: { values: [{ value: 'high' }, { value: 'low' }] } }],
   } }));
@@ -104,4 +105,22 @@ test('a side chat uses a separate session and preserves the Home Chat', async ()
   assert.deepEqual(open.mock.calls, [['chat1'], ['chat3']]);
   assert.deepEqual(create.mock.calls, [['a', 'codex', 'Planning', { model: 'test-model', effort: 'low' }]]);
   sessionStorage.removeItem('bot-chat:a');
+});
+
+test('a bot can opt into proactive checks and open an unsolicited Home Chat message', async () => {
+  vi.spyOn(api.bots, 'list').mockResolvedValue(ok([bot]));
+  vi.spyOn(api.bots, 'chats').mockResolvedValue(ok([]));
+  vi.mocked(api.bots.activity).mockImplementation(async () => ok([{ botId: 'a', unread: 1, latest: 1 }]));
+  const data = { projects: [], approvals: [], notices: [{ id: 'n', kind: 'look', message: 'Review this?', createdAt: 10, dismissed: 0 }], rules: [] };
+  vi.spyOn(api.bots, 'automations').mockImplementation(async () => ok(data));
+  const create = vi.spyOn(api.bots, 'automate').mockResolvedValue(ok(data));
+  render(<BotCatalogProvider><BotChatTabs project={{ projectId: 'p', displayName: 'Bot', fullPath: '/bot' }}
+    session={{ id: 'chat1' }} onOpen={vi.fn()} onRefresh={vi.fn()} /></BotCatalogProvider>);
+  fireEvent.click(await screen.findByText(/Review this/));
+  fireEvent.change(await screen.findByLabelText('trigger'), { target: { value: 'look' } });
+  const checkbox = screen.getByLabelText('proactive') as HTMLInputElement;
+  assert.equal(checkbox.checked, false);
+  fireEvent.click(checkbox);
+  fireEvent.click(screen.getByRole('button', { name: 'add' }));
+  await waitFor(() => assert.deepEqual(create.mock.calls[0], ['a', { kind: 'look', prompt: '', minutes: 60, proactive: true }]));
 });

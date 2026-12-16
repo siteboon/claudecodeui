@@ -2053,6 +2053,34 @@ export type BotModelChoice = { model: string; effort: string };
 /** A registered bot and its current Home Chat, without the editable role or notes. */
 export type BotSummary = BotModelChoice & { id: string; name: string; provider: LLMProvider; sessionId: string | null; homePath: string };
 
+/** User-configured task or read-only check for a bot's current Home Chat. */
+export type BotTrigger = {
+  kind: 'once' | 'interval' | 'commit' | 'look' | 'calendar' | 'memory' | 'worker';
+  time?: string;
+  days?: number[];
+  zone?: string;
+  projectId?: string;
+  prompt: string;
+  at?: number;
+  minutes: number;
+  proactive: boolean;
+};
+
+/** Scheduler status and the most recent messages visible to this bot's owner. */
+export type BotActivity = {
+  projects: Array<{ id: string; name: string }>;
+  approvals: Array<{ sessionId: string; title: string }>;
+  rules: Array<Omit<BotTrigger, 'proactive'> & {
+    id: string; enabled: number; proactive: number; nextAt: number;
+    lastAt: number | null; state: string; detail: string | null;
+    workerSession: string | null; schedule: string | null;
+  }>;
+  notices: Array<{ id: string; kind: string; message: string; createdAt: number; dismissed: number; reviewable: number; applied: number }>;
+};
+
+/** Sidebar summary shared by the catalog and the open chat. */
+export type BotUnread = { botId: string; unread: number; latest: number; approvals: number };
+
 /** One session in a bot's folder. Side chats never replace the primary Home Chat. */
 export type BotChat = { sessionId: string; provider: LLMProvider; title: string; home: boolean };
 // ---------------------------

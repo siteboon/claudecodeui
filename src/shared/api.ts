@@ -1,3 +1,4 @@
+import type { BotTrigger } from '@/shared/types';
 import {
   expireAuthSession,
   getStoredAuthToken,
@@ -301,6 +302,15 @@ export const api = {
     get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/workflows/${encodeURIComponent(runId)}/agents/${encodeURIComponent(agentId)}`),
 
   bots: {
+    activity: () => get('/api/bots/activity'),
+    automations: (id: string) => get(`/api/bots/${encodeURIComponent(id)}/automations`),
+    automate: (id: string, body: BotTrigger) => post(`/api/bots/${encodeURIComponent(id)}/automations`, body),
+    control: (id: string, rule: string, action: string) =>
+      put(`/api/bots/${encodeURIComponent(id)}/automations/${encodeURIComponent(rule)}`, { action }),
+    reviewMemory: (id: string, notice: string, action: 'apply' | 'undo') =>
+      post(`/api/bots/${encodeURIComponent(id)}/notices/${encodeURIComponent(notice)}/memory`, { action }),
+    dismiss: (id: string, notice: string) =>
+      post(`/api/bots/${encodeURIComponent(id)}/notices/${encodeURIComponent(notice)}/dismiss`, {}),
     list: () => get('/api/bots'),
     details: (id: string) => get(`/api/bots/${encodeURIComponent(id)}`),
     create: (body: { name: string; provider: string; role: string; memory: string; projectIds?: string[]; model?: string; effort?: string }) => post('/api/bots', body),
