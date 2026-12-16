@@ -49,8 +49,8 @@ describe('AccountContent on Amazon Bedrock', () => {
     const status = { ...bedrockStatus, authenticated: false, configurationStatus: 'configured' as const };
     render(<AccountContent agent="codex" authStatus={status} onLogin={vi.fn()} onRetry={vi.fn()} />);
 
-    expect(screen.getByText('Configured')).toBeTruthy();
-    expect(screen.getByText('Amazon Bedrock, AWS profile example-profile (AWS access unverified)')).toBeTruthy();
+    const announcement = screen.getByText('Configured').closest<HTMLElement>('[role="status"]')!;
+    expect(within(announcement).getByText('Amazon Bedrock, AWS profile example-profile (AWS access unverified)')).toBeTruthy();
     expect(screen.queryByText(/^(dis)?connected$/i)).toBeNull();
     expect(screen.queryByRole('button', { name: /login/i })).toBeNull();
   });
@@ -76,8 +76,9 @@ describe('AccountContent on Amazon Bedrock', () => {
     expect(panel.queryByRole('button', { name: 'Login' })).toBeNull();
 
     const retry = await panel.findByRole('button', { name: 'Retry' });
-    expect(panel.getByText('Unknown')).toBeTruthy();
-    expect(panel.getByText(/Failed to check authentication status/)).toBeTruthy();
+    const announcement = panel.getByText('Unknown').closest<HTMLElement>('[role="status"]')!;
+    expect(within(announcement).getByText(/Failed to check authentication status/)).toBeTruthy();
+    expect(announcement.contains(retry)).toBe(false);
     expect(panel.queryByRole('button', { name: 'Login' })).toBeNull();
 
     let finish!: (response: Response) => void;
@@ -89,7 +90,7 @@ describe('AccountContent on Amazon Bedrock', () => {
     expect(authStatus.mock.calls).toEqual([['codex']]);
 
     await act(async () => finish(Response.json({ success: true, data: { authenticated: false } })));
-    expect(panel.getByText('Disconnected')).toBeTruthy();
+    expect(within(announcement).getByText('Disconnected')).toBeTruthy();
     expect(panel.queryByRole('button', { name: 'Retry' })).toBeNull();
     fireEvent.click(panel.getByRole('button', { name: 'Login' }));
     expect(screen.getByRole('heading', { name: 'Codex CLI Login' })).toBeTruthy();

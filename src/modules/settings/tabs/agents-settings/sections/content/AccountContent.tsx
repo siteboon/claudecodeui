@@ -124,27 +124,32 @@ export default function AccountContent({ agent, authStatus, onLogin, onRetry }: 
       <div className={`${config.bgClass} border ${config.borderClass} rounded-lg p-4`}>
         <div className="space-y-4">
           <div className="flex items-center gap-3">
-            <div className="flex-1">
-              <div className={`font-medium ${config.textClass}`}>
-                {t('agents.connectionStatus')}
-              </div>
-              <div className={`text-sm ${config.subtextClass}`}>
-                {authStatus.loading ? (
-                  t('agents.authStatus.checkingAuth')
-                ) : configurationStatus === 'configured' ? (
-                  t('common:status.bedrockAccessUnverified', { provider: authStatus.email ?? 'Amazon Bedrock' })
-                ) : authStatus.authenticated && usesBedrock ? (
-                  authStatus.email
-                ) : authStatus.authenticated ? (
-                  t('agents.authStatus.loggedInAs', {
-                    email: authStatus.email || t('agents.authStatus.authenticatedUser'),
-                  })
-                ) : (
-                  configurationStatus !== 'unknown' && t('agents.authStatus.notConnected')
+            <div role="status" className="flex min-w-0 flex-1 items-center gap-3">
+              <div className="min-w-0 flex-1 break-words">
+                <div className={`font-medium ${config.textClass}`}>
+                  {t('agents.connectionStatus')}
+                </div>
+                <div className={`text-sm ${config.subtextClass}`}>
+                  {authStatus.loading ? (
+                    t('agents.authStatus.checkingAuth')
+                  ) : configurationStatus === 'configured' ? (
+                    t('common:status.bedrockAccessUnverified', { provider: authStatus.email ?? 'Amazon Bedrock' })
+                  ) : authStatus.authenticated && usesBedrock ? (
+                    authStatus.email
+                  ) : authStatus.authenticated ? (
+                    t('agents.authStatus.loggedInAs', {
+                      email: authStatus.email || t('agents.authStatus.authenticatedUser'),
+                    })
+                  ) : (
+                    configurationStatus !== 'unknown' && t('agents.authStatus.notConnected')
+                  )}
+                </div>
+                {authStatus.error && (
+                  <div className="text-sm text-red-600 dark:text-red-400">
+                    {t('agents.error', { error: authStatus.error })}
+                  </div>
                 )}
               </div>
-            </div>
-            <div role="status">
               {authStatus.loading ? (
                 <Badge variant="secondary" className="bg-muted">
                   {t('agents.authStatus.checking')}
@@ -198,14 +203,6 @@ export default function AccountContent({ agent, authStatus, onLogin, onRetry }: 
                   <LogIn className="mr-2 h-4 w-4" />
                   {authStatus.authenticated ? t('agents.login.reLoginButton') : t('agents.login.button')}
                 </Button>
-              </div>
-            </div>
-          )}
-
-          {authStatus.error && (
-            <div className="border-t border-border/50 pt-4">
-              <div className="text-sm text-red-600 dark:text-red-400">
-                {t('agents.error', { error: authStatus.error })}
               </div>
             </div>
           )}
