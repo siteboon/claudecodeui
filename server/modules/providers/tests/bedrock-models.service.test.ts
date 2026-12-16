@@ -629,11 +629,11 @@ test('a target that authenticates with a Bedrock API key sends it as a bearer to
   );
 });
 
-test('a Codex credential command blocks AWS listing before credential resolution and keeps CLI options unverified', async () => {
+test('a Codex credential command reads the local profile Region without resolving credentials or contacting AWS', async () => {
   let resolutions = 0;
   await withService({
-    env: { AWS_PROFILE: 'unrelated', AWS_BEARER_TOKEN_BEDROCK: 'unrelated-token' },
-    config: '[profile unrelated]\nregion = eu-west-3\n',
+    env: { AWS_PROFILE: 'review', AWS_BEARER_TOKEN_BEDROCK: 'unrelated-token' },
+    config: '[profile review]\nregion = eu-west-3\n',
     resolveProfileCredentials: async () => {
       resolutions++;
       throw new Error('Unexpected AWS credential lookup');
@@ -650,9 +650,12 @@ test('a Codex credential command blocks AWS listing before credential resolution
     assert.equal(resolutions, 0);
     assert.deepEqual(requests, []);
     assert.deepEqual(result.options, [OPTION]);
+    assert.equal(result.source.region, 'eu-west-3');
     assert.equal(result.source.refreshedAt, null);
     assert.match(result.source.error ?? '', /unverified/);
-    assert.doesNotMatch(values.get('provider_models_bedrock:codex') ?? '', /unrelated|eu-west-3/);
+    const stored = values.get('provider_models_bedrock:codex') ?? '';
+    assert.equal(JSON.parse(stored).key, 'cli|runtime|eu-west-3');
+    assert.doesNotMatch(stored, /review|unrelated-token/);
   });
 });
 

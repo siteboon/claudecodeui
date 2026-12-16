@@ -475,7 +475,7 @@ export const createBedrockModelsService = (dependencies: BedrockModelsServiceDep
     const region = readRegion(target.region)
       ?? readRegion(awsEnv.AWS_REGION)
       ?? readRegion(awsEnv.AWS_DEFAULT_REGION)
-      ?? (cliOnly ? undefined : await readProfileRegion(awsEnv, profile))
+      ?? await readProfileRegion(awsEnv, profile)
       ?? 'us-east-1';
     // A CLI-only catalog is independent of the account. Its prefix keeps it
     // separate from every signed or bearer listing, including older cache entries.
