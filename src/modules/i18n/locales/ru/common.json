@@ -27,6 +27,9 @@
     "computer": "Компьютер"
   },
   "status": {
+    "configured": "Настроено",
+    "bedrockAccessUnverified": "{{provider}} (доступ к AWS не проверен)",
+    "unknown": "Неизвестно",
     "loading": "Загрузка...",
     "success": "Успешно",
     "error": "Ошибка",

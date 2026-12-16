@@ -102,6 +102,9 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
   // On Amazon Bedrock the CLI authenticates with AWS. The server's label names
   // the provider and its credential source. A CLI login changes nothing there.
   const usesBedrock = authStatus.method === 'bedrock';
+  const { configurationStatus } = authStatus;
+  const canLogin = !configurationStatus && !usesBedrock && authStatus.method !== 'api_key'
+    && (agent !== 'codex' || !authStatus.loading);
 
   return (
     <div className="space-y-6">
@@ -127,6 +130,8 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
               <div className={`text-sm ${config.subtextClass}`}>
                 {authStatus.loading ? (
                   t('agents.authStatus.checkingAuth')
+                ) : configurationStatus === 'configured' ? (
+                  t('common:status.bedrockAccessUnverified', { provider: authStatus.email ?? 'Amazon Bedrock' })
                 ) : authStatus.authenticated && usesBedrock ? (
                   authStatus.email
                 ) : authStatus.authenticated ? (
@@ -134,7 +139,7 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
                     email: authStatus.email || t('agents.authStatus.authenticatedUser'),
                   })
                 ) : (
-                  t('agents.authStatus.notConnected')
+                  configurationStatus !== 'unknown' && t('agents.authStatus.notConnected')
                 )}
               </div>
             </div>
@@ -149,7 +154,7 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
                 </Badge>
               ) : (
                 <Badge variant="secondary" className="bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-300">
-                  {t('agents.authStatus.disconnected')}
+                  {configurationStatus ? t(`common:status.${configurationStatus}`) : t('agents.authStatus.disconnected')}
                 </Badge>
               )}
             </div>
@@ -166,7 +171,7 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
             subtextClass={config.subtextClass}
           />
 
-          {authStatus.method !== 'api_key' && !usesBedrock && (
+          {canLogin && (
             <div className="border-t border-border/50 pt-4">
               <div className="flex items-center justify-between">
                 <div>

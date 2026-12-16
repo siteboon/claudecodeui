@@ -1207,6 +1207,12 @@ export type ProviderAuthStatus = {
    */
   installedVersion: string | null;
   authenticated: boolean;
+  /**
+   * Codex reports `configured` when Bedrock is selected and AWS access is unverified.
+   * A failed provider lookup reports `unknown` with an error. Both states have
+   * `authenticated: false` and use no CLI login action. Other statuses omit the field.
+   */
+  configurationStatus?: 'configured' | 'unknown';
   email: string | null;
   method: string | null;
   error?: string;

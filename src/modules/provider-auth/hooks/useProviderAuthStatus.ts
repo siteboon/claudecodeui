@@ -19,6 +19,7 @@ const createInitialProviderAuthStatusMap = (loading = true): ProviderAuthStatusM
 
 type ProviderAuthStatusPayload = {
   authenticated?: boolean;
+  configurationStatus?: ProviderAuthStatus['configurationStatus'];
   email?: string | null;
   method?: string | null;
   error?: string | null;
@@ -43,6 +44,7 @@ const toProviderAuthStatus = (
   fallbackError: string | null = null,
 ): ProviderAuthStatus => ({
   authenticated: Boolean(payload.authenticated),
+  ...(payload.configurationStatus ? { configurationStatus: payload.configurationStatus } : {}),
   email: payload.email ?? null,
   method: payload.method ?? null,
   error: payload.error ?? fallbackError,
@@ -60,6 +62,7 @@ type UseProviderAuthStatusOptions = {
   initialLoading?: boolean;
 };
 
+/** Used by onboarding and settings to read each provider's CLI and account status. */
 export function useProviderAuthStatus(
   { initialLoading = true }: UseProviderAuthStatusOptions = {},
 ) {
@@ -87,20 +90,24 @@ export function useProviderAuthStatus(
 
   const checkProviderAuthStatus = useCallback(async (provider: LLMProvider): Promise<ProviderAuthStatus> => {
     setProviderLoading(provider);
+    const unavailable = (error: string): ProviderAuthStatus => {
+      const status: ProviderAuthStatus = {
+        authenticated: false,
+        ...(provider === 'codex' ? { configurationStatus: 'unknown' } : {}),
+        email: null,
+        method: null,
+        loading: false,
+        error,
+      };
+      setProviderStatus(provider, status);
+      return status;
+    };
 
     try {
       const response = await api.providers.authStatus(provider);
 
       if (!response.ok) {
-        const status: ProviderAuthStatus = {
-          authenticated: false,
-          email: null,
-          method: null,
-          loading: false,
-          error: FALLBACK_STATUS_ERROR,
-        };
-        setProviderStatus(provider, status);
-        return status;
+        return unavailable(FALLBACK_STATUS_ERROR);
       }
 
       const payload = (await response.json()) as ProviderAuthStatusApiResponse;
@@ -109,15 +116,7 @@ export function useProviderAuthStatus(
       return status;
     } catch (caughtError) {
       console.error(`Error checking ${provider} auth status:`, caughtError);
-      const status: ProviderAuthStatus = {
-        authenticated: false,
-        email: null,
-        method: null,
-        loading: false,
-        error: toErrorMessage(caughtError),
-      };
-      setProviderStatus(provider, status);
-      return status;
+      return unavailable(toErrorMessage(caughtError));
     }
   }, [setProviderLoading, setProviderStatus]);
 

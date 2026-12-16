@@ -9,13 +9,6 @@ import type { IProviderAuth } from '@/shared/interfaces.js';
 import type { BedrockTarget, CliVersionProbe, ProviderAuthStatus } from '@/shared/types.js';
 import { readObjectRecord, readOptionalString } from '@/shared/utils.js';
 
-type CodexCredentialsStatus = {
-  authenticated: boolean;
-  email: string | null;
-  method: string | null;
-  error?: string;
-};
-
 /**
  * Codex's built-in model providers that authenticate with AWS:
  * `amazon-bedrock` calls Bedrock Mantle, `amazon-bedrock-runtime` calls
@@ -25,8 +18,9 @@ const CODEX_BEDROCK_PROVIDERS = ['amazon-bedrock', 'amazon-bedrock-runtime'];
 
 const resolveSystemConfigPath = createCodexSystemConfigPathResolver();
 
+/** The Codex provider uses this adapter for status and its models adapter reads the same config layers. */
 export class CodexProviderAuth implements IProviderAuth {
-  constructor(private readonly systemConfigPath?: string) {}
+  constructor(private readonly systemConfigPath: string | (() => Promise<string>) = resolveSystemConfigPath) {}
 
   /**
    * Checks whether the Codex CLI that chats run is available, and which version
@@ -42,17 +36,24 @@ export class CodexProviderAuth implements IProviderAuth {
    */
   async getStatus(): Promise<ProviderAuthStatus> {
     const { installed, version: installedVersion } = this.checkInstalled();
-    const credentials = await this.checkCredentials();
-
-    return {
-      installed,
-      provider: 'codex',
-      installedVersion,
-      authenticated: credentials.authenticated,
-      email: credentials.email,
-      method: credentials.method,
-      error: credentials.authenticated ? undefined : credentials.error || 'Not authenticated',
-    };
+    const cli = { provider: 'codex' as const, installed, installedVersion };
+    try {
+      const label = await this.findBedrockLabel();
+      if (label) {
+        return { ...cli, authenticated: false, configurationStatus: 'configured', email: label, method: 'bedrock' };
+      }
+    } catch (error) {
+      // The CLI probe still applies. The config lookup determines whether OpenAI credentials apply.
+      return {
+        ...cli,
+        authenticated: false,
+        configurationStatus: 'unknown',
+        email: null,
+        method: null,
+        error: error instanceof Error ? error.message : 'Failed to read Codex configuration',
+      };
+    }
+    return { ...cli, ...await this.readOpenAiCredentials() };
   }
 
   /**
@@ -64,20 +65,25 @@ export class CodexProviderAuth implements IProviderAuth {
     return readOptionalString(process.env.CODEX_HOME) ?? path.join(os.homedir(), '.codex');
   }
 
-  /** Reads the CLI's config.toml. A missing or unreadable file reads as empty. */
-  private async loadConfig(configPath: string): Promise<Record<string, unknown>> {
+  /** Missing layers are optional. The user layer also retains its historical fallback on read or parse errors. */
+  private async loadConfig(configPath: string, layer: 'user' | 'system'): Promise<Record<string, unknown>> {
     try {
       return readObjectRecord(TOML.parse(await readFile(configPath, 'utf8'))) ?? {};
-    } catch {
-      return {};
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (layer === 'user' || code === 'ENOENT') {
+        return {};
+      }
+      // TOML parser messages include source lines that may contain credentials.
+      throw new Error(`Could not load Codex system configuration at ${configPath} (${code ?? 'invalid TOML'}).`);
     }
   }
 
   private async readConfigLayers() {
-    const systemPath = this.systemConfigPath ?? await resolveSystemConfigPath();
+    const systemPath = typeof this.systemConfigPath === 'string' ? this.systemConfigPath : await this.systemConfigPath();
     return Promise.all([
-      this.loadConfig(path.join(this.resolveCodexHome(), 'config.toml')),
-      this.loadConfig(systemPath),
+      this.loadConfig(path.join(this.resolveCodexHome(), 'config.toml'), 'user'),
+      this.loadConfig(systemPath, 'system'),
     ]);
   }
 
@@ -145,18 +151,8 @@ export class CodexProviderAuth implements IProviderAuth {
     return envProfile ? `Amazon Bedrock, AWS profile ${envProfile}` : 'Amazon Bedrock';
   }
 
-  /**
-   * Checks the model provider first, then reads Codex auth.json for OAuth
-   * tokens or an API key fallback.
-   */
-  private async checkCredentials(): Promise<CodexCredentialsStatus> {
-    // The model provider decides how the CLI authenticates. On Bedrock a
-    // ChatGPT login or an API key in auth.json is unused.
-    const bedrockLabel = await this.findBedrockLabel();
-    if (bedrockLabel) {
-      return { authenticated: true, email: bedrockLabel, method: 'bedrock' };
-    }
-
+  /** Reads auth.json once the effective model provider has been resolved. */
+  private async readOpenAiCredentials(): Promise<Pick<ProviderAuthStatus, 'authenticated' | 'email' | 'method' | 'error'>> {
     try {
       const authPath = path.join(this.resolveCodexHome(), 'auth.json');
       const content = await readFile(authPath, 'utf8');

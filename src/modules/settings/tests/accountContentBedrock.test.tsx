@@ -45,12 +45,30 @@ describe('AccountContent on Amazon Bedrock', () => {
     expect(screen.queryByRole('button', { name: /login/i })).toBeNull();
   });
 
-  it('shows the Codex panel the same way', () => {
-    render(<AccountContent agent="codex" authStatus={bedrockStatus} onLogin={() => {}} />);
+  it('shows Codex Bedrock as configured with unverified AWS access', () => {
+    const status = { ...bedrockStatus, authenticated: false, configurationStatus: 'configured' as const };
+    render(<AccountContent agent="codex" authStatus={status} onLogin={() => {}} />);
 
-    expect(screen.getByText('Connected')).toBeTruthy();
-    expect(screen.getByText('Amazon Bedrock, AWS profile example-profile')).toBeTruthy();
+    expect(screen.getByText('Configured')).toBeTruthy();
+    expect(screen.getByText('Amazon Bedrock, AWS profile example-profile (AWS access unverified)')).toBeTruthy();
+    expect(screen.queryByText(/^(dis)?connected$/i)).toBeNull();
     expect(screen.queryByRole('button', { name: /login/i })).toBeNull();
+  });
+
+  it('holds Codex login while loading and reports the error if the provider lookup fails', () => {
+    const pending = { authenticated: false, email: null, method: null, error: null, loading: true };
+    const { rerender } = render(<AccountContent agent="codex" authStatus={pending} onLogin={() => {}} />);
+    expect(screen.queryByRole('button', { name: /login/i })).toBeNull();
+
+    const failed = { ...pending, loading: false, configurationStatus: 'unknown' as const, error: 'Could not locate system config' };
+    rerender(<AccountContent agent="codex" authStatus={failed} onLogin={() => {}} />);
+    expect(screen.getByText('Unknown')).toBeTruthy();
+    expect(screen.getByText(/Could not locate system config/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /login/i })).toBeNull();
+
+    rerender(<AccountContent agent="codex" authStatus={{ ...pending, loading: false }} onLogin={() => {}} />);
+    expect(screen.getByText('Disconnected')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /login/i })).toBeTruthy();
   });
 
   it('keeps the login row for a subscription login', () => {
