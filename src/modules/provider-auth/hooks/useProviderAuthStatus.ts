@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
 import type {
@@ -62,6 +62,28 @@ type UseProviderAuthStatusOptions = {
   initialLoading?: boolean;
 };
 
+async function readProviderAuthStatus(provider: LLMProvider): Promise<ProviderAuthStatus> {
+  let error = FALLBACK_STATUS_ERROR;
+  try {
+    const response = await api.providers.authStatus(provider);
+    if (response.ok) {
+      const payload = (await response.json()) as ProviderAuthStatusApiResponse;
+      return toProviderAuthStatus(payload.data);
+    }
+  } catch (caughtError) {
+    console.error(`Error checking ${provider} auth status:`, caughtError);
+    error = toErrorMessage(caughtError);
+  }
+  return {
+    authenticated: false,
+    ...(provider === 'codex' ? { configurationStatus: 'unknown' } : {}),
+    email: null,
+    method: null,
+    loading: false,
+    error,
+  };
+}
+
 /** Used by onboarding and settings to read each provider's CLI and account status. */
 export function useProviderAuthStatus(
   { initialLoading = true }: UseProviderAuthStatusOptions = {},
@@ -69,6 +91,8 @@ export function useProviderAuthStatus(
   const [providerAuthStatus, setProviderAuthStatus] = useState<ProviderAuthStatusMap>(() => (
     createInitialProviderAuthStatusMap(initialLoading)
   ));
+  // A login refresh can start while a Retry is pending. All callers should observe the newest check for their provider.
+  const latestChecks = useRef<Partial<Record<LLMProvider, Promise<ProviderAuthStatus>>>>({});
 
   const setProviderLoading = useCallback((provider: LLMProvider) => {
     setProviderAuthStatus((previous) => ({
@@ -88,36 +112,16 @@ export function useProviderAuthStatus(
     }));
   }, []);
 
-  const checkProviderAuthStatus = useCallback(async (provider: LLMProvider): Promise<ProviderAuthStatus> => {
+  const checkProviderAuthStatus = useCallback((provider: LLMProvider): Promise<ProviderAuthStatus> => {
     setProviderLoading(provider);
-    const unavailable = (error: string): ProviderAuthStatus => {
-      const status: ProviderAuthStatus = {
-        authenticated: false,
-        ...(provider === 'codex' ? { configurationStatus: 'unknown' } : {}),
-        email: null,
-        method: null,
-        loading: false,
-        error,
-      };
+    const check: Promise<ProviderAuthStatus> = readProviderAuthStatus(provider).then((status) => {
+      const latest = latestChecks.current[provider];
+      if (latest && latest !== check) return latest;
       setProviderStatus(provider, status);
       return status;
-    };
-
-    try {
-      const response = await api.providers.authStatus(provider);
-
-      if (!response.ok) {
-        return unavailable(FALLBACK_STATUS_ERROR);
-      }
-
-      const payload = (await response.json()) as ProviderAuthStatusApiResponse;
-      const status = toProviderAuthStatus(payload.data);
-      setProviderStatus(provider, status);
-      return status;
-    } catch (caughtError) {
-      console.error(`Error checking ${provider} auth status:`, caughtError);
-      return unavailable(toErrorMessage(caughtError));
-    }
+    });
+    latestChecks.current[provider] = check;
+    return check;
   }, [setProviderLoading, setProviderStatus]);
 
   const refreshProviderAuthStatuses = useCallback(async (providers: LLMProvider[] = CLI_PROVIDERS) => {
