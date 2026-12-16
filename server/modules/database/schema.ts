@@ -279,6 +279,18 @@ CREATE TABLE IF NOT EXISTS session_pins (
 CREATE INDEX IF NOT EXISTS idx_session_pins_user_order ON session_pins(user_id, pin_id DESC);
 `;
 
+/** Migrations attach each bot to its current Home Chat after session table repairs. */
+export const BOTS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS bots (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    session_id TEXT UNIQUE REFERENCES sessions(session_id) ON DELETE SET NULL ON UPDATE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_bots_user ON bots(user_id);
+`;
+
 export const INIT_SCHEMA_SQL = `
 -- Initialize authentication database
 PRAGMA foreign_keys = ON;

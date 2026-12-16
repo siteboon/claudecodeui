@@ -1,4 +1,26 @@
 {
+  "bots": {
+    "title": "Bots",
+    "create": "New bot",
+    "name": "Name",
+    "agent": "Agent",
+    "role": "Role",
+    "memory": "Memory",
+    "roleHint": "Review releases and flag changes that could break existing projects.",
+    "memoryHint": "Keep notes here for future chats. Leave out secrets.",
+    "hint": "Each bot has its own project folder. New chats share its role and memory files. Choose the model and permissions in chat.",
+    "open": "Open Home Chat for {{name}}",
+    "fresh": "New Home Chat for {{name}}",
+    "settings": "Settings for {{name}}",
+    "edit": "Bot settings",
+    "remove": "Remove bot",
+    "keep": "Remove {{name}} from Bots? Its project, files and chats will stay available.",
+    "cancel": "Cancel",
+    "save": "Save",
+    "confirm": "Remove",
+    "start": "Create and open chat",
+    "failed": "Could not load bots."
+  },
   "pinned": {
     "title": "Pinned sessions",
     "pin": "Pin session",

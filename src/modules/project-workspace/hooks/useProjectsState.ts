@@ -1278,6 +1278,15 @@ export function useProjectsState({
     [navigate],
   );
 
+  // Resolve a newly created home through the same URL lookup as an unloaded session.
+  const openBotChat = useCallback((sessionId: string) => {
+    clearSessionAttention(sessionId);
+    setActiveTab('chat');
+    setSidebarOpen(false);
+    navigate(`/session/${sessionId}`);
+    void handleSidebarRefresh();
+  }, [clearSessionAttention, handleSidebarRefresh, navigate]);
+
   const sidebarSharedProps = useMemo(
     () => ({
       projects,
@@ -1285,6 +1294,7 @@ export function useProjectsState({
       selectedSession,
       attentionSessionIds,
       onProjectSelect: handleProjectSelect,
+      onOpenBotChat: openBotChat,
       onSessionSelect: handleSessionSelect,
       onNewSession: handleNewSession,
       onSessionDelete: handleSessionDelete,
@@ -1301,6 +1311,7 @@ export function useProjectsState({
     }),
     [
       attentionSessionIds,
+      openBotChat,
       handleNewSession,
       handleProjectDelete,
       handleProjectSelect,

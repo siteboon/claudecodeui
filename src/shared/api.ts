@@ -300,6 +300,16 @@ export const api = {
   workflowAgentActivity: (sessionId: string, runId: string, agentId: string) =>
     get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/workflows/${encodeURIComponent(runId)}/agents/${encodeURIComponent(agentId)}`),
 
+  bots: {
+    list: () => get('/api/bots'),
+    details: (id: string) => get(`/api/bots/${encodeURIComponent(id)}`),
+    create: (body: { name: string; provider: string; role: string; memory: string }) => post('/api/bots', body),
+    update: (id: string, body: { name: string; role: string; memory: string; revision: string }) =>
+      put(`/api/bots/${encodeURIComponent(id)}`, body),
+    chat: (id: string, fresh: boolean) => post(`/api/bots/${encodeURIComponent(id)}/chat`, { fresh }),
+    remove: (id: string) => del(`/api/bots/${encodeURIComponent(id)}`),
+  },
+
   // Scheduled messages: send a message to a session at a future time.
   scheduledMessages: {
     list: (sessionId?: string) =>

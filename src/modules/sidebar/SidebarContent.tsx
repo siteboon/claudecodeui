@@ -2,6 +2,7 @@ import { type ReactNode, useId, useState } from 'react';
 import { Activity, Archive, ChevronDown, ChevronRight, Folder, MessageSquare, RotateCcw, Search, Trash2 } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
+import { BotList } from '@/modules/bots';
 import { LLMProviderLogo, ScrollArea } from '@/shared/ui';
 import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationSearchResults, Project, RecentConversationListItem, ReleaseInfo, SearchProgress, SidebarProjectListProps, SidebarSearchMode } from '@/shared/types';
 import { formatCompactAge, getAllSessions } from '@/modules/sidebar/utils/sidebarProjectFormatting';
@@ -100,6 +101,7 @@ type SidebarContentProps = {
   isLoadingMoreRecentConversations: boolean;
   recentConversationsError: boolean;
   searchFilter: string;
+  onOpenBotChat?: (sessionId: string) => void;
   onSearchFilterChange: (value: string) => void;
   onClearSearchFilter: () => void;
   searchMode: SidebarSearchMode;
@@ -149,6 +151,7 @@ export default function SidebarContent({
   isLoadingMoreRecentConversations,
   recentConversationsError,
   searchFilter,
+  onOpenBotChat,
   onSearchFilterChange,
   onClearSearchFilter,
   searchMode,
@@ -250,6 +253,9 @@ export default function SidebarContent({
       />
 
       <ScrollArea className="flex-1 overflow-y-auto overscroll-contain md:px-1.5 md:py-2">
+        {showPinsAboveLists && onOpenBotChat && (
+          <BotList selectedId={projectListProps.selectedSession?.id} onOpen={onOpenBotChat} />
+        )}
         {(showPinsAboveLists || showConversationSearch) && (
           <SidebarPinnedSessions
             showSessions={showPinsAboveLists && searchMode === 'conversations'}
