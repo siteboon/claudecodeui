@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import TOML from '@iarna/toml';
 
+import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { CodexProviderAuth } from '@/modules/providers/list/codex/codex-auth.provider.js';
 import { CODEX_PREDEFINED_MODELS, CodexProviderModels, configureCodexBedrockRuntime } from '@/modules/providers/list/codex/codex-models.provider.js';
 
@@ -90,6 +91,41 @@ test('migrates the active Codex home to Runtime while keeping AWS settings and u
     else process.env.CODEX_HOME = previousHome;
     await rm(codexHome, { recursive: true, force: true });
   }
+});
+
+test('copies an inherited Mantle profile and leaves an inherited Runtime region in its own layer', async (t) => {
+  const codexHome = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-bedrock-layers-'));
+  t.after(() => rm(codexHome, { recursive: true, force: true }));
+  const configPath = path.join(codexHome, 'config.toml');
+  await writeFile(configPath, [
+    'model_provider = "amazon-bedrock"',
+    '[model_providers.amazon-bedrock.aws]',
+    'region = "us-east-1"',
+  ].join('\n'));
+
+  // Supply a second layer through Codex itself without writing a system config.
+  const launch = codexAppServer.resolveCommand();
+  t.mock.method(codexAppServer, 'resolveCommand', () => ({
+    ...launch,
+    args: [
+      ...launch.args,
+      '-c', 'model_providers.amazon-bedrock.aws.profile="inherited"',
+      '-c', 'model_providers.amazon-bedrock-runtime.aws.region="us-west-2"',
+    ],
+    env: { ...launch.env, CODEX_HOME: codexHome },
+  }));
+
+  const model = 'us.openai.gpt-6-astra';
+  await codexAppServer.setBedrockRuntimeModel(model);
+  const config = TOML.parse(await readFile(configPath, 'utf8'));
+  assert.deepEqual(config, {
+    model_provider: 'amazon-bedrock-runtime',
+    model,
+    model_providers: {
+      'amazon-bedrock': { aws: { region: 'us-east-1' } },
+      'amazon-bedrock-runtime': { aws: { profile: 'inherited' } },
+    },
+  });
 });
 
 test('lists GPT-6 Sol and GPT-6 Luna with the effort levels the Codex CLI accepts', () => {

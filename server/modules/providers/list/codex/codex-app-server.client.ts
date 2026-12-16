@@ -265,12 +265,12 @@ export const codexAppServer = {
   /** Used by the Runtime setup command to update the provider, model and AWS settings in one version-checked write. */
   async setBedrockRuntimeModel(model: string): Promise<void> {
     await withAppServer(async ({ call }) => {
-      type UserConfig = {
-        model_provider?: string;
-        model_providers?: Record<string, { aws?: { profile?: string; region?: string } }>;
-      };
-      const { layers } = await call('config/read', { includeLayers: true }) as {
-        layers: { name: { type: string }; version: string; config: UserConfig }[];
+      const { config, layers } = await call('config/read', { includeLayers: true }) as {
+        config: {
+          model_provider?: string | null;
+          model_providers?: Record<string, { aws?: { profile?: string | null; region?: string | null } | null }>;
+        };
+        layers: { name: { type: string }; version: string }[];
       };
       const user = layers.find((layer) => layer.name.type === 'user');
       if (!user?.version) {
@@ -282,8 +282,8 @@ export const codexAppServer = {
         { keyPath: 'model_provider', value: runtime, mergeStrategy: 'replace' },
         { keyPath: 'model', value: model, mergeStrategy: 'replace' },
       ];
-      if (user.config.model_provider === 'amazon-bedrock') {
-        const providers = user.config.model_providers;
+      if (config.model_provider === 'amazon-bedrock') {
+        const providers = config.model_providers;
         const mantleAws = providers?.['amazon-bedrock']?.aws;
         const runtimeAws = providers?.[runtime]?.aws;
         for (const key of ['profile', 'region'] as const) {
