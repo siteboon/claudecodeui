@@ -43,10 +43,10 @@ export function createCodexSystemConfigPathResolver(platform = process.platform,
   let programData: Promise<string> | undefined;
   return async () => {
     if (platform !== 'win32') return '/etc/codex/config.toml';
-    programData ??= readProgramData().catch(() => {
-      // Use Codex's fallback for this read. The next lookup can retry.
+    programData ??= readProgramData().catch((cause: unknown) => {
+      // A service may temporarily be unable to launch PowerShell. Allow a later read to retry.
       programData = undefined;
-      return 'C:\\ProgramData';
+      throw new Error('PowerShell could not locate the Windows ProgramData folder for the Codex system configuration.', { cause });
     });
     return path.win32.join(await programData, 'OpenAI', 'Codex', 'config.toml');
   };

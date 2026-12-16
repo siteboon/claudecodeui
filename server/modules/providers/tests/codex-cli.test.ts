@@ -26,9 +26,11 @@ test('Windows system config reads retry a failed known-folder lookup and share t
     if (++lookups === 1) throw new Error('PowerShell timed out');
     return 'D:\\Données partagées';
   });
-  const fallback = 'C:\\ProgramData\\OpenAI\\Codex\\config.toml';
   const relocated = 'D:\\Données partagées\\OpenAI\\Codex\\config.toml';
-  assert.deepEqual(await Promise.all([resolveConfig(), resolveConfig()]), [fallback, fallback]);
+  await Promise.all([
+    assert.rejects(resolveConfig(), /PowerShell could not locate the Windows ProgramData folder/),
+    assert.rejects(resolveConfig(), /PowerShell could not locate the Windows ProgramData folder/),
+  ]);
   assert.deepEqual(await Promise.all([resolveConfig(), resolveConfig()]), [relocated, relocated]);
   assert.equal(await resolveConfig(), relocated);
   assert.equal(lookups, 2);
