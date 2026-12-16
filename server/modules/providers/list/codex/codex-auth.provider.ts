@@ -70,6 +70,11 @@ export class CodexProviderAuth implements IProviderAuth {
     }
   }
 
+  /** Used by the models adapter to read the default from the same Codex home as the provider. */
+  async readConfiguredModel(): Promise<string | undefined> {
+    return readOptionalString((await this.loadConfig()).model);
+  }
+
   /**
    * Used by the Codex models adapter to list Amazon Bedrock's models: where
    * the CLI sends its Bedrock requests, or null when config.toml selects

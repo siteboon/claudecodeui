@@ -95,6 +95,21 @@ Open `http://localhost:3001` — all your existing sessions are discovered autom
 
 Visit the **[documentation →](https://cloudcli.ai/docs)** for full configuration options, PM2, remote server setup and more.
 
+#### Amazon Bedrock Runtime
+
+Use Bedrock Runtime for both Claude Code and Codex to pick up newer models as AWS adds them to Runtime. Model availability depends on your AWS account, Region and installed agent CLI.
+
+Claude Code already uses Runtime when `CLAUDE_CODE_USE_BEDROCK=1` is set in its settings or in the CloudCLI server environment. For Codex, run the following as the user who runs the server. The first command lists Runtime model IDs known to the installed Codex CLI. Choose one available in your Region for the second command.
+
+```sh
+cloudcli bedrock-runtime
+cloudcli bedrock-runtime us.openai.gpt-6-astra
+```
+
+This sets `model_provider = "amazon-bedrock-runtime"` and the default `model` in the Codex user configuration (`$CODEX_HOME/config.toml`, normally `~/.codex/config.toml`). When migrating from Mantle, it copies the AWS profile and Region into any unset Runtime fields. Open the model library and select **Refresh** to list active inference profiles for your Region.
+
+Existing Codex chats remember their original provider. To continue one in CloudCLI, choose **Fork session** in the sidebar and select a Runtime model in the fork before sending a message. From a terminal on the server, `codex fork -m <runtime-model-id> <original-thread-id>` does this in one step.
+
 #### Docker Sandboxes (Experimental)
 
 Run agents in isolated sandboxes with hypervisor-level isolation. Starts Claude Code by default. Requires the [`sbx` CLI](https://docs.docker.com/ai/sandboxes/get-started/).

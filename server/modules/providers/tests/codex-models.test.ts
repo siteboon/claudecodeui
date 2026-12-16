@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { CODEX_PREDEFINED_MODELS } from '@/modules/providers/list/codex/codex-models.provider.js';
+import TOML from '@iarna/toml';
+
+import { CodexProviderAuth } from '@/modules/providers/list/codex/codex-auth.provider.js';
+import { CODEX_PREDEFINED_MODELS, CodexProviderModels, configureCodexBedrockRuntime } from '@/modules/providers/list/codex/codex-models.provider.js';
 
 const require = createRequire(import.meta.url);
 
@@ -37,6 +40,57 @@ const runChatCodexCli = async (args: string[]): Promise<string> => {
     await rm(codexHome, { recursive: true, force: true });
   }
 };
+
+test('migrates the active Codex home to Runtime while keeping AWS settings and unrelated configuration', async () => {
+  const codexHome = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-bedrock-runtime-'));
+  const previousHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = codexHome;
+  const configPath = path.join(codexHome, 'config.toml');
+  const before = [
+    '# Preserve this comment.',
+    'model_provider = "amazon-bedrock"',
+    'model = "openai.gpt-6-astra"',
+    'model_reasoning_effort = "high"',
+    '[model_providers.amazon-bedrock.aws]',
+    'profile = "example"',
+    'region = "us-east-1"',
+    '[model_providers.amazon-bedrock-runtime.aws]',
+    'region = "us-west-2"',
+    '',
+  ].join('\n');
+  try {
+    await writeFile(configPath, before);
+    const ids = await configureCodexBedrockRuntime();
+    const model = 'us.openai.gpt-6-astra';
+    assert.ok(ids?.includes(model));
+    await assert.rejects(configureCodexBedrockRuntime('openai.gpt-6-astra'), /does not list/);
+    assert.equal(await readFile(configPath, 'utf8'), before);
+
+    await configureCodexBedrockRuntime(model);
+    const auth = new CodexProviderAuth();
+    const models = new CodexProviderModels();
+    assert.deepEqual(await auth.readBedrockTarget(), { endpoint: 'runtime', profile: 'example', region: 'us-west-2' });
+    assert.equal((await models.getCurrentActiveModel()).model, model);
+    const after = await readFile(configPath, 'utf8');
+    assert.match(after, /# Preserve this comment\./);
+    const config = TOML.parse(before);
+    assert.deepEqual(TOML.parse(after), {
+      ...config,
+      model_provider: 'amazon-bedrock-runtime',
+      model,
+      model_providers: {
+        'amazon-bedrock': { aws: { profile: 'example', region: 'us-east-1' } },
+        'amazon-bedrock-runtime': { aws: { profile: 'example', region: 'us-west-2' } },
+      },
+    });
+    await configureCodexBedrockRuntime(model);
+    assert.equal(await readFile(configPath, 'utf8'), after);
+  } finally {
+    if (previousHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previousHome;
+    await rm(codexHome, { recursive: true, force: true });
+  }
+});
 
 test('lists GPT-6 Sol and GPT-6 Luna with the effort levels the Codex CLI accepts', () => {
   const sol = findCodexModel('gpt-6-sol');

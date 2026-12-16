@@ -23,6 +23,7 @@ type CliServiceDependencies = {
   updateGlobalPackage(): void;
   startServer(): Promise<void>;
   startBrowserUseMcp(): Promise<void>;
+  configureCodexBedrockRuntime(model?: string): Promise<string[] | void>;
 };
 
 type ParsedCliArguments = {
@@ -57,7 +58,7 @@ function parseCliArguments(argumentsList: string[]): ParsedCliArguments {
       parsedArguments.command = 'version';
     } else if (!argument.startsWith('-')) {
       parsedArguments.command = argument;
-      if (argument === 'sandbox') {
+      if (argument === 'sandbox' || argument === 'bedrock-runtime') {
         parsedArguments.remainingArguments = argumentsList.slice(argumentIndex + 1);
         break;
       }
@@ -147,6 +148,7 @@ Usage:
 Commands:
   start            Start the CloudCLI server (default)
   sandbox          Manage Docker sandbox environments
+  bedrock-runtime [model-id]  List Codex Runtime IDs or select one for Bedrock
   browser-use-mcp  Run Browser MCP stdio server
   status           Show configuration and data locations
   update           Update to the latest version
@@ -247,6 +249,20 @@ export function createCliService(dependencies: CliServiceDependencies): CliAppli
           return 0;
         case 'sandbox':
           return dependencies.sandboxService.execute(parsedArguments.remainingArguments);
+        case 'bedrock-runtime': {
+          const [model, ...extra] = parsedArguments.remainingArguments;
+          if (extra.length || model?.startsWith('-')) {
+            dependencies.output.error('Usage: cloudcli bedrock-runtime [model-id]');
+            return 1;
+          }
+          const models = await dependencies.configureCodexBedrockRuntime(model);
+          if (models) {
+            dependencies.output.log(['Bedrock Runtime models known to Codex (availability varies by AWS Region):', ...models].join('\n'));
+          } else {
+            dependencies.output.log(`Codex now uses Bedrock Runtime with ${model}. Start a new chat or fork a previous Mantle chat with this model.`);
+          }
+          return 0;
+        }
         case 'browser-use-mcp':
           await dependencies.startBrowserUseMcp();
           return 0;

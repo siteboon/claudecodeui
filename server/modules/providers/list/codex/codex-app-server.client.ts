@@ -262,6 +262,46 @@ async function withAppServer<T>(
 
 /** Used by the Codex fork, sessions and runtime providers for forks, edits and side questions, which the SDK cannot express. */
 export const codexAppServer = {
+  /** Used by the Runtime setup command to update the provider, model and AWS settings in one version-checked write. */
+  async setBedrockRuntimeModel(model: string): Promise<void> {
+    await withAppServer(async ({ call }) => {
+      type UserConfig = {
+        model_provider?: string;
+        model_providers?: Record<string, { aws?: { profile?: string; region?: string } }>;
+      };
+      const { layers } = await call('config/read', { includeLayers: true }) as {
+        layers: { name: { type: string }; version: string; config: UserConfig }[];
+      };
+      const user = layers.find((layer) => layer.name.type === 'user');
+      if (!user?.version) {
+        throw new Error('Codex could not identify its writable user configuration.');
+      }
+
+      const runtime = 'amazon-bedrock-runtime';
+      const edits = [
+        { keyPath: 'model_provider', value: runtime, mergeStrategy: 'replace' },
+        { keyPath: 'model', value: model, mergeStrategy: 'replace' },
+      ];
+      if (user.config.model_provider === 'amazon-bedrock') {
+        const providers = user.config.model_providers;
+        const mantleAws = providers?.['amazon-bedrock']?.aws;
+        const runtimeAws = providers?.[runtime]?.aws;
+        for (const key of ['profile', 'region'] as const) {
+          const value = mantleAws?.[key];
+          if (value && !runtimeAws?.[key]) {
+            edits.push({ keyPath: `model_providers.${runtime}.aws.${key}`, value, mergeStrategy: 'replace' });
+          }
+        }
+      }
+      const result = await call('config/batchWrite', { expectedVersion: user.version, edits }) as {
+        status: string; overriddenMetadata?: { message: string };
+      };
+      if (result.status !== 'ok') {
+        throw new Error(result.overriddenMetadata?.message ?? 'Codex could not make Bedrock Runtime the active user configuration.');
+      }
+    });
+  },
+
   /**
    * Resolves how to start the Codex that chats run, without its `app-server`
    * argument. That is never older than the bundled `@openai/codex`, the
