@@ -1744,7 +1744,10 @@ async function queryClaudeSDK(
         tokenBudgetData = { ...(lastSentTokenBudget as TokenBudget), total: turnContextWindow };
       }
       if (tokenBudgetData) {
-        if (message.type === 'assistant') {
+        // A compaction boundary is a real reading too: a manual /compact ends
+        // in a `result` with no assistant message before it, and the turn's
+        // bill must not replace the post-compaction count.
+        if (message.type === 'assistant' || (message.type === 'system' && message.subtype === 'compact_boundary')) {
           assistantBudgetSent = true;
         }
         lastSentTokenBudget = tokenBudgetData;
