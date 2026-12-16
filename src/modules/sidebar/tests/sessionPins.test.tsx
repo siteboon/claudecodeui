@@ -365,8 +365,12 @@ test('a failed save keeps the original pin and exposes a retryable error', async
   assert.equal(result.current?.pinnedIds.has('a'), true);
   assert.equal(result.current?.hasError, true);
   assert.equal(result.current?.pendingSessionId, null);
-  await act(async () => { await result.current!.refresh(); });
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  assert.equal(result.current?.hasError, true);
+  mocks.save.mockResolvedValue(response([]));
+  await act(async () => { await result.current!.retry(); });
   assert.equal(result.current?.hasError, false);
+  assert.equal(result.current?.pinnedIds.has('a'), false);
 });
 
 test('a failed initial load shows a retry control even with no pinned sessions', async () => {
@@ -485,4 +489,23 @@ test('a timed-out save clears pending state and permits a subsequent explicit sa
     assert.equal(result.current?.pinnedIds.has('a'), false);
     assert.equal(mocks.save.mock.calls.length, 2);
   } finally { unmount(); vi.useRealTimers(); }
+});
+
+test('Conversations retries the same pin after a gateway error and keeps one copy', async () => {
+  mocks.save.mockResolvedValueOnce({ ok: false, status: 503 }).mockResolvedValue(response([B, A]));
+  render(<SessionPinsProvider projects={PROJECTS}><SidebarContent {...contentProps('conversations')} /></SessionPinsProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Pin session: Title b' }));
+  await screen.findByRole('button', { name: 'Unpin session: Title b' }, { timeout: 3000 });
+  assert.deepEqual(mocks.save.mock.calls.map(([id, pinned]) => [id, pinned]), [['b', true], ['b', true]]);
+  assert.equal(screen.getAllByText('Title b').length, 1);
+});
+
+test('Try again repeats the failed Conversations write without automatically retrying a rejection', async () => {
+  vi.spyOn(console, 'error').mockImplementation(noop);
+  mocks.save.mockResolvedValueOnce({ ok: false, status: 409 }).mockResolvedValue(response([B, A]));
+  render(<SessionPinsProvider projects={PROJECTS}><SidebarContent {...contentProps('conversations')} /></SessionPinsProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Pin session: Title b' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+  await screen.findByRole('button', { name: 'Unpin session: Title b' });
+  assert.deepEqual(mocks.save.mock.calls.map(([id, pinned]) => [id, pinned]), [['b', true], ['b', true]]);
 });

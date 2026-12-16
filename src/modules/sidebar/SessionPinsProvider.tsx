@@ -34,6 +34,7 @@ export function SessionPinsProvider({ projects, children }: { projects: Project[
   const [hasError, setHasError] = useState(false);
   // Surface which row is saving and prevent overlapping mutations.
   const [pendingSessionId, setPendingSessionId] = useState<string | null>(null);
+  const failedSave = useRef<{ sessionId: string; isPinned: boolean } | null>(null);
   const pendingRef = useRef<string | null>(null);
   const sequenceRef = useRef(0);
   const readingRef = useRef(false);
@@ -50,7 +51,12 @@ export function SessionPinsProvider({ projects, children }: { projects: Project[
       if (!mountedRef.current || sequence !== sequenceRef.current) return;
       setSessions((previous) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
       setReady(true);
-      setHasError(false);
+      // A poll can confirm a lost response, but cannot retry a failed write.
+      const failed = failedSave.current;
+      if (failed && next.some((row) => row.sessionId === failed.sessionId) === failed.isPinned) {
+        failedSave.current = null;
+      }
+      setHasError(Boolean(failedSave.current));
     } catch (error) {
       if (!mountedRef.current || sequence !== sequenceRef.current) return;
       console.error('[Sidebar] Failed to load session pins:', error);
@@ -68,13 +74,28 @@ export function SessionPinsProvider({ projects, children }: { projects: Project[
     setPendingSessionId(sessionId);
     const sequence = ++sequenceRef.current;
     try {
-      const next = await requestPins((signal) => api.setSessionPinned(sessionId, isPinned, { signal }), controllersRef.current);
+      const next = await requestPins(async (signal) => {
+        const save = () => api.setSessionPinned(sessionId, isPinned, { signal });
+        // PUT sets an absolute state. Retry one transport or gateway failure
+        // within the original deadline, never an abort or a rejected input.
+        try {
+          const response = await save();
+          if (![502, 503, 504].includes(response.status) || signal.aborted) return response;
+        } catch (error) {
+          if (!(error instanceof TypeError) || signal.aborted) throw error;
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 500));
+        signal.throwIfAborted();
+        return save();
+      }, controllersRef.current);
       if (!mountedRef.current || sequence !== sequenceRef.current) return;
+      failedSave.current = null;
       setSessions(next);
       setReady(true);
       setHasError(false);
     } catch (error) {
-      if (mountedRef.current) {
+      if (mountedRef.current && sequence === sequenceRef.current) {
+        failedSave.current = { sessionId, isPinned };
         console.error('[Sidebar] Failed to save session pin:', error);
         setHasError(true);
       }
@@ -117,10 +138,15 @@ export function SessionPinsProvider({ projects, children }: { projects: Project[
     return () => window.clearTimeout(timer);
   }, [projects, refresh]);
 
+  const retry = useCallback(() => {
+    const failed = failedSave.current;
+    return failed ? setPinned(failed.sessionId, failed.isPinned) : refresh();
+  }, [refresh, setPinned]);
+
   const pinnedIds = useMemo(() => new Set(sessions.map((session) => session.sessionId)), [sessions]);
   const value = useMemo(() => ({
-    sessions, pinnedIds, ready, hasError, pendingSessionId, refresh, setPinned,
-  }), [sessions, pinnedIds, ready, hasError, pendingSessionId, refresh, setPinned]);
+    sessions, pinnedIds, ready, hasError, pendingSessionId, refresh, retry, setPinned,
+  }), [sessions, pinnedIds, ready, hasError, pendingSessionId, refresh, retry, setPinned]);
 
   return <SessionPinsContext.Provider value={value}>{children}</SessionPinsContext.Provider>;
 }
