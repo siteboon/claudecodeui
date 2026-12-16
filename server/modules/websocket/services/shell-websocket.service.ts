@@ -6,7 +6,8 @@ import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
 import { resolveCodexCommandLine } from '@/modules/providers/index.js';
-import { parseIncomingJsonObject, readTimeoutMsFromEnv, stripAnsiSequences } from '@/shared/utils.js';
+import { readTimeoutMsFromEnv } from '@/shared/index.js';
+import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
 
 type ShellIncomingMessage = {
   type?: string;

@@ -61,12 +61,12 @@ import {
   notifyRunStopped,
   notifyUserIfEnabled,
 } from '@/modules/notifications/index.js';
+import { readTimeoutMsFromEnv } from '@/shared/index.js';
 import {
   createCompleteMessage,
   createNormalizedMessage,
   getOpenCodeDatabasePath,
   readObjectRecord,
-  readTimeoutMsFromEnv,
   SIDE_CONVERSATION_DEVELOPER_INSTRUCTIONS,
   SIDE_QUESTION_ANSWER_SEPARATOR,
   stripJsonComments,

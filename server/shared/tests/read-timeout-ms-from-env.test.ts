@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 
-import { readTimeoutMsFromEnv } from '@/shared/utils.js';
+import { readTimeoutMsFromEnv } from '@/shared/index.js';
 
 const NAME = 'EXAMPLE_TIMEOUT_MS';
 const DEFAULT_MS = 30 * 60 * 1000;
