@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import '@/modules/i18n';
@@ -54,9 +54,26 @@ describe('Codex provider status in onboarding', () => {
     expect(codex.queryByRole('button', { name: 'Login' })).toBeNull();
   });
 
-  it('withholds Codex login when the status endpoint is unavailable', async () => {
+  it('retries only Codex after HTTP 503 and shows the recovered Bedrock configuration', async () => {
     const codex = await openAgentStep(new Response(null, { status: 503 }));
     expect(await codex.findByText('Failed to check authentication status')).toBeTruthy();
     expect(codex.queryByRole('button', { name: 'Login' })).toBeNull();
+
+    let finish!: (response: Response) => void;
+    authStatus.mockClear().mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    const retry = codex.getByRole('button', { name: 'Retry' });
+    fireEvent.click(retry);
+    expect(retry).toHaveProperty('disabled', true);
+    expect(codex.queryByRole('button', { name: 'Login' })).toBeNull();
+    fireEvent.click(retry);
+    expect(authStatus.mock.calls).toEqual([['codex']]);
+
+    await act(async () => finish(Response.json({
+      success: true,
+      data: { authenticated: false, configurationStatus: 'configured', email: 'Amazon Bedrock', method: 'bedrock' },
+    })));
+    expect(codex.getByText('Configured')).toBeTruthy();
+    expect(codex.getByText('Amazon Bedrock (AWS access unverified)')).toBeTruthy();
+    expect(codex.queryByRole('button')).toBeNull();
   });
 });

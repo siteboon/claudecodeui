@@ -9,6 +9,7 @@ type AccountContentProps = {
   agent: AgentProvider;
   authStatus: ProviderAuthStatus;
   onLogin: () => void;
+  onRetry: () => void;
 };
 
 type AgentVisualConfig = {
@@ -96,7 +97,7 @@ function SubscriptionOverrideNotice({ override }: SubscriptionOverrideNoticeProp
 }
 
 /** Rendered by AgentCategoryContentSection for the "account" category to show sign-in state for one provider. */
-export default function AccountContent({ agent, authStatus, onLogin }: AccountContentProps) {
+export default function AccountContent({ agent, authStatus, onLogin, onRetry }: AccountContentProps) {
   const { t } = useTranslation('settings');
   const config = agentConfig[agent];
   // On Amazon Bedrock the CLI authenticates with AWS. The server's label names
@@ -143,7 +144,7 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
                 )}
               </div>
             </div>
-            <div>
+            <div role="status">
               {authStatus.loading ? (
                 <Badge variant="secondary" className="bg-muted">
                   {t('agents.authStatus.checking')}
@@ -158,6 +159,11 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
                 </Badge>
               )}
             </div>
+            {configurationStatus === 'unknown' && (
+              <Button type="button" size="sm" variant="outline" disabled={authStatus.loading} onClick={onRetry}>
+                {t('common:buttons.retry')}
+              </Button>
+            )}
           </div>
 
           {!authStatus.loading && authStatus.subscriptionOverride && (

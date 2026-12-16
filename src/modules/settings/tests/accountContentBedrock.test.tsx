@@ -1,9 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
-import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import '@/modules/i18n';
+import { Settings } from '@/modules/settings';
 import AccountContent from '@/modules/settings/tabs/agents-settings/sections/content/AccountContent';
+import { api } from '@/shared/api';
+import { ThemeProvider } from '@/shared/context/ThemeContext';
+import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
 import type { ProviderAuthStatus } from '@/shared/types';
 
 // Claude Code and Codex on Amazon Bedrock authenticate with AWS. The account
@@ -11,13 +14,10 @@ import type { ProviderAuthStatus } from '@/shared/types';
 
 // The panel's CLI version row asks the server for the CLI status. That request
 // never answers here.
-vi.mock('@/shared/api', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    api: { providers: { cliStatus: () => new Promise<Response>(() => {}) } },
-  };
+beforeEach(() => {
+  vi.spyOn(api.providers, 'cliStatus').mockImplementation(() => new Promise<Response>(() => {}));
 });
+vi.mock('@/modules/shell', () => ({ Shell: () => null }));
 
 const bedrockStatus: ProviderAuthStatus = {
   authenticated: true,
@@ -28,7 +28,7 @@ const bedrockStatus: ProviderAuthStatus = {
 };
 
 const renderClaudeAccount = (authStatus: ProviderAuthStatus) =>
-  render(<AccountContent agent="claude" authStatus={authStatus} onLogin={() => {}} />);
+  render(<AccountContent agent="claude" authStatus={authStatus} onLogin={vi.fn()} onRetry={vi.fn()} />);
 
 describe('AccountContent on Amazon Bedrock', () => {
   it('shows Connected with the Bedrock label as the status line', () => {
@@ -47,7 +47,7 @@ describe('AccountContent on Amazon Bedrock', () => {
 
   it('shows Codex Bedrock as configured with unverified AWS access', () => {
     const status = { ...bedrockStatus, authenticated: false, configurationStatus: 'configured' as const };
-    render(<AccountContent agent="codex" authStatus={status} onLogin={() => {}} />);
+    render(<AccountContent agent="codex" authStatus={status} onLogin={vi.fn()} onRetry={vi.fn()} />);
 
     expect(screen.getByText('Configured')).toBeTruthy();
     expect(screen.getByText('Amazon Bedrock, AWS profile example-profile (AWS access unverified)')).toBeTruthy();
@@ -55,20 +55,44 @@ describe('AccountContent on Amazon Bedrock', () => {
     expect(screen.queryByRole('button', { name: /login/i })).toBeNull();
   });
 
-  it('holds Codex login while loading and reports the error if the provider lookup fails', () => {
-    const pending = { authenticated: false, email: null, method: null, error: null, loading: true };
-    const { rerender } = render(<AccountContent agent="codex" authStatus={pending} onLogin={() => {}} />);
-    expect(screen.queryByRole('button', { name: /login/i })).toBeNull();
+  it('retries only Codex after HTTP 503 and restores ordinary sign-in when its configuration is known', async () => {
+    const authStatus = vi.spyOn(api.providers, 'authStatus').mockImplementation(async (provider) => (
+      provider === 'codex' ? new Response(null, { status: 503 }) : Response.json({ success: true, data: {} })
+    ));
+    vi.spyOn(api.settings, 'notificationPreferences').mockResolvedValue(Response.json({}));
+    render(
+      <ThemeProvider>
+        <UiPreferencesProvider>
+          <Settings isOpen initialTab="appearance" onClose={vi.fn()} />
+        </UiPreferencesProvider>
+      </ThemeProvider>,
+    );
+    const settings = within(await screen.findByRole('dialog', { name: 'Settings' }));
+    const sidebar = within(settings.getByRole('navigation'));
+    fireEvent.click(sidebar.getByRole('button', { name: 'Agents' }));
+    const panel = within(settings.getByRole('main'));
+    fireEvent.click(panel.getByRole('button', { name: /^Codex\b/ }));
+    expect(panel.getByRole('tab', { name: 'Account', selected: true })).toBeTruthy();
+    expect(panel.queryByRole('button', { name: 'Login' })).toBeNull();
 
-    const failed = { ...pending, loading: false, configurationStatus: 'unknown' as const, error: 'Could not locate system config' };
-    rerender(<AccountContent agent="codex" authStatus={failed} onLogin={() => {}} />);
-    expect(screen.getByText('Unknown')).toBeTruthy();
-    expect(screen.getByText(/Could not locate system config/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /login/i })).toBeNull();
+    const retry = await panel.findByRole('button', { name: 'Retry' });
+    expect(panel.getByText('Unknown')).toBeTruthy();
+    expect(panel.getByText(/Failed to check authentication status/)).toBeTruthy();
+    expect(panel.queryByRole('button', { name: 'Login' })).toBeNull();
 
-    rerender(<AccountContent agent="codex" authStatus={{ ...pending, loading: false }} onLogin={() => {}} />);
-    expect(screen.getByText('Disconnected')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /login/i })).toBeTruthy();
+    let finish!: (response: Response) => void;
+    authStatus.mockClear().mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    fireEvent.click(retry);
+    expect(retry).toHaveProperty('disabled', true);
+    expect(panel.queryByRole('button', { name: 'Login' })).toBeNull();
+    fireEvent.click(retry);
+    expect(authStatus.mock.calls).toEqual([['codex']]);
+
+    await act(async () => finish(Response.json({ success: true, data: { authenticated: false } })));
+    expect(panel.getByText('Disconnected')).toBeTruthy();
+    expect(panel.queryByRole('button', { name: 'Retry' })).toBeNull();
+    fireEvent.click(panel.getByRole('button', { name: 'Login' }));
+    expect(screen.getByRole('heading', { name: 'Codex CLI Login' })).toBeTruthy();
   });
 
   it('keeps the login row for a subscription login', () => {

@@ -1,7 +1,7 @@
 import { Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import { LLMProviderLogo } from '@/shared/ui';
+import { Button, LLMProviderLogo } from '@/shared/ui';
 import type { LLMProvider, ProviderAuthStatus } from '@/shared/types';
 
 type AgentConnectionCardProps = {
@@ -12,6 +12,7 @@ type AgentConnectionCardProps = {
   iconContainerClassName: string;
   loginButtonClassName: string;
   onLogin: () => void;
+  onRetry: () => void;
 };
 
 /** Rendered by onboarding's AgentConnectionsStep to show one CLI provider's connection state. */
@@ -23,6 +24,7 @@ export default function AgentConnectionCard({
   iconContainerClassName,
   loginButtonClassName,
   onLogin,
+  onRetry,
 }: AgentConnectionCardProps) {
   const { t } = useTranslation('auth');
   const containerClassName = status.authenticated ? connectedClassName : 'border-border bg-card';
@@ -51,10 +53,15 @@ export default function AgentConnectionCard({
                 <span className="text-xs text-muted-foreground">{t('common:status.configured')}</span>
               )}
             </div>
-            <div className={`${configured ? 'break-words' : 'truncate'} text-xs text-muted-foreground`} title={statusText}>{statusText}</div>
+            <div role="status" className={`${configured ? 'break-words' : 'truncate'} text-xs text-muted-foreground`} title={statusText}>{statusText}</div>
           </div>
         </div>
 
+        {status.configurationStatus === 'unknown' && (
+          <Button type="button" size="sm" variant="outline" disabled={status.loading} onClick={onRetry}>
+            {t('common:buttons.retry')}
+          </Button>
+        )}
         {!status.authenticated && !status.loading && !status.configurationStatus && (
           <button
             onClick={onLogin}
