@@ -32,10 +32,12 @@ function invalid(message: string): never {
   throw new AppError(message, { statusCode: 400, code: 'INVALID_AUTOMATION' });
 }
 
-function runReply(sessionId: string) {
+function runReply(sessionId: string, kind: Rule['kind']) {
   const events = chatRunRegistry.getRun(sessionId)?.events ?? [];
   if (events.some((event) => event.kind === 'error')) throw new Error('Review the session');
-  return [...events].reverse().find((event) => event.kind === 'text' && event.role !== 'user' && event.content)?.content;
+  // An empty final worker message must not promote an earlier progress update to a report.
+  return [...events].reverse().find((event) =>
+    event.kind === 'text' && event.role !== 'user' && (kind === 'worker' || event.content))?.content;
 }
 
 function requireOwner(user: number, bot: string) {
@@ -238,9 +240,10 @@ async function execute(rule: Rule & { user_id: number }, runtime: ProviderRuntim
       options: { model: bot.model, effort: bot.effort, permissionMode: 'default' },
     }, { runtime });
     if (!result.started || result.error) throw new Error('Worker failed');
-    const reply = runReply(worker.sessionId)?.trim();
-    const question = reply?.startsWith('NEEDS_YOU:') && reply.slice('NEEDS_YOU:'.length).trim();
-    return question ? finish('sent', worker.branch, question, 'decision') : finish('sent', worker.branch, reply || rule.prompt);
+    const reply = runReply(worker.sessionId, rule.kind)?.trim();
+    if (!reply) return finish('error', worker.branch, 'No final report. Review the worker session.', 'failure');
+    const question = reply.startsWith('NEEDS_YOU:') && reply.slice('NEEDS_YOU:'.length).trim();
+    return question ? finish('sent', worker.branch, question, 'decision') : finish('sent', worker.branch, reply);
   }
 
   let context = '';
@@ -336,7 +339,7 @@ async function execute(rule: Rule & { user_id: number }, runtime: ProviderRuntim
     const after = await collectBotSignals(home, bot.projectIds, false);
     fingerprint = JSON.stringify({ ...JSON.parse(fingerprint ?? '{}'), ...after.heads });
   }
-  finish('sent', context, runReply(sessionId) || rule.prompt);
+  finish('sent', context, runReply(sessionId, rule.kind) || rule.prompt);
 }
 
 const active = new Set<string>();

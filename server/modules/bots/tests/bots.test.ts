@@ -140,7 +140,7 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
   assert.deepEqual(linked.projectIds, projectIds);
   assert.match(await readFile(instructions, 'utf8'), /Local notes[\s\S]*repo-two.*repo-one/);
   await call('PUT', url, before, 409);
-  await t.test('owner-scoped automation dispatch, change detection and proactive replies', async () => {
+  await t.test('owner-scoped automation dispatch, change detection and proactive replies', async (automation) => {
     const { botAutomations } = await import('@/modules/bots/services/bot-automations.service.js');
     const { startBotAutomations, stopBotAutomations } = await import('@/modules/bots/index.js');
     const endpoint = url + '/automations';
@@ -187,6 +187,7 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     assert.equal((await list()).rules[0].enabled, 0);
     await call('PUT', endpoint + '/' + once.id, { action: 'run' }, 400);
     const notice = (await list()).notices[0];
+    assert.equal(notice.message, 'Review');
     const dismiss = url + '/notices/' + notice.id + '/dismiss';
     await call('POST', dismiss, {}, 404, owner + 1);
     assert.deepEqual(await call('GET', '/activity', undefined, 200, owner + 1), []);
@@ -444,6 +445,38 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     await initializeDatabase();
     assert.equal(await decisionCount(), 1);
     assert.deepEqual(await questions(), [waiting[1]]);
+
+    for (const [scenario, texts] of Object.entries({
+      'no reply': [], 'empty text': [''], 'whitespace': [' \n\t '], 'empty text after progress': ['Checking…', ''],
+    })) {
+      await automation.test(`worker with ${scenario} requires review without replay`, async (testCase) => {
+        const prompt = 'Check the release';
+        const rule = await delegate(prompt);
+        testCase.mock.method(chatRunRegistry, 'getRun', () => ({
+          events: [{ kind: 'text', role: 'user', content: prompt }, ...texts.map(content => ({ kind: 'text', content }))],
+        }));
+        const dispatched: string[] = [];
+        const dispatch = () => botAutomations.tick(runtime, rule.nextAt, async ({ sessionId }) => {
+          dispatched.push(sessionId);
+          return { started: true, error: null };
+        });
+        await dispatch();
+        await dispatch();
+        assert.equal(dispatched.length, 1);
+        const [session] = dispatched;
+        workspaces.push(sessionsDb.getSessionById(session)!.project_path!);
+        const { rules, notices } = await list();
+        const current = rules.find(item => item.id === rule.id);
+        assert.equal(current?.workerSession, session);
+        const reports = notices.filter(item => item.workerSession === session);
+        assert.deepEqual(reports.map(item => [item.kind, item.message]), [
+          ['workerFailure', 'No final report. Review the worker session.'],
+        ]);
+        assert.equal(current.state, 'error');
+        assert.equal(current.enabled, 0);
+        await call('PUT', endpoint + '/' + rule.id, { action: 'run' }, 400);
+      });
+    }
     for (const dir of workspaces) git('worktree', 'remove', dir);
     for (const id of [otherId, failedId]) git('worktree', 'remove', sessionsDb.getSessionById(id)!.project_path!);
   });
