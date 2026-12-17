@@ -144,7 +144,9 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     const { botAutomations } = await import('@/modules/bots/services/bot-automations.service.js');
     const { startBotAutomations, stopBotAutomations } = await import('@/modules/bots/index.js');
     const endpoint = url + '/automations';
+    type SessionLink = { sessionId: string; title: string };
     type Result = {
+      approvals: SessionLink[];
       rules: Array<{ id: string; state: string; enabled: number; nextAt: number; workerSession: string | null }>;
       notices: Array<{ id: string; message: string; kind: string; workerTitle: string | null; workerSession: string | null; dismissed: number }>;
       suggestions: Array<{ id: string; title: string; ask: string; link: string | null }>;
@@ -359,12 +361,12 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     const pending = { ...runtime, getPendingApprovalsForSession: (id: string) => id === workerId ? [{}] : [] };
     startBotAutomations(pending);
     try {
-      const inbox = await call<{ approvals: Array<{ sessionId: string }> }>('GET', endpoint);
-      assert.deepEqual(inbox.approvals.map((entry) => entry.sessionId), [workerId]);
+      assert.deepEqual((await list()).approvals.map((entry) => entry.sessionId), [workerId]);
+      await control(worker.id, 'remove');
+      assert.deepEqual((await list()).approvals, []);
     } finally {
       stopBotAutomations();
     }
-    await control(worker.id, 'remove');
     assert.ok(sessionsDb.getSessionById(workerId));
     git('worktree', 'remove', worktree);
 
@@ -380,7 +382,9 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     assert.deepEqual((await results()).map(item => [item.message, item.workerTitle, item.workerSession]), [
       ['Done', 'QA · Review B', otherId], [inlineMarker, 'QA · Review A', workerId],
     ]);
-    const workers = async () => (await call<Array<{ workers: unknown[] }>>('GET', '/activity')).flatMap(row => row.workers);
+    type Activity = { botId: string; approvals: number; decisions: number; unread: number; workers: SessionLink[] };
+    const activity = () => call<Activity[]>('GET', '/activity');
+    const workers = async () => (await activity()).flatMap(row => row.workers);
     assert.deepEqual(await workers(), [{ sessionId: otherId, title: 'QA · Review B' }]);
     assert.deepEqual(await call('GET', '/activity', undefined, 200, owner + 1), []);
     sessionsDb.updateSessionIsArchived(otherId, true);
@@ -416,6 +420,7 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     assert.equal((await failures()).find(item => item.id === acknowledged)?.dismissed, 1);
     const questions = async () => (await list()).notices.filter(item => item.kind === 'decision' && !item.dismissed);
     const workspaces = [];
+    const questionRules: string[] = [];
     let answerText = '';
     const questionReply = t.mock.method(chatRunRegistry, 'getRun', () => ({ events: [{ kind: 'text', content: answerText }] }));
     for (const task of ['Release', 'Rollback']) {
@@ -428,25 +433,69 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
       const session = (await list()).rules[0].workerSession;
       assert.ok(session);
       workspaces.push(sessionsDb.getSessionById(session)!.project_path!);
-      await control(next.id, 'remove');
+      questionRules.push(next.id);
     }
     questionReply.mock.restore();
     const waiting = await questions();
     assert.equal(waiting.length, 2);
     assert.equal(waiting[0].message, 'Rollback?');
     assert.equal(waiting[1].message, 'Release?');
-    assert.ok(waiting[0].workerSession && waiting[0].workerSession !== waiting[1].workerSession);
-    const decisionCount = async () => (await call<Array<{ decisions: number }>>('GET', '/activity'))[0].decisions;
-    assert.equal(await decisionCount(), 2);
-    const resolveUrl = url + '/notices/' + waiting[0].id + '/dismiss';
-    await call('POST', resolveUrl, { resolve: true }, 404, owner + 1);
-    await call('POST', resolveUrl, {});
-    assert.equal(await decisionCount(), 2);
-    await call('POST', resolveUrl, { resolve: true });
-    closeConnection();
-    await initializeDatabase();
-    assert.equal(await decisionCount(), 1);
-    assert.deepEqual(await questions(), [waiting[1]]);
+    const releaseId = waiting[1].workerSession;
+    const rollbackId = waiting[0].workerSession;
+    assert.ok(releaseId && rollbackId && rollbackId !== releaseId);
+    await automation.test('pending approvals follow open questions after worker rules are removed', async () => {
+      const pendingIds = new Set([releaseId]);
+      const expected = [{ sessionId: releaseId, title: waiting[1].workerTitle }];
+      const assertNoApprovals = async () => {
+        assert.deepEqual((await list()).approvals, []);
+        assert.equal((await activity())[0].approvals, 0);
+      };
+      startBotAutomations({ ...runtime, getPendingApprovalsForSession: (id) => pendingIds.has(id) ? [{}] : [] });
+      try {
+        assert.deepEqual((await list()).approvals, expected);
+        const [before] = await activity();
+        assert.equal(before.approvals, 1);
+        for (const id of questionRules) await control(id, 'remove');
+        const inbox = await list();
+        const [summary] = await activity();
+        assert.deepEqual([inbox.approvals.length, summary.approvals, summary.decisions], [1, 1, 2]);
+        assert.deepEqual(inbox.approvals, expected);
+        assert.equal(summary.unread, before.unread);
+        assert.ok(!summary.workers.some(worker => worker.sessionId === releaseId || worker.sessionId === rollbackId));
+        await call('GET', endpoint, undefined, 404, owner + 1);
+        assert.deepEqual(await call('GET', '/activity', undefined, 200, owner + 1), []);
+        const sibling = await call('POST', '', { ...profile, name: 'Sibling' }, 201);
+        assert.deepEqual((await call<Result>('GET', '/' + sibling.id + '/automations')).approvals, []);
+        assert.deepEqual((await activity()).map(row => row.botId), [bot.id]);
+        await call('DELETE', '/' + sibling.id);
+
+        sessionsDb.updateSessionIsArchived(releaseId, true);
+        await assertNoApprovals();
+        sessionsDb.updateSessionIsArchived(releaseId, false);
+        assert.deepEqual((await list()).approvals, expected);
+        pendingIds.clear();
+        await assertNoApprovals();
+        assert.deepEqual(await questions(), waiting);
+
+        pendingIds.add(rollbackId);
+        const resolveUrl = url + '/notices/' + waiting[0].id + '/dismiss';
+        await call('POST', resolveUrl, { resolve: true }, 404, owner + 1);
+        await call('POST', resolveUrl, {});
+        assert.equal((await activity())[0].decisions, 2);
+        await call('POST', resolveUrl, { resolve: true });
+        closeConnection();
+        await initializeDatabase();
+        assert.equal((await activity())[0].decisions, 1);
+        assert.deepEqual(await questions(), [waiting[1]]);
+        await assertNoApprovals();
+        pendingIds.add(releaseId);
+        sessionsDb.deleteSessionById(releaseId);
+        await assertNoApprovals();
+        assert.equal((await questions())[0].workerSession, null);
+      } finally {
+        stopBotAutomations();
+      }
+    });
 
     for (const [scenario, texts] of Object.entries({
       'no reply': [], 'empty text': [''], 'whitespace': [' \n\t '], 'empty text after progress': ['Checking…', ''],

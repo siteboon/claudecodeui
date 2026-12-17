@@ -51,10 +51,16 @@ let runningRuntime: ProviderRuntimeGateway | undefined;
 // Never forward approval tokens. Decisions stay in their original session and provider UI.
 function sessionSummary(bot: string) {
   const home = path.join(os.homedir(), '.cloudcli-bots', bot);
-  const sessions = getConnection().prepare(`SELECT session_id AS sessionId, COALESCE(custom_name, '') AS title,
-    project_path <> ? AS worker FROM sessions WHERE isArchived = 0 AND (project_path = ? OR session_id IN
-      (SELECT worker_session FROM bot_automations WHERE bot_id = ?)) ORDER BY updated_at DESC`)
-    .all(home, home, bot) as { sessionId: string; title: string; worker: number }[];
+  // Open questions keep approval links alive, but only rules add workers to the sidebar.
+  const sessions = getConnection().prepare(`WITH rule_workers AS (
+      SELECT worker_session FROM bot_automations WHERE bot_id = ? AND worker_session IS NOT NULL
+    )
+    SELECT session_id AS sessionId, COALESCE(custom_name, '') AS title,
+      project_path <> ? AND session_id IN rule_workers AS worker
+    FROM sessions WHERE isArchived = 0 AND (project_path = ? OR session_id IN rule_workers OR session_id IN (
+      SELECT worker_session FROM bot_notices WHERE bot_id = ? AND kind = 'decision' AND dismissed = 0
+    )) ORDER BY updated_at DESC`)
+    .all(bot, home, home, bot) as { sessionId: string; title: string; worker: number }[];
   const workers = [];
   const approvals = [];
   for (const { sessionId, title, worker } of sessions) {
