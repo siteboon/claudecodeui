@@ -1,14 +1,20 @@
 import { readFile } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import { ClaudeProviderAuth } from '@/modules/providers/list/claude/claude-auth.provider.js';
+import { bedrockModelsService } from '@/modules/providers/services/bedrock-models.service.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
+  BedrockFoundationModel,
+  BedrockInferenceProfile,
+  BedrockTarget,
   ProviderCurrentActiveModel,
   ProviderModelOption,
   ProviderModelsDefinition,
 } from '@/shared/types.js';
 import {
   buildDefaultProviderCurrentActiveModel,
+  formatBedrockGeography,
   isPlaceholderProviderModel,
   stripAnsiSequences,
 } from '@/shared/utils.js';
@@ -25,6 +31,116 @@ const ULTRACODE_EFFORT_OPTION = {
   value: CLAUDE_ULTRACODE_EFFORT,
   description: 'Highest effort plus standing workflow orchestration.',
 };
+
+const EFFORT_LEVELS_WITH_XHIGH = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+// Opus 4.6 and Sonnet 4.6 predate the xhigh level; Claude Code rejects it for them.
+const EFFORT_LEVELS_WITHOUT_XHIGH = ['low', 'medium', 'high', 'max'] as const;
+
+/**
+ * Builds the effort control for one pinned model version. The levels and default mirror the
+ * ones Claude Code's own model picker declares for that version, so an unchanged control sends
+ * the effort Claude Code would have used anyway. Ultracode is appended when asked for: Claude
+ * Code honours it only on xhigh-capable models. Arrays are built per call so options never
+ * share them.
+ */
+const buildPinnedModelEffort = (
+  defaultEffort: string,
+  levels: readonly string[],
+  { ultracode }: { ultracode: boolean },
+): NonNullable<ProviderModelOption['effort']> => ({
+  default: defaultEffort,
+  values: [
+    ...levels.map((value) => ({ value })),
+    ...(ultracode ? [ULTRACODE_EFFORT_OPTION] : []),
+  ],
+});
+
+/**
+ * Exact model versions, listed after the aliases above. An alias such as `opus` follows
+ * whichever release is newest; these stay on one release, which is what a user picks them for.
+ * The set matches the versions Claude Code's own model picker offers.
+ */
+const CLAUDE_PINNED_MODEL_OPTIONS: ProviderModelOption[] = [
+  {
+    value: 'claude-fable-5-2',
+    label: 'Fable 5.2',
+    description: 'Pinned to Fable 5.2, the current Fable release.',
+    effort: buildPinnedModelEffort('medium', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
+  },
+  {
+    value: 'claude-fable-5-1',
+    label: 'Fable 5.1',
+    description: 'Pinned to Fable 5.1.',
+    effort: buildPinnedModelEffort('high', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
+  },
+  {
+    value: 'claude-fable-5',
+    label: 'Fable 5',
+    description: 'Pinned to Fable 5.',
+    effort: buildPinnedModelEffort('high', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
+  },
+  {
+    value: 'claude-opus-5-5',
+    label: 'Opus 5.5',
+    description: 'Pinned to Opus 5.5, the current Opus release.',
+    effort: buildPinnedModelEffort('medium', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
+  },
+  {
+    value: 'claude-opus-5',
+    label: 'Opus 5',
+    description: 'Pinned to Opus 5.',
+    effort: buildPinnedModelEffort('high', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
+  },
+  {
+    value: 'claude-opus-4-8',
+    label: 'Opus 4.8',
+    description: 'Pinned to Opus 4.8.',
+    effort: buildPinnedModelEffort('high', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
+  },
+  {
+    value: 'claude-opus-4-7',
+    label: 'Opus 4.7',
+    description: 'Pinned to Opus 4.7.',
+    effort: buildPinnedModelEffort('xhigh', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
+  },
+  {
+    value: 'claude-opus-4-6',
+    label: 'Opus 4.6',
+    description: 'Pinned to Opus 4.6.',
+    effort: buildPinnedModelEffort('high', EFFORT_LEVELS_WITHOUT_XHIGH, { ultracode: false }),
+  },
+  {
+    value: 'claude-sonnet-5-5',
+    label: 'Sonnet 5.5',
+    description: 'Pinned to Sonnet 5.5, the current Sonnet release.',
+    effort: buildPinnedModelEffort('medium', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
+  },
+  {
+    value: 'claude-sonnet-5',
+    label: 'Sonnet 5',
+    description: 'Pinned to Sonnet 5.',
+    effort: buildPinnedModelEffort('high', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
+  },
+  {
+    value: 'claude-sonnet-4-6',
+    label: 'Sonnet 4.6',
+    description: 'Pinned to Sonnet 4.6.',
+    effort: buildPinnedModelEffort('high', EFFORT_LEVELS_WITHOUT_XHIGH, { ultracode: false }),
+  },
+  {
+    value: 'claude-haiku-5-5',
+    label: 'Haiku 5.5',
+    description: 'Pinned to Haiku 5.5, the current Haiku release.',
+    // Ultracode is left out for the same reason as on the `haiku` alias.
+    effort: buildPinnedModelEffort('medium', EFFORT_LEVELS_WITH_XHIGH, { ultracode: false }),
+  },
+  {
+    // Claude Code's picker sends the dated id for this release, so the catalog does too.
+    value: 'claude-haiku-4-5-20251001',
+    label: 'Haiku 4.5',
+    description: 'Pinned to Haiku 4.5. Has no effort control.',
+  },
+];
 
 export const CLAUDE_PREDEFINED_MODELS: ProviderModelsDefinition = {
   OPTIONS: [
@@ -172,6 +288,7 @@ export const CLAUDE_PREDEFINED_MODELS: ProviderModelsDefinition = {
         ],
       },
     },
+    ...CLAUDE_PINNED_MODEL_OPTIONS,
   ],
   DEFAULT: 'default',
 };
@@ -289,7 +406,92 @@ const readClaudeSessionModelFromJsonl = async (
   return null;
 };
 
+/**
+ * Alias rows of the built-in catalog. Claude Code resolves each of them itself,
+ * on Amazon Bedrock through the ids pinned in its settings
+ * (`ANTHROPIC_DEFAULT_OPUS_MODEL` and its siblings). They stay listed there.
+ */
+const CLAUDE_ALIAS_MODEL_OPTIONS = CLAUDE_PREDEFINED_MODELS.OPTIONS.filter(
+  (option) => !CLAUDE_PINNED_MODEL_OPTIONS.includes(option),
+);
+
+/**
+ * The id the built-in catalog pins a release under, from Bedrock's foundation
+ * model id: `anthropic.claude-opus-4-6-v1` gives `claude-opus-4-6`.
+ */
+const toClaudePinnedModelId = (foundationModelId: string): string => (
+  foundationModelId.replace(/^anthropic\./, '').replace(/-v\d+(:\d+)?$/, '')
+);
+
+/**
+ * Builds the exact-version rows of a Bedrock catalog: one per inference
+ * profile whose foundation model Bedrock lists for Anthropic. That join drops
+ * the other vendors' profiles and the profiles of retired models, which
+ * Bedrock keeps listing. A row takes the effort control of the same release in
+ * the built-in catalog, and has none when the built-in catalog lacks the release.
+ *
+ * Releases follow the built-in catalog's order. The rest come after, newest first.
+ */
+const buildClaudeBedrockModelOptions = (
+  profiles: BedrockInferenceProfile[],
+  models: BedrockFoundationModel[],
+): ProviderModelOption[] => {
+  const modelsById = new Map(models.map((model) => [model.id, model]));
+  const newestProfileByModel = new Map<string, string>();
+  const rows = profiles.flatMap((profile) => {
+    const model = modelsById.get(profile.modelId);
+    if (!model) {
+      return [];
+    }
+
+    if (profile.createdAt > (newestProfileByModel.get(model.id) ?? '')) {
+      newestProfileByModel.set(model.id, profile.createdAt);
+    }
+    const pinnedIndex = CLAUDE_PINNED_MODEL_OPTIONS.findIndex(
+      (option) => option.value === toClaudePinnedModelId(model.id),
+    );
+    return [{ profile, model, pinnedIndex: pinnedIndex === -1 ? Number.MAX_SAFE_INTEGER : pinnedIndex }];
+  });
+  rows.sort((left, right) => (
+    left.pinnedIndex - right.pinnedIndex
+    || (newestProfileByModel.get(right.model.id) ?? '').localeCompare(newestProfileByModel.get(left.model.id) ?? '')
+    || left.model.id.localeCompare(right.model.id)
+    || left.profile.id.localeCompare(right.profile.id)
+  ));
+
+  return rows.map(({ profile, model, pinnedIndex }) => {
+    const name = model.name.replace(/^Claude /, '');
+    const geography = formatBedrockGeography(profile.id, 'anthropic');
+    const description = [profile.description, model.legacy ? 'Legacy on Amazon Bedrock.' : '']
+      .filter(Boolean)
+      .join(' ');
+    const effort = CLAUDE_PINNED_MODEL_OPTIONS[pinnedIndex]?.effort;
+    return {
+      value: profile.id,
+      label: geography ? `${name} (${geography})` : name,
+      ...(description ? { description } : {}),
+      // Copied: the two profiles of one release must not share the arrays.
+      ...(effort ? { effort: structuredClone(effort) } : {}),
+    };
+  });
+};
+
+/** The neighbours this adapter reads Amazon Bedrock through, replaceable in tests. */
+type ClaudeProviderModelsDependencies = {
+  readBedrockTarget?: () => Promise<BedrockTarget | null>;
+  loadBedrockCatalog?: typeof bedrockModelsService.loadCatalog;
+};
+
 export class ClaudeProviderModels implements IProviderModels {
+  private readonly readBedrockTarget: () => Promise<BedrockTarget | null>;
+  private readonly loadBedrockCatalog: typeof bedrockModelsService.loadCatalog;
+
+  constructor(dependencies: ClaudeProviderModelsDependencies = {}) {
+    this.readBedrockTarget = dependencies.readBedrockTarget
+      ?? (() => new ClaudeProviderAuth().readBedrockTarget());
+    this.loadBedrockCatalog = dependencies.loadBedrockCatalog ?? bedrockModelsService.loadCatalog;
+  }
+
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
     // claude creates a new jsonl file as a separate session for this request.
     // As a result, it lists the workspace where this is invoked when it shouldn't.
@@ -302,7 +504,41 @@ export class ClaudeProviderModels implements IProviderModels {
     // const supportedModels = await queryInstance.supportedModels();
     // queryInstance.close();
     // return buildClaudeModelsDefinition(supportedModels);
-    return CLAUDE_PREDEFINED_MODELS;
+    return this.readCatalog(false);
+  }
+
+  /** Lists Amazon Bedrock's Claude models again and returns the catalog built from them. */
+  async refreshSupportedModels(): Promise<ProviderModelsDefinition> {
+    return this.readCatalog(true);
+  }
+
+  /**
+   * The built-in catalog, or while the CLI runs on Amazon Bedrock the alias
+   * rows followed by the models Bedrock lists. Until a listing has succeeded
+   * the built-in catalog stands in.
+   */
+  private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
+    const target = await this.readBedrockTarget();
+    if (!target) {
+      return CLAUDE_PREDEFINED_MODELS;
+    }
+
+    const { options, source } = await this.loadBedrockCatalog({
+      provider: 'claude',
+      target,
+      refresh,
+      build: async (bedrock) => ({
+        options: buildClaudeBedrockModelOptions(
+          await bedrock.listInferenceProfiles(),
+          await bedrock.listFoundationModels('Anthropic'),
+        ),
+      }),
+    });
+    return {
+      OPTIONS: options ? [...CLAUDE_ALIAS_MODEL_OPTIONS, ...options] : CLAUDE_PREDEFINED_MODELS.OPTIONS,
+      DEFAULT: CLAUDE_PREDEFINED_MODELS.DEFAULT,
+      BEDROCK: source,
+    };
   }
 
   async getCurrentActiveModel(sessionId?: string): Promise<ProviderCurrentActiveModel> {

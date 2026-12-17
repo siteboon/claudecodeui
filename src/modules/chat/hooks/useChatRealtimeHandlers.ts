@@ -3,7 +3,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
 import type { ServerEvent,MarkSessionIdle,MarkSessionProcessing,PendingPermissionRequest,ProjectSession,LLMProvider,NormalizedMessage,GetSessionActivity,MarkSessionBackground,SideQuestionEvent,SteerOutcome } from '@/shared/types';
 import { showCompletionTitleIndicator } from '@/modules/chat/utils/pageTitleNotification';
-import { playChatCompletionSound, playNotificationSound } from '@/shared/utils';
+import { playSessionNotification } from '@/shared/spokenSessionNames';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
@@ -122,6 +122,9 @@ export function useChatRealtimeHandlers({
 
       const activeViewSessionId = activeViewSessionIdRef.current;
       const sid = (typeof msg.sessionId === 'string' && msg.sessionId) || activeViewSessionId;
+      // The notification sound may name only the event's own session: the
+      // fallback to the viewed session above would name the wrong one.
+      const soundSessionId = (typeof msg.sessionId === 'string' && msg.sessionId) || undefined;
 
       // Record replay progress for every sequenced live event.
       if (sid && typeof msg.seq === 'number') {
@@ -171,7 +174,7 @@ export function useChatRealtimeHandlers({
             setPendingPermissionRequests(nextPendingPermissionRequests);
 
             if (hasPendingActionablePermissionRequests && !hadActionablePermissionRequests) {
-              void playNotificationSound();
+              void playSessionNotification({ event: 'attention', sessionId: soundSessionId });
             }
           }
           return;
@@ -365,7 +368,7 @@ export function useChatRealtimeHandlers({
           // Celebrate only successful runs (failed runs end with success: false).
           if (msg.success !== false) {
             showCompletionTitleIndicator();
-            void playChatCompletionSound();
+            void playSessionNotification({ event: 'finished', sessionId: soundSessionId });
           }
 
           // The session id is stable for the whole conversation (allocated
@@ -385,7 +388,7 @@ export function useChatRealtimeHandlers({
         case 'permission_request': {
           if (!msg.requestId) break;
           if (isActionablePermissionRequest({ toolName: msg.toolName })) {
-            void playNotificationSound();
+            void playSessionNotification({ event: 'attention', sessionId: soundSessionId });
           }
 
           if (sid === activeViewSessionId) {

@@ -172,6 +172,8 @@ CloudCLI verfügt über ein Plugin-System, mit dem benutzerdefinierte Tabs mit e
 | **[Task Queue](https://github.com/TadMSTR/cloudcli-plugin-task-queue)** | Task-Queue-Dashboard zum Anzeigen, Filtern und Starten von Agent-Aufgaben |
 | **[GitHub Issues Board](https://github.com/szmidtpiotr/claude-github-issue)** | Kanban-Board für GitHub Issues mit bidirektionaler TaskMaster-Synchronisierung und automatischer Installation des /github-task CLI-Skills |
 | **[ccx](https://github.com/AaronWong1999/cloudcli-plugin-ccx)** | Zeigt die Claude- und Codex-Nutzung und übergibt die geöffnete Sitzung samt Gesprächsverlauf an den anderen Agenten (macOS, benötigt ccx) |
+| **[CoAgent](https://github.com/hectorqin/cloudcli-plugin-coagent)** | Lässt eine Claude- oder Codex-Sitzung Worker-Sitzungen beider Anbieter leiten (jeder schreibende Worker in einem eigenen Git-Worktree), mit Freigabe von Plan, Review und Merge in einem Zeitleisten-Tab |
+| **[Bedrock Usage](https://github.com/aichholzer/cloudcli-plugin-bedrock-usage)** | Token-Verbrauch und geschätzte Kosten für Claude Code und Codex auf Amazon Bedrock, berechnet nach der AWS-Preisliste, mit optionalem Abgleich mit der Cost-Explorer-Rechnung |
 
 ### Eigenes Plugin erstellen
 
