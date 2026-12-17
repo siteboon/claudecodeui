@@ -128,6 +128,44 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
   const first = projectsDb.createProjectPath(path.join(root, 'repo-one')).project;
   const second = projectsDb.createProjectPath(path.join(root, 'repo-two')).project;
   assert.ok(first && second);
+  await t.test('same-titled chats, profile edits and archives stay within the selected bot', async () => {
+    const create = (name: string, projectId: string) => call('POST', '', {
+      ...profile, name, memory: 'Notes for ' + name, model, projectIds: [projectId],
+    }, 201);
+    const a = await create('Alpha', first.project_id);
+    const b = await create('Beta', second.project_id);
+    const sideA = await call('POST', '/' + a.id + '/chats', topic, 201);
+    const sideB = await call('POST', '/' + b.id + '/chats', topic, 201);
+    const activeIds = async (id: string) => (await call<{ sessionId: string }[]>('GET', '/' + id + '/chats'))
+      .map((chat) => chat.sessionId);
+    const originalB = await call('GET', '/' + b.id);
+    assert.equal(originalB.memory, 'Notes for Beta');
+    assert.deepEqual(originalB.projectIds, [second.project_id]);
+    const originalA = await call('GET', '/' + a.id);
+    await call('PUT', '/' + a.id, { ...originalA, memory: 'Edited', model: '', effort: 'default' });
+    const edited = await call<BotResponse & { model: string }>('GET', '/' + a.id);
+    assert.equal(edited.memory, 'Edited');
+    assert.equal(edited.model, '');
+    assert.deepEqual(edited.projectIds, [first.project_id]);
+    for (const [row, chat] of [[a, sideA], [b, sideB]]) {
+      assert.deepEqual(await activeIds(row.id), [row.sessionId, chat.sessionId]);
+      for (const id of [row.sessionId, chat.sessionId]) {
+        const session = sessionsDb.getSessionById(id);
+        assert.equal(session?.project_path, path.join(root, '.cloudcli-bots', row.id));
+        assert.equal(session?.model, model);
+      }
+    }
+    const count = () => getConnection().prepare('SELECT COUNT(*) FROM sessions').pluck().get();
+    const total = count();
+    sessionsDb.archiveSessions([sideA.sessionId]);
+    assert.equal((await call('POST', '/' + a.id + '/chat')).sessionId, a.sessionId);
+    assert.equal(count(), total);
+    assert.ok(sessionsDb.getSessionById(sideA.sessionId)?.isArchived);
+    assert.deepEqual(await activeIds(a.id), [a.sessionId]);
+    assert.deepEqual(await activeIds(b.id), [b.sessionId, sideB.sessionId]);
+    assert.deepEqual(await call('GET', '/' + b.id), originalB);
+    for (const row of [a, b]) await call('DELETE', '/' + row.id);
+  });
   const projectIds = [second.project_id, first.project_id];
   const instructions = path.join(home, 'AGENTS.md');
   const oldInstructions = await readFile(instructions, 'utf8');

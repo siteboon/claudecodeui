@@ -161,6 +161,51 @@ test('a side chat uses a separate session and preserves the Home Chat', async ()
   sessionStorage.removeItem('bot-chat:a');
 });
 
+test('switching bots restores each same-titled side chat and falls back to Home after archive', async () => {
+  const other = { ...bot, id: 'b', name: 'Planner', homePath: '/planner', sessionId: 'chat2' };
+  const bots = new Map([bot, other].map((row) => [row.id, row]));
+  let archived = false;
+  vi.spyOn(api.bots, 'list').mockImplementation(async () => ok([bot, other]));
+  const chat = vi.spyOn(api.bots, 'chat').mockImplementation(async (id) => ok(bots.get(id)));
+  vi.spyOn(api.bots, 'chats').mockImplementation(async (id) => {
+    const row = bots.get(id);
+    assert.ok(row);
+    const home = { sessionId: row.sessionId, title: row.name, home: true, provider: row.provider };
+    const side = { sessionId: 'side-' + id, title: 'Roadmap', home: false, provider: row.provider };
+    return ok(archived && id === bot.id ? [home] : [home, side]);
+  });
+  const open = vi.fn();
+  const workspace = (row: typeof bot, id = 'side-' + row.id) => (
+    <BotCatalogProvider>
+      <BotList selectedPath={row.homePath} onOpen={open} />
+      <BotChatTabs project={{ projectId: row.id, displayName: row.name, fullPath: row.homePath }}
+        session={{ id }} onOpen={open} onRefresh={vi.fn()} />
+    </BotCatalogProvider>
+  );
+  const { rerender } = render(workspace(bot));
+  try {
+    await screen.findByRole('button', { name: 'Roadmap', current: 'page' });
+    rerender(workspace(other));
+    await screen.findByRole('button', { name: 'Roadmap', current: 'page' });
+    for (const row of [bot, other, bot]) {
+      fireEvent.click(screen.getByText(row.name));
+      await waitFor(() => assert.equal(open.mock.lastCall?.[0], 'side-' + row.id));
+      rerender(workspace(row));
+      await screen.findByRole('button', { name: 'Roadmap', current: 'page' });
+    }
+    archived = true;
+    fireEvent.click(screen.getByText(bot.name));
+    await waitFor(() => assert.equal(open.mock.lastCall?.[0], bot.sessionId));
+    rerender(workspace(bot, bot.sessionId));
+    await screen.findByRole('button', { name: 'home', current: 'page' });
+    assert.equal(screen.queryByText('Roadmap'), null);
+    assert.equal(sessionStorage.getItem('bot-chat:b'), 'side-b');
+    assert.deepEqual(chat.mock.calls, [['a', false], ['b', false], ['a', false], ['a', false]]);
+  } finally {
+    for (const id of bots.keys()) sessionStorage.removeItem('bot-chat:' + id);
+  }
+});
+
 test('a bot can opt into proactive checks and open an unsolicited Home Chat message', async () => {
   vi.spyOn(api.bots, 'list').mockResolvedValue(ok([bot]));
   vi.spyOn(api.bots, 'chats').mockResolvedValue(ok([]));
