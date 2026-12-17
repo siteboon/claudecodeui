@@ -340,6 +340,8 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     await call('POST', endpoint, { kind: 'worker', projectId: 'unknown', prompt: 'Check' }, 400);
     const { chatRunRegistry } = await import('@/modules/websocket/index.js');
     const reply = t.mock.method(chatRunRegistry, 'getRun', () => ({ events: [{ kind: 'text', content: 'Done' }] }));
+    const inlineMarker = 'Documented NEEDS_YOU: in the guide.';
+    reply.mock.mockImplementationOnce(() => ({ events: [{ kind: 'text', content: inlineMarker }] }));
     const delegate = async (prompt: string) => (await add({ kind: 'worker', projectId: first.project_id, prompt })).rules[0];
     const worker = await delegate('Review A');
     let workerId = '';
@@ -376,7 +378,7 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     await call('GET', endpoint, undefined, 404, owner + 1);
     const results = async () => (await list()).notices.filter(item => item.kind === 'worker');
     assert.deepEqual((await results()).map(item => [item.message, item.workerTitle, item.workerSession]), [
-      ['Done', 'QA · Review B', otherId], ['Done', 'QA · Review A', workerId],
+      ['Done', 'QA · Review B', otherId], [inlineMarker, 'QA · Review A', workerId],
     ]);
     const workers = async () => (await call<Array<{ workers: unknown[] }>>('GET', '/activity')).flatMap(row => row.workers);
     assert.deepEqual(await workers(), [{ sessionId: otherId, title: 'QA · Review B' }]);
@@ -388,7 +390,7 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     assert.equal((await results())[0].workerTitle, null);
     sessionsDb.updateSessionIsArchived(otherId, false);
     sessionsDb.deleteSessionById(workerId);
-    assert.deepEqual((await results()).map(item => [item.message, item.workerSession]), [['Done', otherId], ['Done', null]]);
+    assert.deepEqual((await results()).map(item => [item.message, item.workerSession]), [['Done', otherId], [inlineMarker, null]]);
 
     const failed = await delegate('Review C');
     await botAutomations.tick(runtime, failed.nextAt, async () => { throw new Error('Lost connection'); });
@@ -448,9 +450,12 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
 
     for (const [scenario, texts] of Object.entries({
       'no reply': [], 'empty text': [''], 'whitespace': [' \n\t '], 'empty text after progress': ['Checking…', ''],
+      'decision marker only': ['NEEDS_YOU:'],
+      'whitespace after decision marker': ['NEEDS_YOU: \t\r\n '],
     })) {
       await automation.test(`worker with ${scenario} requires review without replay`, async (testCase) => {
         const prompt = 'Check the release';
+        const previous = await list();
         const rule = await delegate(prompt);
         testCase.mock.method(chatRunRegistry, 'getRun', () => ({
           events: [{ kind: 'text', role: 'user', content: prompt }, ...texts.map(content => ({ kind: 'text', content }))],
@@ -466,6 +471,8 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
         const [session] = dispatched;
         workspaces.push(sessionsDb.getSessionById(session)!.project_path!);
         const { rules, notices } = await list();
+        assert.deepEqual(rules.filter(item => item.id !== rule.id), previous.rules);
+        assert.equal(notices.length, previous.notices.length + 1);
         const current = rules.find(item => item.id === rule.id);
         assert.equal(current?.workerSession, session);
         const reports = notices.filter(item => item.workerSession === session);
@@ -477,6 +484,12 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
         await call('PUT', endpoint + '/' + rule.id, { action: 'run' }, 400);
       });
     }
+    const beforeRestart = await list();
+    closeConnection();
+    await initializeDatabase();
+    startBotAutomations(runtime);
+    stopBotAutomations();
+    assert.deepEqual(await list(), beforeRestart);
     for (const dir of workspaces) git('worktree', 'remove', dir);
     for (const id of [otherId, failedId]) git('worktree', 'remove', sessionsDb.getSessionById(id)!.project_path!);
   });

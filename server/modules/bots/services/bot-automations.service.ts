@@ -240,10 +240,12 @@ async function execute(rule: Rule & { user_id: number }, runtime: ProviderRuntim
       options: { model: bot.model, effort: bot.effort, permissionMode: 'default' },
     }, { runtime });
     if (!result.started || result.error) throw new Error('Worker failed');
-    const reply = runReply(worker.sessionId, rule.kind)?.trim();
-    if (!reply) return finish('error', worker.branch, 'No final report. Review the worker session.', 'failure');
-    const question = reply.startsWith('NEEDS_YOU:') && reply.slice('NEEDS_YOU:'.length).trim();
-    return question ? finish('sent', worker.branch, question, 'decision') : finish('sent', worker.branch, reply);
+    const reply = runReply(worker.sessionId, rule.kind)?.trim() ?? '';
+    const decisionPrefix = 'NEEDS_YOU:';
+    const needsDecision = reply.startsWith(decisionPrefix);
+    const message = needsDecision ? reply.slice(decisionPrefix.length).trim() : reply;
+    if (!message) return finish('error', worker.branch, 'No final report. Review the worker session.', 'failure');
+    return finish('sent', worker.branch, message, needsDecision ? 'decision' : 'worker');
   }
 
   let context = '';
