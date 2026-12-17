@@ -37,6 +37,7 @@
     "agentDefault": "Agent default",
     "defaultsHint": "Used for new chats only. You can change the model and effort in each chat.",
     "modelsFailed": "Could not load models. You can still use the agent default.",
+    "workerStatus": {"running": "Running", "sent": "Finished", "error": "Needs review", "decision": "Awaiting reply"},
     "workers": "Workers",
     "importProfile": {
       "label": "Import role or memory",

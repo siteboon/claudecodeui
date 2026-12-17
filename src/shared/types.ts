@@ -2093,7 +2093,7 @@ export type BotActivity = {
 /** Sidebar summary shared by the catalog and the open chat. */
 export type BotUnread = {
   botId: string; unread: number; latest: number; suggestionId?: string; approvals: number; decisions?: number;
-  workers?: Array<{ sessionId: string; title: string }>;
+  workers?: Array<{ sessionId: string; title: string; status?: 'running' | 'decision' | 'sent' | 'error' }>;
 };
 
 /** One session in a bot's folder. Side chats never replace the primary Home Chat. */

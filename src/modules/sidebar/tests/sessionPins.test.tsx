@@ -486,3 +486,22 @@ test('a timed-out save clears pending state and permits a subsequent explicit sa
     assert.equal(mocks.save.mock.calls.length, 2);
   } finally { unmount(); vi.useRealTimers(); }
 });
+
+test('Projects hides bot worktrees and retired homes before hydration and can reveal them', () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const projects = [`/repo-worktrees/bot-${id}`, `/user/.cloudcli-bots/${id}`, '/repo-worktrees/bot-docs']
+    .map((fullPath, i) => ({ projectId: String(i), displayName: 'Folder ' + i, fullPath, sessions: [] }));
+  const props = contentProps('projects');
+  props.projects = projects;
+  props.projectListProps = { ...listProps, projects, filteredProjects: projects };
+  const view = (showBotProjects?: boolean) => (
+    <SessionPinsProvider projects={projects}><SidebarContent {...props} showBotProjects={showBotProjects} /></SessionPinsProvider>
+  );
+  const { rerender } = render(view());
+  assert.equal(screen.queryByText('Folder 0'), null);
+  assert.equal(screen.queryByText('Folder 1'), null);
+  assert.ok(screen.getByText('Folder 2'));
+  rerender(view(true));
+  assert.ok(screen.getByText('Folder 0'));
+  assert.ok(screen.getByText('Folder 1'));
+});

@@ -37,6 +37,7 @@ test('a fresh install gets the documented defaults', () => {
     sendByCtrlEnter: false,
     sidebarVisible: true,
     keepProjectsExpanded: false,
+    showBotProjects: false,
     voiceEnabled: false,
     speakSessionNames: false,
   });

@@ -255,12 +255,12 @@ test('suggestions can be previewed and dismissed without sending a chat', async 
 test('a read worker stays under its bot without lighting up the unread badge', async () => {
   vi.spyOn(api.bots, 'list').mockResolvedValue(ok([bot]));
   vi.mocked(api.bots.activity).mockImplementation(async () => ok([{
-    botId: bot.id, unread: 0, approvals: 0, workers: [{ sessionId: 'work', title: 'Review A' }],
+    botId: bot.id, unread: 0, approvals: 0, workers: [{ sessionId: 'work', title: 'Review A', status: 'sent' }],
   }]));
   const open = vi.fn();
   render(<BotCatalogProvider><BotList onOpen={open} /></BotCatalogProvider>);
   fireEvent.click(await screen.findByText('workers · 1'));
-  fireEvent.click(screen.getByRole('button', { name: 'Review A' }));
+  fireEvent.click(screen.getByRole('button', { name: /Review A.*workerStatus.sent/ }));
   assert.deepEqual(open.mock.calls, [['work']]);
   assert.equal(screen.queryByLabelText('automation.unread'), null);
 });

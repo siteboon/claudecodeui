@@ -37,6 +37,7 @@
     "agentDefault": "에이전트 기본값",
     "defaultsHint": "새 대화에 적용합니다. 대화마다 모델과 추론 강도를 변경할 수 있습니다.",
     "modelsFailed": "모델을 불러오지 못했습니다. 에이전트 기본값은 사용할 수 있습니다.",
+    "workerStatus": {"running": "진행 중", "sent": "완료", "error": "확인 필요", "decision": "답변 대기"},
     "workers": "워커",
     "importProfile": {
       "label": "역할·기억 가져오기",

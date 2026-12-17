@@ -435,7 +435,7 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     type Activity = { botId: string; approvals: number; decisions: number; unread: number; workers: SessionLink[] };
     const activity = () => call<Activity[]>('GET', '/activity');
     const workers = async () => (await activity()).flatMap(row => row.workers);
-    assert.deepEqual(await workers(), [{ sessionId: otherId, title: 'QA · Review B' }]);
+    assert.deepEqual(await workers(), [{ sessionId: otherId, title: 'QA · Review B', status: 'sent' }]);
     assert.deepEqual(await call('GET', '/activity', undefined, 200, owner + 1), []);
     sessionsDb.updateSessionIsArchived(otherId, true);
     assert.deepEqual(await workers(), []);

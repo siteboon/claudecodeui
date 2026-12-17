@@ -278,6 +278,7 @@ function Sidebar({
       ) : (
         <>
         <SidebarContent
+            showBotProjects={preferences.showBotProjects}
             onOpenBotChat={onOpenBotChat}
             isPWA={isPWA}
             isMobile={isMobile}

@@ -173,9 +173,11 @@ export function BotList({ selectedPath, search = '', projects = [], onOpen }: Bo
             {workers.length > 0 && (
               <details className="ml-6 text-xs">
                 <summary className="cursor-pointer py-1 text-muted-foreground">{t('workers')} · {workers.length}</summary>
-                {workers.map(({ sessionId, title }) => (
+                {workers.map(({ sessionId, title, status }) => (
                   <button key={sessionId} className="block w-full truncate rounded-md px-2 py-2 text-left hover:bg-accent"
-                    title={title} onClick={() => onOpen(sessionId)}>{title || t('automation.openWorker')}</button>
+                    title={title} onClick={() => onOpen(sessionId)}>{title || t('automation.openWorker')}
+                    {status && <span className="block text-xs text-muted-foreground">{t('workerStatus.' + status)}</span>}
+                  </button>
                 ))}
               </details>
             )}
