@@ -7,11 +7,12 @@ type Catalog = {
   setBots: Dispatch<SetStateAction<BotSummary[] | null>>;
   failed: boolean;
   activity: BotUnread[];
+  refreshBots: () => Promise<void>;
   refreshActivity: () => void;
 };
 
 /** BotCatalogProvider supplies these shared summaries to the sidebar and the workspace. */
-export const BotCatalog = createContext<Catalog>({ bots: null, setBots: () => {}, failed: false, activity: [], refreshActivity: () => {} });
+export const BotCatalog = createContext<Catalog>({ bots: null, setBots: () => {}, failed: false, activity: [], refreshBots: async () => {}, refreshActivity: () => {} });
 
 /** Sidebar and chat tabs use the same registered home paths, never directory-name heuristics. */
 export function useBotCatalog() {

@@ -99,6 +99,7 @@ export default function SidebarHeader({
               variant="ghost"
               size="sm"
               className="h-7 w-7 rounded-lg p-0 text-muted-foreground hover:bg-accent/80 hover:text-foreground"
+              aria-label={t('tooltips.refresh')}
               onClick={onRefresh}
               disabled={isRefreshing}
               title={t('tooltips.refresh')}
@@ -198,6 +199,7 @@ export default function SidebarHeader({
           <div className="flex flex-shrink-0 gap-1.5">
             <button
               className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted/50 transition-all active:scale-95"
+              aria-label={t('tooltips.refresh')}
               onClick={onRefresh}
               disabled={isRefreshing}
             >

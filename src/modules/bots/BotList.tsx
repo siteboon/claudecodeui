@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Bot, Plus, Settings2, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -26,7 +26,15 @@ async function request<T>(response: Promise<Response>): Promise<T> {
 /** The sidebar uses this section to manage bot profiles and navigate to their current chat. */
 export function BotList({ selectedPath, search = '', projects = [], onOpen }: BotListProps) {
   const { t } = useTranslation('sidebar', { keyPrefix: 'bots' });
-  const { bots, setBots, failed, activity } = useBotCatalog();
+  const { bots, setBots, refreshBots, failed, activity } = useBotCatalog();
+  // Other clients can create the first bot while this tab is open.
+  useEffect(() => {
+    void refreshBots();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refreshBots();
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [refreshBots]);
   const visible = bots?.filter((bot) => bot.name.toLowerCase().includes(search.trim().toLowerCase()));
   // Project filtering stays local to the settings dialog.
   const [query, setQuery] = useState('');
