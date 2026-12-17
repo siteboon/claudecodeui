@@ -40,6 +40,8 @@ type ChatRun = {
   writer: ChatSessionWriter;
   startedAt: number;
   completedAt: number | null;
+  /** After a detached dispatch failure only the original provider can confirm the outcome. */
+  awaitingProviderCompletion?: boolean;
 };
 
 /**
@@ -107,7 +109,7 @@ function evictRunLater(run: ChatRun): void {
  * 3. Buffer the event for `chat.subscribe` replay.
  * 4. Flip the run to `completed` when the terminal `complete` event passes by.
  */
-function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): NormalizedMessage | null {
+function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage, fromProvider: boolean): NormalizedMessage | null {
   // Exactly-one-complete contract: when a run is aborted the chat handler
   // emits the terminal `complete` immediately, but the killed runtime may
   // still emit its own `complete` from its exit handler moments later.
@@ -125,6 +127,10 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
   };
 
   if (message.kind === 'complete') {
+    // A stale writer or synthetic fallback must never confirm a disconnected worker.
+    if (run.awaitingProviderCompletion && fromProvider && runs.get(run.appSessionId) === run) {
+      run.awaitingProviderCompletion = false;
+    }
     // The provider may report its own id here; the frontend only ever knows
     // the app id, so the "actual" id is by definition the app id as well.
     outbound.actualSessionId = run.appSessionId;
@@ -225,6 +231,11 @@ function recordProviderSessionId(run: ChatRun, providerSessionId: string): void 
  * regardless of which provider runtime produced them.
  */
 export const chatRunRegistry = {
+  /** Bots limit recovery of an ambiguous dispatch to one registry replay window. */
+  get replayWindowMs(): number {
+    return COMPLETED_RUN_RETENTION_MS;
+  },
+
   /** Installs the check that keeps a completed run registered while its session still has background work. */
   setRetentionGuard(guard: (appSessionId: string) => boolean): void {
     retainCompletedRun = guard;
@@ -273,7 +284,7 @@ export const chatRunRegistry = {
       onProviderSessionId: (providerSessionId) => {
         recordProviderSessionId(run, providerSessionId);
       },
-      decorateOutboundEvent: (message) => decorateAndRecordEvent(run, message),
+      decorateOutboundEvent: (message, source) => decorateAndRecordEvent(run, message, source === 'provider'),
     });
 
     runs.set(input.appSessionId, run);

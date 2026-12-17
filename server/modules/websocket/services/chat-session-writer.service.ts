@@ -3,8 +3,8 @@ import type {
   LLMProvider,
   NormalizedMessage,
   RealtimeClientConnection,
-} from '@/shared/types.js';
-import { createCompleteMessage, readObjectRecord } from '@/shared/utils.js';
+} from '@/shared/index.js';
+import { createCompleteMessage, readObjectRecord } from '@/shared/index.js';
 
 type ChatSessionWriterOptions = {
   connection: RealtimeClientConnection | null;
@@ -24,7 +24,7 @@ type ChatSessionWriterOptions = {
    * Returns `null` when the event must be dropped (duplicate terminal
    * `complete` after an abort already completed the run).
    */
-  decorateOutboundEvent: (message: NormalizedMessage) => NormalizedMessage | null;
+  decorateOutboundEvent: (message: NormalizedMessage, source: 'provider' | 'synthetic') => NormalizedMessage | null;
 };
 
 /**
@@ -108,7 +108,7 @@ export class ChatSessionWriter {
       return;
     }
 
-    const outbound = this.options.decorateOutboundEvent(message);
+    const outbound = this.options.decorateOutboundEvent(message, 'provider');
     if (outbound) {
       this.forward(outbound);
     }
@@ -125,7 +125,7 @@ export class ChatSessionWriter {
       exitCode: opts.exitCode,
       aborted: opts.aborted,
     });
-    const outbound = this.options.decorateOutboundEvent(message);
+    const outbound = this.options.decorateOutboundEvent(message, 'synthetic');
     if (outbound) {
       this.forward(outbound);
     }

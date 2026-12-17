@@ -44,12 +44,24 @@ type WorkerRun = NonNullable<ReturnType<typeof chatRunRegistry.getRun>>;
 
 // Keep the original run only while a dispatch has returned ahead of its terminal event.
 // A fresh process has no such proof and leaves interrupted rules for review.
-const workerRuns = new Map<string, { rule: Rule; run: WorkerRun }>();
+const workerRuns = new Map<string, { rule: Rule; run: WorkerRun; deadline: number }>();
+
+function hasWorkerActivity(run: WorkerRun, runtime: ProviderRuntimeGateway) {
+  // A session-level background flag alone cannot identify a provider turn.
+  if (run.events[0]?.seq !== 1 || run.events.some(event => event.kind === 'error') ||
+    !run.events.some(event => event.kind === 'text' && event.role === 'assistant' && event.content?.trim())) return false;
+  try {
+    return runtime.hasBackgroundWork(run.appSessionId);
+  } catch {
+    return false;
+  }
+}
 
 function workerReply(run: WorkerRun, requireFinalPhase: boolean) {
+  if (requireFinalPhase && (run.awaitingProviderCompletion || run.events[0]?.seq !== 1)) return;
   const end = run.events.findIndex(event => event.kind === 'complete');
   const complete = run.events[end];
-  if (run.status !== 'completed' || run.startupCancellation || !complete || complete.aborted || complete.success === false) return;
+  if (run.status !== 'completed' || !complete || complete.aborted || complete.success === false) return;
   if (complete.exitCode === undefined ? complete.success !== true : complete.exitCode !== 0) return;
   const events = run.events.slice(0, end);
   if (events.some(event => event.kind === 'error')) return;
@@ -259,11 +271,15 @@ function finishWorker(rule: Rule, run: WorkerRun, now: number, requireFinalPhase
     : { state: 'error', detail, message: 'No final report. Review the worker session.', kind: 'failure' });
 }
 
-function settleWorker(sessionId: string, now: number) {
+function settleWorker(sessionId: string, now: number, runtime: ProviderRuntimeGateway) {
   const worker = workerRuns.get(sessionId);
   if (!worker) return;
-  const { rule, run } = worker;
-  if (run.status === 'running' && chatRunRegistry.getRun(sessionId) === run && chatRunRegistry.isProcessing(sessionId)) return;
+  const { rule, run, deadline } = worker;
+  if (run.status === 'running' && chatRunRegistry.getRun(sessionId) === run) {
+    if (now < deadline && (!run.awaitingProviderCompletion || hasWorkerActivity(run, runtime))) return;
+    // Release only our reservation when evidence disappears or the background flag sticks.
+    chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+  }
   finishWorker(rule, run, now, true);
   workerRuns.delete(sessionId);
 }
@@ -294,7 +310,7 @@ async function execute(rule: Rule & { user_id: number }, runtime: ProviderRuntim
         'If blocked on a user decision, start your final reply with NEEDS_YOU: followed by the question. Never use this for tool approvals.',
         rule.prompt].join('\n'),
       options: { model: bot.model, effort: bot.effort, permissionMode: 'default' },
-    }, { runtime });
+    }, { runtime, deferRuntimeFailure: reserved => hasWorkerActivity(reserved, runtime) });
     // Detached turns reserve their run synchronously, before the first await. The session
     // slot may already belong to another turn by the time the send promise settles.
     const sending = dispatch().catch(() => null);
@@ -303,9 +319,10 @@ async function execute(rule: Rule & { user_id: number }, runtime: ProviderRuntim
     if (!run || result?.started === false) throw new Error('Worker failed');
 
     const assigned = { ...rule, detail: worker.branch, worker_session: worker.sessionId };
-    if (run.status !== 'running') return finishWorker(assigned, run, now, !result || !!result.error);
-    workerRuns.set(worker.sessionId, { rule: assigned, run });
-    return settleWorker(worker.sessionId, now);
+    if (run.status !== 'running') return finishWorker(assigned, run, now, !result || result.error !== null);
+    const deadline = Math.max(now, Date.now()) + chatRunRegistry.replayWindowMs;
+    workerRuns.set(worker.sessionId, { rule: assigned, run, deadline });
+    return settleWorker(worker.sessionId, now, runtime);
   }
 
   let context = '';
@@ -407,7 +424,7 @@ async function execute(rule: Rule & { user_id: number }, runtime: ProviderRuntim
 const active = new Set<string>();
 async function tick(runtime: ProviderRuntimeGateway, now = Date.now(), send = runDetachedChatTurn) {
   const db = getConnection();
-  for (const sessionId of workerRuns.keys()) settleWorker(sessionId, now);
+  for (const sessionId of workerRuns.keys()) settleWorker(sessionId, now, runtime);
   const due = db.prepare(`SELECT a.*, b.user_id FROM bot_automations a JOIN bots b ON b.id = a.bot_id
     WHERE a.enabled = 1 AND a.next_at <= ? AND a.state != 'running' ORDER BY a.next_at, a.rowid`)
     .all(now) as Array<Rule & { user_id: number }>;
@@ -439,7 +456,7 @@ export function startBotAutomations(runtime: ProviderRuntimeGateway) {
   if (timer) return;
   runningRuntime = runtime;
   unsubscribe = onRunSettled((sessionId) => {
-    settleWorker(sessionId, Date.now());
+    settleWorker(sessionId, Date.now(), runtime);
     getConnection().prepare(`INSERT OR REPLACE INTO bot_home_activity (bot_id, last_turn)
       SELECT id, ? FROM bots WHERE session_id = ?`).run(Date.now(), sessionId);
   });

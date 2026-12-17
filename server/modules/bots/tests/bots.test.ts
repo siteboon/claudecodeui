@@ -11,7 +11,7 @@ import express from 'express';
 
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import { closeConnection, getConnection, initializeDatabase, projectsDb, sessionsDb, userDb } from '@/modules/database/index.js';
-import { AppError } from '@/shared/index.js';
+import { AppError, type ProviderRuntimeWriter } from '@/shared/index.js';
 
 test('bot homes survive restarts and fresh chats without overwriting edits or deleting history', async (t) => {
   const root = await mkdtemp(path.join(process.env.WORKSPACES_ROOT || os.homedir(), '.cloudcli-bots-test-'));
@@ -378,7 +378,7 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     }
 
     await call('POST', endpoint, { kind: 'worker', projectId: 'unknown', prompt: 'Check' }, 400);
-    const { chatRunRegistry } = await import('@/modules/websocket/index.js');
+    const { chatRunRegistry, onRunSettled } = await import('@/modules/websocket/index.js');
     automation.after(() => chatRunRegistry.clearAll());
     const startRun = (sessionId: string) => {
       const run = chatRunRegistry.startRun({
@@ -648,6 +648,91 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
           : ['workerFailure', 'No final report. Review the worker session.'];
         assert.deepEqual(await reportsFor(session), [expected]);
         assert.equal(current.state, expected[0] === 'workerFailure' ? 'error' : 'sent');
+      });
+    }
+    for (const scenario of ['report', 'question', 'background only', 'inactive', 'failed before throw',
+      'error', 'abort', 'failed exit', 'progress only', 'empty final', 'lost activity', 'stuck activity',
+      'synthetic success', 'synthetic before throw', 'replacement']) {
+      await automation.test(`detached worker after runtime disconnect: ${scenario}`, async (testCase) => {
+        const { sessionsService } = await import('@/modules/providers/index.js');
+        testCase.mock.method(sessionsService, 'getExternalSessionActivity', async () => null);
+        const rule = await delegate('Recover report');
+        const writers: ProviderRuntimeWriter[] = [];
+        const settled: string[] = [];
+        testCase.after(onRunSettled(id => settled.push(id)));
+        let activeSession = '';
+        const synthetic: ProviderRuntimeGateway = {
+          ...runtime,
+          hasRuntime: () => true,
+          hasBackgroundWork: id => id === activeSession && scenario !== 'inactive',
+          getPendingApprovalsForSession: () => [],
+          run: async (_provider, _command, options, writer) => {
+            activeSession = options.sessionId;
+            writers.push(writer);
+            if (scenario !== 'background only') writer.send(progress);
+            if (scenario === 'failed before throw') writer.send({ kind: 'complete', exitCode: 1 });
+            if (scenario === 'synthetic before throw') {
+              writer.send(final);
+              chatRunRegistry.completeRun(activeSession, { exitCode: 0 });
+            }
+            throw new Error('Lost connection');
+          },
+        };
+        const poll = () => botAutomations.tick(synthetic, rule.nextAt);
+        await poll();
+        const session = activeSession;
+        const run = chatRunRegistry.getRun(session);
+        assert.ok(run && run.writer === writers[0]);
+        workspaces.push(sessionsDb.getSessionById(session)!.project_path!);
+        await poll();
+        const failure = ['workerFailure', 'No final report. Review the worker session.'];
+        const immediate = ['background only', 'inactive', 'failed before throw', 'synthetic before throw'].includes(scenario);
+        assert.deepEqual(await reportsFor(session), immediate ? [failure] : []);
+        assert.equal(chatRunRegistry.isProcessing(session), !immediate);
+
+        if (scenario === 'question') {
+          closeConnection();
+          await initializeDatabase();
+          startBotAutomations(synthetic);
+          testCase.after(stopBotAutomations);
+          assert.deepEqual(await reportsFor(session), []);
+        }
+        if (scenario === 'replacement') {
+          chatRunRegistry.clearAll();
+          const other = startRun(session);
+          other.writer.send({ ...final, content: 'Different turn' });
+        }
+        if (scenario === 'lost activity') {
+          activeSession = '';
+          await poll();
+        }
+        if (scenario === 'stuck activity') {
+          await botAutomations.tick(synthetic, Date.now() + chatRunRegistry.replayWindowMs);
+        }
+        const [writer] = writers;
+        if (scenario === 'question') writer.send({ ...final, content: 'NEEDS_YOU: Which release?' });
+        else if (scenario === 'empty final') writer.send({ ...final, content: ' ' });
+        else if (scenario !== 'progress only') writer.send(final);
+        if (scenario === 'error') writer.send({ kind: 'error', content: 'Provider error' });
+        if (scenario === 'synthetic success') chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0 });
+        writer.send({ kind: 'complete', exitCode: scenario === 'failed exit' ? 1 : 0, aborted: scenario === 'abort' });
+        activeSession = '';
+        writer.send(final);
+        writer.send({ kind: 'complete', exitCode: 0 });
+        if (scenario === 'question') assert.deepEqual(await reportsFor(session), [['decision', 'Which release?']]);
+        await poll();
+        await poll();
+        const expected = scenario === 'question' ? ['decision', 'Which release?']
+          : scenario === 'report' ? ['worker', 'Verified'] : failure;
+        assert.deepEqual(await reportsFor(session), [expected]);
+        const current = (await list()).rules[0];
+        assert.equal(current.workerSession, session);
+        assert.equal(current.enabled, 0);
+        assert.equal(current.state, expected === failure ? 'error' : 'sent');
+        assert.equal(writers.length, 1);
+        assert.equal(run.events.filter(event => event.kind === 'complete').length, 1);
+        assert.deepEqual(settled, [session]);
+        if (scenario === 'replacement') assert.ok(chatRunRegistry.isProcessing(session));
       });
     }
     await automation.test('detached dispatch reads the reserved run even after a follow-up starts', async (testCase) => {
