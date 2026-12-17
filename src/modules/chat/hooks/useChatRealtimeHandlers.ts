@@ -4,6 +4,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { ServerEvent,MarkSessionIdle,MarkSessionProcessing,PendingPermissionRequest,ProjectSession,LLMProvider,NormalizedMessage,GetSessionActivity,MarkSessionBackground,SideQuestionEvent,SteerOutcome } from '@/shared/types';
 import { showCompletionTitleIndicator } from '@/modules/chat/utils/pageTitleNotification';
 import { playSessionNotification } from '@/shared/spokenSessionNames';
+import { noteServerTime, serverNowIso } from '@/shared/serverClock';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
@@ -150,6 +151,10 @@ export function useChatRealtimeHandlers({
         }
 
         case 'chat_subscribed': {
+          // The server stamps this ack as it sends it, which makes it the
+          // measure of how far the browser's clock is from the server's.
+          noteServerTime(msg.timestamp);
+
           // Ack for chat.subscribe: authoritative processing state plus any
           // pending tool-permission prompts for the run.
           if (!sid) return;
@@ -213,7 +218,7 @@ export function useChatRealtimeHandlers({
                 id: `task_gone_${launch.toolId}`,
                 sessionId: sid,
                 provider,
-                timestamp: new Date().toISOString(),
+                timestamp: serverNowIso(),
                 taskId: msg.taskId,
                 toolUseId: launch.toolId,
                 status: 'stopped',
@@ -241,7 +246,7 @@ export function useChatRealtimeHandlers({
             sessionStore.appendRealtime(sid, {
               id: `protocol_error_${Date.now()}`,
               sessionId: sid,
-              timestamp: new Date().toISOString(),
+              timestamp: serverNowIso(),
               provider,
               kind: 'error',
               content: String(msg.error || 'Request failed'),

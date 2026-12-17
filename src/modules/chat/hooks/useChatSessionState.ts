@@ -11,6 +11,7 @@ import { createCachedDiffCalculator } from '@/modules/chat/utils/messageTransfor
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { findSearchTargetIndex, hasCertainQuoteSource, resolveSearchWindowSize } from '@/modules/chat/utils/searchTargetLocator';
 import { readSelectedProvider } from '@/shared/selectedProvider';
+import { toServerTimeMs } from '@/shared/serverClock';
 import type { SearchTarget } from '@/modules/chat/utils/searchTargetLocator';
 import { takePendingQuoteJump } from '@/modules/chat/utils/quoteReply';
 import { sideQuestionStore, useSideQuestions } from '@/modules/chat/hooks/useSideQuestions';
@@ -160,10 +161,13 @@ function chatMessageToNormalized(
   provider: LLMProvider,
 ): NormalizedMessage | null {
   const id = `local_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  // The composer stamps its rows with the browser's clock. They are sorted and
+  // matched against saved rows, which carry the server's, so the time is moved
+  // onto the server's timeline here, the one place every composer row passes.
   const ts = msg.timestamp instanceof Date
-    ? msg.timestamp.toISOString()
+    ? new Date(toServerTimeMs(msg.timestamp.getTime())).toISOString()
     : typeof msg.timestamp === 'number'
-      ? new Date(msg.timestamp).toISOString()
+      ? new Date(toServerTimeMs(msg.timestamp)).toISOString()
       : String(msg.timestamp);
   const base = { id, sessionId, timestamp: ts, provider };
 
