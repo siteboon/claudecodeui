@@ -379,9 +379,22 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
 
     await call('POST', endpoint, { kind: 'worker', projectId: 'unknown', prompt: 'Check' }, 400);
     const { chatRunRegistry } = await import('@/modules/websocket/index.js');
-    const reply = t.mock.method(chatRunRegistry, 'getRun', () => ({ events: [{ kind: 'text', content: 'Done' }] }));
+    automation.after(() => chatRunRegistry.clearAll());
+    const startRun = (sessionId: string) => {
+      const run = chatRunRegistry.startRun({
+        appSessionId: sessionId, provider: 'codex', providerSessionId: null, connection: null, userId: owner,
+      });
+      assert.ok(run);
+      return run;
+    };
+    const report = (sessionId: string, ...texts: string[]) => {
+      const run = startRun(sessionId);
+      run.writer.send({ kind: 'text', role: 'user', content: 'Task' });
+      for (const content of texts) run.writer.send({ kind: 'text', role: 'assistant', content });
+      chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0 });
+      return { started: true, error: null };
+    };
     const inlineMarker = 'Documented NEEDS_YOU: in the guide.';
-    reply.mock.mockImplementationOnce(() => ({ events: [{ kind: 'text', content: inlineMarker }] }));
     const delegate = async (prompt: string) => (await add({ kind: 'worker', projectId: first.project_id, prompt })).rules[0];
     const worker = await delegate('Review A');
     let workerId = '';
@@ -389,7 +402,7 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
       assert.match(content, /Review/);
       assert.notEqual(sessionId, restored.sessionId);
       workerId = sessionId;
-      return { started: true, error: null };
+      return report(sessionId, inlineMarker);
     });
     assert.equal((await list()).rules[0].state, 'sent');
     const worktree = sessionsDb.getSessionById(workerId)?.project_path;
@@ -409,8 +422,7 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     git('worktree', 'remove', worktree);
 
     const other = await delegate('Review B');
-    await botAutomations.tick(runtime, other.nextAt, async () => ({ started: true, error: null }));
-    reply.mock.restore();
+    await botAutomations.tick(runtime, other.nextAt, async ({ sessionId }) => report(sessionId, 'Done'));
     const otherId = (await list()).rules[0].workerSession;
     assert.ok(otherId && otherId !== workerId);
     closeConnection();
@@ -459,21 +471,17 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     const questions = async () => (await list()).notices.filter(item => item.kind === 'decision' && !item.dismissed);
     const workspaces = [];
     const questionRules: string[] = [];
-    let answerText = '';
-    const questionReply = t.mock.method(chatRunRegistry, 'getRun', () => ({ events: [{ kind: 'text', content: answerText }] }));
     for (const task of ['Release', 'Rollback']) {
       const next = await delegate(task);
-      answerText = 'NEEDS_YOU: ' + task + '?';
-      await botAutomations.tick(runtime, next.nextAt, async ({ content }) => {
+      await botAutomations.tick(runtime, next.nextAt, async ({ content, sessionId }) => {
         assert.match(content, /NEEDS_YOU:/);
-        return { started: true, error: null };
+        return report(sessionId, 'NEEDS_YOU: ' + task + '?');
       });
       const session = (await list()).rules[0].workerSession;
       assert.ok(session);
       workspaces.push(sessionsDb.getSessionById(session)!.project_path!);
       questionRules.push(next.id);
     }
-    questionReply.mock.restore();
     const waiting = await questions();
     assert.equal(waiting.length, 2);
     assert.equal(waiting[0].message, 'Rollback?');
@@ -540,17 +548,14 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
       'decision marker only': ['NEEDS_YOU:'],
       'whitespace after decision marker': ['NEEDS_YOU: \t\r\n '],
     })) {
-      await automation.test(`worker with ${scenario} requires review without replay`, async (testCase) => {
+      await automation.test(`worker with ${scenario} requires review without replay`, async () => {
         const prompt = 'Check the release';
         const previous = await list();
         const rule = await delegate(prompt);
-        testCase.mock.method(chatRunRegistry, 'getRun', () => ({
-          events: [{ kind: 'text', role: 'user', content: prompt }, ...texts.map(content => ({ kind: 'text', content }))],
-        }));
         const dispatched: string[] = [];
         const dispatch = () => botAutomations.tick(runtime, rule.nextAt, async ({ sessionId }) => {
           dispatched.push(sessionId);
-          return { started: true, error: null };
+          return report(sessionId, ...texts);
         });
         await dispatch();
         await dispatch();
@@ -571,6 +576,121 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
         await call('PUT', endpoint + '/' + rule.id, { action: 'run' }, 400);
       });
     }
+    const final = { kind: 'text', role: 'assistant', responsePhase: 'final_answer', content: 'Verified' };
+    const progress = { ...final, responsePhase: 'commentary', content: 'Checking…' };
+    const reportsFor = async (session: string) => (await list()).notices
+      .filter(item => item.workerSession === session).map(item => [item.kind, item.message]);
+
+    for (const scenario of ['report', 'question', 'error', 'abort', 'nonzero exit', 'progress only',
+      'unlabelled', 'empty final', 'replacement', 'lost registry']) {
+      await automation.test(`worker after early send error: ${scenario}`, async () => {
+        const rule = await delegate('Check after disconnect');
+        const dispatched: string[] = [];
+        const dispatch = () => botAutomations.tick(runtime, rule.nextAt, async ({ sessionId }) => {
+          dispatched.push(sessionId);
+          startRun(sessionId).writer.send(progress);
+          if (scenario === 'question') return { started: true, error: 'Disconnected' };
+          throw new Error('Lost connection');
+        });
+        await dispatch();
+        const [session] = dispatched;
+        workspaces.push(sessionsDb.getSessionById(session)!.project_path!);
+        const run = chatRunRegistry.getRun(session);
+        assert.ok(run && run.status === 'running' && chatRunRegistry.isProcessing(session));
+        await dispatch();
+        assert.equal((await list()).rules[0].state, 'running');
+        assert.deepEqual(await reportsFor(session), []);
+
+        if (scenario === 'question') {
+          // Restart the scheduler with the same live registry. Its settle callback must
+          // publish without another tick, even if the session immediately gets a new run.
+          closeConnection();
+          await initializeDatabase();
+          startBotAutomations({ ...runtime, getPendingApprovalsForSession: () => [] });
+          try {
+            assert.deepEqual(await reportsFor(session), []);
+            run.writer.send({ ...final, content: 'NEEDS_YOU: Which release?' });
+            chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0 });
+            report(session, 'Later turn');
+            assert.deepEqual(await reportsFor(session), [['decision', 'Which release?']]);
+          } finally {
+            stopBotAutomations();
+          }
+        } else if (scenario === 'replacement') {
+          chatRunRegistry.clearAll();
+          const otherRun = startRun(session);
+          otherRun.writer.send({ ...final, content: 'Unrelated answer' });
+          chatRunRegistry.completeRunIfCurrent(otherRun, { exitCode: 0 });
+        } else if (scenario === 'lost registry') {
+          chatRunRegistry.clearAll();
+          closeConnection();
+          await initializeDatabase();
+          startBotAutomations(runtime);
+          stopBotAutomations();
+        } else {
+          if (scenario === 'empty final') run.writer.send({ ...final, content: ' ' });
+          else if (scenario === 'unlabelled') run.writer.send({ ...final, responsePhase: undefined });
+          else if (scenario !== 'progress only') run.writer.send(final);
+          if (scenario === 'error') run.writer.send({ kind: 'error', content: 'Runtime failed' });
+          chatRunRegistry.completeRunIfCurrent(run, {
+            exitCode: scenario === 'nonzero exit' ? 1 : 0, aborted: scenario === 'abort',
+          });
+          if (scenario === 'progress only') run.writer.send(final);
+        }
+        await dispatch();
+        await dispatch();
+        assert.deepEqual(dispatched, [session]);
+        const current = (await list()).rules[0];
+        assert.equal(current.workerSession, session);
+        assert.equal(current.enabled, 0);
+        const expected = scenario === 'question' ? ['decision', 'Which release?']
+          : scenario === 'report' ? ['worker', 'Verified']
+          : ['workerFailure', 'No final report. Review the worker session.'];
+        assert.deepEqual(await reportsFor(session), [expected]);
+        assert.equal(current.state, expected[0] === 'workerFailure' ? 'error' : 'sent');
+      });
+    }
+    await automation.test('detached dispatch reads the reserved run even after a follow-up starts', async (testCase) => {
+      const { sessionsService } = await import('@/modules/providers/index.js');
+      testCase.mock.method(sessionsService, 'getExternalSessionActivity', async () => null);
+      const rule = await delegate('Normal dispatch');
+      const synthetic: ProviderRuntimeGateway = {
+        ...runtime,
+        hasRuntime: () => true,
+        run: async (_provider, _command, options, writer) => {
+          writer.send(final);
+          chatRunRegistry.completeRun(options.sessionId, { exitCode: 0 });
+          report(options.sessionId, 'Different turn');
+        },
+      };
+      await botAutomations.tick(synthetic, rule.nextAt);
+      const session = (await list()).rules[0].workerSession;
+      assert.ok(session);
+      workspaces.push(sessionsDb.getSessionById(session)!.project_path!);
+      assert.deepEqual(await reportsFor(session), [['worker', 'Verified']]);
+    });
+    await automation.test('detached dispatch without a terminal event fails even after final text', async (testCase) => {
+      const { sessionsService } = await import('@/modules/providers/index.js');
+      testCase.mock.method(sessionsService, 'getExternalSessionActivity', async () => null);
+      const rule = await delegate('Runtime ended unexpectedly');
+      let sends = 0;
+      const synthetic: ProviderRuntimeGateway = {
+        ...runtime,
+        hasRuntime: () => true,
+        run: async (_provider, _command, _options, writer) => {
+          sends++;
+          writer.send(final);
+        },
+      };
+      await botAutomations.tick(synthetic, rule.nextAt);
+      await botAutomations.tick(synthetic, rule.nextAt);
+      const session = (await list()).rules[0].workerSession;
+      assert.ok(session);
+      workspaces.push(sessionsDb.getSessionById(session)!.project_path!);
+      assert.equal(sends, 1);
+      assert.equal(chatRunRegistry.getRun(session)?.events.at(-1)?.exitCode, 1);
+      assert.deepEqual(await reportsFor(session), [['workerFailure', 'No final report. Review the worker session.']]);
+    });
     const beforeRestart = await list();
     closeConnection();
     await initializeDatabase();

@@ -18,6 +18,7 @@ type Rule = {
   kind: 'once' | 'interval' | 'commit' | 'look' | 'worker' | 'calendar' | 'memory';
   schedule: string | null;
   project_id: string | null;
+  worker_session: string | null;
   detail: string | null;
   prompt: string;
   minutes: number;
@@ -32,12 +33,30 @@ function invalid(message: string): never {
   throw new AppError(message, { statusCode: 400, code: 'INVALID_AUTOMATION' });
 }
 
-function runReply(sessionId: string, kind: Rule['kind']) {
+function runReply(sessionId: string) {
   const events = chatRunRegistry.getRun(sessionId)?.events ?? [];
   if (events.some((event) => event.kind === 'error')) throw new Error('Review the session');
-  // An empty final worker message must not promote an earlier progress update to a report.
   return [...events].reverse().find((event) =>
-    event.kind === 'text' && event.role !== 'user' && (kind === 'worker' || event.content))?.content;
+    event.kind === 'text' && event.role !== 'user' && event.content)?.content;
+}
+
+type WorkerRun = NonNullable<ReturnType<typeof chatRunRegistry.getRun>>;
+
+// Keep the original run only while a dispatch has returned ahead of its terminal event.
+// A fresh process has no such proof and leaves interrupted rules for review.
+const workerRuns = new Map<string, { rule: Rule; run: WorkerRun }>();
+
+function workerReply(run: WorkerRun, requireFinalPhase: boolean) {
+  const end = run.events.findIndex(event => event.kind === 'complete');
+  const complete = run.events[end];
+  if (run.status !== 'completed' || run.startupCancellation || !complete || complete.aborted || complete.success === false) return;
+  if (complete.exitCode === undefined ? complete.success !== true : complete.exitCode !== 0) return;
+  const events = run.events.slice(0, end);
+  if (events.some(event => event.kind === 'error')) return;
+  // Some providers omit phases on ordinary sends. Recovery needs an explicit final answer.
+  const text = events.reverse().find(event => event.kind === 'text' && event.role === 'assistant' &&
+    (event.responsePhase === 'final_answer' || (!requireFinalPhase && !event.responsePhase)));
+  return text?.content?.trim();
 }
 
 function requireOwner(user: number, bot: string) {
@@ -215,6 +234,40 @@ function notice(rule: Rule, kind: string, message: string, now: number, revision
     (SELECT rowid FROM bot_notices WHERE bot_id = ? AND (kind <> 'decision' OR dismissed = 1) ORDER BY rowid DESC LIMIT 50)`).run(rule.bot_id, rule.bot_id);
 }
 
+function finishRule(rule: Rule, now: number, outcome: {
+  state: string; detail: string; message: string; kind: string;
+  nextAt?: number; fingerprint?: string | null; revision?: string | null;
+}) {
+  const db = getConnection();
+  const { state, detail, message, kind, nextAt = now, fingerprint = rule.fingerprint, revision } = outcome;
+  db.transaction(() => {
+    const result = db.prepare(`UPDATE bot_automations SET state = ?, detail = ?, fingerprint = ?,
+      enabled = ?, last_at = ?, next_at = ? WHERE id = ? AND state = 'running'`)
+      .run(state, detail, fingerprint, Number(rule.kind !== 'once' && rule.kind !== 'worker'), now, nextAt, rule.id);
+    if (result.changes && message) notice(rule, kind, message, now, revision);
+  })();
+}
+
+function finishWorker(rule: Rule, run: WorkerRun, now: number, requireFinalPhase: boolean) {
+  const reply = workerReply(run, requireFinalPhase) ?? '';
+  const decisionPrefix = 'NEEDS_YOU:';
+  const needsDecision = reply.startsWith(decisionPrefix);
+  const message = needsDecision ? reply.slice(decisionPrefix.length).trim() : reply;
+  const detail = rule.detail ?? '';
+  finishRule(rule, now, message
+    ? { state: 'sent', detail, message, kind: needsDecision ? 'decision' : 'worker' }
+    : { state: 'error', detail, message: 'No final report. Review the worker session.', kind: 'failure' });
+}
+
+function settleWorker(sessionId: string, now: number) {
+  const worker = workerRuns.get(sessionId);
+  if (!worker) return;
+  const { rule, run } = worker;
+  if (run.status === 'running' && chatRunRegistry.getRun(sessionId) === run && chatRunRegistry.isProcessing(sessionId)) return;
+  finishWorker(rule, run, now, true);
+  workerRuns.delete(sessionId);
+}
+
 async function execute(rule: Rule & { user_id: number }, runtime: ProviderRuntimeGateway, now: number, send: typeof runDetachedChatTurn) {
   const db = getConnection();
   const bot = botsService.details(rule.user_id, rule.bot_id);
@@ -227,31 +280,32 @@ async function execute(rule: Rule & { user_id: number }, runtime: ProviderRuntim
   }
   let fingerprint = rule.fingerprint;
   const nextAt = rule.schedule ? nextCalendarRun(rule.schedule, now) : now + rule.minutes * 60000;
-  const finish = (state: string, detail = '', message = '', kind: string = rule.kind) => db.transaction(() => {
-    const result = db.prepare(`UPDATE bot_automations SET state = ?, detail = ?, fingerprint = ?,
-      enabled = ?, last_at = ?, next_at = ? WHERE id = ? AND state = 'running'`)
-      .run(state, detail, fingerprint, Number(rule.kind !== 'once' && rule.kind !== 'worker'), now, nextAt, rule.id);
-    if (result.changes && message) notice(rule, kind, message, now, rule.kind === 'memory' ? bot.revision : null);
-  })();
+  const finish = (state: string, detail = '', message = '', kind: string = rule.kind) => finishRule(rule, now, {
+    state, detail, message, kind, fingerprint, nextAt, revision: rule.kind === 'memory' ? bot.revision : null,
+  });
 
   if (rule.kind === 'worker' && rule.project_id) {
     const worker = await createBotWorker(rule.user_id, bot.id, rule.project_id, rule.id, rule.prompt);
     if (!db.prepare('UPDATE bot_automations SET worker_session = ?, detail = ? WHERE id = ?')
       .run(worker.sessionId, worker.branch, rule.id).changes) return;
-    const result = await send({
+    const dispatch = async () => send({
       sessionId: worker.sessionId, userId: rule.user_id,
       content: [bot.role, 'Work only in this worktree. Report your result and checks here.',
         'If blocked on a user decision, start your final reply with NEEDS_YOU: followed by the question. Never use this for tool approvals.',
         rule.prompt].join('\n'),
       options: { model: bot.model, effort: bot.effort, permissionMode: 'default' },
     }, { runtime });
-    if (!result.started || result.error) throw new Error('Worker failed');
-    const reply = runReply(worker.sessionId, rule.kind)?.trim() ?? '';
-    const decisionPrefix = 'NEEDS_YOU:';
-    const needsDecision = reply.startsWith(decisionPrefix);
-    const message = needsDecision ? reply.slice(decisionPrefix.length).trim() : reply;
-    if (!message) return finish('error', worker.branch, 'No final report. Review the worker session.', 'failure');
-    return finish('sent', worker.branch, message, needsDecision ? 'decision' : 'worker');
+    // Detached turns reserve their run synchronously, before the first await. The session
+    // slot may already belong to another turn by the time the send promise settles.
+    const sending = dispatch().catch(() => null);
+    const run = chatRunRegistry.getRun(worker.sessionId);
+    const result = await sending;
+    if (!run || result?.started === false) throw new Error('Worker failed');
+
+    const assigned = { ...rule, detail: worker.branch, worker_session: worker.sessionId };
+    if (run.status !== 'running') return finishWorker(assigned, run, now, !result || !!result.error);
+    workerRuns.set(worker.sessionId, { rule: assigned, run });
+    return settleWorker(worker.sessionId, now);
   }
 
   let context = '';
@@ -347,12 +401,13 @@ async function execute(rule: Rule & { user_id: number }, runtime: ProviderRuntim
     const after = await collectBotSignals(home, bot.projectIds, false);
     fingerprint = JSON.stringify({ ...JSON.parse(fingerprint ?? '{}'), ...after.heads });
   }
-  finish('sent', context, runReply(sessionId, rule.kind) || rule.prompt);
+  finish('sent', context, runReply(sessionId) || rule.prompt);
 }
 
 const active = new Set<string>();
 async function tick(runtime: ProviderRuntimeGateway, now = Date.now(), send = runDetachedChatTurn) {
   const db = getConnection();
+  for (const sessionId of workerRuns.keys()) settleWorker(sessionId, now);
   const due = db.prepare(`SELECT a.*, b.user_id FROM bot_automations a JOIN bots b ON b.id = a.bot_id
     WHERE a.enabled = 1 AND a.next_at <= ? AND a.state != 'running' ORDER BY a.next_at, a.rowid`)
     .all(now) as Array<Rule & { user_id: number }>;
@@ -366,7 +421,7 @@ async function tick(runtime: ProviderRuntimeGateway, now = Date.now(), send = ru
     active.add(rule.bot_id);
     pending.push(execute(rule, runtime, now, send).catch(() => {
       // Delivery can be ambiguous. Pause for inspection instead of replaying a paid turn.
-      if (db.prepare("UPDATE bot_automations SET enabled = 0, state = 'error', last_at = ? WHERE id = ?")
+      if (db.prepare("UPDATE bot_automations SET enabled = 0, state = 'error', last_at = ? WHERE id = ? AND state = 'running'")
         .run(now, rule.id).changes) notice(rule, 'failure', rule.prompt || rule.kind, now);
     }).finally(() => active.delete(rule.bot_id)));
   }
@@ -384,14 +439,18 @@ export function startBotAutomations(runtime: ProviderRuntimeGateway) {
   if (timer) return;
   runningRuntime = runtime;
   unsubscribe = onRunSettled((sessionId) => {
+    settleWorker(sessionId, Date.now());
     getConnection().prepare(`INSERT OR REPLACE INTO bot_home_activity (bot_id, last_turn)
       SELECT id, ? FROM bots WHERE session_id = ?`).run(Date.now(), sessionId);
   });
   const db = getConnection();
   db.transaction(() => {
     const interrupted = db.prepare("SELECT * FROM bot_automations WHERE state = 'running'").all() as Rule[];
-    for (const rule of interrupted) notice(rule, 'failure', rule.prompt || rule.kind, Date.now());
-    db.prepare("UPDATE bot_automations SET enabled = 0, state = 'interrupted' WHERE state = 'running'").run();
+    for (const rule of interrupted) {
+      if (rule.worker_session && workerRuns.get(rule.worker_session)?.rule.id === rule.id) continue;
+      notice(rule, 'failure', rule.prompt || rule.kind, Date.now());
+      db.prepare("UPDATE bot_automations SET enabled = 0, state = 'interrupted' WHERE id = ?").run(rule.id);
+    }
   })();
   const poll = () => { void tick(runtime).catch(() => console.warn('Bot automation poll failed')); };
   timer = setInterval(poll, 30000);
