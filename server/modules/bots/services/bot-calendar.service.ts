@@ -15,8 +15,13 @@ export function calendarSchedule(input: Record<string, unknown>) {
 }
 
 /** Return the next calendar occurrence, skipping missing local times and a repeated DST hour. */
-export function nextCalendarRun(schedule: string, now: number) {
-  const { time, zone, days } = JSON.parse(schedule);
+export function nextCalendarRun(schedule: string, now: number): number {
+  const { time, zone, days, hours } = JSON.parse(schedule);
+  if (Array.isArray(hours)) {
+    return Math.min(...hours.map((hour) => nextCalendarRun(JSON.stringify({
+      time: String(hour).padStart(2, '0') + ':00', zone, days,
+    }), now)));
+  }
   const [hour, minute] = time.split(':').map(Number);
   const formatter = new Intl.DateTimeFormat('en-GB', {
     timeZone: zone, hourCycle: 'h23', month: '2-digit', year: 'numeric', day: '2-digit',

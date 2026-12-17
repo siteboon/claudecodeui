@@ -307,6 +307,8 @@ export const api = {
     automate: (id: string, body: BotTrigger) => post(`/api/bots/${encodeURIComponent(id)}/automations`, body),
     control: (id: string, rule: string, action: string) =>
       put(`/api/bots/${encodeURIComponent(id)}/automations/${encodeURIComponent(rule)}`, { action }),
+    decide: (id: string, suggestion: string, action: 'start' | 'dismiss') =>
+      post(`/api/bots/${encodeURIComponent(id)}/suggestions/${encodeURIComponent(suggestion)}`, { action }),
     reviewMemory: (id: string, notice: string, action: 'apply' | 'undo') =>
       post(`/api/bots/${encodeURIComponent(id)}/notices/${encodeURIComponent(notice)}/memory`, { action }),
     dismiss: (id: string, notice: string) =>

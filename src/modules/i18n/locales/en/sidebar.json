@@ -81,7 +81,7 @@
       "focus": "What should the bot watch for? (optional)",
       "proactive": "Let the bot speak first",
       "scan": "Checks linked Git revisions, tracked file status and the bot’s TASKS.md timestamp. New snapshots appear here and in Home Chat.",
-      "suggest": "With this on, Claude or Codex uses a read-only model call to decide whether to speak on changes. Usage may be billed. Send a first Home Chat message before enabling.",
+      "suggest": "Claude or Codex reviews updates after your first Home Chat. Scheduled reviews may use your plan even when there are no suggestions.",
       "git": "Checks linked repositories for a new HEAD, including branch switches. The first check sets a baseline. Multiple changes between checks are combined.",
       "cost": "Runs in the current Home Chat with its permissions, even when you’re offline. Model usage may be billed. Busy chats wait.",
       "add": "Add automation",
@@ -104,8 +104,30 @@
         "suggested": "Suggestion posted",
         "needsChat": "Send a first Home Chat message",
         "error": "Failed and paused. Check Home Chat before retrying.",
-        "interrupted": "Interrupted and paused. Check Home Chat before retrying."
-      }
+        "interrupted": "Interrupted and paused. Check Home Chat before retrying.",
+        "partial": "Some sources unavailable"
+      },
+      "suggestions": "Suggestions",
+      "preview": "Preview the request",
+      "reject": "Dismiss",
+      "source": "View source",
+      "start": "Start with draft",
+      "more": "Show all",
+      "less": "Show fewer",
+      "cadence": "Look around schedule",
+      "weekdaysOnly": "Weekdays only",
+      "frequency": {
+        "4h": "Every 4 hours, 08:00–20:00",
+        "2h": "Every 2 hours, 08:00–20:00",
+        "twice": "Twice daily, 08:00 and 13:00",
+        "morning": "Each morning at 08:00",
+        "interval": "Custom interval"
+      },
+      "sessions": "Linked chats and workers from the past 7 days",
+      "sources": "Additional sources",
+      "github": "Public GitHub repository or PR (optional)",
+      "notConnected": "· Not connected",
+      "sourcesHint": "The model receives session titles, activity and selected source summaries. No chat transcripts are collected. Suggestions open as drafts. Only you can send them."
     },
     "unavailableModel": "This choice is unavailable. Pick another model or effort."
   },

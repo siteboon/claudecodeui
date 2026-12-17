@@ -85,6 +85,11 @@ botsRoutes.post('/:id/notices/:notice/memory', asyncHandler(async (req, res) => 
   res.json(createApiSuccessResponse(result));
 }));
 
+botsRoutes.post('/:id/suggestions/:suggestion', asyncHandler(async (req, res) => {
+  const result = botAutomations.decide(owner(req), String(req.params.id), String(req.params.suggestion), field(req, 'action', 10));
+  res.json(createApiSuccessResponse(result));
+}));
+
 botsRoutes.get('/:id', asyncHandler(async (req, res) => {
   res.json(createApiSuccessResponse(botsService.details(owner(req), String(req.params.id))));
 }));

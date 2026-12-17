@@ -315,6 +315,21 @@ CREATE INDEX IF NOT EXISTS idx_bot_automations_due ON bot_automations(enabled, n
 CREATE INDEX IF NOT EXISTS idx_bot_automations_bot ON bot_automations(bot_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_bots_one_look ON bot_automations(bot_id) WHERE kind = 'look';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_bots_one_memory ON bot_automations(bot_id) WHERE kind = 'memory';
+CREATE TABLE IF NOT EXISTS bot_look_options (
+    rule_id TEXT PRIMARY KEY NOT NULL REFERENCES bot_automations(id) ON DELETE CASCADE,
+    options TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_suggestions (
+    id TEXT PRIMARY KEY NOT NULL,
+    bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    why TEXT NOT NULL,
+    ask TEXT NOT NULL,
+    link TEXT,
+    status TEXT NOT NULL CHECK(status IN ('open','started','dismissed')),
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bot_suggestions ON bot_suggestions(bot_id, updated_at);
 CREATE TABLE IF NOT EXISTS bot_home_activity (
     bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
     last_turn INTEGER NOT NULL

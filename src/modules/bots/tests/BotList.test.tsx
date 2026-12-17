@@ -137,5 +137,27 @@ test('a bot can opt into proactive checks and open an unsolicited Home Chat mess
   assert.equal(checkbox.checked, false);
   fireEvent.click(checkbox);
   fireEvent.click(screen.getByRole('button', { name: 'add' }));
-  await waitFor(() => assert.deepEqual(create.mock.calls[0], ['a', { kind: 'look', prompt: '', minutes: 60, proactive: true }]));
+  await waitFor(() => assert.deepEqual(create.mock.calls[0], ['a', {
+    kind: 'look', prompt: '', minutes: 60, proactive: true, cadence: '4h', weekdaysOnly: true,
+    zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  }]));
+});
+
+test('suggestions can be previewed and dismissed without sending a chat', async () => {
+  vi.spyOn(api.bots, 'list').mockResolvedValue(ok([bot]));
+  vi.spyOn(api.bots, 'chats').mockResolvedValue(ok([]));
+  vi.mocked(api.bots.activity).mockImplementation(async () => ok([{ botId: 'a', unread: 1, suggestionId: 'one' }]));
+  const data = { approvals: [], notices: [], rules: [], projects: [],
+    suggestions: [{ id: 'one', title: 'Check the release', why: 'CI failed', ask: 'Investigate the check' }] };
+  vi.spyOn(api.bots, 'automations').mockImplementation(async () => ok(data));
+  const decide = vi.spyOn(api.bots, 'decide').mockResolvedValue(ok({ ...data, suggestions: [] }));
+  const open = vi.fn();
+  render(<BotCatalogProvider><BotChatTabs project={{ projectId: 'p', displayName: 'Bot', fullPath: '/bot' }}
+    session={{ id: 'chat1' }} onOpen={open} onRefresh={vi.fn()} /></BotCatalogProvider>);
+  fireEvent.click(await screen.findByText(/Check the release/));
+  fireEvent.click(await screen.findByText('preview'));
+  assert.ok(screen.getByText('Investigate the check'));
+  fireEvent.click(screen.getByRole('button', { name: 'reject' }));
+  await waitFor(() => assert.deepEqual(decide.mock.calls, [['a', 'one', 'dismiss']]));
+  assert.equal(open.mock.calls.length, 0);
 });

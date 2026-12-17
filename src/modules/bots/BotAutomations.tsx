@@ -14,8 +14,9 @@ const weekdays = Array.from({ length: 7 }, (_, i) =>
   new Date(2024, 0, 7 + i).toLocaleDateString(undefined, { weekday: 'short' }));
 
 function describeSchedule(value: string) {
-  const { days, time, zone } = JSON.parse(value) as { days: number[]; time: string; zone: string };
-  return days.map((day) => weekdays[day]).join(' ') + ' · ' + time + ' ' + zone;
+  const { days, time, zone, hours } = JSON.parse(value) as { days: number[]; time: string; zone: string; hours?: number[] };
+  const times = hours?.map((hour) => String(hour).padStart(2, '0') + ':00').join(', ') ?? time;
+  return days.map((day) => weekdays[day]).join(' ') + ' · ' + times + ' ' + zone;
 }
 
 const format = (time: number) => new Date(time).toLocaleString();
@@ -40,6 +41,9 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
   const [busy, setBusy] = useState(false);
   const count = unread?.unread ?? 0;
   const approvals = unread?.approvals ?? 0;
+  // Keep the inbox compact on a phone while still allowing access to every open card.
+  const [expanded, setExpanded] = useState(false);
+  const suggestion = data?.suggestions?.[0];
   const latest = data?.notices.find((notice) => !notice.dismissed);
   const supported = ['claude', 'codex'].includes(bot.provider);
 
@@ -57,9 +61,9 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
     void load();
     const timer = open ? window.setInterval(load, 15000) : undefined;
     return () => { request.current++; window.clearInterval(timer); };
-  }, [bot.id, open, home, unread?.latest, count, busy, t]);
+  }, [bot.id, open, home, unread?.latest, unread?.suggestionId, count, busy, t]);
 
-  async function save(action: () => Promise<Response>, adding = false) {
+  async function save(action: () => Promise<Response>, adding = false, draftText?: string) {
     if (busy) return;
     request.current++;
     setBusy(true);
@@ -69,6 +73,10 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
       setData(data);
       if (adding) setDraft(initial);
       refreshActivity();
+      if (draftText) {
+        setOpen(false);
+        insertComposerText(draftText);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('failed'));
     } finally {
@@ -77,7 +85,9 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
   }
 
   function choose(kind: BotTrigger['kind']) {
-    if (kind === 'memory' || kind === 'calendar') {
+    if (kind === 'look') {
+      setDraft({ ...initial, kind, cadence: '4h', weekdaysOnly: true, zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    } else if (kind === 'memory' || kind === 'calendar') {
       setDraft({ ...initial, kind, time: kind === 'memory' ? '03:00' : '09:00',
         days: kind === 'memory' ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5],
         zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
@@ -108,7 +118,12 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
           {t('needs')} · {approvals}
         </button>
       )}
-      {home && latest && count > 0 && (
+      {home && suggestion && count > 0 && (
+        <button className="w-full truncate rounded-md bg-muted px-2 py-2 text-left text-xs" onClick={() => setOpen(true)}>
+          <strong>{bot.name} · {t('suggestions')}</strong> · {suggestion.title}
+        </button>
+      )}
+      {home && !suggestion && latest && count > 0 && (
         <div role="status" className="flex w-full items-center gap-1 rounded-md bg-muted px-2 text-xs">
           <button className="min-w-0 flex-1 truncate py-2 text-left" onClick={() => setOpen(true)}>
             <strong>{bot.name}</strong> · {t(latest.kind)} · {latest.message}
@@ -130,6 +145,36 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
                   <span className="truncate">{t('needs')} · {entry.title || t('home')}</span>
                 </Button>
               ))}
+              {!!data.suggestions?.length && (
+                <section className="min-w-0 space-y-2" aria-label={t('suggestions')}>
+                  <h3 className="font-semibold">{t('suggestions')} · {data.suggestions.length}</h3>
+                  {data.suggestions.slice(0, expanded ? undefined : 3).map((card) => (
+                    <article key={card.id} className="space-y-2 break-words rounded-lg border border-border p-3">
+                      <h4 className="font-medium">{card.title}</h4>
+                      <p className="text-xs text-muted-foreground">{card.why}</p>
+                      <details className="text-xs">
+                        <summary className="cursor-pointer">{t('preview')}</summary>
+                        <p className="py-2">{card.ask}</p>
+                      </details>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {card.link && <a className="mr-auto text-xs underline" href={card.link}
+                          target="_blank" rel="noopener noreferrer">{t('source')}</a>}
+                        <Button variant="ghost" size="sm" disabled={busy} onClick={() =>
+                          void save(() => api.bots.decide(bot.id, card.id, 'dismiss'))}>{t('reject')}</Button>
+                        {home ? (
+                          <Button size="sm" disabled={busy} onClick={() =>
+                            void save(() => api.bots.decide(bot.id, card.id, 'start'), false, card.ask)}>{t('start')}</Button>
+                        ) : bot.sessionId && (
+                          <Button size="sm" onClick={() => navigate(bot.sessionId!)}>{t('home')}</Button>
+                        )}
+                      </div>
+                    </article>
+                  ))}
+                  {data.suggestions.length > 3 && <Button size="sm" variant="ghost" onClick={() => setExpanded(!expanded)}>
+                    {t(expanded ? 'less' : 'more')}
+                  </Button>}
+                </section>
+              )}
               {data.notices.length > 0 && (
                 <section className="max-h-52 space-y-2 overflow-y-auto">
                   {data.notices.map((item) => (
@@ -159,6 +204,12 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
                 <section key={rule.id} className="min-w-0 space-y-1 rounded-lg border border-border p-3">
                   <div className="font-medium">{t(rule.kind)} {rule.proactive ? '· ' + t('proactive') : ''}
                     {rule.minutes > 0 && ' · ' + t('every', { minutes: rule.minutes })}</div>
+                  {rule.kind === 'look' && data.sources && (
+                    <p className="text-xs text-muted-foreground">
+                      {[data.sources.sessions && t('sessions'), data.sources.github, data.sources.slack && 'Slack',
+                        data.sources.linear && 'Linear'].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
                   {rule.schedule && <p className="text-xs text-muted-foreground">{describeSchedule(rule.schedule)}</p>}
                   <p className="break-words">{rule.prompt}</p>
                   <div className="text-xs text-muted-foreground">{t(rule.kind === 'worker' && rule.state === 'sent' ? 'finished' : 'state.' + rule.state)}
@@ -195,6 +246,26 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
                     ))}
                   </select>
                 </label>
+                {draft.kind === 'look' && (
+                  <>
+                    <label className="block space-y-1">
+                      <span>{t('cadence')} · {draft.zone}</span>
+                      <select className="w-full rounded-md border border-input bg-background p-2" value={draft.cadence}
+                        onChange={(event) => setDraft({ ...draft, cadence: event.target.value })}>
+                        {['4h', '2h', 'twice', 'morning', 'interval'].map((key) => (
+                          <option key={key} value={key}>{t('frequency.' + key)}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {draft.cadence !== 'interval' && (
+                      <label className="flex items-center gap-2">
+                        <input type="checkbox" checked={draft.weekdaysOnly}
+                          onChange={(event) => setDraft({ ...draft, weekdaysOnly: event.target.checked })} />
+                        {t('weekdaysOnly')}
+                      </label>
+                    )}
+                  </>
+                )}
                 {draft.kind === 'worker' ? (
                   <>
                     <label className="block space-y-1">
@@ -230,7 +301,7 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
                     <span>{t('at')}</span>
                     <Input required type="datetime-local" onChange={(event) => setDraft({ ...draft, at: Date.parse(event.target.value) })} />
                   </label>
-                ) : (
+                ) : draft.kind === 'look' && draft.cadence !== 'interval' ? null : (
                   <label className="block space-y-1">
                     <span>{t('minutes')}</span>
                     <Input required type="number" min={5} max={43200} value={draft.minutes || ''}
@@ -246,6 +317,29 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
                       {t('proactive')}
                     </label>
                     <p className="text-xs text-muted-foreground">{t('suggest')}</p>
+                    {draft.proactive && (
+                      <fieldset className="min-w-0 space-y-2 rounded-md border border-border p-3">
+                        <legend className="px-1 font-medium">{t('sources')}</legend>
+                        <label className="flex items-center gap-2">
+                          <input type="checkbox" checked={!!draft.sessions}
+                            onChange={(event) => setDraft({ ...draft, sessions: event.target.checked })} />
+                          {t('sessions')}
+                        </label>
+                        <label className="block space-y-1">
+                          <span>{t('github')}</span>
+                          <Input placeholder="owner/repository or owner/repository#123" maxLength={140} value={draft.github ?? ''}
+                            onChange={(event) => setDraft({ ...draft, github: event.target.value.trim() })} />
+                        </label>
+                        {(['slack', 'linear'] as const).map((key) => (
+                          <label key={key} className="flex items-center gap-2">
+                            <input type="checkbox" disabled={!data.connections?.[key]} checked={!!draft[key]}
+                              onChange={(event) => setDraft({ ...draft, [key]: event.target.checked })} />
+                            {key === 'slack' ? 'Slack' : 'Linear'} {!data.connections?.[key] && t('notConnected')}
+                          </label>
+                        ))}
+                        <p className="text-xs text-muted-foreground">{t('sourcesHint')}</p>
+                      </fieldset>
+                    )}
                   </>
                 )}
                 {draft.kind === 'commit' && <p className="text-xs text-muted-foreground">{t('git')}</p>}

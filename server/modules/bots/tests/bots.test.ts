@@ -147,6 +147,7 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     type Result = {
       rules: Array<{ id: string; state: string; enabled: number; nextAt: number }>;
       notices: Array<{ id: string; message: string }>;
+      suggestions: Array<{ id: string; title: string; ask: string; link: string | null }>;
     };
     const list = () => call<Result>('GET', endpoint);
     const add = (body: object) => call<Result>('POST', endpoint, { minutes: 5, prompt: 'Review', ...body }, 201);
@@ -236,14 +237,20 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     assert.equal((await list()).rules[0].state, 'quiet');
     await tick(at + 600000);
     assert.equal(asks, 1);
-    answer = 'Would you like a review?';
+    answer = JSON.stringify([{ title: 'Review changes', why: 'New revision', ask: 'Review this change.' }]);
     await writeFile(path.join(home, 'TASKS.md'), 'private task contents');
     await tick(at + 900000);
     await tick(at + 1200000);
     assert.equal(asks, 2);
     assert.equal(sends.length, 3);
     const checked = await list();
-    assert.equal(checked.notices.filter((item) => item.message === answer).length, 1);
+    assert.equal(checked.suggestions.length, 1);
+    assert.equal(checked.suggestions[0].ask, 'Review this change.');
+    const decide = url + '/suggestions/' + checked.suggestions[0].id;
+    await call('POST', decide, { action: 'start' }, 404, owner + 1);
+    await call('POST', decide, { action: 'dismiss' });
+    await call('POST', decide, { action: 'start' }, 404);
+    assert.equal((await list()).suggestions.length, 0);
     assert.doesNotMatch(JSON.stringify(checked), /private task contents/);
     await control(look.id, 'remove');
     const { nextCalendarRun } = await import('@/modules/bots/services/bot-calendar.service.js');
@@ -251,6 +258,52 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     const friday = Date.parse('2026-12-18T09:00:00+09:00');
     assert.equal(nextCalendarRun(JSON.stringify(schedule), friday), Date.parse('2026-12-21T09:00:00+09:00'));
     await call('POST', endpoint, { ...schedule, kind: 'calendar', days: [], prompt: 'Wait' }, 400);
+    const { botLook } = await import('@/modules/bots/services/bot-look.service.js');
+    const lookSchedule = { ...schedule, hours: botLook.hours('4h') };
+    assert.equal(nextCalendarRun(JSON.stringify(lookSchedule), friday), Date.parse('2026-12-18T12:00:00+09:00'));
+    const config = { kind: 'look', prompt: 'Review', cadence: '4h', zone: 'Asia/Seoul', proactive: true, sessions: true };
+    await call('POST', endpoint, { ...config, github: 'https://example.org/invalid' }, 400);
+    await call('POST', endpoint, { ...config, cadence: 'unexpected' }, 400);
+    assert.equal(botLook.settings(owner, { github: 'example/project#123' }).github, 'example/project#123');
+    const scheduled = (await add({ ...config, github: 'example/project' })).rules[0];
+    assert.ok(scheduled.nextAt > Date.now());
+    sessionsDb.createAppSession('idle-project', 'codex', first.project_path, 'Code review');
+    getConnection().prepare("UPDATE sessions SET updated_at=datetime('now', '-2 days') WHERE session_id='idle-project'").run();
+    let invalidChecks = false;
+    const fetchRemote = t.mock.method(globalThis, 'fetch', async (address: string) => {
+      assert.ok(address.startsWith('https://api.github.com/repos/example/project/'));
+      if (invalidChecks && address.includes('actions')) return Response.json(null);
+      return Response.json(address.includes('actions') ? { workflow_runs: [] } : [{ number: 123, title: 'New issue', comments: 2 }]);
+    });
+    try {
+      const { sources } = await botLook.gather(owner, bot.id, scheduled.id, projectIds, Date.now());
+      assert.equal(sources[0].link, '/session/idle-project');
+      assert.match(sources[0].label, /idle over a day/);
+      assert.equal(sources[1].link, 'https://github.com/example/project/issues/123');
+      invalidChecks = true;
+      const partial = await botLook.gather(owner, bot.id, scheduled.id, projectIds, Date.now());
+      assert.deepEqual(partial.errors, ['GitHub CI']);
+      assert.deepEqual(partial.sources, sources);
+      const cards = botLook.parse(JSON.stringify([
+        { title: 'Review changes', why: 'Repeat', ask: 'Already dismissed' },
+        { title: 'Follow up', why: 'Waiting', ask: 'Check status', source: 0, link: 'https://example.org' },
+        { title: 'Follow up', why: 'Duplicate', ask: 'Check status' },
+      ]), sources);
+      assert.equal(botLook.publish(bot.id, cards, Date.now()), 1);
+      assert.equal(botLook.pending(bot.id)[0].link, '/session/idle-project');
+      assert.equal(botLook.parse('[]', []).length, 0);
+      assert.equal(botLook.parse(JSON.stringify(new Array(10).fill(cards[0])), []).length, 5);
+    } finally {
+      fetchRemote.mock.restore();
+    }
+    const item = (await list()).suggestions[0];
+    await call('POST', url + '/suggestions/' + item.id, { action: 'start' });
+    assert.equal(sends.length, 3);
+    assert.deepEqual(botLook.history(bot.id, Date.now()).started, ['Follow up']);
+    assert.deepEqual(botLook.history(bot.id, Date.now() + 15 * 86400000).started, []);
+    assert.deepEqual(botLook.history(bot.id, Date.now() + 15 * 86400000).dismissed, ['Review changes']);
+    assert.deepEqual(botLook.history(bot.id, Date.now() + 31 * 86400000).dismissed, []);
+    await control(scheduled.id, 'remove');
     const daily = (await add({ kind: 'calendar', ...schedule })).rules[0];
     await tick(daily.nextAt);
     assert.equal(sends.length, 4);
