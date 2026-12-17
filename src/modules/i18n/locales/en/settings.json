@@ -108,6 +108,11 @@
     }
   },
   "terminalShortcuts": {
+    "uploadFile": "Upload file",
+    "uploadFileFailed": "File upload failed",
+    "uploadFileCount": "{{total}} files",
+    "uploadFileDone": "Done",
+    "uploadFileNotInserted": "The file was uploaded but not inserted, because the terminal connection changed.",
     "title": "Terminal Shortcuts",
     "sectionKeys": "Keys",
     "sectionNavigation": "Navigation",
