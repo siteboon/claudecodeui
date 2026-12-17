@@ -47,28 +47,38 @@ function requireOwner(user: number, bot: string) {
 let runningRuntime: ProviderRuntimeGateway | undefined;
 
 // Never forward approval tokens. Decisions stay in their original session and provider UI.
-function needsYou(bot: string) {
-  const sessions = getConnection().prepare(`SELECT session_id AS sessionId, custom_name AS title FROM sessions
-    WHERE isArchived = 0 AND (project_path = ? OR session_id IN
-      (SELECT worker_session FROM bot_automations WHERE bot_id = ?))`)
-    .all(path.join(os.homedir(), '.cloudcli-bots', bot), bot) as { sessionId: string; title: string }[];
-  return sessions.filter(({ sessionId }) => runningRuntime?.getPendingApprovalsForSession(sessionId).length);
+function sessionSummary(bot: string) {
+  const home = path.join(os.homedir(), '.cloudcli-bots', bot);
+  const sessions = getConnection().prepare(`SELECT session_id AS sessionId, COALESCE(custom_name, '') AS title,
+    project_path <> ? AS worker FROM sessions WHERE isArchived = 0 AND (project_path = ? OR session_id IN
+      (SELECT worker_session FROM bot_automations WHERE bot_id = ?)) ORDER BY updated_at DESC`)
+    .all(home, home, bot) as { sessionId: string; title: string; worker: number }[];
+  const workers = [];
+  const approvals = [];
+  for (const { sessionId, title, worker } of sessions) {
+    if (worker) workers.push({ sessionId, title });
+    if (runningRuntime?.getPendingApprovalsForSession(sessionId).length) approvals.push({ sessionId, title });
+  }
+  return { workers, approvals };
 }
 
 function list(user: number, bot: string) {
   requireOwner(user, bot);
   const db = getConnection();
   const rules = db.prepare(`SELECT id, kind, prompt, minutes, proactive, enabled, next_at AS nextAt,
-    last_at AS lastAt, worker_session AS workerSession, schedule, state, detail FROM bot_automations WHERE bot_id = ? ORDER BY rowid DESC`).all(bot);
-  const notices = db.prepare(`SELECT id, kind, message, created_at AS createdAt, dismissed,
-    revision IS NOT NULL AS reviewable, previous_memory IS NOT NULL AS applied
-    FROM bot_notices WHERE bot_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 50`).all(bot);
+    last_at AS lastAt, (SELECT session_id FROM sessions WHERE session_id = worker_session AND isArchived = 0) AS workerSession,
+    schedule, state, detail FROM bot_automations WHERE bot_id = ? ORDER BY rowid DESC`).all(bot);
+  const notices = db.prepare(`SELECT n.id, n.kind, n.message, n.created_at AS createdAt, n.dismissed,
+    n.revision IS NOT NULL AS reviewable, n.previous_memory IS NOT NULL AS applied,
+    s.session_id AS workerSession, s.custom_name AS workerTitle
+    FROM bot_notices n LEFT JOIN sessions s ON s.session_id = n.worker_session AND s.isArchived = 0
+    WHERE n.bot_id = ? ORDER BY n.created_at DESC, n.rowid DESC LIMIT 50`).all(bot);
   const projects = botsService.details(user, bot).projectIds.flatMap((id) => {
     const row = projectsDb.getProjectById(id);
     return row && !row.isArchived ? [{ id, name: row.custom_project_name || path.basename(row.project_path) }] : [];
   });
   const look = (rules as { id: string; kind: string }[]).find((rule) => rule.kind === 'look');
-  return { rules, notices, projects, approvals: needsYou(bot), suggestions: botLook.pending(bot),
+  return { rules, notices, projects, approvals: sessionSummary(bot).approvals, suggestions: botLook.pending(bot),
     connections: botLook.connections(user), sources: look ? botLook.options(look.id) : null };
 }
 
@@ -175,20 +185,23 @@ function activity(user: number) {
     WHERE b.user_id = ? AND n.dismissed = 0 GROUP BY n.bot_id`).all(user) as { botId: string; unread: number; latest: number }[];
   return botsService.list(user).flatMap(({ id }) => {
     const row = rows.find((item) => item.botId === id);
-    const approvals = needsYou(id).length;
+    const { workers, approvals } = sessionSummary(id);
     const suggestions = botLook.pending(id);
     const unread = (row?.unread ?? 0) + suggestions.length;
-    return unread || approvals ? [{ botId: id, unread, latest: row?.latest ?? 0,
-      suggestionId: suggestions[0]?.id, approvals }] : [];
+    return unread || approvals.length || workers.length ? [{ botId: id, unread, latest: row?.latest ?? 0,
+      suggestionId: suggestions[0]?.id, approvals: approvals.length, workers }] : [];
   });
 }
 
-function notice(bot: string, kind: string, message: string, now: number, revision: string | null = null) {
+function notice(rule: Rule, kind: string, message: string, now: number, revision: string | null = null) {
   const db = getConnection();
-  db.prepare('INSERT INTO bot_notices (id, bot_id, kind, message, created_at, revision) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(randomUUID(), bot, kind, message.slice(0, 4000), now, revision);
+  // The worker may have been assigned after dispatch began. Keep its link even if the rule is removed.
+  const type = kind === 'failure' && rule.kind === 'worker' ? 'workerFailure' : kind;
+  db.prepare(`INSERT INTO bot_notices (id, bot_id, kind, message, created_at, revision, worker_session)
+    SELECT ?, bot_id, ?, ?, ?, ?, worker_session FROM bot_automations WHERE id = ?`)
+    .run(randomUUID(), type, message.slice(0, 4000), now, revision, rule.id);
   db.prepare(`DELETE FROM bot_notices WHERE bot_id = ? AND rowid NOT IN
-    (SELECT rowid FROM bot_notices WHERE bot_id = ? ORDER BY rowid DESC LIMIT 50)`).run(bot, bot);
+    (SELECT rowid FROM bot_notices WHERE bot_id = ? ORDER BY rowid DESC LIMIT 50)`).run(rule.bot_id, rule.bot_id);
 }
 
 async function execute(rule: Rule & { user_id: number }, runtime: ProviderRuntimeGateway, now: number, send: typeof runDetachedChatTurn) {
@@ -207,7 +220,7 @@ async function execute(rule: Rule & { user_id: number }, runtime: ProviderRuntim
     const result = db.prepare(`UPDATE bot_automations SET state = ?, detail = ?, fingerprint = ?,
       enabled = ?, last_at = ?, next_at = ? WHERE id = ? AND state = 'running'`)
       .run(state, detail, fingerprint, Number(rule.kind !== 'once' && rule.kind !== 'worker'), now, nextAt, rule.id);
-    if (result.changes && message) notice(bot.id, rule.kind, message, now, rule.kind === 'memory' ? bot.revision : null);
+    if (result.changes && message) notice(rule, rule.kind, message, now, rule.kind === 'memory' ? bot.revision : null);
   })();
 
   if (rule.kind === 'worker' && rule.project_id) {
@@ -336,7 +349,7 @@ async function tick(runtime: ProviderRuntimeGateway, now = Date.now(), send = ru
     pending.push(execute(rule, runtime, now, send).catch(() => {
       // Delivery can be ambiguous. Pause for inspection instead of replaying a paid turn.
       if (db.prepare("UPDATE bot_automations SET enabled = 0, state = 'error', last_at = ? WHERE id = ?")
-        .run(now, rule.id).changes) notice(rule.bot_id, 'failure', rule.prompt || rule.kind, now);
+        .run(now, rule.id).changes) notice(rule, 'failure', rule.prompt || rule.kind, now);
     }).finally(() => active.delete(rule.bot_id)));
   }
   await Promise.all(pending);
@@ -359,7 +372,7 @@ export function startBotAutomations(runtime: ProviderRuntimeGateway) {
   const db = getConnection();
   db.transaction(() => {
     const interrupted = db.prepare("SELECT * FROM bot_automations WHERE state = 'running'").all() as Rule[];
-    for (const rule of interrupted) notice(rule.bot_id, 'failure', rule.prompt || rule.kind, Date.now());
+    for (const rule of interrupted) notice(rule, 'failure', rule.prompt || rule.kind, Date.now());
     db.prepare("UPDATE bot_automations SET enabled = 0, state = 'interrupted' WHERE state = 'running'").run();
   })();
   const poll = () => { void tick(runtime).catch(() => console.warn('Bot automation poll failed')); };

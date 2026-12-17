@@ -342,7 +342,8 @@ CREATE TABLE IF NOT EXISTS bot_notices (
     message TEXT NOT NULL,
     dismissed INTEGER NOT NULL DEFAULT 0,
     revision TEXT,
-    previous_memory TEXT
+    previous_memory TEXT,
+    worker_session TEXT REFERENCES sessions(session_id) ON DELETE SET NULL ON UPDATE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_bot_notices ON bot_notices(bot_id, dismissed, created_at);
 `;

@@ -2084,11 +2084,17 @@ export type BotActivity = {
     lastAt: number | null; state: string; detail: string | null;
     workerSession: string | null; schedule: string | null;
   }>;
-  notices: Array<{ id: string; kind: string; message: string; createdAt: number; dismissed: number; reviewable: number; applied: number }>;
+  notices: Array<{
+    id: string; kind: string; message: string; createdAt: number; dismissed: number; reviewable: number; applied: number;
+    workerSession: string | null; workerTitle: string | null;
+  }>;
 };
 
 /** Sidebar summary shared by the catalog and the open chat. */
-export type BotUnread = { botId: string; unread: number; latest: number; suggestionId?: string; approvals: number };
+export type BotUnread = {
+  botId: string; unread: number; latest: number; suggestionId?: string; approvals: number;
+  workers?: Array<{ sessionId: string; title: string }>;
+};
 
 /** One session in a bot's folder. Side chats never replace the primary Home Chat. */
 export type BotChat = { sessionId: string; provider: LLMProvider; title: string; home: boolean };

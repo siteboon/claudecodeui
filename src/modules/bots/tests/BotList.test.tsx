@@ -35,6 +35,45 @@ test('role presets are labelled as a group and preserve a custom bot name', asyn
   assert.equal(screen.queryByRole('group', { name: 'templates.label' }), null);
 });
 
+test('all 24 templates fill a local draft and protect user edits before creation', async () => {
+  vi.spyOn(api.bots, 'list').mockResolvedValue(ok([]));
+  const create = vi.spyOn(api.bots, 'create').mockResolvedValue(ok(bot));
+  const automate = vi.spyOn(api.bots, 'automate').mockResolvedValue(ok({}));
+  render(<BotCatalogProvider><BotList onOpen={vi.fn()} /></BotCatalogProvider>);
+  const start = screen.getByRole('button', { name: 'create' });
+  await waitFor(() => assert.ok(!start.hasAttribute('disabled')));
+  fireEvent.click(start);
+  const picker = screen.getByLabelText('templates.all') as HTMLSelectElement;
+  const roles = Array.from(picker.options, (option) => option.value).filter(Boolean);
+  assert.equal(new Set(roles).size, 24);
+  const name = screen.getByLabelText('name') as HTMLInputElement;
+  const role = screen.getByLabelText('role') as HTMLTextAreaElement;
+  for (const key of roles) {
+    fireEvent.change(picker, { target: { value: key } });
+    assert.equal(name.value, 'templates.' + key);
+    assert.equal(role.value, 'templates.' + key + 'Role');
+  }
+  fireEvent.change(picker, { target: { value: '' } });
+  assert.equal(role.value, '');
+  assert.equal(name.value, '');
+  fireEvent.change(name, { target: { value: 'Help desk' } });
+  fireEvent.change(screen.getByLabelText('memory'), { target: { value: 'Keep it short' } });
+  fireEvent.change(picker, { target: { value: 'triage' } });
+  fireEvent.change(picker, { target: { value: 'support' } });
+  fireEvent.change(role, { target: { value: 'Use verified steps' } });
+  assert.equal(screen.queryByLabelText('templates.all'), null);
+  assert.equal(create.mock.calls.length, 0);
+  fireEvent.click(screen.getByRole('button', { name: 'start' }));
+  await waitFor(() => assert.ok(!screen.queryByRole('dialog')));
+  assert.equal(create.mock.calls.length, 1);
+  const profile = create.mock.calls[0][0];
+  assert.equal(profile.name, 'Help desk');
+  assert.equal(profile.role, 'Use verified steps');
+  assert.equal(profile.memory, 'Keep it short');
+  assert.ok(!('template' in profile));
+  assert.equal(automate.mock.calls.length, 0);
+});
+
 test('creating a bot opens its Home Chat and reopening it keeps the same session', async () => {
   vi.spyOn(api.bots, 'list').mockResolvedValue(ok([]));
   const create = vi.spyOn(api.bots, 'create').mockResolvedValue(ok(bot));
@@ -160,4 +199,17 @@ test('suggestions can be previewed and dismissed without sending a chat', async 
   fireEvent.click(screen.getByRole('button', { name: 'reject' }));
   await waitFor(() => assert.deepEqual(decide.mock.calls, [['a', 'one', 'dismiss']]));
   assert.equal(open.mock.calls.length, 0);
+});
+
+test('a read worker stays under its bot without lighting up the unread badge', async () => {
+  vi.spyOn(api.bots, 'list').mockResolvedValue(ok([bot]));
+  vi.mocked(api.bots.activity).mockImplementation(async () => ok([{
+    botId: bot.id, unread: 0, approvals: 0, workers: [{ sessionId: 'work', title: 'Review A' }],
+  }]));
+  const open = vi.fn();
+  render(<BotCatalogProvider><BotList onOpen={open} /></BotCatalogProvider>);
+  fireEvent.click(await screen.findByText('workers · 1'));
+  fireEvent.click(screen.getByRole('button', { name: 'Review A' }));
+  assert.deepEqual(open.mock.calls, [['work']]);
+  assert.equal(screen.queryByLabelText('automation.unread'), null);
 });

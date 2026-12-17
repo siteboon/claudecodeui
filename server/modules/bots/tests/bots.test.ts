@@ -145,8 +145,8 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     const { startBotAutomations, stopBotAutomations } = await import('@/modules/bots/index.js');
     const endpoint = url + '/automations';
     type Result = {
-      rules: Array<{ id: string; state: string; enabled: number; nextAt: number }>;
-      notices: Array<{ id: string; message: string }>;
+      rules: Array<{ id: string; state: string; enabled: number; nextAt: number; workerSession: string | null }>;
+      notices: Array<{ id: string; message: string; kind: string; workerTitle: string | null; workerSession: string | null; dismissed: number }>;
       suggestions: Array<{ id: string; title: string; ask: string; link: string | null }>;
     };
     const list = () => call<Result>('GET', endpoint);
@@ -327,8 +327,20 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     assert.equal(asks, 3);
     await control(memory.id, 'remove');
 
+    // Simulate a pre-link database, then reopen with the migration applied twice.
+    const legacy = (await list()).notices;
+    getConnection().exec('ALTER TABLE bot_notices DROP COLUMN worker_session');
+    for (let i = 0; i < 2; i++) {
+      closeConnection();
+      await initializeDatabase();
+      assert.deepEqual((await list()).notices, legacy);
+    }
+
     await call('POST', endpoint, { kind: 'worker', projectId: 'unknown', prompt: 'Check' }, 400);
-    const worker = (await add({ kind: 'worker', projectId: first.project_id })).rules[0];
+    const { chatRunRegistry } = await import('@/modules/websocket/index.js');
+    const reply = t.mock.method(chatRunRegistry, 'getRun', () => ({ events: [{ kind: 'text', content: 'Done' }] }));
+    const delegate = async (prompt: string) => (await add({ kind: 'worker', projectId: first.project_id, prompt })).rules[0];
+    const worker = await delegate('Review A');
     let workerId = '';
     await botAutomations.tick(runtime, worker.nextAt, async ({ sessionId, content }) => {
       assert.match(content, /Review/);
@@ -353,6 +365,53 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     assert.ok(sessionsDb.getSessionById(workerId));
     git('worktree', 'remove', worktree);
 
+    const other = await delegate('Review B');
+    await botAutomations.tick(runtime, other.nextAt, async () => ({ started: true, error: null }));
+    reply.mock.restore();
+    const otherId = (await list()).rules[0].workerSession;
+    assert.ok(otherId && otherId !== workerId);
+    closeConnection();
+    await initializeDatabase();
+    await call('GET', endpoint, undefined, 404, owner + 1);
+    const results = async () => (await list()).notices.filter(item => item.kind === 'worker');
+    assert.deepEqual((await results()).map(item => [item.message, item.workerTitle, item.workerSession]), [
+      ['Done', 'QA · Review B', otherId], ['Done', 'QA · Review A', workerId],
+    ]);
+    const workers = async () => (await call<Array<{ workers: unknown[] }>>('GET', '/activity')).flatMap(row => row.workers);
+    assert.deepEqual(await workers(), [{ sessionId: otherId, title: 'QA · Review B' }]);
+    assert.deepEqual(await call('GET', '/activity', undefined, 200, owner + 1), []);
+    sessionsDb.updateSessionIsArchived(otherId, true);
+    assert.deepEqual(await workers(), []);
+    assert.equal((await list()).rules[0].workerSession, null);
+    assert.equal((await results())[0].workerSession, null);
+    assert.equal((await results())[0].workerTitle, null);
+    sessionsDb.updateSessionIsArchived(otherId, false);
+    sessionsDb.deleteSessionById(workerId);
+    assert.deepEqual((await results()).map(item => [item.message, item.workerSession]), [['Done', otherId], ['Done', null]]);
+
+    const failed = await delegate('Review C');
+    await botAutomations.tick(runtime, failed.nextAt, async () => { throw new Error('Lost connection'); });
+    const failedId = (await list()).rules[0].workerSession;
+    assert.ok(failedId);
+    const failures = async () => (await list()).notices.filter(item => item.kind === 'workerFailure');
+    assert.equal((await failures())[0].workerSession, failedId);
+    const incomplete = await delegate('Review D');
+    getConnection().prepare("UPDATE bot_automations SET state = 'running', enabled = 1 WHERE id IN (?, ?)").run(other.id, incomplete.id);
+    for (let i = 0; i < 2; i++) {
+      startBotAutomations(runtime);
+      stopBotAutomations();
+      const notices = await failures();
+      assert.equal(notices.length, 3);
+      assert.equal(notices.find(item => item.message === 'Review B')?.workerSession, otherId);
+      assert.equal(notices.find(item => item.message === 'Review D')?.workerSession, null);
+    }
+    for (const rule of [other, failed, incomplete]) {
+      await call('PUT', endpoint + '/' + rule.id, { action: 'run' }, 400);
+    }
+    const acknowledged = (await failures())[0].id;
+    await call('POST', url + '/notices/' + acknowledged + '/dismiss', {});
+    assert.equal((await failures()).find(item => item.id === acknowledged)?.dismissed, 1);
+    for (const id of [otherId, failedId]) git('worktree', 'remove', sessionsDb.getSessionById(id)!.project_path!);
   });
   await call('PUT', url, { ...linked, projectIds: [] });
   assert.doesNotMatch(await readFile(instructions, 'utf8'), /repo-one/);

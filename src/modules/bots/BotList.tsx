@@ -3,6 +3,7 @@ import { Bot, Plus, Settings2, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { api, ApiRequestError, readApiJson } from '@/shared/api';
+import { BotProfileImport } from '@/modules/bots/BotProfileImport';
 import { BotModelPicker } from '@/modules/bots/BotModelPicker';
 import { useBotCatalog } from '@/modules/bots/context/useBotCatalog';
 import { BOT_AGENTS, DEFAULT_EFFORT_VALUE } from '@/shared/constants';
@@ -10,6 +11,7 @@ import type { BotChat, BotSummary, LLMProvider, Project } from '@/shared/types';
 import { Button, Dialog, DialogContent, DialogTitle, Input, LLMProviderLogo } from '@/shared/ui';
 
 type Profile = BotSummary & { role: string; memory: string; revision: string; projectIds: string[] };
+type Draft = Profile & { template?: string };
 type BotListProps = {
   selectedPath?: string;
   search?: string;
@@ -17,6 +19,13 @@ type BotListProps = {
   onOpen: (id: string) => void;
 };
 
+const TEMPLATE_GROUPS = {
+  featured: ['reviewer', 'planner', 'writer'],
+  development: ['triage', 'debugger', 'tests', 'accessibility', 'performance', 'refactoring'],
+  operations: ['ci', 'dependencies', 'deployment', 'incident', 'handoff'],
+  product: ['discovery', 'spec', 'qa', 'feedback', 'support'],
+  communication: ['docs', 'translator', 'onboarding', 'meeting', 'briefing'],
+};
 const FIELD = 'w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-sm font-normal focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
 
 async function request<T>(response: Promise<Response>): Promise<T> {
@@ -39,7 +48,7 @@ export function BotList({ selectedPath, search = '', projects = [], onOpen }: Bo
   // Project filtering stays local to the settings dialog.
   const [query, setQuery] = useState('');
   // The draft keeps edits local until the user explicitly saves them.
-  const [draft, setDraft] = useState<Profile | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
   // Removal requires a separate confirmation in the settings dialog.
   const [removing, setRemoving] = useState(false);
   // Serialize actions so double clicks cannot request two new Home Chats.
@@ -103,6 +112,16 @@ export function BotList({ selectedPath, search = '', projects = [], onOpen }: Bo
     });
   }
 
+  function chooseTemplate(profile: Draft, key: string) {
+    const customName = profile.name && (!profile.template || profile.name !== t('templates.' + profile.template));
+    setDraft({
+      ...profile,
+      template: key,
+      name: customName ? profile.name : key ? t('templates.' + key) : '',
+      role: key ? t('templates.' + key + 'Role') : '',
+    });
+  }
+
   function save(profile: Profile) {
     void act(async () => {
       const { id, provider, name, role, memory, revision, projectIds, model, effort } = profile;
@@ -131,23 +150,38 @@ export function BotList({ selectedPath, search = '', projects = [], onOpen }: Bo
         {bots?.length ? t('noResults') : t('empty')}
       </p>}
       {error && !draft && <p role="alert" className="px-2 text-xs text-destructive">{error}</p>}
-      {visible?.map((bot) => (
-        <div key={bot.id} className="flex items-center gap-1 rounded-md hover:bg-accent/50 has-[[aria-current=page]]:bg-accent">
-          <button type="button" disabled={busy} onClick={() => openChat(bot.id)}
-            aria-current={bot.homePath && selectedPath === bot.homePath ? 'page' : undefined}
-            title={t('open', { name: bot.name })}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-left text-sm">
-            <LLMProviderLogo provider={bot.provider} className="size-4 shrink-0" />
-            <span className="truncate">{bot.name}</span>
-            {activity.some((item) => item.botId === bot.id) && (
-              <span aria-label={t('automation.unread')} className="size-2 shrink-0 rounded-full bg-primary" />
+      {visible?.map((bot) => {
+        const summary = activity.find((item) => item.botId === bot.id);
+        const workers = summary?.workers ?? [];
+        return (
+          <div key={bot.id}>
+            <div className="flex items-center gap-1 rounded-md hover:bg-accent/50 has-[[aria-current=page]]:bg-accent">
+              <button type="button" disabled={busy} onClick={() => openChat(bot.id)}
+                aria-current={bot.homePath && selectedPath === bot.homePath ? 'page' : undefined}
+                title={t('open', { name: bot.name })}
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-left text-sm">
+                <LLMProviderLogo provider={bot.provider} className="size-4 shrink-0" />
+                <span className="truncate">{bot.name}</span>
+                {Boolean(summary?.unread || summary?.approvals) && (
+                  <span aria-label={t('automation.unread')} className="size-2 shrink-0 rounded-full bg-primary" />
+                )}
+              </button>
+              <Button variant="ghost" size="icon" className="size-8 text-muted-foreground" disabled={busy}
+                aria-label={t('settings', { name: bot.name })} title={t('settings', { name: bot.name })}
+                onClick={() => openSettings(bot)}><Settings2 /></Button>
+            </div>
+            {workers.length > 0 && (
+              <details className="ml-6 text-xs">
+                <summary className="cursor-pointer py-1 text-muted-foreground">{t('workers')} · {workers.length}</summary>
+                {workers.map(({ sessionId, title }) => (
+                  <button key={sessionId} className="block w-full truncate rounded-md px-2 py-2 text-left hover:bg-accent"
+                    title={title} onClick={() => onOpen(sessionId)}>{title || t('automation.openWorker')}</button>
+                ))}
+              </details>
             )}
-          </button>
-          <Button variant="ghost" size="icon" className="size-8 text-muted-foreground" disabled={busy}
-            aria-label={t('settings', { name: bot.name })} title={t('settings', { name: bot.name })}
-            onClick={() => openSettings(bot)}><Settings2 /></Button>
-        </div>
-      ))}
+          </div>
+        );
+      })}
       <Dialog open={Boolean(draft)} onOpenChange={(open) => { if (!open && !busy) close(); }}>
         {draft && (
           <DialogContent aria-labelledby="bot-title" className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto p-5">
@@ -157,18 +191,31 @@ export function BotList({ selectedPath, search = '', projects = [], onOpen }: Bo
               </DialogTitle>
               {removing ? <p className="text-sm">{t('keep', { name: draft.name })}</p> : (
                 <>
+                  {!draft.id && <BotProfileImport onApply={(profile) =>
+                    setDraft({ ...draft, ...profile, template: profile.role ? undefined : draft.template })} />}
                   {!draft.id && !draft.role && (
                     <fieldset className="min-w-0 space-y-2">
                       <legend className="text-sm font-medium">{t('templates.label')}</legend>
                       <div className="flex flex-wrap gap-1">
-                        {['reviewer', 'planner', 'writer'].map((key) => (
+                        {TEMPLATE_GROUPS.featured.map((key) => (
                           <Button key={key} type="button" size="sm" variant="outline"
-                            onClick={() => setDraft({ ...draft, name: draft.name || t('templates.' + key), role: t('templates.' + key + 'Role') })}>
+                            onClick={() => chooseTemplate(draft, key)}>
                             {t('templates.' + key)}
                           </Button>
                         ))}
                       </div>
                     </fieldset>
+                  )}
+                  {!draft.id && (!draft.role || draft.template) && (
+                    <select aria-label={t('templates.all')} className={FIELD} value={draft.template ?? ''}
+                      onChange={(event) => chooseTemplate(draft, event.target.value)}>
+                      <option value="">{draft.template ? t('templates.scratch') : t('templates.all')}</option>
+                      {Object.entries(TEMPLATE_GROUPS).map(([group, keys]) => (
+                        <optgroup key={group} label={t('templates.' + group)}>
+                          {keys.map((key) => <option key={key} value={key}>{t('templates.' + key)}</option>)}
+                        </optgroup>
+                      ))}
+                    </select>
                   )}
                   <div className="grid gap-3 sm:grid-cols-[1fr_10rem]">
                     <label className="space-y-1 text-sm font-medium">
@@ -192,7 +239,7 @@ export function BotList({ selectedPath, search = '', projects = [], onOpen }: Bo
                   <label className="block space-y-1 text-sm font-medium">
                     <span>{t('role')}</span>
                     <textarea className={FIELD} rows={3} maxLength={8000} placeholder={t('roleHint')} value={draft.role}
-                      onChange={(event) => setDraft({ ...draft, role: event.target.value })} />
+                      onChange={(event) => setDraft({ ...draft, template: undefined, role: event.target.value })} />
                   </label>
                   <label className="block space-y-1 text-sm font-medium">
                     <span>{t('memory')}</span>

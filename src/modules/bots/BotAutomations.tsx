@@ -111,7 +111,7 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
       <Button variant="ghost" size="icon" className="relative ml-auto size-8 shrink-0"
         title={t('title')} aria-label={t('title')} onClick={() => setOpen(true)}>
         <Zap />
-        {unread && <span className="absolute right-0 top-0 size-2 rounded-full bg-primary" />}
+        {(count > 0 || approvals > 0) && <span className="absolute right-0 top-0 size-2 rounded-full bg-primary" />}
       </Button>
       {approvals > 0 && (
         <button className="w-full rounded-md bg-muted px-2 py-1 text-left text-xs font-medium" onClick={() => setOpen(true)}>
@@ -180,8 +180,15 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
                   {data.notices.map((item) => (
                     <article key={item.id} className="rounded-md bg-muted p-3">
                       <div className="text-xs text-muted-foreground">{t(item.kind)} · {format(item.createdAt)}</div>
+                      {item.workerTitle && <p className="break-words font-medium">{item.workerTitle}</p>}
                       <p className="mt-1 whitespace-pre-wrap break-words">{item.message}</p>
-                      <div className="flex justify-end gap-1">
+                      {item.kind === 'workerFailure' && !item.workerSession && (
+                        <p className="text-xs text-muted-foreground">{t('noWorkerSession')}</p>
+                      )}
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {item.workerSession && (
+                          <Button size="sm" variant="outline" onClick={() => navigate(item.workerSession!)}>{t('openWorker')}</Button>
+                        )}
                         {home && item.kind === 'look' && <Button size="sm" variant="ghost" onClick={() => reply(item.message)}>{t('reply')}</Button>}
                         {!home && bot.sessionId && <Button size="sm" variant="ghost" onClick={() => {
                           setOpen(false);
