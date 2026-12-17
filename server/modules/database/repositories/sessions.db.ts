@@ -40,6 +40,14 @@ function preservePinsOnReplacement(sourceId: string, targetId: string, replace: 
   for (const pin of pins) restore.run(pin.pin_id, pin.user_id, targetId);
 }
 
+const botUuid = [8, 4, 4, 4, 12].map(size => '[0-9a-fA-F]'.repeat(size)).join('-');
+const sessionFolder = "rtrim(replace(coalesce(sessions.project_path, ''), char(92), '/'), '/')";
+// Sessions and pin repositories share the reserved folder rules even after a bot or rule is removed.
+export const BOT_SESSION_SQL = `(
+  ${sessionFolder} GLOB '*/.cloudcli-bots/${botUuid}'
+  OR ${sessionFolder} GLOB '*-worktrees/bot-${botUuid}'
+)`;
+
 const SESSION_ROW_COLUMNS =
   'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, model, effort, permission_mode, forked_from_session_id, isArchived, created_at, updated_at';
 
@@ -715,13 +723,13 @@ export const sessionsDb = {
     return normalizeSessionRow(row) ?? null;
   },
 
-  getAllSessions(): SessionRow[] {
+  getAllSessions({ conversationsOnly = false } = {}): SessionRow[] {
     const db = getConnection();
     const rows = db
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
-         WHERE isArchived = 0`
+         WHERE isArchived = 0 ${conversationsOnly ? `AND NOT ${BOT_SESSION_SQL}` : ''}`
       )
       .all() as SessionRow[];
 
@@ -740,6 +748,7 @@ export const sessionsDb = {
     const db = getConnection();
     const visibilityClause = `
       sessions.isArchived = 0
+      AND NOT ${BOT_SESSION_SQL}
       AND (projects.isArchived IS NULL OR projects.isArchived = 0)
     `;
     const rows = db

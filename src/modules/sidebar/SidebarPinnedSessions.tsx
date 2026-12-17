@@ -10,7 +10,8 @@ export default function SidebarPinnedSessions(props: Pick<ComponentProps<typeof 
 > & { showSessions?: boolean }) {
   const { showSessions = true } = props;
   const pins = useSessionPins();
-  if (!pins || (!pins.hasError && (!showSessions || pins.sessions.length === 0))) return null;
+  const visible = pins?.sessions.filter(session => !session.botSession) ?? [];
+  if (!pins || (!pins.hasError && (!showSessions || visible.length === 0))) return null;
   return (
     <div className="mx-1 mb-2 border-b border-border/60 pb-2" data-testid="pinned-sessions-section">
       {pins.hasError && (
@@ -21,12 +22,12 @@ export default function SidebarPinnedSessions(props: Pick<ComponentProps<typeof 
           </Button>
         </div>
       )}
-      {showSessions && pins.sessions.length > 0 && (
+      {showSessions && visible.length > 0 && (
         <SidebarRecentConversations
           {...props}
           listKind="pinned"
-          conversations={pins.sessions}
-          total={pins.sessions.length}
+          conversations={visible}
+          total={visible.length}
           hasMore={false}
           isLoading={false}
           isLoadingMore={false}

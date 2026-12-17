@@ -535,6 +535,8 @@ export type SessionForkAncestor = {
  * Nullable project fields support sessions whose project was removed.
  */
 export type SessionPinRecord = {
+  /** SQLite flag for reserved bot folders. Pin state is shared with Projects even when Conversations hides the pin. */
+  bot_session: number;
   session_id: string;
   /** Canonical app parent id, used with bounded active ancestry in pin summaries. */
   forked_from_session_id: string | null;

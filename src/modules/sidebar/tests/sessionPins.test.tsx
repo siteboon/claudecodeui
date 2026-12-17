@@ -505,3 +505,14 @@ test('Projects hides bot worktrees and retired homes before hydration and can re
   assert.ok(screen.getByText('Folder 0'));
   assert.ok(screen.getByText('Folder 1'));
 });
+
+test('Conversations omits bot pins even when Projects shows bot workspaces', async () => {
+  const botPin = { ...conversation('bot-worker'), botSession: true };
+  mocks.load.mockResolvedValue(response([botPin, B]));
+  render(<SessionPinsProvider projects={PROJECTS}>
+    <SidebarContent {...contentProps('conversations')} showBotProjects />
+  </SessionPinsProvider>);
+  const pinned = await screen.findByTestId('pinned-sessions-section');
+  assert.ok(within(pinned).getByText('Title b'));
+  assert.equal(screen.queryByText('Title bot-worker'), null);
+});

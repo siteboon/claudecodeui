@@ -1787,7 +1787,10 @@ export type RecentConversationListItem = Pick<
 >;
 
 /** Pin summaries include canonical ancestry so Projects can attach forks outside the loaded page. */
-export type PinnedConversationListItem = RecentConversationListItem & Pick<ProjectSession, 'forkedFromSessionId' | 'forkAncestors'>;
+export type PinnedConversationListItem = RecentConversationListItem & Pick<ProjectSession, 'forkedFromSessionId' | 'forkAncestors'> & {
+  /** Reserved bot sessions remain pinned in Projects but never appear in Conversations. */
+  botSession?: boolean;
+};
 
 /**
  * The rename the sidebar currently has open, if any.
