@@ -610,6 +610,8 @@ export type NormalizedMessage = {
    */
   seq?: number;
   role?: 'user' | 'assistant';
+  /** Provider-reported phase. Only explicit final answers can verify disconnected bot workers. */
+  responsePhase?: 'commentary' | 'final_answer';
   content?: string;
   /**
    * The model that produced this assistant message, as the provider reported

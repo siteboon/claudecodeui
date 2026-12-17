@@ -157,7 +157,7 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     }
     const count = () => getConnection().prepare('SELECT COUNT(*) FROM sessions').pluck().get();
     const total = count();
-    sessionsDb.archiveSessions([sideA.sessionId]);
+    sessionsDb.updateSessionIsArchived(sideA.sessionId, true);
     assert.equal((await call('POST', '/' + a.id + '/chat')).sessionId, a.sessionId);
     assert.equal(count(), total);
     assert.ok(sessionsDb.getSessionById(sideA.sessionId)?.isArchived);
@@ -654,8 +654,6 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
       'error', 'abort', 'failed exit', 'progress only', 'empty final', 'lost activity', 'stuck activity',
       'synthetic success', 'synthetic before throw', 'replacement']) {
       await automation.test(`detached worker after runtime disconnect: ${scenario}`, async (testCase) => {
-        const { sessionsService } = await import('@/modules/providers/index.js');
-        testCase.mock.method(sessionsService, 'getExternalSessionActivity', async () => null);
         const rule = await delegate('Recover report');
         const writers: ProviderRuntimeWriter[] = [];
         const settled: string[] = [];
@@ -735,9 +733,7 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
         if (scenario === 'replacement') assert.ok(chatRunRegistry.isProcessing(session));
       });
     }
-    await automation.test('detached dispatch reads the reserved run even after a follow-up starts', async (testCase) => {
-      const { sessionsService } = await import('@/modules/providers/index.js');
-      testCase.mock.method(sessionsService, 'getExternalSessionActivity', async () => null);
+    await automation.test('detached dispatch reads the reserved run even after a follow-up starts', async () => {
       const rule = await delegate('Normal dispatch');
       const synthetic: ProviderRuntimeGateway = {
         ...runtime,
@@ -754,9 +750,7 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
       workspaces.push(sessionsDb.getSessionById(session)!.project_path!);
       assert.deepEqual(await reportsFor(session), [['worker', 'Verified']]);
     });
-    await automation.test('detached dispatch without a terminal event fails even after final text', async (testCase) => {
-      const { sessionsService } = await import('@/modules/providers/index.js');
-      testCase.mock.method(sessionsService, 'getExternalSessionActivity', async () => null);
+    await automation.test('detached dispatch without a terminal event fails even after final text', async () => {
       const rule = await delegate('Runtime ended unexpectedly');
       let sends = 0;
       const synthetic: ProviderRuntimeGateway = {

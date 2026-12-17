@@ -92,3 +92,31 @@ for (const command of ['', '  \n\t']) {
     ]);
   });
 }
+
+test('Codex distinguishes worker progress from final answers after normalization', async (t) => {
+  const { CodexSessionsProvider } = await import('@/modules/providers/list/codex/codex-sessions.provider.js');
+  const adapter = new CodexSessionsProvider();
+  const messages: unknown[] = [];
+  t.mock.method(Codex.prototype, 'startThread', () => ({
+    id: 'worker-phase',
+    async runStreamed() {
+      return { events: (async function* () {
+        yield { type: 'thread.started', thread_id: 'worker-phase' };
+        for (const phase of ['commentary', 'final_answer', 'unknown']) {
+          yield { type: 'item.completed', item: { id: phase, type: 'agent_message', text: phase, phase } };
+        }
+      })() };
+    },
+  }));
+  await codexRuntime.run('review', { cwd: process.cwd() }, {
+    isWebSocketWriter: true, send: message => messages.push(message),
+  }, {
+    resolveProviderSessionId: () => null,
+    resolveResumeModel: async () => 'test-model',
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'test-model' }),
+    normalizeMessage: (raw, id) => adapter.normalizeMessage(raw, id),
+    isProviderInstalled: async () => true,
+  });
+  assert.deepEqual(messages.filter((m: any) => m.kind === 'text').map((m: any) => m.responsePhase),
+    ['commentary', 'final_answer', undefined]);
+});
