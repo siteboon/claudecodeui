@@ -38,3 +38,31 @@ test('worker notices open their own sessions even after the corresponding rules 
   assert.deepEqual(open.mock.calls, [['two'], ['one'], ['three']]);
   assert.equal(run.mock.calls.length, 0);
 });
+
+test('decisions remain separate from tool approvals and only the selected question is resolved', async () => {
+  const bot: BotSummary = { id: 'a', name: 'QA', homePath: '/bot', sessionId: 'home', provider: 'codex', model: '', effort: '' };
+  const notices = ['A', 'B'].map(id => ({
+    id, kind: 'decision', workerSession: 'worker-' + id, workerTitle: id, message: id + '?', createdAt: 10, dismissed: 0,
+  }));
+  const data = { rules: [], projects: [], approvals: [{ sessionId: 'approve', title: 'Permission' }], notices };
+  const response = () => Response.json({ success: true, data });
+  vi.spyOn(api.bots, 'automations').mockImplementation(async () => response());
+  const dismiss = vi.spyOn(api.bots, 'dismiss').mockImplementation(async (_, id) => {
+    data.notices.find(item => item.id === id)!.dismissed = 1;
+    return response();
+  });
+  const open = vi.fn();
+  render(<BotAutomations bot={bot} home onOpen={open} />);
+  fireEvent.click(screen.getByRole('button', { name: 'title' }));
+  const card = (await screen.findByText('A?')).closest('article');
+  assert.ok(card);
+  fireEvent.click(within(card).getByRole('button', { name: 'resolve' }));
+  await screen.findByText('decision · 1');
+  assert.equal(screen.queryByText('A?'), null);
+  assert.ok(screen.getByText('B?'));
+  assert.ok(screen.getByText(/Permission/));
+  assert.deepEqual(dismiss.mock.calls, [['a', 'A', true]]);
+  assert.deepEqual(open.mock.calls, []);
+  fireEvent.click(screen.getByRole('button', { name: 'answerWorker' }));
+  assert.deepEqual(open.mock.calls, [['worker-B']]);
+});

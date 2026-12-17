@@ -311,8 +311,8 @@ export const api = {
       post(`/api/bots/${encodeURIComponent(id)}/suggestions/${encodeURIComponent(suggestion)}`, { action }),
     reviewMemory: (id: string, notice: string, action: 'apply' | 'undo') =>
       post(`/api/bots/${encodeURIComponent(id)}/notices/${encodeURIComponent(notice)}/memory`, { action }),
-    dismiss: (id: string, notice: string) =>
-      post(`/api/bots/${encodeURIComponent(id)}/notices/${encodeURIComponent(notice)}/dismiss`, {}),
+    dismiss: (id: string, notice: string, resolve = false) =>
+      post(`/api/bots/${encodeURIComponent(id)}/notices/${encodeURIComponent(notice)}/dismiss`, resolve ? { resolve } : {}),
     list: () => get('/api/bots'),
     details: (id: string) => get(`/api/bots/${encodeURIComponent(id)}`),
     create: (body: { name: string; provider: string; role: string; memory: string; projectIds?: string[]; model?: string; effort?: string }) => post('/api/bots', body),

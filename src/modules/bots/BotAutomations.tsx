@@ -44,7 +44,9 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
   // Keep the inbox compact on a phone while still allowing access to every open card.
   const [expanded, setExpanded] = useState(false);
   const suggestion = data?.suggestions?.[0];
-  const latest = data?.notices.find((notice) => !notice.dismissed);
+  const decisions = data?.notices.filter((notice) => notice.kind === 'decision' && !notice.dismissed) ?? [];
+  const notices = data?.notices.filter((notice) => notice.kind !== 'decision') ?? [];
+  const latest = notices.find((notice) => !notice.dismissed);
   const supported = ['claude', 'codex'].includes(bot.provider);
 
   useEffect(() => {
@@ -113,6 +115,11 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
         <Zap />
         {(count > 0 || approvals > 0) && <span className="absolute right-0 top-0 size-2 rounded-full bg-primary" />}
       </Button>
+      {!!unread?.decisions && (
+        <button className="w-full truncate rounded-md bg-muted px-2 py-1 text-left text-xs font-medium" onClick={() => setOpen(true)}>
+          {t('decision')} · {unread.decisions}
+        </button>
+      )}
       {approvals > 0 && (
         <button className="w-full rounded-md bg-muted px-2 py-1 text-left text-xs font-medium" onClick={() => setOpen(true)}>
           {t('needs')} · {approvals}
@@ -145,6 +152,24 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
                   <span className="truncate">{t('needs')} · {entry.title || t('home')}</span>
                 </Button>
               ))}
+              {decisions.length > 0 && (
+                <section aria-label={t('decision')} className="min-w-0 space-y-2">
+                  <h3 className="font-semibold">{t('decision')} · {decisions.length}</h3>
+                  {decisions.map((item) => (
+                    <article key={item.id} className="space-y-2 break-words rounded-md border p-3">
+                      {item.workerTitle && <h4 className="font-medium">{item.workerTitle}</h4>}
+                      <p className="whitespace-pre-wrap">{item.message}</p>
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {item.workerSession
+                          ? <Button size="sm" onClick={() => navigate(item.workerSession!)}>{t('answerWorker')}</Button>
+                          : <span className="text-xs text-muted-foreground">{t('noWorkerSession')}</span>}
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() =>
+                          void save(() => api.bots.dismiss(bot.id, item.id, true))}>{t('resolve')}</Button>
+                      </div>
+                    </article>
+                  ))}
+                </section>
+              )}
               {!!data.suggestions?.length && (
                 <section className="min-w-0 space-y-2" aria-label={t('suggestions')}>
                   <h3 className="font-semibold">{t('suggestions')} · {data.suggestions.length}</h3>
@@ -175,9 +200,9 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
                   </Button>}
                 </section>
               )}
-              {data.notices.length > 0 && (
+              {notices.length > 0 && (
                 <section className="max-h-52 space-y-2 overflow-y-auto">
-                  {data.notices.map((item) => (
+                  {notices.map((item) => (
                     <article key={item.id} className="rounded-md bg-muted p-3">
                       <div className="text-xs text-muted-foreground">{t(item.kind)} · {format(item.createdAt)}</div>
                       {item.workerTitle && <p className="break-words font-medium">{item.workerTitle}</p>}

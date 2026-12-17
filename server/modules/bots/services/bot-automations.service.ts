@@ -72,7 +72,7 @@ function list(user: number, bot: string) {
     n.revision IS NOT NULL AS reviewable, n.previous_memory IS NOT NULL AS applied,
     s.session_id AS workerSession, s.custom_name AS workerTitle
     FROM bot_notices n LEFT JOIN sessions s ON s.session_id = n.worker_session AND s.isArchived = 0
-    WHERE n.bot_id = ? ORDER BY n.created_at DESC, n.rowid DESC LIMIT 50`).all(bot);
+    WHERE n.bot_id = ? ORDER BY n.created_at DESC, n.rowid DESC`).all(bot);
   const projects = botsService.details(user, bot).projectIds.flatMap((id) => {
     const row = projectsDb.getProjectById(id);
     return row && !row.isArchived ? [{ id, name: row.custom_project_name || path.basename(row.project_path) }] : [];
@@ -159,9 +159,11 @@ function control(user: number, bot: string, id: string, action: unknown) {
   return list(user, bot);
 }
 
-function dismiss(user: number, bot: string, id: string) {
+function dismiss(user: number, bot: string, id: string, resolve = false) {
   requireOwner(user, bot);
-  getConnection().prepare('UPDATE bot_notices SET dismissed = 1 WHERE bot_id = ? AND id = ?').run(bot, id);
+  // Reading an ordinary notice can never resolve a worker question or grant a permission.
+  getConnection().prepare(`UPDATE bot_notices SET dismissed = 1 WHERE bot_id = ? AND id = ?
+    AND (kind = 'decision') = ?`).run(bot, id, Number(resolve));
   return list(user, bot);
 }
 
@@ -180,16 +182,16 @@ function reviewMemory(user: number, bot: string, id: string, undo: boolean) {
 }
 
 function activity(user: number) {
-  const rows = getConnection().prepare(`SELECT n.bot_id AS botId, COUNT(*) AS unread, MAX(n.rowid) AS latest
+  const rows = getConnection().prepare(`SELECT n.bot_id AS botId, COUNT(*) AS unread, SUM(n.kind = 'decision') AS decisions, MAX(n.rowid) AS latest
     FROM bot_notices n JOIN bots b ON b.id = n.bot_id
-    WHERE b.user_id = ? AND n.dismissed = 0 GROUP BY n.bot_id`).all(user) as { botId: string; unread: number; latest: number }[];
+    WHERE b.user_id = ? AND n.dismissed = 0 GROUP BY n.bot_id`).all(user) as { botId: string; unread: number; decisions: number; latest: number }[];
   return botsService.list(user).flatMap(({ id }) => {
     const row = rows.find((item) => item.botId === id);
     const { workers, approvals } = sessionSummary(id);
     const suggestions = botLook.pending(id);
     const unread = (row?.unread ?? 0) + suggestions.length;
     return unread || approvals.length || workers.length ? [{ botId: id, unread, latest: row?.latest ?? 0,
-      suggestionId: suggestions[0]?.id, approvals: approvals.length, workers }] : [];
+      suggestionId: suggestions[0]?.id, decisions: row?.decisions ?? 0, approvals: approvals.length, workers }] : [];
   });
 }
 
@@ -200,8 +202,9 @@ function notice(rule: Rule, kind: string, message: string, now: number, revision
   db.prepare(`INSERT INTO bot_notices (id, bot_id, kind, message, created_at, revision, worker_session)
     SELECT ?, bot_id, ?, ?, ?, ?, worker_session FROM bot_automations WHERE id = ?`)
     .run(randomUUID(), type, message.slice(0, 4000), now, revision, rule.id);
-  db.prepare(`DELETE FROM bot_notices WHERE bot_id = ? AND rowid NOT IN
-    (SELECT rowid FROM bot_notices WHERE bot_id = ? ORDER BY rowid DESC LIMIT 50)`).run(rule.bot_id, rule.bot_id);
+  // Pending questions must survive a burst of routine notifications.
+  db.prepare(`DELETE FROM bot_notices WHERE bot_id = ? AND (kind <> 'decision' OR dismissed = 1) AND rowid NOT IN
+    (SELECT rowid FROM bot_notices WHERE bot_id = ? AND (kind <> 'decision' OR dismissed = 1) ORDER BY rowid DESC LIMIT 50)`).run(rule.bot_id, rule.bot_id);
 }
 
 async function execute(rule: Rule & { user_id: number }, runtime: ProviderRuntimeGateway, now: number, send: typeof runDetachedChatTurn) {
@@ -216,11 +219,11 @@ async function execute(rule: Rule & { user_id: number }, runtime: ProviderRuntim
   }
   let fingerprint = rule.fingerprint;
   const nextAt = rule.schedule ? nextCalendarRun(rule.schedule, now) : now + rule.minutes * 60000;
-  const finish = (state: string, detail = '', message = '') => db.transaction(() => {
+  const finish = (state: string, detail = '', message = '', kind: string = rule.kind) => db.transaction(() => {
     const result = db.prepare(`UPDATE bot_automations SET state = ?, detail = ?, fingerprint = ?,
       enabled = ?, last_at = ?, next_at = ? WHERE id = ? AND state = 'running'`)
       .run(state, detail, fingerprint, Number(rule.kind !== 'once' && rule.kind !== 'worker'), now, nextAt, rule.id);
-    if (result.changes && message) notice(rule, rule.kind, message, now, rule.kind === 'memory' ? bot.revision : null);
+    if (result.changes && message) notice(rule, kind, message, now, rule.kind === 'memory' ? bot.revision : null);
   })();
 
   if (rule.kind === 'worker' && rule.project_id) {
@@ -229,11 +232,15 @@ async function execute(rule: Rule & { user_id: number }, runtime: ProviderRuntim
       .run(worker.sessionId, worker.branch, rule.id).changes) return;
     const result = await send({
       sessionId: worker.sessionId, userId: rule.user_id,
-      content: [bot.role, 'Work only in this worktree. Report your result and checks here.', rule.prompt].join('\n'),
+      content: [bot.role, 'Work only in this worktree. Report your result and checks here.',
+        'If blocked on a user decision, start your final reply with NEEDS_YOU: followed by the question. Never use this for tool approvals.',
+        rule.prompt].join('\n'),
       options: { model: bot.model, effort: bot.effort, permissionMode: 'default' },
     }, { runtime });
     if (!result.started || result.error) throw new Error('Worker failed');
-    return finish('sent', worker.branch, runReply(worker.sessionId) || rule.prompt);
+    const reply = runReply(worker.sessionId)?.trim();
+    const question = reply?.startsWith('NEEDS_YOU:') && reply.slice('NEEDS_YOU:'.length).trim();
+    return question ? finish('sent', worker.branch, question, 'decision') : finish('sent', worker.branch, reply || rule.prompt);
   }
 
   let context = '';

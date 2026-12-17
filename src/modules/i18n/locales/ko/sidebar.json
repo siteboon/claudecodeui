@@ -105,6 +105,9 @@
       "briefingRole": "지난 보고 이후의 변화를 요약합니다. 결정할 일을 먼저 제시하고 확인한 진척과 위험, 근거 링크를 정리합니다."
     },
     "automation": {
+      "decision": "결정 대기",
+      "answerWorker": "워커에서 답하기",
+      "resolve": "해결 처리",
       "workerFailure": "워커 실행 실패 또는 중단",
       "noWorkerSession": "연결된 워커 세션이 없습니다.",
       "failure": "일시정지 · 세션 확인 필요",

@@ -2092,7 +2092,7 @@ export type BotActivity = {
 
 /** Sidebar summary shared by the catalog and the open chat. */
 export type BotUnread = {
-  botId: string; unread: number; latest: number; suggestionId?: string; approvals: number;
+  botId: string; unread: number; latest: number; suggestionId?: string; approvals: number; decisions?: number;
   workers?: Array<{ sessionId: string; title: string }>;
 };
 

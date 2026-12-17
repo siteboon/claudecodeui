@@ -411,6 +411,40 @@ test('bot homes survive restarts and fresh chats without overwriting edits or de
     const acknowledged = (await failures())[0].id;
     await call('POST', url + '/notices/' + acknowledged + '/dismiss', {});
     assert.equal((await failures()).find(item => item.id === acknowledged)?.dismissed, 1);
+    const questions = async () => (await list()).notices.filter(item => item.kind === 'decision' && !item.dismissed);
+    const workspaces = [];
+    let answerText = '';
+    const questionReply = t.mock.method(chatRunRegistry, 'getRun', () => ({ events: [{ kind: 'text', content: answerText }] }));
+    for (const task of ['Release', 'Rollback']) {
+      const next = await delegate(task);
+      answerText = 'NEEDS_YOU: ' + task + '?';
+      await botAutomations.tick(runtime, next.nextAt, async ({ content }) => {
+        assert.match(content, /NEEDS_YOU:/);
+        return { started: true, error: null };
+      });
+      const session = (await list()).rules[0].workerSession;
+      assert.ok(session);
+      workspaces.push(sessionsDb.getSessionById(session)!.project_path!);
+      await control(next.id, 'remove');
+    }
+    questionReply.mock.restore();
+    const waiting = await questions();
+    assert.equal(waiting.length, 2);
+    assert.equal(waiting[0].message, 'Rollback?');
+    assert.equal(waiting[1].message, 'Release?');
+    assert.ok(waiting[0].workerSession && waiting[0].workerSession !== waiting[1].workerSession);
+    const decisionCount = async () => (await call<Array<{ decisions: number }>>('GET', '/activity'))[0].decisions;
+    assert.equal(await decisionCount(), 2);
+    const resolveUrl = url + '/notices/' + waiting[0].id + '/dismiss';
+    await call('POST', resolveUrl, { resolve: true }, 404, owner + 1);
+    await call('POST', resolveUrl, {});
+    assert.equal(await decisionCount(), 2);
+    await call('POST', resolveUrl, { resolve: true });
+    closeConnection();
+    await initializeDatabase();
+    assert.equal(await decisionCount(), 1);
+    assert.deepEqual(await questions(), [waiting[1]]);
+    for (const dir of workspaces) git('worktree', 'remove', dir);
     for (const id of [otherId, failedId]) git('worktree', 'remove', sessionsDb.getSessionById(id)!.project_path!);
   });
   await call('PUT', url, { ...linked, projectIds: [] });

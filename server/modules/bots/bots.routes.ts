@@ -72,7 +72,7 @@ botsRoutes.put('/:id/automations/:rule', asyncHandler(async (req, res) => {
 }));
 
 botsRoutes.post('/:id/notices/:notice/dismiss', asyncHandler(async (req, res) => {
-  const result = botAutomations.dismiss(owner(req), String(req.params.id), String(req.params.notice));
+  const result = botAutomations.dismiss(owner(req), String(req.params.id), String(req.params.notice), req.body?.resolve === true);
   res.json(createApiSuccessResponse(result));
 }));
 

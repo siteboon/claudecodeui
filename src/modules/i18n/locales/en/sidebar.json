@@ -105,6 +105,9 @@
       "briefingRole": "Summarize changes since the last update. Lead with decisions needed, then list verified progress, risks, and links to sources."
     },
     "automation": {
+      "decision": "Needs you · Decisions",
+      "answerWorker": "Reply in worker",
+      "resolve": "Mark resolved",
       "workerFailure": "Worker failed or interrupted",
       "noWorkerSession": "No worker session available.",
       "failure": "Paused · Check the session",
