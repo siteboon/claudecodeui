@@ -10,6 +10,25 @@ import { normalizeProjectPath } from '../../shared/utils.js';
 /** The providers an Agent API run can start: the ones with a runtime and a model catalog. */
 const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode'];
 
+/**
+ * Permission modes an Agent API caller may ask for, per provider. The first entry is what a request that names
+ * none gets, which keeps the route's historical behaviour (agent runs bypass permissions). Only modes the runtime
+ * can actually honour are listed:
+ *   - claude: `default` asks for every edit and command, `acceptEdits` only for commands (requests show in the
+ *     session's tab, as in a chat turn); `plan` only plans;
+ *   - codex: `acceptEdits` runs in the `workspace-write` sandbox without approval requests. Codex `default` is not
+ *     offered: the Codex runtime cannot surface approval requests (see mapPermissionModeToCodexOptions), so a
+ *     request for approval could never be answered;
+ *   - opencode: `default` asks in the session's tab;
+ *   - cursor: its CLI cannot ask, so bypass is the only mode.
+ */
+export const AGENT_PERMISSION_MODES: Readonly<Record<string, readonly string[]>> = {
+  claude: ['bypassPermissions', 'default', 'acceptEdits', 'plan'],
+  codex: ['bypassPermissions', 'acceptEdits'],
+  opencode: ['bypassPermissions', 'default'],
+  cursor: ['bypassPermissions'],
+};
+
 /** What the route reads off a session row it continues: the row, not the request, says which provider and project a session belongs to. */
 type AgentSessionRow = {
   session_id: string;
@@ -649,7 +668,9 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                        which is the first custom model while "Use only my models" is on. Cursor
    *                        without that setting leaves the choice to its CLI.
    *
-   *                        Claude models: 'default', 'sonnet', 'opus', 'haiku', 'sonnet[1m]', 'opus[1m]', 'fable'
+   *                        Claude models: 'default', 'sonnet', 'opus', 'haiku', 'sonnet[1m]', 'opus[1m]', 'fable',
+   *                                       or a pinned version such as 'claude-opus-5-5', 'claude-sonnet-5-5',
+   *                                       'claude-fable-5-2', 'claude-haiku-5-5' (full list in the catalog)
    *                        Cursor models: 'gpt-5' (default), 'gpt-5.2', 'gpt-5.2-high', 'sonnet-4.5', 'opus-4.5',
    *                                       'composer-1', 'auto', 'gpt-5.1', 'gpt-5.1-high',
    *                                       'gpt-5.1-codex', 'gpt-5.1-codex-high', 'gpt-5.1-codex-max',
@@ -661,6 +682,21 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                          Claude supports: 'low', 'medium', 'high', 'xhigh', 'max' depending on model.
    *                          Codex supports: 'low', 'medium', 'high', 'xhigh', 'max', 'ultra' depending on model.
    *                          'default' or omission lets the provider decide.
+   *
+   * @param {string} permissionMode - (Optional) How the run's tool calls are approved. Default: "bypassPermissions".
+   *                                   Allowed per provider (see GET /api/agent/capabilities):
+   *                                   claude: bypassPermissions | default | acceptEdits | plan
+   *                                   codex: bypassPermissions | acceptEdits (workspace-write sandbox, never asks)
+   *                                   opencode: bypassPermissions | default;  cursor: bypassPermissions
+   *                                   Claude default/acceptEdits and OpenCode default show approval requests in
+   *                                   the session's tab.
+   *
+   * @param {boolean} unattended - (Optional) Whether nobody will answer the run's MCP elicitation forms.
+   *                              Claude only. Default: true
+   *                              - true: a form an MCP server sends mid-call is declined at once
+   *                              - false: the form is shown in any tab that opens the session and
+   *                                waits for an answer there, as in a chat turn. Pass it when a person
+   *                                will watch the run in the UI.
    *
    * @param {boolean} cleanup - (Optional) Auto-cleanup project directory after completion.
    *                           Default: true
@@ -862,6 +898,33 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *     "cleanup": false
    *   }
    */
+  /**
+   * What this server's Agent API accepts beyond the basics, so a caller (e.g. a plugin) can detect it instead of
+   * probing with failing requests. Same API-key authentication as POST /api/agent.
+   */
+  router.get('/capabilities', validateExternalApiKey, (_req, res) => {
+    res.json({ permissionModes: AGENT_PERMISSION_MODES, unattended: true, sessionStatus: true });
+  });
+
+  /**
+   * Whether a session has a run in progress, by app or provider-native id — what POST /api/agent answers
+   * with 409, without starting anything. Lets a caller that lost track of a run (e.g. after a restart)
+   * tell a session that is still working from one that stopped.
+   */
+  router.get('/sessions/:sessionId', validateExternalApiKey, (req, res) => {
+    const id = String(req.params.sessionId);
+    const row = sessionGateway.getSessionById(id) ?? sessionGateway.getSessionByProviderSessionId(id);
+    if (!row) {
+      return res.status(404).json({ error: `Session "${id}" was not found` });
+    }
+    res.json({
+      sessionId: row.session_id,
+      providerSessionId: row.provider_session_id ?? null,
+      provider: row.provider,
+      processing: runRegistry.isProcessing(row.session_id),
+    });
+  });
+
   router.post('/', validateExternalApiKey, async (req, res) => {
     const { githubUrl, projectPath, message, model, githubToken, branchName } = req.body;
     // Transport input is typed here, before anything binds it to a query:
@@ -879,6 +942,10 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
     // Parse stream and cleanup as booleans (handle string "true"/"false" from curl)
     const stream = req.body.stream === undefined ? true : (req.body.stream === true || req.body.stream === 'true');
     const cleanup = req.body.cleanup === undefined ? true : (req.body.cleanup === true || req.body.cleanup === 'true');
+    // Only an explicit false switches it off. A run that waits on a form
+    // nobody sees holds until the MCP server gives up, so a value that is
+    // neither true nor false keeps the declining default.
+    const unattended = !(req.body.unattended === false || req.body.unattended === 'false');
 
     // If branchName is provided, automatically enable createBranch
     const createBranch = branchName ? true : (req.body.createBranch === true || req.body.createBranch === 'true');
@@ -924,6 +991,14 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
       }
     }
     const provider = sessionRow?.provider ?? requestedProvider ?? 'claude';
+    const allowedPermissionModes = AGENT_PERMISSION_MODES[provider] ?? ['bypassPermissions'];
+    const requestedPermissionMode = req.body.permissionMode ?? null;
+    if (requestedPermissionMode !== null && !allowedPermissionModes.includes(requestedPermissionMode)) {
+      return res.status(400).json({
+        error: `permissionMode must be one of ${allowedPermissionModes.map((mode) => `"${mode}"`).join(', ')} for provider "${provider}"`,
+      });
+    }
+    const permissionMode: string = requestedPermissionMode ?? allowedPermissionModes[0];
 
     let finalProjectPath = null;
     let clonedProjectCreated = false;
@@ -1048,8 +1123,12 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
           sessionId: appSessionId,
           model: model || providerModels?.DEFAULT,
           effort,
-          permissionMode: 'bypassPermissions', // Bypass all permissions for API calls
-          unattended: true // No person is there to answer an MCP server's request for input
+          permissionMode,
+          // An explicitly requested mode is applied as is, even 'default' (see mapCliOptionsToSDK).
+          enforcePermissionMode: requestedPermissionMode !== null,
+          // A caller that only reads this response cannot answer an MCP form;
+          // one whose run a person watches in the UI says so with `false`.
+          unattended
         }, run.writer);
 
       } else if (provider === 'cursor') {
@@ -1060,7 +1139,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
           cwd: finalProjectPath,
           sessionId: appSessionId,
           model: model || cursorDefaultModel,
-          skipPermissions: true // Bypass permissions for Cursor
+          skipPermissions: permissionMode === 'bypassPermissions'
         }, run.writer);
       } else if (provider === 'codex') {
         console.log('🤖 Starting Codex SDK session');
@@ -1071,7 +1150,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
           sessionId: appSessionId,
           model: model || providerModels?.DEFAULT,
           effort,
-          permissionMode: 'bypassPermissions'
+          permissionMode
         }, run.writer);
       } else if (provider === 'opencode') {
         console.log('Starting OpenCode CLI session');
@@ -1082,7 +1161,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
           sessionId: appSessionId,
           model: model || providerModels?.DEFAULT,
           effort,
-          permissionMode: 'bypassPermissions' // Agent runs are non-interactive, like the other providers above
+          permissionMode
         }, run.writer);
       }
 

@@ -9,7 +9,9 @@
     "copied": "Message copied",
     "selectFormat": "Select copy format",
     "copyAsMarkdown": "Copy as markdown",
-    "copyAsText": "Copy as text"
+    "copyAsText": "Copy as text",
+    "markdownShort": "MD",
+    "textShort": "TXT"
   },
   "messageTypes": {
     "user": "U",
@@ -167,6 +169,13 @@
     "placeholderDefault": "Type your message...",
     "disabled": "Input disabled",
     "attachFiles": "Attach files",
+    "attachmentRejected": {
+      "title_one": "Couldn't attach {{count}} file",
+      "title_other": "Couldn't attach {{count}} files",
+      "tooLarge": "is larger than {{maxSize}} MB",
+      "tooMany": "is over the {{maxCount}}-file limit",
+      "dismiss": "Dismiss"
+    },
     "attachImages": "Attach images",
     "send": "Send",
     "stop": "Stop",
@@ -195,7 +204,8 @@
       "willRead": "{{provider}} reads it at its next tool call",
       "attachments_one": "{{count}} file attached",
       "attachments_other": "{{count}} files attached"
-    }
+    },
+    "routeSessionUnresolved": "This conversation is still loading. Please wait a moment, or reopen it from the sidebar, then send again."
   },
   "composer": {
     "reasoning": "Reasoning",
@@ -210,6 +220,15 @@
       "title": "Replacing an earlier message",
       "filesNotReverted": "files the agent already changed are not reverted",
       "cancel": "Cancel"
+    },
+    "commands": {
+      "help": "Show help documentation for Claude Code",
+      "models": "View available models for the current provider",
+      "clear": "Clear this session's context and keep its history",
+      "cost": "Display token usage information",
+      "memory": "Open CLAUDE.md memory file for editing",
+      "config": "Open settings and configuration",
+      "status": "Show system status and version information"
     }
   },
   "providerSelection": {
@@ -376,6 +395,14 @@
     "forkFromHere": "Fork from here",
     "answeredBy": "Answered by {{model}}"
   },
+  "quote": {
+    "reply": "Quote in reply",
+    "replyInNewSession": "Quote in new session",
+    "copy": "Copy",
+    "menuLabel": "Selected text actions",
+    "goToSource": "Go to the quoted message",
+    "untitledSource": "earlier session"
+  },
   "export": {
     "trigger": "Export conversation",
     "heading": "Export as",
@@ -461,6 +488,12 @@
     "tokensUsed_one": "{{count}} token used",
     "tokensUsed_other": "{{count}} tokens used",
     "compacted": "Compacted",
+    "contextCleared": "Context cleared",
+    "clearContext": "Clear context",
+    "clearContextConfirm": "Clear this session's context? The conversation stays here, but the next message starts fresh.",
+    "clearContextEmpty": "The context is already clear.",
+    "clearContextFailed": "Could not clear the context: {{message}}",
+    "clearContextUnsupported": "Clearing context is not available for this provider.",
     "compactionSummary": "full summary",
     "expandImage": "Expand {{name}}",
     "tokensLabel_one": "token",
@@ -475,6 +508,12 @@
     "customModelsOnly": "Use only my models",
     "customModelsOnlyHint": "Hide the built-in {{provider}} models from every model picker and make your first model the default. Built-in models stay listed until you add a model.",
     "builtInModelsHidden": "Hidden from model pickers while “Use only my models” is on.",
-    "customModelsOnlyFailed": "Unable to change this setting."
+    "customModelsOnlyFailed": "Unable to change this setting.",
+    "bedrockSource": "Amazon Bedrock, {{region}}",
+    "bedrockListedAt": "Listed {{time}}",
+    "bedrockNotListed": "Not listed yet",
+    "bedrockRefresh": "Refresh",
+    "bedrockRefreshFailed": "Unable to refresh the model list.",
+    "bedrockModelsHint": "Listed from Amazon Bedrock and read-only"
   }
 }

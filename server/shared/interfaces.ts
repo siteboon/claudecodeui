@@ -52,7 +52,8 @@ export interface IProviderRuntime {
   /**
    * Stops one outstanding background task. Resolves false when the session has
    * no live process or that process is not tracking the task — it already
-   * settled, or the id was never one of its own.
+   * settled, or the id was never one of its own. Rejects when the stop does
+   * not take, so the caller can report it (`TASK_STOP_FAILED`).
    */
   stopBackgroundTask?(sessionId: string, taskId: string): Promise<boolean>;
   /**
@@ -141,6 +142,14 @@ export interface IProviderModels {
    * Returns the curated predefined catalog owned by this provider adapter.
    */
   getSupportedModels(): Promise<ProviderModelsDefinition>;
+
+  /**
+   * Rebuilds a catalog that the adapter lists from outside the source tree,
+   * and returns it. Only adapters with such a catalog implement it: Claude and
+   * Codex while their CLI runs on Amazon Bedrock. The Providers service falls
+   * back to `getSupportedModels()` for the rest.
+   */
+  refreshSupportedModels?(): Promise<ProviderModelsDefinition>;
 
   /**
    * Reads the model the provider itself believes one session is running with.

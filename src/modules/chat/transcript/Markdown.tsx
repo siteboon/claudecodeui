@@ -1,5 +1,6 @@
 import React, { memo, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import type { Nodes, Root } from 'mdast';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -16,12 +17,76 @@ import { SyntaxHighlighter } from '@/shared/syntaxHighlighter';
 import { usePaletteOps } from '@/modules/command-palette';
 import { buildSyntaxTheme } from '@/modules/chat/utils/syntaxHighlightTheme';
 import type { PrismStyleSheet } from '@/modules/chat/utils/syntaxHighlightTheme';
+import { isQuoteAttribution, parseQuoteSourceHref } from '@/modules/chat/utils/quoteReply';
+import type { QuoteReference } from '@/shared/types';
 
 type MarkdownProps = {
   children: React.ReactNode;
   className?: string;
   /** Render single newlines as hard line breaks (for user-typed messages). */
   breaks?: boolean;
+  /**
+   * Makes each blockquote a link to the reply it quotes. Given only for the
+   * user's own turns, where a blockquote is a quote they took from the
+   * transcript; a blockquote the model wrote has no source to go to.
+   */
+  onQuoteClick?: (reference: QuoteReference) => void;
+};
+
+/** Marks a link to a session, carrying the id of the session it names. */
+const QUOTE_SOURCE_SESSION_ATTRIBUTE = 'data-quote-source-session';
+
+/**
+ * What inside a quote answers a click or a key press itself — a code block's
+ * Copy button, a link — and so must not also open the quote's source.
+ */
+const NESTED_CONTROL_SELECTOR = 'a, button, input, select, textarea, summary, [role="button"]';
+
+// The text of a rendered node with its line structure kept: `textContent`
+// alone would run the lines of a quote together at every <br>.
+const readRenderedText = (node: Node): string => {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return node.textContent ?? '';
+  }
+  if (node.nodeName === 'BR') {
+    return '\n';
+  }
+  return Array.from(node.childNodes, readRenderedText).join('');
+};
+
+// The link in a quote's attribution line, or null for a quote with none. The
+// attribution is the quote's last block and holds that link alone; a
+// session link anywhere else came with the quoted text (the markdown of one,
+// selected from a code block) and says nothing about where the quote is from.
+const findAttributionLink = (blockquote: HTMLElement): Element | null => {
+  const lastBlock = blockquote.lastElementChild;
+  const link = lastBlock?.childElementCount === 1 ? lastBlock.firstElementChild : null;
+  if (!lastBlock || !link?.hasAttribute(QUOTE_SOURCE_SESSION_ATTRIBUTE)) {
+    return null;
+  }
+  return isQuoteAttribution(lastBlock.textContent ?? '', link.textContent ?? '') ? link : null;
+};
+
+// What a rendered quote quotes, and from where. The attribution line names the
+// source session but is not itself something the agent said, so the block
+// holding it is left out of the quoted text.
+const readQuoteReference = (blockquote: HTMLElement): QuoteReference => {
+  const sourceLink = findAttributionLink(blockquote);
+  const attributionBlock = sourceLink?.parentElement ?? null;
+
+  // One line per rendered line: a <br> is followed by the source's own
+  // newline as text, which would otherwise count as a second break.
+  const quote = Array.from(blockquote.children)
+    .filter((block) => block !== attributionBlock)
+    .flatMap((block) => readRenderedText(block).split('\n'))
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('\n');
+
+  return {
+    quote,
+    sessionId: sourceLink?.getAttribute(QUOTE_SOURCE_SESSION_ATTRIBUTE) ?? null,
+  };
 };
 
 // Links to the wider web (or in-page anchors) keep normal browser navigation;
@@ -91,6 +156,80 @@ const childrenToText = (children: React.ReactNode): string => {
 const MATH_DELIMITER = /\$\$/;
 
 const EMPTY_PLUGINS: never[] = [];
+
+// Only parser-recognized, attribute-free HTML breaks inside table cells are safe
+// to promote. Text, escaped tags and code nodes keep react-markdown's defaults.
+const remarkTableBreaks = () => (tree: Root) => {
+  const visit = (node: Nodes, inTableCell = false) => {
+    if (!('children' in node)) return;
+    const insideCell = inTableCell || node.type === 'tableCell';
+    node.children.forEach((child, index) => {
+      if (insideCell && child.type === 'html' && /^<br\s*\/?>$/i.test(child.value)) {
+        node.children[index] = { type: 'break' };
+      } else {
+        visit(child, insideCell);
+      }
+    });
+  };
+  visit(tree);
+};
+
+type SourceLinkedQuoteProps = {
+  children?: React.ReactNode;
+  onQuoteClick: (reference: QuoteReference) => void;
+};
+
+// A blockquote in one of the user's own turns: a quote taken from the
+// transcript, which leads back to the reply it came from when activated.
+const SourceLinkedQuote = ({ children, onQuoteClick }: SourceLinkedQuoteProps) => {
+  const { t } = useTranslation('chat');
+
+  const openQuoteSource = (
+    event: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>,
+  ) => {
+    // A quote inside a quote: the innermost one is the one clicked.
+    event.stopPropagation();
+    const quoteElement = event.currentTarget;
+    const control = event.target instanceof Element ? event.target.closest(NESTED_CONTROL_SELECTOR) : null;
+    // A control inside the quote keeps its own behaviour and nothing more: a
+    // code block's Copy button copies without also leaving for the source.
+    // Session links are the exception; in a quote they all lead to its source.
+    if (control && quoteElement.contains(control) && !control.hasAttribute(QUOTE_SOURCE_SESSION_ATTRIBUTE)) {
+      return;
+    }
+    // Dragging over the quote to select some of it ends in a click too.
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && quoteElement.contains(selection.anchorNode)) {
+      return;
+    }
+    event.preventDefault();
+    onQuoteClick(readQuoteReference(quoteElement));
+  };
+
+  return (
+    <blockquote
+      role="link"
+      tabIndex={0}
+      title={t('quote.goToSource')}
+      // Not `cursor-pointer`: on small screens the app makes everything with
+      // that class unselectable, and the text of a quote is still text to copy.
+      className="my-3 border-l-2 border-primary/50 pl-4 italic text-muted-foreground transition-colors [cursor:pointer] hover:border-primary hover:text-foreground focus-visible:border-primary focus-visible:text-foreground focus-visible:outline-none"
+      onClick={openQuoteSource}
+      onKeyDown={(event) => {
+        // Only for the quote itself: a key pressed on a button or a link
+        // inside it is that control's to act on.
+        if (event.target !== event.currentTarget) {
+          return;
+        }
+        if (event.key === 'Enter' || event.key === ' ') {
+          openQuoteSource(event);
+        }
+      }}
+    >
+      {children}
+    </blockquote>
+  );
+};
 
 type CodeBlockProps = {
   node?: any;
@@ -223,6 +362,12 @@ if (!document.getElementById(SYNTAX_THEME_STYLE_ELEMENT_ID)) {
   document.head.appendChild(styleElement);
 }
 
+type MarkdownTableCellProps = {
+  children?: React.ReactNode;
+  align?: 'left' | 'center' | 'right';
+  style?: React.CSSProperties;
+};
+
 const markdownComponents = {
   code: CodeBlock,
   // Workspace image paths are fetched through the authenticated files route;
@@ -254,20 +399,20 @@ const markdownComponents = {
   ),
   li: ({ children }: { children?: React.ReactNode }) => <li className="[&>div:last-child]:mb-0 [&>div]:mb-1">{children}</li>,
   table: ({ children }: { children?: React.ReactNode }) => (
-    <div className="my-3 overflow-x-auto rounded-lg border border-border">
-      {/* my-0 cancels Tailwind Typography's table margin, which would show as blank bands inside the border */}
-      <table className="my-0 min-w-full border-collapse text-sm">{children}</table>
+    <div className="my-3 min-w-0 max-w-full overflow-x-auto rounded-lg border border-border">
+      {/* Keep content-based column sizing; readable cell minimums overflow only this wrapper. */}
+      <table className="my-0 w-full table-auto border-collapse text-sm [&_code]:[overflow-wrap:anywhere]">{children}</table>
     </div>
   ),
   thead: ({ children }: { children?: React.ReactNode }) => <thead className="bg-muted/60">{children}</thead>,
   tr: ({ children }: { children?: React.ReactNode }) => (
     <tr className="[&:last-child>td]:border-b-0">{children}</tr>
   ),
-  th: ({ children }: { children?: React.ReactNode }) => (
-    <th className="border-b border-border px-3 py-2 text-left font-semibold text-foreground">{children}</th>
+  th: ({ children, align, style }: MarkdownTableCellProps) => (
+    <th style={{ ...style, textAlign: align || style?.textAlign }} className="min-w-32 border-b border-border px-3 py-2 text-left font-semibold text-foreground [overflow-wrap:anywhere]">{children}</th>
   ),
-  td: ({ children }: { children?: React.ReactNode }) => (
-    <td className="border-b border-border/60 px-3 py-2 align-top">{children}</td>
+  td: ({ children, align, style }: MarkdownTableCellProps) => (
+    <td style={{ ...style, textAlign: align || style?.textAlign }} className="min-w-32 border-b border-border/60 px-3 py-2 align-top [overflow-wrap:anywhere]">{children}</td>
   ),
 };
 
@@ -276,7 +421,7 @@ const markdownComponents = {
  * render model-authored markdown with this module's shared prose styling,
  * code highlighting and table rules.
  */
-function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 'className'>) {
+function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<MarkdownProps, 'className'>) {
   const content = useMemo(
     // The LaTeX pass runs second because it reads the code spans the fence pass
     // normalizes, and must leave the LaTeX inside them literal.
@@ -289,7 +434,7 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
   const hasMath = useMemo(() => MATH_DELIMITER.test(content), [content]);
   const remarkPlugins = useMemo(
     () => {
-      const plugins: unknown[] = [remarkGfm];
+      const plugins: unknown[] = [remarkGfm, remarkTableBreaks];
       if (hasMath) {
         plugins.push([remarkMath, { singleDollarTextMath: false }]);
       }
@@ -306,7 +451,36 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
   const components = useMemo(
     () => ({
       ...markdownComponents,
+      ...(onQuoteClick ? {
+        blockquote: ({ children: quoteChildren }: { children?: React.ReactNode }) => (
+          <SourceLinkedQuote onQuoteClick={onQuoteClick}>{quoteChildren}</SourceLinkedQuote>
+        ),
+      } : {}),
       a: ({ href, children: linkChildren }: { href?: string; children?: React.ReactNode }) => {
+        // A quote's attribution link names a session, not a file. Checked
+        // first because `/session/<id>` would otherwise pass for a path.
+        const quoteSourceSessionId = onQuoteClick ? parseQuoteSourceHref(href) : null;
+        if (onQuoteClick && quoteSourceSessionId) {
+          return (
+            <a
+              href={href}
+              {...{ [QUOTE_SOURCE_SESSION_ATTRIBUTE]: quoteSourceSessionId }}
+              className="cursor-pointer text-blue-600 hover:underline dark:text-blue-400"
+              onClick={(event) => {
+                event.preventDefault();
+                // Inside a quote the click carries on up to the blockquote,
+                // which opens the session at the quoted reply. On its own
+                // there is no reply to find, only the session to open.
+                if (!event.currentTarget.closest('blockquote')) {
+                  onQuoteClick({ quote: '', sessionId: quoteSourceSessionId });
+                }
+              }}
+            >
+              {linkChildren}
+            </a>
+          );
+        }
+
         // Prefer the href when it is a real path; otherwise fall back to the
         // link text, since models often emit `[src/foo.ts]()` with an empty href.
         const linkText = childrenToText(linkChildren);
@@ -356,7 +530,7 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
         );
       },
     }),
-    [openFileInEditor, openDirectory],
+    [openFileInEditor, openDirectory, onQuoteClick],
   );
 
   return (
@@ -379,10 +553,10 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
 export const MarkdownBody = memo(MarkdownBodyRenderer);
 
 /** Markdown in its own prose container. The form every non-streaming caller uses. */
-export const Markdown = memo(function Markdown({ children, className, breaks }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ children, className, breaks, onQuoteClick }: MarkdownProps) {
   return (
     <div className={className}>
-      <MarkdownBody breaks={breaks}>{children}</MarkdownBody>
+      <MarkdownBody breaks={breaks} onQuoteClick={onQuoteClick}>{children}</MarkdownBody>
     </div>
   );
 });

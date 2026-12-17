@@ -1,4 +1,10 @@
 {
+  "pinned": {
+    "title": "핀한 세션",
+    "pin": "세션 핀 고정",
+    "unpin": "세션 핀 해제",
+    "error": "세션 핀을 불러오거나 저장하지 못했습니다. 다시 시도해 주세요."
+  },
   "projects": {
     "title": "프로젝트",
     "newProject": "새 프로젝트",
@@ -38,7 +44,9 @@
     "selectAllLoaded": "불러온 항목 모두 선택",
     "clearSelection": "선택 해제",
     "deleteSelected_one": "세션 {{count}}개 삭제",
-    "deleteSelected_other": "세션 {{count}}개 삭제"
+    "deleteSelected_other": "세션 {{count}}개 삭제",
+    "expandForks": "{{session}}의 포크 펼치기",
+    "collapseForks": "{{session}}의 포크 접기"
   },
   "tooltips": {
     "viewEnvironments": "환경 보기",
@@ -56,7 +64,9 @@
     "cancel": "취소",
     "clearSearch": "검색 지우기",
     "openCommandPalette": "명령 팔레트 열기",
-    "attentionRequiredIndicator": "세션에 주의가 필요합니다"
+    "attentionRequiredIndicator": "세션에 주의가 필요합니다",
+    "backgroundWorkIndicator": "백그라운드 작업 실행 중",
+    "processingSessionIndicator": "세션 처리 중"
   },
   "navigation": {
     "chat": "채팅",
@@ -122,7 +132,9 @@
     "restoreSessionError": "세션 복원 오류. 다시 시도해주세요.",
     "forkSessionError": "이 세션을 분기하지 못했습니다. 다시 시도해 주세요.",
     "deleteSessionsPartialFailure_one": "세션 {{total}}개 중 {{count}}개를 삭제하지 못했습니다. 다시 시도해주세요.",
-    "deleteSessionsPartialFailure_other": "세션 {{total}}개 중 {{count}}개를 삭제하지 못했습니다. 다시 시도해주세요."
+    "deleteSessionsPartialFailure_other": "세션 {{total}}개 중 {{count}}개를 삭제하지 못했습니다. 다시 시도해주세요.",
+    "archiveSessionFailed": "세션을 보관하지 못했습니다. 다시 시도해 주세요.",
+    "archiveSessionError": "세션을 보관하는 중 오류가 발생했습니다. 다시 시도해 주세요."
   },
   "version": {
     "updateAvailable": "업데이트 가능",
@@ -141,7 +153,11 @@
     "matches_one": "{{count}}개 일치",
     "matches_other": "{{count}}개 일치",
     "projectsScanned_one": "프로젝트 {{count}}개 검색됨",
-    "projectsScanned_other": "프로젝트 {{count}}개 검색됨"
+    "projectsScanned_other": "프로젝트 {{count}}개 검색됨",
+    "runningTooltip": "실행 중인 세션",
+    "archiveOnlyTooltip": "보관 항목만 보기",
+    "archivedPlaceholder": "보관된 세션 검색…",
+    "runningPlaceholder": "실행 중인 세션 검색…"
   },
   "deleteConfirmation": {
     "deleteProject": "프로젝트 제거",
@@ -163,6 +179,38 @@
     "archiveSessions_one": "세션 {{count}}개 보관",
     "archiveSessions_other": "세션 {{count}}개 보관",
     "archiveSessionsNotice_one": "보관하면 세션이 활성 목록에서 제외되지만 기록은 유지됩니다.",
-    "archiveSessionsNotice_other": "보관하면 세션이 활성 목록에서 제외되지만 기록은 유지됩니다."
+    "archiveSessionsNotice_other": "보관하면 세션이 활성 목록에서 제외되지만 기록은 유지됩니다.",
+    "confirmDeleteSession": "영구 삭제",
+    "deleteSessionNotice": "세션과 대화 기록이 삭제됩니다. 이 작업은 되돌릴 수 없습니다."
+  },
+  "recent": {
+    "title": "최근 대화",
+    "emptyTitle": "아직 대화가 없습니다",
+    "emptyDescription": "최근에 업데이트된 대화가 여기에 표시됩니다.",
+    "loadFailed": "최근 대화를 불러오지 못했습니다.",
+    "loadMore": "이전 대화 더 보기",
+    "loadingMore": "불러오는 중…"
+  },
+  "running": {
+    "emptyTitle": "실행 중인 세션이 없습니다",
+    "noMatchingSessions": "검색 조건에 맞는 실행 중인 세션이 없습니다.",
+    "emptyDescription": "에이전트가 처리 중인 작업이 여기에 표시됩니다.",
+    "title": "현재 실행 중"
+  },
+  "archived": {
+    "loadingTitle": "보관함 불러오는 중…",
+    "loadingDescription": "나중에 복원할 수 있는 숨겨진 작업 공간과 세션을 불러오고 있습니다.",
+    "noMatchingSessions": "검색 조건에 맞는 보관 항목이 없습니다",
+    "emptyTitle": "보관된 항목이 없습니다",
+    "tryDifferentSearch": "다른 검색어를 입력해 보세요.",
+    "emptyDescription": "활성 목록에서 숨긴 작업 공간과 세션이 여기에 표시됩니다.",
+    "title": "보관함",
+    "restoreHint": "필요할 때 언제든지 복원할 수 있습니다",
+    "collapseProject": "{{project}} 접기",
+    "expandProject": "{{project}} 펼치기",
+    "restoreProject": "작업 공간 복원",
+    "restoreAction": "복원",
+    "restore": "세션 복원",
+    "deletePermanently": "영구 삭제"
   }
 }
