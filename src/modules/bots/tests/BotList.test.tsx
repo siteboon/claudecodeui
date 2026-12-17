@@ -6,7 +6,8 @@ import { beforeEach, test, vi } from 'vitest';
 import { BotCatalogProvider, BotChatTabs, BotList } from '@/modules/bots';
 import { api } from '@/shared/api';
 
-const translate = (key: string) => key;
+const translate = (key: string, options?: { count?: number }) =>
+  options?.count === undefined ? key : `${key} ${options.count}`;
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: translate }) }));
 
 const bot = { model: 'test-model', effort: 'high', homePath: '/bot', id: 'a', sessionId: 'chat1', name: 'Reviewer', provider: 'codex' };
@@ -250,6 +251,48 @@ test('suggestions can be previewed and dismissed without sending a chat', async 
   fireEvent.click(screen.getByRole('button', { name: 'reject' }));
   await waitFor(() => assert.deepEqual(decide.mock.calls, [['a', 'one', 'dismiss']]));
   assert.equal(open.mock.calls.length, 0);
+});
+
+test('a collapsed worker summary shows three errors among ten workers without marking the bot unread', async () => {
+  const workers = Array.from({ length: 10 }, (_, index) => ({
+    sessionId: `work-${index}`, title: `Task ${index}`, status: index < 7 ? 'sent' : 'error',
+  }));
+  vi.spyOn(api.bots, 'list').mockResolvedValue(ok([bot]));
+  vi.mocked(api.bots.activity).mockImplementation(async () => ok([{ botId: bot.id, unread: 0, approvals: 0, workers }]));
+  const open = vi.fn();
+  render(<BotCatalogProvider><BotList onOpen={open} /></BotCatalogProvider>);
+
+  const summary = await screen.findByText(/^workers · 10/, { selector: 'summary' });
+  const details = summary.closest('details');
+  assert.ok(details && !details.open);
+  assert.equal(summary.textContent, 'workers · 10 · workerReviewCount 3');
+  assert.equal(screen.queryByLabelText('automation.unread'), null);
+
+  fireEvent.click(summary);
+  assert.ok(details.open);
+  const buttons = within(details).getAllByRole('button');
+  assert.deepEqual(buttons.map((button) => button.title), workers.map((worker) => worker.title));
+  fireEvent.click(within(details).getByRole('button', { name: /Task 7.*workerStatus.error/ }));
+  assert.deepEqual(open.mock.calls, [['work-7']]);
+});
+
+test('only errors count per bot, independently of unread messages and approvals', async () => {
+  const other = { ...bot, id: 'b', name: 'Planner' };
+  const empty = { ...bot, id: 'c', name: 'Writer' };
+  const workers = ['running', 'sent', 'decision', undefined, 'unknown'].map((status, index) => ({
+    sessionId: `work-${index}`, title: `Task ${index}`, status,
+  }));
+  vi.spyOn(api.bots, 'list').mockResolvedValue(ok([bot, other, empty]));
+  vi.mocked(api.bots.activity).mockImplementation(async () => ok([
+    { botId: other.id, unread: 0, approvals: 2, workers },
+    { botId: bot.id, unread: 3, approvals: 0, workers: [...workers, { sessionId: 'extra', title: 'Extra', status: 'error' }] },
+    { botId: empty.id, unread: 0, approvals: 0, workers: [] },
+  ]));
+  const { container } = render(<BotCatalogProvider><BotList onOpen={vi.fn()} /></BotCatalogProvider>);
+  await screen.findByText(/^workers · 6/);
+  assert.deepEqual(Array.from(container.querySelectorAll('details > summary'), (row) => row.textContent),
+    ['workers · 6 · workerReviewCount 1', 'workers · 5']);
+  assert.equal(screen.getAllByLabelText('automation.unread').length, 2);
 });
 
 test('a read worker stays under its bot without lighting up the unread badge', async () => {

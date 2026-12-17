@@ -39,6 +39,7 @@
     "modelsFailed": "모델을 불러오지 못했습니다. 에이전트 기본값은 사용할 수 있습니다.",
     "workerStatus": {"running": "진행 중", "sent": "완료", "error": "확인 필요", "decision": "답변 대기"},
     "workers": "워커",
+    "workerReviewCount": "확인 필요 {{count}}",
     "importProfile": {
       "label": "역할·기억 가져오기",
       "hint": "SOUL.md와 MEMORY.md 중 하나 또는 둘 다 선택하세요. 비밀값이나 위험한 지시가 없는지 확인하세요. 적용하면 선택한 항목만 교체됩니다.",

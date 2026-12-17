@@ -153,6 +153,7 @@ export function BotList({ selectedPath, search = '', projects = [], onOpen }: Bo
       {visible?.map((bot) => {
         const summary = activity.find((item) => item.botId === bot.id);
         const workers = summary?.workers ?? [];
+        const reviewCount = workers.filter(({ status }) => status === 'error').length;
         return (
           <div key={bot.id}>
             <div className="flex items-center gap-1 rounded-md hover:bg-accent/50 has-[[aria-current=page]]:bg-accent">
@@ -172,7 +173,10 @@ export function BotList({ selectedPath, search = '', projects = [], onOpen }: Bo
             </div>
             {workers.length > 0 && (
               <details className="ml-6 text-xs">
-                <summary className="cursor-pointer py-1 text-muted-foreground">{t('workers')} · {workers.length}</summary>
+                <summary className="cursor-pointer py-1 text-muted-foreground">
+                  {t('workers')} · {workers.length}
+                  {reviewCount > 0 && ` · ${t('workerReviewCount', { count: reviewCount })}`}
+                </summary>
                 {workers.map(({ sessionId, title, status }) => (
                   <button key={sessionId} className="block w-full truncate rounded-md px-2 py-2 text-left hover:bg-accent"
                     title={title} onClick={() => onOpen(sessionId)}>{title || t('automation.openWorker')}
