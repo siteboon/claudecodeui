@@ -120,7 +120,8 @@
     "handle": {
       "closePanel": "Close shortcuts panel",
       "openPanel": "Open shortcuts panel"
-    }
+    },
+    "paste": "Paste"
   },
   "mainTabs": {
     "label": "Settings",
@@ -158,7 +159,10 @@
       "title": "Sound",
       "description": "Play a short tone when a chat run finishes or needs tool approval.",
       "enabled": "Enabled",
-      "test": "Test sound"
+      "test": "Test sound",
+      "speech": "Say the project and session name",
+      "speechHint": "After the sound, your browser says which session it was, so you know where to look when many sessions run.",
+      "speechSample": "my-project, Fix login bug"
     },
     "events": {
       "title": "Event Types",
@@ -221,6 +225,13 @@
         "requestFailed": "The request failed. Please try again."
       }
     }
+  },
+  "keepAwake": {
+    "title": "Keep the CloudCLI computer awake while agents work",
+    "description": "Stops the computer running CloudCLI from going to sleep on its own while an agent is working, including while it waits for your answer or a tool approval, so long runs are not cut off. Closing a laptop's lid can still put it to sleep.",
+    "unsupported": "Not available on the computer running CloudCLI. Linux needs systemd (systemd-inhibit); WSL is not supported.",
+    "loadFailed": "Could not load this setting.",
+    "saveFailed": "Could not save this setting. Please try again."
   },
   "appearanceSettings": {
     "darkMode": {

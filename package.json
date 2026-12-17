@@ -1,6 +1,6 @@
 {
   "name": "@cloudcli-ai/cloudcli",
-  "version": "1.37.9",
+  "version": "1.37.13",
   "productName": "CloudCLI",
   "desktopName": "ai.cloudcli.desktop.desktop",
   "description": "A web-based UI for Claude Code CLI",
@@ -11,6 +11,7 @@
   },
   "files": [
     "electron/",
+    "!electron/**/*.test.js",
     "server/",
     "shared/",
     "public/api-docs.html",
@@ -53,6 +54,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p server/tsconfig.json",
     "test": "tsx --tsconfig server/tsconfig.json --test \"server/**/*.test.ts\" \"server/**/*.test.js\"",
     "test:client": "vitest run",
+    "test:desktop": "node --test --experimental-test-module-mocks \"electron/**/*.test.js\"",
     "lint": "oxlint src/ server/",
     "lint:server": "oxlint server/",
     "lint:client": "oxlint src/",
@@ -77,6 +79,7 @@
     },
     "files": [
       "electron/",
+      "!electron/**/*.test.js",
       "public/",
       "dist/",
       "dist-server/",
@@ -103,6 +106,7 @@
       "extendInfo": {
         "CFBundleName": "CloudCLI",
         "CFBundleDisplayName": "CloudCLI",
+        "NSLocalNetworkUsageDescription": "CloudCLI connects to CloudCLI servers on your local network that you add in the launcher.",
         "CFBundleURLTypes": [
           {
             "CFBundleURLName": "CloudCLI",
@@ -170,6 +174,7 @@
   "license": "AGPL-3.0-or-later",
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.311",
+    "@aws-sdk/credential-provider-node": "^3.972.100",
     "@codemirror/lang-css": "^6.3.1",
     "@codemirror/lang-html": "^6.4.9",
     "@codemirror/lang-javascript": "^6.2.4",
