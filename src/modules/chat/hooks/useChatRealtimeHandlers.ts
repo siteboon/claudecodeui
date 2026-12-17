@@ -5,6 +5,7 @@ import type { ServerEvent,MarkSessionIdle,MarkSessionProcessing,PendingPermissio
 import { showCompletionTitleIndicator } from '@/modules/chat/utils/pageTitleNotification';
 import { matchesAssistantStreamOwner } from '@/shared/utils';
 import { playSessionNotification } from '@/shared/spokenSessionNames';
+import { noteServerTime, serverNowIso } from '@/shared/serverClock';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
@@ -17,6 +18,9 @@ const isActionablePermissionRequest = (request: { toolName?: unknown } | null | 
 const hasActionablePermissionRequests = (requests: Array<{ toolName?: unknown }> | null | undefined): boolean => {
   return Array.isArray(requests) && requests.some((request) => isActionablePermissionRequest(request));
 };
+
+// Providers can signal the end of an assistant message with the next transcript row.
+const MESSAGE_BOUNDARY_KINDS = new Set(['text', 'thinking', 'tool_use', 'tool_result']);
 
 type UseChatRealtimeHandlersArgs = {
   isActive: boolean;
@@ -188,6 +192,10 @@ export function useChatRealtimeHandlers({
         }
 
         case 'chat_subscribed': {
+          // The server stamps this ack as it sends it, which makes it the
+          // measure of how far the browser's clock is from the server's.
+          noteServerTime(msg.timestamp);
+
           // Ack for chat.subscribe: authoritative processing state plus any
           // pending tool-permission prompts for the run.
           if (!sid) return;
@@ -251,7 +259,7 @@ export function useChatRealtimeHandlers({
                 id: `task_gone_${launch.toolId}`,
                 sessionId: sid,
                 provider,
-                timestamp: new Date().toISOString(),
+                timestamp: serverNowIso(),
                 taskId: msg.taskId,
                 toolUseId: launch.toolId,
                 status: 'stopped',
@@ -279,7 +287,7 @@ export function useChatRealtimeHandlers({
             sessionStore.appendRealtime(sid, {
               id: `protocol_error_${Date.now()}`,
               sessionId: sid,
-              timestamp: new Date().toISOString(),
+              timestamp: serverNowIso(),
               provider,
               kind: 'error',
               content: String(msg.error || 'Request failed'),
@@ -367,12 +375,22 @@ export function useChatRealtimeHandlers({
         && msg.kind !== 'permission_cancelled';
 
       if (sid && shouldPersist) {
-        if (msg.kind === 'text' && msg.role !== 'user') {
-          const stream = streamingSessionsRef.current.get(sid);
-          if (stream && matchesAssistantStreamOwner(stream, msg as NormalizedMessage)) {
-            if (stream.timerId != null) clearTimeout(stream.timerId);
-            streamingSessionsRef.current.delete(sid);
-          }
+        const stream = streamingSessionsRef.current.get(sid);
+        if (stream && msg.kind === 'text' && msg.role !== 'user'
+          && matchesAssistantStreamOwner(stream, msg as NormalizedMessage)) {
+          // The canonical final replaces the matching partial even if its timer has not fired.
+          if (stream.timerId !== null) clearTimeout(stream.timerId);
+          streamingSessionsRef.current.delete(sid);
+        } else if (
+          stream
+          && !stream.assistantReplyId
+          && stream.assistantBlockIndex === undefined
+          && !stream.parentToolUseId
+          && !msg.parentToolUseId
+          && MESSAGE_BOUNDARY_KINDS.has(msg.kind)
+        ) {
+          // Infer boundaries for legacy streams. Native streams close with their own identity.
+          flushStreamingSession(sid);
         }
         sessionStore.appendRealtime(sid, msg as unknown as NormalizedMessage);
       }

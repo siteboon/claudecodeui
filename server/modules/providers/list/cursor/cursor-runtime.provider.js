@@ -56,6 +56,10 @@ async function spawnCursor(command, options = {}, ws, context) {
     // per run. Cursor surfaces completion twice (the `result` JSON line and
     // the process close), so the first emission wins.
     let completeSent = false;
+    // True while assistant text has been streamed that no `stream_end` has
+    // closed yet. Cursor never says where a message ends, so the next tool call
+    // is what closes it.
+    let assistantMessageOpen = false;
 
     // Use tools settings passed from frontend, or defaults
     const settings = toolsSettings || {
@@ -237,6 +241,19 @@ async function spawnCursor(command, options = {}, ws, context) {
               if (response.message && response.message.content && response.message.content.length > 0) {
                 const normalized = context.normalizeMessage(response, capturedSessionId || sessionId || null);
                 for (const msg of normalized) ws.send(msg);
+                assistantMessageOpen = assistantMessageOpen || normalized.length > 0;
+              }
+              break;
+
+            case 'tool_call':
+              // Cursor reports a tool call as an event of its own, between the
+              // assistant messages around it. The call itself is not drawn
+              // live, but it is where the message before it ends: without this
+              // the reply before a tool call and the one after it are streamed
+              // into a single row ("Let me check the file.Found it.").
+              if (assistantMessageOpen) {
+                assistantMessageOpen = false;
+                ws.send(createNormalizedMessage({ kind: 'stream_end', sessionId: capturedSessionId || sessionId || null, provider: 'cursor' }));
               }
               break;
 
