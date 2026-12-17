@@ -104,8 +104,14 @@ test('editing preserves the revision and removing a bot requires confirmation', 
   const update = vi.spyOn(api.bots, 'update').mockResolvedValue(ok(bot));
   const remove = vi.spyOn(api.bots, 'remove').mockResolvedValue(ok({ removed: true }));
   render(<BotCatalogProvider><BotList onOpen={vi.fn()} /></BotCatalogProvider>);
-  fireEvent.click(await screen.findByRole('button', { name: 'settings' }));
-  fireEvent.change(await screen.findByDisplayValue(details.memory), { target: { value: 'Remember this' } });
+  const settings = await screen.findByRole('button', { name: 'settings' });
+  const frame = vi.spyOn(window, 'requestAnimationFrame').mockReturnValueOnce(1);
+  fireEvent.click(settings);
+  const memory = await screen.findByDisplayValue(details.memory);
+  memory.focus();
+  frame.mock.calls[0][0](0);
+  assert.ok(document.activeElement === memory, `Expected memory focus, got ${document.activeElement?.tagName}`);
+  fireEvent.change(memory, { target: { value: 'Remember this' } });
   fireEvent.click(screen.getByRole('button', { name: 'save' }));
   await waitFor(() => assert.ok(!screen.queryByRole('dialog')));
   assert.deepEqual(update.mock.calls[0], ['a', {
