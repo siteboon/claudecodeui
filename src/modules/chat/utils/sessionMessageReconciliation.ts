@@ -117,16 +117,28 @@ export function removeOptimisticUserEchoes(
   });
 }
 
-// The saved event and the SDK frame are stamped on the same host. A short
-// window keeps text-only SDK IDs from borrowing older occurrences of a reply.
-const CODEX_ASSISTANT_ECHO_WINDOW_MS = 5_000;
-
+/** The session store recognizes execution-scoped SDK rows by their provider and ID. */
 export function isCodexLiveRow(message: NormalizedMessage): boolean {
   return message.provider === 'codex' && message.id.startsWith('codex-live:');
 }
 
-function isCodexAssistantText(message: NormalizedMessage): boolean {
-  return message.provider === 'codex' && message.kind === 'text' && message.role === 'assistant';
+function codexReplyText(message: NormalizedMessage): string | undefined {
+  if (message.provider !== 'codex') return;
+  if (message.kind === 'text' && message.role === 'assistant') return message.content?.trim();
+  if (message.kind !== 'tool_use' || message.toolName !== 'ExitPlanMode') return;
+
+  // History serializes the plan input while the SDK supplies an object.
+  let input = message.toolInput;
+  if (typeof input === 'string') {
+    try {
+      input = JSON.parse(input);
+    } catch {
+      return;
+    }
+  }
+  if (input && typeof input === 'object' && 'plan' in input && typeof input.plan === 'string') {
+    return input.plan.trim();
+  }
 }
 
 type TimedReply = { id: string; time: number };
@@ -136,51 +148,39 @@ function matchRepeatedReplies(
   saved: TimedReply[],
   matches: Map<string, string>,
 ): void {
-  // Score ordered pairs by count first, then by total timestamp distance.
-  // One additional pair outweighs every possible distance penalty.
-  const pairWeight = (Math.min(live.length, saved.length) + 1) * CODEX_ASSISTANT_ECHO_WINDOW_MS;
-  const best = Array.from({ length: live.length + 1 }, () => new Float64Array(saved.length + 1));
-
-  for (let i = live.length - 1; i >= 0; i--) {
-    for (let j = saved.length - 1; j >= 0; j--) {
-      const distance = Math.abs(live[i].time - saved[j].time);
-      const skip = Math.max(best[i + 1][j], best[i][j + 1]);
-      best[i][j] = distance <= CODEX_ASSISTANT_ECHO_WINDOW_MS
-        ? Math.max(skip, pairWeight - distance + best[i + 1][j + 1])
-        : skip;
+  // Pair every occurrence on the shorter side in order. Processing latency
+  // only breaks ties between possible alignments, never disqualifies a pair.
+  const [short, long] = live.length <= saved.length ? [live, saved] : [saved, live];
+  const cost = Array.from({ length: short.length + 1 }, () => new Float64Array(long.length + 1));
+  for (let i = short.length - 1; i >= 0; i--) {
+    cost[i][long.length] = Infinity;
+    for (let j = long.length - 1; j >= 0; j--) {
+      const distance = Math.abs(short[i].time - long[j].time);
+      cost[i][j] = Math.min(cost[i][j + 1], distance + cost[i + 1][j + 1]);
     }
   }
 
   let i = 0;
-  let j = 0;
-  while (i < live.length && j < saved.length) {
-    const distance = Math.abs(live[i].time - saved[j].time);
-    if (
-      distance <= CODEX_ASSISTANT_ECHO_WINDOW_MS
-      && best[i][j] === pairWeight - distance + best[i + 1][j + 1]
-    ) {
-      matches.set(live[i].id, saved[j].id);
-      i++;
-      j++;
-    } else if (best[i][j] === best[i + 1][j]) {
-      i++;
-    } else {
-      j++;
-    }
+  for (let j = 0; i < short.length && j < long.length; j++) {
+    const distance = Math.abs(short[i].time - long[j].time);
+    if (cost[i][j] !== distance + cost[i + 1][j + 1]) continue;
+    if (short === live) matches.set(short[i].id, long[j].id);
+    else matches.set(long[j].id, short[i].id);
+    i++;
   }
 }
 
 /**
  * The session store uses each live ID's matched saved ID to hide an echo and to
  * retire it if history later removes its saved response. Codex exec uses its
- * own IDs, so match one-to-one by text within a single turn and a short window.
+ * own IDs, so match one-to-one by kind and content within a single turn.
  */
 export function matchCodexAssistantEchoes(
   serverMessages: NormalizedMessage[],
   realtimeMessages: NormalizedMessage[],
 ): Map<string, string> {
   const matches = new Map<string, string>();
-  if (!realtimeMessages.some((message) => isCodexLiveRow(message) && isCodexAssistantText(message))) {
+  if (!realtimeMessages.some(isCodexLiveRow)) {
     return matches;
   }
 
@@ -198,12 +198,12 @@ export function matchCodexAssistantEchoes(
       turn++;
       continue;
     }
-    if (time === null || !isCodexAssistantText(message) || (!saved && !isCodexLiveRow(message))) continue;
+    if (time === null || (!saved && !isCodexLiveRow(message))) continue;
 
-    const text = (message.content || '').trim();
+    const text = codexReplyText(message);
     if (!text || (saved && savedIds.has(message.id))) continue;
 
-    const key = JSON.stringify([turn, text]);
+    const key = JSON.stringify([turn, message.kind, text]);
     let group = repliesByTurnAndText.get(key);
     if (!group) {
       group = { saved: [], live: [] };

@@ -40,6 +40,8 @@ export type SessionSlot = {
   realtimeMessages: NormalizedMessage[];
   /** @internal Recent live IDs removed with their saved Codex replies, used to suppress replays. */
   _truncatedCodexLiveIds: Set<string>;
+  /** @internal Remember saved IDs outside the current page for buffered SDK replies. */
+  _codexMatches: Map<string, string>;
   merged: NormalizedMessage[];
   /** @internal Cache-invalidation refs for computeMerged */
   _lastServerRef: NormalizedMessage[];
@@ -65,6 +67,7 @@ function createEmptySlot(): SessionSlot {
     serverMessages: EMPTY,
     realtimeMessages: EMPTY,
     _truncatedCodexLiveIds: new Set(),
+    _codexMatches: new Map(),
     merged: EMPTY,
     _lastServerRef: EMPTY,
     _lastRealtimeRef: EMPTY,
@@ -368,17 +371,12 @@ function pruneRealtimeSupersededByServer(
  * restore a deleted row, while unmatched replies can still reach persistence.
  */
 function pruneTruncatedCodexEchoes(slot: SessionSlot, nextServerMessages: NormalizedMessage[]): void {
-  const { serverMessages, realtimeMessages, _truncatedCodexLiveIds } = slot;
+  const { realtimeMessages, _truncatedCodexLiveIds } = slot;
   if (!realtimeMessages.some(isCodexLiveRow)) return;
 
-  const previousIds = new Set(serverMessages.map((message) => message.id));
   const remainingIds = new Set(nextServerMessages.map((message) => message.id));
-  const unmatchedById = removeOptimisticUserEchoes(serverMessages, realtimeMessages).filter(
-    (message) => !previousIds.has(message.id),
-  );
-  const matches = matchCodexAssistantEchoes(serverMessages, unmatchedById);
   slot.realtimeMessages = realtimeMessages.filter((message) => {
-    const savedId = matches.get(message.id);
+    const savedId = slot._codexMatches.get(message.id);
     if (savedId === undefined || remainingIds.has(savedId)) return true;
 
     _truncatedCodexLiveIds.add(message.id);
@@ -390,20 +388,28 @@ function pruneTruncatedCodexEchoes(slot: SessionSlot, nextServerMessages: Normal
   }
 }
 
-function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[]): NormalizedMessage[] {
+function computeMerged(slot: SessionSlot): NormalizedMessage[] {
+  const { serverMessages: server, realtimeMessages: realtime } = slot;
   if (realtime.length === 0) {
+    slot._codexMatches.clear();
     return dedupeAdjacentAssistantEchoes(server);
-  }
-  if (server.length === 0) {
-    return dedupeAdjacentAssistantEchoes(realtime);
   }
 
   const serverIds = new Set(server.map((message) => message.id));
-  const unmatchedById = removeOptimisticUserEchoes(server, realtime).filter(
-    (message) => !serverIds.has(message.id),
-  );
-  const codexEchoes = matchCodexAssistantEchoes(server, unmatchedById);
-  const extra = unmatchedById.filter((message) => !codexEchoes.has(message.id));
+  // Exclude off-page pairs before matching so they cannot consume another
+  // saved occurrence. Recompute visible pairs as out-of-order events arrive.
+  const offPage = new Map<string, string>();
+  const unmatchedById = removeOptimisticUserEchoes(server, realtime).filter((message) => {
+    if (serverIds.has(message.id)) return false;
+    const savedId = slot._codexMatches.get(message.id);
+    if (savedId === undefined || serverIds.has(savedId)) return true;
+    offPage.set(message.id, savedId);
+    return false;
+  });
+  slot._codexMatches = matchCodexAssistantEchoes(server, unmatchedById);
+  for (const [id, savedId] of offPage) slot._codexMatches.set(id, savedId);
+  const extra = unmatchedById.filter((message) => !slot._codexMatches.has(message.id));
+  if (server.length === 0) return dedupeAdjacentAssistantEchoes(extra);
 
   if (extra.length === 0) {
     return dedupeAdjacentAssistantEchoes(server);
@@ -434,7 +440,7 @@ function recomputeMergedIfNeeded(slot: SessionSlot): boolean {
   }
   slot._lastServerRef = slot.serverMessages;
   slot._lastRealtimeRef = slot.realtimeMessages;
-  slot.merged = computeMerged(slot.serverMessages, slot.realtimeMessages);
+  slot.merged = computeMerged(slot);
   return true;
 }
 

@@ -42,6 +42,15 @@ async function load(messages: NormalizedMessage[]) {
         await result.current.refreshLatestFromServer(sessionId);
       });
     },
+    async replacePage(messages: NormalizedMessage[]) {
+      sessionMessages.mockResolvedValue({
+        ok: true,
+        json: async () => ({ data: { messages, total: messages.length + 2, hasMore: true } }),
+      });
+      await act(async () => {
+        await result.current.fetchFromServer(sessionId, { offset: 0, limit: 20 });
+      });
+    },
     ids() {
       return result.current.getMessages(sessionId).map(({ id }) => id);
     },
@@ -158,4 +167,44 @@ it('keeps a truncated Codex response hidden through full refreshes and replays',
   store.append(echoed);
   await store.refresh([user]);
   expect(store.ids()).toEqual([user.id, unsaved.id]);
+});
+
+it('keeps matched replies hidden when a partial page omits their saved rows', async () => {
+  const user = row('prompt', 'Check', 1000, 'user');
+  const saved = row('msg_saved', 'Done', 2000);
+  const live = row('codex-live:run:item_1', 'Done', 2100);
+  const pending = row('codex-live:run:item_2', 'Pending', 4100);
+  const later = row('later', 'More', 4000);
+  const store = await load([user, saved]);
+  store.append(live, pending);
+  expect(store.ids()).toEqual([user.id, saved.id, pending.id]);
+
+  await store.replacePage([later]);
+  store.append(live);
+  expect(store.ids()).toEqual([later.id, pending.id]);
+  await store.refresh([user, saved, later]);
+  expect(store.ids()).toEqual([user.id, saved.id, later.id, pending.id]);
+});
+
+it('pairs delayed Codex completions within their turn', async () => {
+  const user = row('prompt', 'Check', 1000, 'user');
+  const saved = row('msg_saved', 'Done', 2000);
+  const store = await load([user, saved]);
+  store.append(row('codex-live:run:item_1', 'Done', 8000));
+  expect(store.ids()).toEqual([user.id, saved.id]);
+});
+
+it('pairs a saved Codex plan with its live card separately from assistant text', async () => {
+  const user = row('prompt', 'Plan', 1000, 'user');
+  const plan = { plan: '# Ship it' };
+  const live = {
+    ...row('codex-live:run:item_1', '', 2100),
+    kind: 'tool_use', toolName: 'ExitPlanMode', toolInput: plan, toolId: 'codex-live:run:item_1',
+  } as const;
+  const saved = { ...live, id: 'saved', toolId: 'msg_plan', toolInput: JSON.stringify(plan) };
+  const prose = row('codex-live:run:item_2', plan.plan, 2200);
+  const store = await load([user]);
+  store.append(live, prose);
+  await store.refresh([user, saved]);
+  expect(store.ids()).toEqual([user.id, saved.id, prose.id]);
 });

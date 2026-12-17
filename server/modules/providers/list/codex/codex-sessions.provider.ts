@@ -1506,6 +1506,7 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
           toolName: 'ExitPlanMode',
           toolInput: JSON.stringify({ plan: proposedPlan }),
           toolCallId: planCallId,
+          uuid: planCallId,
           memoryCitations: cited.memoryCitations,
         });
         messages.push({ type: 'tool_result', timestamp, toolCallId: planCallId, output: '' });

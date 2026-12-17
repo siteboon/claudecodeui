@@ -625,6 +625,14 @@ test('Codex history retains the native IDs of distinct responses with the same t
       type: 'response_item',
       payload: { type: 'message', role: 'assistant', id, content: [{ type: 'output_text', text: 'Confirmed' }] },
     }));
+    responses.push({
+      timestamp: new Date(3000).toISOString(),
+      type: 'response_item',
+      payload: {
+        type: 'message', role: 'assistant', id: 'msg_plan',
+        content: [{ type: 'output_text', text: '<proposed_plan>Ship it</proposed_plan>' }],
+      },
+    });
     const metadata = { type: 'session_meta', payload: { id: nativeId, cwd: workspacePath } };
     await writeFile(transcriptPath, [metadata, ...responses].map((row) => JSON.stringify(row)).join('\n') + '\n');
 
@@ -636,7 +644,7 @@ test('Codex history retains the native IDs of distinct responses with the same t
 
       for (let read = 0; read < 2; read++) {
         const history = await provider.fetchHistory('app-responses');
-        assert.deepEqual(history.messages.map(({ id }) => id), ['msg_first', 'msg_second']);
+        assert.deepEqual(history.messages.map(({ id }) => id), ['msg_first', 'msg_second', 'msg_plan']);
       }
     });
   } finally {
