@@ -25,6 +25,7 @@ const harness = vi.hoisted(() => ({
     scheduledMessages: [],
     schedule: harness.schedule,
     cancel: async () => false,
+    refresh: async () => {},
   })),
 }));
 
