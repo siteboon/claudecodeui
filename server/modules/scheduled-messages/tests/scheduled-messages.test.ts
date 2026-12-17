@@ -18,7 +18,9 @@ import { sessionsService } from '@/modules/providers/index.js';
 
 const SESSION_ID = 'scheduled-session';
 
-async function withIsolatedDatabase(runTest: (userId: number) => void | Promise<void>): Promise<void> {
+async function withIsolatedDatabase(
+  runTest: (userId: number, projectPath: string) => void | Promise<void>,
+): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
   const tempDirectory = await mkdtemp(path.join(tmpdir(), 'scheduled-messages-'));
 
@@ -29,7 +31,7 @@ async function withIsolatedDatabase(runTest: (userId: number) => void | Promise<
   try {
     const user = userDb.createUser('scheduler', 'hash');
     sessionsDb.createAppSession(SESSION_ID, 'claude', tempDirectory, 'Scheduled session');
-    await runTest(Number(user.id));
+    await runTest(Number(user.id), tempDirectory);
   } finally {
     chatRunRegistry.clearAll();
     connectedClients.clear();
@@ -166,8 +168,8 @@ test('a queued message stays pending while its session is busy', async () => {
 });
 
 test('AGY queued messages wait for an external native turn and survive an admission race', async (t) => {
-  await withIsolatedDatabase(async (userId) => {
-    sessionsDb.createAppSession('queued-agy', 'antigravity', '/workspace', 'AGY queue');
+  await withIsolatedDatabase(async (userId, projectPath) => {
+    sessionsDb.createAppSession('queued-agy', 'antigravity', projectPath, 'AGY queue');
     const queuedMessage = { content: 'follow up', options: { model: 'agy-model' } };
     sessionDraftsDb.saveDraft(userId, 'queued-agy', { text: '', queuedMessage });
     const busy = { providerSessionId: 'native-agy', provider: 'antigravity' as const, startedAt: 1, canInterrupt: false };

@@ -222,6 +222,13 @@
       }
     }
   },
+  "keepAwake": {
+    "title": "Manter o computador do CloudCLI ativo enquanto os agentes trabalham",
+    "description": "Impede que o computador onde o CloudCLI está em execução entre em suspensão por conta própria enquanto um agente está trabalhando, inclusive enquanto ele aguarda sua resposta ou a aprovação de uma ferramenta, para que execuções longas não sejam interrompidas. Fechar a tampa de um notebook ainda pode suspendê-lo.",
+    "unsupported": "Não disponível no computador onde o CloudCLI está em execução. No Linux é necessário o systemd (systemd-inhibit); o WSL não é compatível.",
+    "loadFailed": "Não foi possível carregar esta configuração.",
+    "saveFailed": "Não foi possível salvar esta configuração. Tente novamente."
+  },
   "appearanceSettings": {
     "darkMode": {
       "label": "Modo escuro",

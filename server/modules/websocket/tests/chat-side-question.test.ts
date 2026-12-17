@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
@@ -22,6 +23,9 @@ const AGY_SESSION_ID = 'side-question-socket-agy-session';
 const PROVIDER_SESSION_ID = 'claude-native-id';
 
 type Frame = Record<string, unknown>;
+
+// The test timeout covers setup and cleanup of the real SQLite fixture too.
+const testOptions = { timeout: 20_000 };
 
 function createFakeSocket() {
   const socket = new EventEmitter() as EventEmitter & {
@@ -93,6 +97,7 @@ async function withGateway(
       hasBackgroundWork: () => options.backgroundWork === true,
       run: (provider: string, command: string, options: Record<string, unknown>) => {
         runs.push({ provider, command, options });
+        asker.emit('test:run-started');
         return new Promise(() => {});
       },
       abort: async (...args: unknown[]) => {
@@ -147,7 +152,15 @@ async function withGateway(
 }
 
 /** The handler is async and the socket listener does not await it. */
-const settle = () => new Promise((resolve) => { setTimeout(resolve, 30); });
+const settle = () => delay(30);
+
+async function waitForGateway(isReady: () => boolean): Promise<void> {
+  const deadline = performance.now() + 5000;
+  while (!isReady()) {
+    assert.ok(performance.now() < deadline, 'timed out waiting for the chat gateway');
+    await delay(10);
+  }
+}
 
 function sendSideQuestion(socket: FakeSocket, frame: Record<string, unknown>): void {
   socket.emit('message', JSON.stringify({ type: 'chat.side_question', sessionId: SESSION_ID, ...frame }));
@@ -159,7 +172,7 @@ const sideQuestionFrames = (socket: FakeSocket, id?: string) =>
 const protocolErrorCodes = (socket: FakeSocket) =>
   socket.frames.filter((frame) => frame.kind === 'protocol_error').map((frame) => frame.code);
 
-test('chat.side_question is accepted while a run is in progress and leaves that run alone', { timeout: 5000 }, async () => {
+test('chat.side_question is accepted while a run is in progress and leaves that run alone', testOptions, async () => {
   await withGateway(async ({ asker, asks }) => {
     const run = chatRunRegistry.startRun({
       appSessionId: SESSION_ID,
@@ -181,7 +194,7 @@ test('chat.side_question is accepted while a run is in progress and leaves that 
   });
 });
 
-test('chat.side_question is accepted while only background work runs', { timeout: 5000 }, async () => {
+test('chat.side_question is accepted while only background work runs', testOptions, async () => {
   // The state `chat.send` refuses: the turn has ended, background agents still run.
   await withGateway(async ({ asker, watcher, asks }) => {
     sendSideQuestion(asker, { sideQuestionId: 'sq-bg', question: 'what are the agents doing?' });
@@ -195,7 +208,7 @@ test('chat.side_question is accepted while only background work runs', { timeout
   }, { backgroundWork: true });
 });
 
-test('chat.side_question registers no run of its own', { timeout: 5000 }, async () => {
+test('chat.side_question registers no run of its own', testOptions, async () => {
   await withGateway(async ({ asker, asks }) => {
     sendSideQuestion(asker, { sideQuestionId: 'sq-1', question: 'quick question' });
     await settle();
@@ -206,12 +219,13 @@ test('chat.side_question registers no run of its own', { timeout: 5000 }, async 
   });
 });
 
-test('a chat.send after a pending chat.side_question still starts its turn', { timeout: 5000 }, async () => {
+test('a chat.send after a pending chat.side_question still starts its turn', testOptions, async () => {
   await withGateway(async ({ asker, asks, runs }) => {
     sendSideQuestion(asker, { sideQuestionId: 'sq-1', question: 'quick question' });
     await settle();
+    const runStarted = once(asker, 'test:run-started', { signal: AbortSignal.timeout(5000) });
     asker.emit('message', JSON.stringify({ type: 'chat.send', sessionId: SESSION_ID, content: 'next turn' }));
-    await settle();
+    await runStarted;
 
     assert.equal(asks.length, 1);
     assert.equal(runs.length, 1);
@@ -221,7 +235,7 @@ test('a chat.send after a pending chat.side_question still starts its turn', { t
   });
 });
 
-test('the provider session id and project path come from the session row, the model from the frame', { timeout: 5000 }, async () => {
+test('the provider session id and project path come from the session row, the model from the frame', testOptions, async () => {
   await withGateway(async ({ asker, asks, projectPath }) => {
     sendSideQuestion(asker, {
       sideQuestionId: 'sq-1',
@@ -242,7 +256,7 @@ test('the provider session id and project path come from the session row, the mo
   });
 });
 
-test('started, delta and done reach every connected chat client', { timeout: 5000 }, async () => {
+test('started, delta and done reach every connected chat client', testOptions, async () => {
   await withGateway(async ({ asker, watcher, asks }) => {
     sendSideQuestion(asker, { sideQuestionId: 'sq-1', question: 'what is this?' });
     await settle();
@@ -266,7 +280,7 @@ test('started, delta and done reach every connected chat client', { timeout: 500
   });
 });
 
-test('closing the asking socket does not abort its side question', { timeout: 5000 }, async () => {
+test('closing the asking socket does not abort its side question', testOptions, async () => {
   await withGateway(async ({ asker, watcher, asks }) => {
     sendSideQuestion(asker, { sideQuestionId: 'sq-1', question: 'still there?' });
     await settle();
@@ -287,7 +301,7 @@ test('closing the asking socket does not abort its side question', { timeout: 50
   });
 });
 
-test('an empty question is refused with a side_question error on the asking socket only', { timeout: 5000 }, async () => {
+test('an empty question is refused with a side_question error on the asking socket only', testOptions, async () => {
   await withGateway(async ({ asker, watcher, asks }) => {
     sendSideQuestion(asker, { sideQuestionId: 'sq-empty', question: '   ' });
     await settle();
@@ -303,7 +317,7 @@ test('an empty question is refused with a side_question error on the asking sock
   });
 });
 
-test('a question over 100,000 characters is refused before anything is stored or started', { timeout: 5000 }, async () => {
+test('a question over 100,000 characters is refused before anything is stored or started', testOptions, async () => {
   await withGateway(async ({ asker, watcher, asks }) => {
     sendSideQuestion(asker, { sideQuestionId: 'sq-too-long', question: 'x'.repeat(100_001) });
     await settle();
@@ -318,7 +332,7 @@ test('a question over 100,000 characters is refused before anything is stored or
   });
 });
 
-test('a question of exactly 100,000 characters is accepted', { timeout: 5000 }, async () => {
+test('a question of exactly 100,000 characters is accepted', testOptions, async () => {
   await withGateway(async ({ asker, asks }) => {
     sendSideQuestion(asker, { sideQuestionId: 'sq-max-length', question: 'x'.repeat(100_000) });
     await settle();
@@ -328,7 +342,7 @@ test('a question of exactly 100,000 characters is accepted', { timeout: 5000 }, 
   });
 });
 
-test('a question for an unknown session is refused on the asking socket only', { timeout: 5000 }, async () => {
+test('a question for an unknown session is refused on the asking socket only', testOptions, async () => {
   await withGateway(async ({ asker, watcher, asks }) => {
     asker.emit('message', JSON.stringify({
       type: 'chat.side_question',
@@ -347,7 +361,7 @@ test('a question for an unknown session is refused on the asking socket only', {
   });
 });
 
-test('side question ids outside 1 to 100 characters of [A-Za-z0-9_-] are refused', { timeout: 5000 }, async () => {
+test('side question ids outside 1 to 100 characters of [A-Za-z0-9_-] are refused', testOptions, async () => {
   await withGateway(async ({ asker, watcher, asks }) => {
     for (const sideQuestionId of ['', 'has space', 'semi;colon', '../escape', 'x'.repeat(101), 42]) {
       sendSideQuestion(asker, { sideQuestionId, question: 'valid question' });
@@ -365,7 +379,7 @@ test('side question ids outside 1 to 100 characters of [A-Za-z0-9_-] are refused
   });
 });
 
-test('a side question id of exactly 100 allowed characters is accepted', { timeout: 5000 }, async () => {
+test('a side question id of exactly 100 allowed characters is accepted', testOptions, async () => {
   await withGateway(async ({ asker, asks }) => {
     const id = `Ab9_-${'z'.repeat(95)}`;
     sendSideQuestion(asker, { sideQuestionId: id, question: 'long id' });
@@ -376,12 +390,12 @@ test('a side question id of exactly 100 allowed characters is accepted', { timeo
   });
 });
 
-test('a duplicate id is refused with the existing side question, to the asker only', { timeout: 5000 }, async () => {
+test('a duplicate id is refused with the existing side question, to the asker only', testOptions, async () => {
   await withGateway(async ({ asker, watcher, asks }) => {
     sendSideQuestion(asker, { sideQuestionId: 'sq-1', question: 'first ask' });
     await settle();
     asks[0].resolve({ status: 'done', answer: 'a good answer' });
-    await settle();
+    await waitForGateway(() => sideQuestionFrames(watcher, 'sq-1').at(-1)?.phase === 'done');
     const watcherFramesBefore = watcher.frames.length;
 
     // A retry of the same id, as a reconnecting client might send it.
@@ -405,7 +419,7 @@ test('a duplicate id is refused with the existing side question, to the asker on
   });
 });
 
-test('a cursor session\'s side question is refused on the asking socket, creates nothing and never reaches the runtime', { timeout: 5000 }, async () => {
+test('a cursor session\'s side question is refused on the asking socket, creates nothing and never reaches the runtime', testOptions, async () => {
   await withGateway(async ({ asker, watcher, asks }) => {
     sendSideQuestion(asker, { sessionId: CURSOR_SESSION_ID, sideQuestionId: 'sq-cursor', question: 'can cursor answer this?' });
     await settle();
@@ -422,7 +436,7 @@ test('a cursor session\'s side question is refused on the asking socket, creates
   });
 });
 
-test('chat.btw is no longer handled: it is an unknown frame type and asks nothing', { timeout: 5000 }, async () => {
+test('chat.btw is no longer handled: it is an unknown frame type and asks nothing', testOptions, async () => {
   await withGateway(async ({ asker, watcher, asks }) => {
     asker.emit('message', JSON.stringify({
       type: 'chat.btw',
@@ -440,7 +454,7 @@ test('chat.btw is no longer handled: it is an unknown frame type and asks nothin
   });
 });
 
-test('a 4th concurrent side question in one session is refused while 3 run; another session is unaffected; a slot frees once one ends', { timeout: 5000 }, async () => {
+test('a 4th concurrent side question in one session is refused while 3 run; another session is unaffected; a slot frees once one ends', testOptions, async () => {
   await withGateway(async ({ asker, asks }) => {
     sendSideQuestion(asker, { sideQuestionId: 'sq-1', question: 'one' });
     sendSideQuestion(asker, { sideQuestionId: 'sq-2', question: 'two' });
@@ -465,22 +479,22 @@ test('a 4th concurrent side question in one session is refused while 3 run; anot
       sideQuestionId: 'sq-codex',
       question: 'codex, are you there?',
     }));
-    await settle();
+    await waitForGateway(() => asks.length >= 4);
     assert.equal(asks.length, 4, 'the other session\'s question is accepted');
 
     // Finishing one of the 3 running questions frees exactly one slot.
     asks.find((ask) => ask.request.question === 'one')!.resolve({ status: 'done', answer: 'done' });
-    await settle();
+    await waitForGateway(() => sideQuestionFrames(asker, 'sq-1').at(-1)?.phase === 'done');
 
     sendSideQuestion(asker, { sideQuestionId: 'sq-5', question: 'five' });
-    await settle();
+    await waitForGateway(() => asks.length >= 5);
 
     assert.equal(asks.length, 5, 'the freed slot admits the next question');
     assert.equal(sideQuestionsService.getById('sq-5')?.status, 'running');
   });
 });
 
-test('codex, opencode and AGY side questions reach the runtime with their own provider', { timeout: 5000 }, async () => {
+test('codex, opencode and AGY side questions reach the runtime with their own provider', testOptions, async () => {
   await withGateway(async ({ asker, asks }) => {
     sendSideQuestion(asker, { sessionId: CODEX_SESSION_ID, sideQuestionId: 'sq-codex', question: 'codex, are you there?' });
     sendSideQuestion(asker, { sessionId: OPENCODE_SESSION_ID, sideQuestionId: 'sq-opencode', question: 'opencode, are you there?' });

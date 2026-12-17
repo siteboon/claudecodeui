@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
@@ -114,23 +115,35 @@ async function withGateway(
 
     await runTest({ socket, runs });
   } finally {
-    releaseHeldRun?.();
-    releaseHeldRun = null;
-    holdRun = null;
-    connectedClients.clear();
-    chatRunRegistry.clearAll();
-    closeConnection();
-    if (previousDatabasePath === undefined) {
-      delete process.env.DATABASE_PATH;
-    } else {
-      process.env.DATABASE_PATH = previousDatabasePath;
+    try {
+      releaseHeldRun?.();
+      if (holdRun && runs.length > 0) {
+        await waitForGateway(() => socket.frames.some((frame) => frame.kind === 'complete'));
+      }
+    } finally {
+      releaseHeldRun = null;
+      holdRun = null;
+      connectedClients.clear();
+      chatRunRegistry.clearAll();
+      closeConnection();
+      if (previousDatabasePath === undefined) {
+        delete process.env.DATABASE_PATH;
+      } else {
+        process.env.DATABASE_PATH = previousDatabasePath;
+      }
+      await rm(tempDirectory, { recursive: true, force: true });
     }
-    await rm(tempDirectory, { recursive: true, force: true });
   }
 }
 
-/** The handler is async and the socket listener does not await it. */
-const settle = () => new Promise((resolve) => { setTimeout(resolve, 30); });
+// The socket listener does not await transcript reads or run admission.
+async function waitForGateway(isReady: () => boolean): Promise<void> {
+  const deadline = performance.now() + 5000;
+  while (!isReady()) {
+    assert.ok(performance.now() < deadline, 'timed out waiting for the chat gateway');
+    await delay(10);
+  }
+}
 
 test('an edit resumes through the turn before the one being replaced', async () => {
   await withGateway('claude', async ({ socket, runs }) => {
@@ -140,7 +153,7 @@ test('an edit resumes through the turn before the one being replaced', async () 
       anchorId: 'e-u2',
       content: 'a better second prompt',
     }));
-    await settle();
+    await waitForGateway(() => socket.frames.some((frame) => frame.kind === 'complete'));
 
     assert.equal(runs.length, 1);
     assert.equal(runs[0].command, 'a better second prompt');
@@ -158,7 +171,7 @@ test('editing the first prompt starts the conversation over', async () => {
       anchorId: 'e-u1',
       content: 'a better first prompt',
     }));
-    await settle();
+    await waitForGateway(() => socket.frames.some((frame) => frame.kind === 'complete'));
 
     assert.equal(runs.length, 1);
     assert.equal(runs[0].options.resumeAnchorId, undefined);
@@ -175,7 +188,7 @@ test('a first-prompt edit moves the session once the new provider session announ
       anchorId: 'e-u1',
       content: 'a better first prompt',
     }));
-    await settle();
+    await waitForGateway(() => runs.length > 0);
     assert.equal(runs.length, 1);
 
     // Running, but nothing announced yet: the row stays on the old conversation.
@@ -202,7 +215,7 @@ test('a first-prompt edit whose run dies before announcing leaves the conversati
       anchorId: 'e-u1',
       content: 'a prompt whose run never starts',
     }));
-    await settle();
+    await waitForGateway(() => socket.frames.some((frame) => frame.kind === 'complete'));
     assert.equal(runs.length, 1);
 
     const row = sessionsDb.getSessionById(SESSION_ID);
@@ -220,7 +233,7 @@ test('every subscribed client is told to drop the superseded turns', async () =>
       anchorId: 'e-u2',
       content: 'replacement',
     }));
-    await settle();
+    await waitForGateway(() => socket.frames.some((frame) => frame.kind === 'complete'));
 
     const truncation = socket.frames.find((frame) => frame.kind === 'history_truncated');
     assert.ok(truncation, 'a history_truncated frame is emitted');
@@ -238,7 +251,7 @@ test('an edit without an anchor is refused', async () => {
       sessionId: SESSION_ID,
       content: 'no anchor',
     }));
-    await settle();
+    await waitForGateway(() => socket.frames.some((frame) => frame.code === 'ANCHOR_REQUIRED'));
 
     assert.equal(runs.length, 0);
     assert.equal(socket.frames.at(-1)?.code, 'ANCHOR_REQUIRED');
@@ -253,7 +266,7 @@ test('an anchor the transcript does not hold is refused', async () => {
       anchorId: 'not-in-transcript',
       content: 'replacement',
     }));
-    await settle();
+    await waitForGateway(() => socket.frames.some((frame) => frame.code === 'ANCHOR_NOT_FOUND'));
 
     assert.equal(runs.length, 0);
     assert.equal(socket.frames.at(-1)?.code, 'ANCHOR_NOT_FOUND');
@@ -268,7 +281,7 @@ test('a provider that cannot re-run from a point is refused rather than sending 
       anchorId: 'e-u2',
       content: 'replacement',
     }));
-    await settle();
+    await waitForGateway(() => socket.frames.some((frame) => frame.code === 'EDIT_NOT_SUPPORTED'));
 
     assert.equal(runs.length, 0);
     assert.equal(socket.frames.at(-1)?.code, 'EDIT_NOT_SUPPORTED');
@@ -292,7 +305,7 @@ test('a refused send never rewinds the conversation', async () => {
         sessionId: SESSION_ID,
         content: 'a turn that is already running',
       }));
-      await settle();
+      await waitForGateway(() => runs.length > 0);
       assert.equal(runs.length, 1);
 
       socket.emit('message', JSON.stringify({
@@ -301,7 +314,7 @@ test('a refused send never rewinds the conversation', async () => {
         anchorId: 'turn-b',
         content: 'an edit that arrives too late',
       }));
-      await settle();
+      await waitForGateway(() => socket.frames.some((frame) => frame.code === 'RUN_IN_PROGRESS'));
     } finally {
       sessionsService.rewindSessionForEdit = realRewind;
     }
@@ -333,7 +346,7 @@ test('a provider that has to branch to rewind is rewound before the run, not dur
         anchorId: 'turn-b',
         content: 'a better second prompt',
       }));
-      await settle();
+      await waitForGateway(() => socket.frames.some((frame) => frame.kind === 'complete'));
     } finally {
       sessionsService.rewindSessionForEdit = realRewind;
     }
