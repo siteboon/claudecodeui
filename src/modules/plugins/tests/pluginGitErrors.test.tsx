@@ -6,6 +6,12 @@ import { PluginsProvider, usePlugins } from '@/modules/plugins/context/PluginsCo
 import PluginSettingsTab from '@/modules/plugins/PluginSettingsTab';
 import type { Plugin } from '@/shared/types';
 
+// PluginsProvider waits for a signed-in user before it lists plugins.
+const SIGNED_IN = { user: { id: 1, username: 'u' }, token: 'token', isLoading: false };
+vi.mock('@/modules/auth', () => ({
+  useAuth: () => SIGNED_IN,
+}));
+
 type StubbedReply = { status: number; body: unknown };
 
 // Every plugin route hands its failures to the global error middleware, which
