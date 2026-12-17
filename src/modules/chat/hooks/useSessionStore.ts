@@ -40,7 +40,7 @@ export type SessionSlot = {
   realtimeMessages: NormalizedMessage[];
   /** @internal Recent live IDs removed with their saved Codex replies, used to suppress replays. */
   _truncatedCodexLiveIds: Set<string>;
-  /** @internal Remember saved IDs outside the current page for buffered SDK replies. */
+  /** @internal Keep live-to-saved claims across page changes and live buffer eviction. */
   _codexMatches: Map<string, string>;
   merged: NormalizedMessage[];
   /** @internal Cache-invalidation refs for computeMerged */
@@ -372,16 +372,15 @@ function pruneRealtimeSupersededByServer(
  */
 function pruneTruncatedCodexEchoes(slot: SessionSlot, nextServerMessages: NormalizedMessage[]): void {
   const { realtimeMessages, _truncatedCodexLiveIds } = slot;
-  if (!realtimeMessages.some(isCodexLiveRow)) return;
+  if (!slot._codexMatches.size) return;
 
   const remainingIds = new Set(nextServerMessages.map((message) => message.id));
-  slot.realtimeMessages = realtimeMessages.filter((message) => {
-    const savedId = slot._codexMatches.get(message.id);
-    if (savedId === undefined || remainingIds.has(savedId)) return true;
-
-    _truncatedCodexLiveIds.add(message.id);
-    return false;
-  });
+  for (const [liveId, savedId] of slot._codexMatches) {
+    if (remainingIds.has(savedId)) continue;
+    _truncatedCodexLiveIds.add(liveId);
+    slot._codexMatches.delete(liveId);
+  }
+  slot.realtimeMessages = realtimeMessages.filter((message) => !isCodexLiveRow(message) || !_truncatedCodexLiveIds.has(message.id));
   for (const id of _truncatedCodexLiveIds) {
     if (_truncatedCodexLiveIds.size <= MAX_REALTIME_MESSAGES) break;
     _truncatedCodexLiveIds.delete(id);
@@ -391,23 +390,26 @@ function pruneTruncatedCodexEchoes(slot: SessionSlot, nextServerMessages: Normal
 function computeMerged(slot: SessionSlot): NormalizedMessage[] {
   const { serverMessages: server, realtimeMessages: realtime } = slot;
   if (realtime.length === 0) {
-    slot._codexMatches.clear();
     return dedupeAdjacentAssistantEchoes(server);
   }
 
   const serverIds = new Set(server.map((message) => message.id));
-  // Exclude off-page pairs before matching so they cannot consume another
-  // saved occurrence. Recompute visible pairs as out-of-order events arrive.
-  const offPage = new Map<string, string>();
-  const unmatchedById = removeOptimisticUserEchoes(server, realtime).filter((message) => {
-    if (serverIds.has(message.id)) return false;
-    const savedId = slot._codexMatches.get(message.id);
-    if (savedId === undefined || serverIds.has(savedId)) return true;
-    offPage.set(message.id, savedId);
-    return false;
-  });
-  slot._codexMatches = matchCodexAssistantEchoes(server, unmatchedById);
-  for (const [id, savedId] of offPage) slot._codexMatches.set(id, savedId);
+  // Only recompute pairs with both rows present. An evicted live row still
+  // owns its saved copy, just as an off-page saved row still hides its echo.
+  const liveIds = new Set(realtime.map((message) => message.id));
+  const retained = new Map<string, string>();
+  const claimed = new Set<string>();
+  for (const [liveId, savedId] of slot._codexMatches) {
+    if (liveIds.has(liveId) && serverIds.has(savedId)) continue;
+    retained.set(liveId, savedId);
+    claimed.add(savedId);
+  }
+  const unmatchedById = removeOptimisticUserEchoes(server, realtime).filter(
+    (message) => !serverIds.has(message.id) && !retained.has(message.id),
+  );
+  const available = claimed.size ? server.filter((message) => !claimed.has(message.id)) : server;
+  slot._codexMatches = matchCodexAssistantEchoes(available, unmatchedById);
+  for (const [id, savedId] of retained) slot._codexMatches.set(id, savedId);
   const extra = unmatchedById.filter((message) => !slot._codexMatches.has(message.id));
   if (server.length === 0) return dedupeAdjacentAssistantEchoes(extra);
 
@@ -822,6 +824,8 @@ export function useSessionStore() {
     const existingIndex = isCodexLiveRow(normalizedMessage)
       ? slot.realtimeMessages.findIndex((row) => row.id === msg.id && row.kind === msg.kind)
       : -1;
+    // Replaying an already saved, evicted event must not displace another live row.
+    if (existingIndex < 0 && isCodexLiveRow(msg) && slot._codexMatches.has(msg.id)) return;
     let updated = [...slot.realtimeMessages];
     if (existingIndex >= 0) {
       const previous = updated[existingIndex];

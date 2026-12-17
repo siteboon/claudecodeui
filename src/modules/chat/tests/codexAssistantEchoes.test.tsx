@@ -208,3 +208,26 @@ it('pairs a saved Codex plan with its live card separately from assistant text',
   await store.refresh([user, saved]);
   expect(store.ids()).toEqual([user.id, saved.id, prose.id]);
 });
+
+it('keeps a saved reply claimed after live buffer eviction', async () => {
+  const user = row('prompt', 'Check twice', 1000, 'user');
+  const saved = row('msg_first', 'Done', 2000);
+  const first = row('codex-live:run:item_1', 'Done', 2100);
+  const second = row('codex-live:run:item_2', 'Done', 9000);
+  const store = await load([user, saved]);
+  store.append(first);
+  expect(store.ids()).toEqual([user.id, saved.id]);
+
+  store.append(...Array.from({ length: 500 }, (_, index) => ({
+    ...row(`progress-${index}`, 'Working', 3000 + index), kind: 'thinking' as const,
+  })));
+  store.append(second);
+  expect(store.ids()).toContain(second.id);
+
+  store.append(first);
+  expect(store.ids()).not.toContain(first.id);
+  expect(store.ids()).toContain(second.id);
+  await store.refresh([user, saved, row('msg_second', 'Done', 8900)]);
+  expect(store.ids()).not.toContain(second.id);
+  expect(store.ids()).toContain('msg_second');
+});
