@@ -98,6 +98,12 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
     }
   }
 
+  function ruleStatus(rule: BotActivity['rules'][number]) {
+    if (rule.kind !== 'worker' || rule.state !== 'sent') return 'state.' + rule.state;
+    return rule.workerSession?.trim() && decisions.some((item) => item.workerSession === rule.workerSession)
+      ? 'decision' : 'finished';
+  }
+
   function navigate(session: string) {
     setOpen(false);
     onOpen(session);
@@ -244,7 +250,7 @@ export function BotAutomations({ bot, home, onOpen }: Props) {
                   )}
                   {rule.schedule && <p className="text-xs text-muted-foreground">{describeSchedule(rule.schedule)}</p>}
                   <p className="break-words">{rule.prompt}</p>
-                  <div className="text-xs text-muted-foreground">{t(rule.kind === 'worker' && rule.state === 'sent' ? 'finished' : 'state.' + rule.state)}
+                  <div className="text-xs text-muted-foreground">{t(ruleStatus(rule))}
                     {rule.lastAt && ' · ' + format(rule.lastAt)}</div>
                   {!!rule.enabled && <p className="text-xs">{t('next')} · {format(rule.nextAt)}</p>}
                   {rule.detail && <p className="whitespace-pre-wrap break-words text-xs">{rule.detail}</p>}

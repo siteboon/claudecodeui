@@ -66,3 +66,70 @@ test('decisions remain separate from tool approvals and only the selected questi
   fireEvent.click(screen.getByRole('button', { name: 'answerWorker' }));
   assert.deepEqual(open.mock.calls, [['worker-B']]);
 });
+
+function workerCard(detail: string) {
+  const card = screen.getByText(detail).closest('section');
+  assert.ok(card);
+  return within(card);
+}
+
+test('only the matching sent worker shows a decision until it is resolved, even with identical titles', async () => {
+  const bot: BotSummary = { id: 'a', name: 'QA', homePath: '/bot', sessionId: 'home', provider: 'codex', model: '', effort: '' };
+  const data = {
+    projects: [],
+    approvals: [{ sessionId: 'worker-B', title: 'Permission' }],
+    rules: ['B', 'A'].map(id => ({
+      id, kind: 'worker', state: 'sent', workerSession: 'worker-' + id, prompt: 'Review', detail: 'Result ' + id,
+    })),
+    notices: [{
+      id: 'question', kind: 'decision', workerSession: 'worker-A', workerTitle: 'Review',
+      message: 'Proceed?', createdAt: 10, dismissed: 0,
+    }],
+  };
+  const response = () => Response.json({ success: true, data });
+  vi.spyOn(api.bots, 'automations').mockImplementation(async () => response());
+  const dismiss = vi.spyOn(api.bots, 'dismiss').mockImplementation(async () => {
+    data.notices[0].dismissed = 1;
+    return response();
+  });
+  const open = vi.fn();
+  render(<BotAutomations bot={bot} home onOpen={open} />);
+  fireEvent.click(screen.getByRole('button', { name: 'title' }));
+  await screen.findByText('Proceed?');
+  assert.ok(workerCard('Result B').getByText('finished'));
+  assert.ok(workerCard('Result A').getByText('decision'));
+  assert.equal(workerCard('Result A').queryByText('finished'), null);
+  assert.ok(screen.getByRole('button', { name: 'needs · Permission' }));
+
+  fireEvent.click(workerCard('Result A').getByRole('button', { name: 'openWorker' }));
+  assert.deepEqual(open.mock.calls, [['worker-A']]);
+  fireEvent.click(screen.getByRole('button', { name: 'title' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'resolve' }));
+  await workerCard('Result A').findByText('finished');
+  assert.equal(screen.queryByText('Proceed?'), null);
+  assert.equal(workerCard('Result A').queryByText('decision'), null);
+  assert.deepEqual(dismiss.mock.calls, [['a', 'question', true]]);
+  fireEvent.click(screen.getByRole('button', { name: 'needs · Permission' }));
+  assert.deepEqual(open.mock.calls, [['worker-A'], ['worker-B']]);
+});
+
+test('decisions cannot match missing sessions or mask error, interrupted and running worker states', async () => {
+  const bot: BotSummary = { id: 'a', name: 'QA', homePath: '/bot', sessionId: 'home', provider: 'codex', model: '', effort: '' };
+  const rules = [
+    { id: 'missing', state: 'sent', workerSession: null },
+    { id: 'empty', state: 'sent', workerSession: '' },
+    ...['error', 'interrupted', 'running'].map(state => ({ id: state, state, workerSession: 'worker-' + state })),
+  ].map(rule => ({ ...rule, kind: 'worker', prompt: 'Review', detail: 'Result ' + rule.id }));
+  const notices = rules.map(({ id, workerSession }) => ({
+    id, kind: 'decision', workerSession, workerTitle: 'Review', message: 'Proceed?', createdAt: 10, dismissed: 0,
+  }));
+  const data = { approvals: [], projects: [], rules, notices };
+  vi.spyOn(api.bots, 'automations').mockImplementation(async () => Response.json({ success: true, data }));
+  render(<BotAutomations bot={bot} home onOpen={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'title' }));
+  await screen.findByText('decision · 5');
+  for (const { detail, state } of rules) {
+    assert.ok(workerCard(detail).getByText(state === 'sent' ? 'finished' : 'state.' + state));
+    assert.equal(workerCard(detail).queryByText('decision'), null);
+  }
+});
