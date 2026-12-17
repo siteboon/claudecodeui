@@ -22,7 +22,10 @@
     "saved": "保存しました！",
     "exitFullscreen": "全画面を終了",
     "fullscreen": "全画面",
-    "close": "閉じる"
+    "close": "閉じる",
+    "previewMarkdown": "Markdown をプレビュー",
+    "editMarkdown": "Markdown を編集",
+    "previewHtml": "HTML プレビューを新しいタブで開く"
   },
   "footer": {
     "lines": "行数:",
@@ -31,7 +34,15 @@
   },
   "binaryFile": {
     "title": "バイナリファイル",
-    "message": "ファイル \"{{fileName}}\" はバイナリファイルのため、テキストエディタで表示できません。"
+    "message": "ファイル \"{{fileName}}\" はバイナリファイルのため、テキストエディタで表示できません。",
+    "download": "元のファイルをダウンロード",
+    "downloading": "ダウンロード中…",
+    "downloadFailed": "ファイルをダウンロードできませんでした。もう一度お試しください。"
+  },
+  "filePreview": {
+    "loading": "プレビューを読み込んでいます...",
+    "error": "このファイルを表示できません。",
+    "openInNewTab": "新しいタブで開く"
   },
   "unsavedChanges": {
     "confirmClose": "保存されていない変更があります。このファイルを閉じて変更を破棄しますか？",

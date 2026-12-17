@@ -9,13 +9,17 @@ import PermissionContext from '@/modules/chat/context/PermissionContext';
 import { MarkdownWorkspaceContext } from '@/modules/chat/context/MarkdownWorkspaceContext';
 import { TranscriptSessionContext } from '@/modules/chat/context/TranscriptSessionContext';
 import { api } from '@/shared/api';
+import { readDraftText, writeDraftText } from '@/shared/chatDrafts';
 import type {
   ChatMessage,
+  LLMProvider,
   Project,
   ProjectSession,
+  QuoteReference,
   SessionEstablishedContext,
   SessionNavigationOptions,
 } from '@/shared/types';
+import { appendQuoteToDraft, buildQuoteBlock, setPendingQuoteJump } from '@/modules/chat/utils/quoteReply';
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
 import { useScheduledMessages } from '@/modules/chat/composer/useScheduledMessages';
 import { useChatSessionState } from '@/modules/chat/hooks/useChatSessionState';
@@ -35,10 +39,14 @@ type ChatInterfaceProps = {
   isActive: boolean;
   selectedProject: Project | null;
   selectedSession: ProjectSession | null;
+  /** The session id the route names, when it names one; see `routeSessionId` on the composer. */
+  routeSessionId?: string | null;
   ws: WebSocket | null;
   sendMessage: (message: unknown) => void;
   onFileOpen?: (filePath: string, diffInfo?: any) => void;
   onNavigateToSession?: (targetSessionId: string, options?: SessionNavigationOptions) => void;
+  /** Opens a blank new session in a project, as the sidebar's New Session does. */
+  onStartNewSession?: (project: Project) => void;
   onSessionEstablished?: (sessionId: string, context: SessionEstablishedContext) => void;
   onShowSettings?: () => void;
   showRawParameters?: boolean;
@@ -59,10 +67,12 @@ function ChatInterface({
   isActive,
   selectedProject,
   selectedSession,
+  routeSessionId = null,
   ws,
   sendMessage,
   onFileOpen,
   onNavigateToSession,
+  onStartNewSession,
   onSessionEstablished,
   onShowSettings,
   showRawParameters,
@@ -103,37 +113,6 @@ function ChatInterface({
   }, []);
 
   const {
-    provider,
-    setProvider,
-    providerModels,
-    setStoredProviderModel,
-    currentProviderEffort,
-    currentProviderEffortOptions,
-    currentProviderModel,
-    currentProviderModelOptions,
-    permissionMode,
-    pendingPermissionRequests,
-    setPendingPermissionRequests,
-    availablePermissionModes,
-    selectPermissionMode,
-    cyclePermissionMode,
-    providerModelCatalog,
-    providerModelsLoading,
-    providerModelActions,
-    selectProviderModel,
-    selectProviderEffort,
-    resolvePermissionModeForProvider,
-    supportsMessageEditing,
-    supportsSessionForking,
-    supportsSideQuestions,
-    supportsSteering,
-    supportsContextClearing,
-  } = useChatProviderState({
-    selectedSession,
-    selectedProject,
-  });
-
-  const {
     chatMessages,
     addMessage,
     sessionActivity,
@@ -153,6 +132,7 @@ function ChatInterface({
     visibleMessages,
     loadEarlierMessages,
     revealMessage,
+    revealQuoteSource,
     loadAllMessages,
     loadFullTranscript,
     allMessagesLoaded,
@@ -181,21 +161,63 @@ function ChatInterface({
     sessionStore,
   });
 
+  const {
+    provider,
+    setProvider,
+    providerModels,
+    currentProviderEffort,
+    currentProviderEffortOptions,
+    currentProviderModel,
+    currentProviderModelOptions,
+    permissionMode,
+    pendingPermissionRequests,
+    setPendingPermissionRequests,
+    availablePermissionModes,
+    selectPermissionMode,
+    cyclePermissionMode,
+    providerModelCatalog,
+    providerModelsLoading,
+    providerModelActions,
+    selectProviderModel,
+    seedSessionSelection,
+    savesPickOnSession,
+    selectProviderEffort,
+    resolvePermissionModeForProvider,
+    supportsMessageEditing,
+    supportsSessionForking,
+    supportsSideQuestions,
+    supportsSteering,
+    supportsContextClearing,
+  } = useChatProviderState({
+    selectedSession,
+    selectedProject,
+    newSessionTrigger,
+    currentSessionId,
+  });
+
   // Brand-new conversation: the composer allocated a stable session id via
   // the session gateway before the first send. Record it locally and put it
   // in the URL — this id never changes again, so there is no later handoff.
   const handleSessionEstablished = useCallback<NonNullable<ChatInterfaceProps['onSessionEstablished']>>((sessionId, context) => {
+    seedSessionSelection({
+      provider: context.provider,
+      sessionId,
+      selection: context.selection,
+      projectPath: context.project.fullPath,
+      newSessionTrigger: context.newSessionTrigger,
+    });
     setCurrentSessionId(sessionId);
     onSessionEstablished?.(sessionId, context);
     onNavigateToSession?.(sessionId);
-  }, [setCurrentSessionId, onSessionEstablished, onNavigateToSession]);
+  }, [seedSessionSelection, setCurrentSessionId, onSessionEstablished, onNavigateToSession]);
 
   /**
    * Clears the open session's context: the conversation stays on screen, with
    * a divider where the clear happened, and the next message starts fresh.
    */
   const handleClearContext = useCallback(async () => {
-    const sessionId = currentSessionId || selectedSession?.id;
+    const sessionId = selectedSession?.id || currentSessionId;
+    if (routeSessionId && routeSessionId !== sessionId) return;
     if (!supportsContextClearing) {
       addMessage({ type: 'assistant', content: t('misc.clearContextUnsupported'), timestamp: Date.now() });
       return;
@@ -224,7 +246,7 @@ function ChatInterface({
       const message = error instanceof Error ? error.message : String(error);
       addMessage({ type: 'error', content: t('misc.clearContextFailed', { message }), timestamp: Date.now() });
     }
-  }, [addMessage, currentSessionId, requestLatestMessages, selectedSession?.id, setTokenBudget, supportsContextClearing, t]);
+  }, [addMessage, currentSessionId, requestLatestMessages, routeSessionId, selectedSession?.id, setTokenBudget, supportsContextClearing, t]);
 
   // The button asks first: unlike a typed `/clear`, a click can be a slip.
   const handleClearContextClick = useCallback(() => {
@@ -236,6 +258,7 @@ function ChatInterface({
   const {
     input,
     setInput,
+    submitDraftAction,
     textareaRef,
     inputHighlightRef,
     isTextareaExpanded,
@@ -293,6 +316,7 @@ function ChatInterface({
     selectedProject,
     selectedSession,
     currentSessionId,
+    newSessionTrigger,
     provider,
     permissionMode,
     cyclePermissionMode,
@@ -317,6 +341,7 @@ function ChatInterface({
     setPendingPermissionRequests,
     resolvePermissionModeForProvider,
     supportsSideQuestions,
+    routeSessionId,
   });
 
   // On WebSocket reconnect, request a bounded persisted-tail sync (deferred
@@ -380,6 +405,94 @@ function ChatInterface({
 
   usePaletteOpsRegister({ insertComposerText });
 
+  // Puts the caret under a quote that was just handed to the composer. The
+  // quote may not be in the textarea yet — one taken to a new session arrives
+  // with that session's draft, a few renders later — so this waits for it,
+  // and gives up rather than focus a composer that never received it.
+  const focusComposerAfterQuote = useCallback((quoteBlock: string) => {
+    // Focused at once as well, while the tap that asked for the quote is still
+    // being handled: a phone only raises its keyboard for a focus made then.
+    textareaRef.current?.focus({ preventScroll: true });
+    let framesLeft = 30;
+    const focusWhenQuoted = () => {
+      const textarea = textareaRef.current;
+      if (textarea && textarea.value.includes(quoteBlock)) {
+        textarea.focus();
+        const caretPosition = textarea.value.length;
+        textarea.setSelectionRange(caretPosition, caretPosition);
+        textarea.scrollTop = textarea.scrollHeight;
+        return;
+      }
+      framesLeft -= 1;
+      if (framesLeft > 0) {
+        window.requestAnimationFrame(focusWhenQuoted);
+      }
+    };
+    window.requestAnimationFrame(focusWhenQuoted);
+  }, [textareaRef]);
+
+  /** Quotes text selected in a reply into this session's composer, ready to be answered. */
+  const handleQuoteInReply = useCallback((selectedText: string) => {
+    const quoteBlock = buildQuoteBlock(selectedText);
+    setInput((previous) => appendQuoteToDraft(previous, quoteBlock));
+    focusComposerAfterQuote(quoteBlock);
+  }, [focusComposerAfterQuote, setInput]);
+
+  const quoteSourceSessionId = selectedSession?.id || currentSessionId;
+  const quoteSourceTitle = selectedSession?.summary || selectedSession?.title;
+  /**
+   * Opens a new session in this project with the selected text quoted in its
+   * composer. The quote is written to the new chat's draft first, so it is
+   * what the composer shows when it gets there, and it names this session so
+   * the new one can lead back to the reply.
+   */
+  const handleQuoteInNewSession = useCallback((selectedText: string) => {
+    if (!selectedProject || !onStartNewSession) return;
+    const quoteBlock = buildQuoteBlock(selectedText, quoteSourceSessionId ? {
+      sessionId: quoteSourceSessionId,
+      title: quoteSourceTitle || t('quote.untitledSource'),
+    } : undefined);
+    // An edit of a sent message belongs to the session being left. Kept, it
+    // would turn the new session's first send into an edit of a message that
+    // session does not have, which the server refuses after the composer has
+    // already let go of the text.
+    if (editingAnchorId) {
+      cancelEditMessage();
+    }
+    // A chat that has not been sent yet keeps its draft under its project.
+    const newChatDraftScope = `project:${selectedProject.projectId}`;
+    writeDraftText(newChatDraftScope, appendQuoteToDraft(readDraftText(newChatDraftScope), quoteBlock));
+    onStartNewSession(selectedProject);
+    focusComposerAfterQuote(quoteBlock);
+  }, [
+    cancelEditMessage,
+    editingAnchorId,
+    focusComposerAfterQuote,
+    onStartNewSession,
+    quoteSourceSessionId,
+    quoteSourceTitle,
+    selectedProject,
+    t,
+  ]);
+
+  /**
+   * Goes to the reply a quote in a sent message was taken from: a scroll when
+   * it was said in this session, a switch to its own session — which scrolls
+   * once it has loaded — when the quote names another one.
+   */
+  const handleOpenQuoteSource = useCallback((reference: QuoteReference, message: ChatMessage) => {
+    if (reference.sessionId && reference.sessionId !== quoteSourceSessionId) {
+      if (reference.quote) {
+        setPendingQuoteJump(reference.sessionId, { quote: reference.quote, quotedAt: message.timestamp });
+      }
+      onNavigateToSession?.(reference.sessionId);
+      return;
+    }
+    if (reference.quote) {
+      revealQuoteSource(reference.quote, message.timestamp);
+    }
+  }, [onNavigateToSession, quoteSourceSessionId, revealQuoteSource]);
+
   useEscapeToAbortSession({
     canAbortSession,
     onAbortSession: handleAbortSession,
@@ -414,26 +527,23 @@ function ChatInterface({
     }
   }, [onNavigateToSession, selectedSession?.id]);
 
+  const boundScheduleSessionId = selectedSession?.id || currentSessionId || null;
+  const scheduledSessionId = routeSessionId && routeSessionId !== boundScheduleSessionId ? null : boundScheduleSessionId;
   const { scheduledMessages, schedule: scheduleMessage, cancel: cancelScheduledMessage } =
-    useScheduledMessages(currentSessionId || selectedSession?.id || null, subscribe);
+    useScheduledMessages(scheduledSessionId, subscribe);
 
   /**
    * Hands the composer's current text to the server to send later, and clears
    * the box as a send would — the message has left the composer either way.
    */
   const handleScheduleMessage = useCallback(async (scheduledFor: Date) => {
-    const content = input.trim();
-    if (!content) return;
-
-    const scheduled = await scheduleMessage({
+    if (!scheduledSessionId || (routeSessionId && routeSessionId !== scheduledSessionId)) return;
+    await submitDraftAction(async (content) => Boolean(await scheduleMessage({
       content,
       scheduledFor,
       options: { model: currentProviderModel, effort: currentProviderEffort, permissionMode },
-    });
-    if (scheduled) {
-      setInput('');
-    }
-  }, [currentProviderEffort, currentProviderModel, input, permissionMode, scheduleMessage, setInput]);
+    })));
+  }, [currentProviderEffort, currentProviderModel, permissionMode, routeSessionId, scheduledSessionId, scheduleMessage, submitDraftAction]);
 
   const permissionContextValue = useMemo(() => ({
     pendingPermissionRequests,
@@ -450,21 +560,23 @@ function ChatInterface({
 
   // A composer pick becomes the default for new chats and, when a session is
   // open, is recorded against that session so reopening it restores this model.
-  const handleSelectComposerModel = useCallback(async (model: string) => {
-    try {
-      await selectProviderModel(provider, model, currentSessionId || selectedSession?.id || null);
-    } catch (error) {
-      console.error('Error changing the active session model:', error);
-    }
-  }, [currentSessionId, provider, selectProviderModel, selectedSession?.id]);
+  // The empty state picks for any provider, the composer for its own. Either
+  // pick also replaces the model a new chat takes from its project.
+  const pickProviderModel = useCallback((targetProvider: LLMProvider, model: string) => {
+    selectProviderModel(targetProvider, model)
+      .catch((error) => console.error('Error changing the model:', error));
+  }, [selectProviderModel]);
+  const handleSelectComposerModel = useCallback((model: string) => {
+    pickProviderModel(provider, model);
+  }, [pickProviderModel, provider]);
 
   const handleSelectComposerEffort = useCallback(async (effort: string) => {
     try {
-      await selectProviderEffort(provider, effort, currentSessionId || selectedSession?.id || null);
+      await selectProviderEffort(provider, effort);
     } catch (error) {
       console.error('Error changing the active session reasoning effort:', error);
     }
-  }, [currentSessionId, provider, selectProviderEffort, selectedSession?.id]);
+  }, [provider, selectProviderEffort]);
 
   // Mirrors ChatComposer's own visibility check so the message pane can
   // reserve enough bottom space to keep the floating status tab from
@@ -520,7 +632,7 @@ function ChatInterface({
               setProvider={setProvider}
               textareaRef={textareaRef}
               providerModels={providerModels}
-              setProviderModel={setStoredProviderModel}
+              setProviderModel={pickProviderModel}
               providerModelCatalog={providerModelCatalog}
               providerModelActions={providerModelActions}
               providerModelsLoading={providerModelsLoading}
@@ -556,6 +668,9 @@ function ChatInterface({
               onEditMessage={supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
               onForkFromMessage={supportsSessionForking ? handleForkFromMessage : undefined}
               onLoadFullTranscript={loadFullTranscript}
+              onQuoteInReply={handleQuoteInReply}
+              onQuoteInNewSession={onStartNewSession ? handleQuoteInNewSession : undefined}
+              onOpenQuoteSource={handleOpenQuoteSource}
             />
           </TranscriptSessionContext.Provider>
         </MarkdownWorkspaceContext.Provider>
@@ -665,7 +780,7 @@ function ChatInterface({
         providerModelActions={providerModelActions}
         activeProvider={provider}
         activeProviderModel={currentProviderModel}
-        currentSessionId={currentSessionId || selectedSession?.id || null}
+        savesPickOnSession={savesPickOnSession}
         onSelectProviderModel={selectProviderModel}
       />
     </PermissionContext.Provider>

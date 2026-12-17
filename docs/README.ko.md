@@ -166,6 +166,8 @@ CloudCLI는 커스텀 탭과 선택적 Node.js 백엔드가 포함된 플러그�
 | **[Task Queue](https://github.com/TadMSTR/cloudcli-plugin-task-queue)** | 에이전트 작업을 보고, 필터링하고, 실행하는 작업 큐 대시보드 |
 | **[GitHub Issues Board](https://github.com/szmidtpiotr/claude-github-issue)** | GitHub Issues용 Kanban 보드. TaskMaster 양방향 동기화와 /github-task CLI 스킬 자동 설치 지원 |
 | **[ccx](https://github.com/AaronWong1999/cloudcli-plugin-ccx)** | Claude와 Codex 사용량을 표시하고, 열린 세션을 대화 기록과 함께 다른 에이전트에 인계 (macOS, ccx 필요) |
+| **[CoAgent](https://github.com/hectorqin/cloudcli-plugin-coagent)** | Claude 또는 Codex 세션이 두 제공자의 워커 세션을 이끌고(쓰기 워커는 각자의 git worktree 사용), 계획·리뷰·병합 승인을 타임라인 탭에서 처리 |
+| **[Bedrock Usage](https://github.com/aichholzer/cloudcli-plugin-bedrock-usage)** | Amazon Bedrock에서 사용하는 Claude Code와 Codex의 토큰 사용량과 예상 비용을 AWS 가격표 기준으로 표시하며, 선택적으로 Cost Explorer 청구액과 비교 |
 
 ### 직접 만들기
 
