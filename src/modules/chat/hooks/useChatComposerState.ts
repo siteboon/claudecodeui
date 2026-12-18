@@ -1828,6 +1828,7 @@ export function useChatComposerState({
       if (
         event.key === 'ArrowRight'
         && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+        && !event.nativeEvent.isComposing && !isComposingRef.current
         && promptSuggestion
         && !inputValueRef.current.trim()
       ) {

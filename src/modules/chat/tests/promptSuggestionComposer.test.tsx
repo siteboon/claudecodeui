@@ -134,6 +134,19 @@ test('→ in an input holding only spaces also takes the suggestion', async () =
   assert.equal(view.result.current.input, 'Run the tests');
 });
 
+test('→ during an IME composition is left to the input method', async () => {
+  const view = renderComposer(vi.fn());
+  await waitFor(() => assert.equal(view.result.current.promptSuggestion, 'Run the tests'));
+  await act(async () => { view.result.current.setInput(' '); });
+
+  const right = keyEvent('ArrowRight');
+  (right.event.nativeEvent as { isComposing: boolean }).isComposing = true;
+  await act(async () => { view.result.current.handleKeyDown(right.event); });
+
+  assert.equal(right.prevented(), false);
+  assert.equal(view.result.current.input, ' ');
+});
+
 test('Tab still cycles the permission mode while a suggestion is offered', async () => {
   const cyclePermissionMode = vi.fn();
   const view = renderHook(() => useChatComposerState({
