@@ -6,7 +6,8 @@ import { Codex } from '@openai/codex-sdk';
 import type { Thread, ThreadOptions } from '@openai/codex-sdk';
 
 import { codexRuntime } from '@/modules/providers/list/codex/codex-runtime.provider.js';
-import type { ProviderRuntimeContext } from '@/shared/index.js';
+import { CodexSessionsProvider } from '@/modules/providers/list/codex/codex-sessions.provider.js';
+import type { NormalizedMessage, ProviderRuntimeContext } from '@/shared/index.js';
 
 for (const resumed of [false, true]) {
   for (const permissionMode of [undefined, 'default', 'unknown', 'acceptEdits', 'bypassPermissions']) {
@@ -92,3 +93,44 @@ for (const command of ['', '  \n\t']) {
     ]);
   });
 }
+
+test('Codex live response IDs are stable within an execution and distinct across executions', async (t) => {
+  const thread = {
+    id: 'native-thread',
+    async runStreamed() {
+      return { events: (async function* () {
+        yield { type: 'thread.started', thread_id: 'native-thread' };
+        yield { type: 'turn.started' };
+        yield { type: 'item.completed', item: { type: 'agent_message', id: 'item_0', text: 'Progress' } };
+        yield { type: 'item.completed', item: { type: 'agent_message', id: 'item_0', text: 'Progress' } };
+        yield { type: 'turn.completed' };
+      })() };
+    },
+  } as unknown as Thread;
+
+  t.mock.method(Codex.prototype, 'resumeThread', () => thread);
+  const sessions = new CodexSessionsProvider();
+  const messages: NormalizedMessage[] = [];
+  const context: ProviderRuntimeContext = {
+    resolveProviderSessionId: () => 'native-thread',
+    resolveResumeModel: async () => 'test-model',
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'test-model' }),
+    normalizeMessage: (raw, sessionId) => sessions.normalizeMessage(raw, sessionId),
+    isProviderInstalled: async () => true,
+  };
+
+  const writer = {
+    isWebSocketWriter: true,
+    send: (message: unknown) => messages.push(message as NormalizedMessage),
+  };
+  await codexRuntime.run('First', { sessionId: 'app-session' }, writer, context);
+  await codexRuntime.run('Second', { sessionId: 'app-session' }, writer, context);
+
+  const replies = messages.filter((message) => message.kind === 'text' && message.role === 'assistant');
+  assert.deepEqual(replies.map((reply) => reply.content), ['Progress', 'Progress', 'Progress', 'Progress']);
+  const ids = replies.map((reply) => reply.id);
+  assert.match(ids[0], /^codex-live:[^:]+:item_0$/);
+  assert.equal(ids[0], ids[1]);
+  assert.equal(ids[2], ids[3]);
+  assert.notEqual(ids[0], ids[2]);
+});
