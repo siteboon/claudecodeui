@@ -128,6 +128,7 @@ export default function WorkspaceHeader({
                 setActiveTab={setActiveTab}
                 shouldShowTasksTab={shouldShowTasksTab}
                 shouldShowBrowserTab={shouldShowBrowserTab}
+                isMobile={isMobile}
               />
             </div>
             {canScrollRight && (

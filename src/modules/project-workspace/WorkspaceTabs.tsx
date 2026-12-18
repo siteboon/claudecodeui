@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Tooltip, PillBar, Pill } from '@/shared/ui';
 import type { AppTab } from '@/shared/types';
-import { getLocalizedPluginText } from '@/shared/utils';
+import { getLocalizedPluginText, pluginHasSlot } from '@/shared/utils';
 import { usePlugins, PluginIcon } from '@/modules/plugins';
 
 type WorkspaceTabsProps = {
@@ -13,6 +13,8 @@ type WorkspaceTabsProps = {
   setActiveTab: Dispatch<SetStateAction<AppTab>>;
   shouldShowTasksTab: boolean;
   shouldShowBrowserTab: boolean;
+  /** On mobile there is no side panel, so plugins that ask only for the panel get a tab here instead. */
+  isMobile: boolean;
 };
 
 type BuiltInTab = {
@@ -59,6 +61,7 @@ export default function WorkspaceTabs({
   setActiveTab,
   shouldShowTasksTab,
   shouldShowBrowserTab,
+  isMobile,
 }: WorkspaceTabsProps) {
   const { t, i18n } = useTranslation(['common', 'settings']);
   const { plugins } = usePlugins();
@@ -70,7 +73,7 @@ export default function WorkspaceTabs({
   ];
 
   const pluginTabs: PluginTab[] = plugins
-    .filter((p) => p.enabled)
+    .filter((p) => p.enabled && (pluginHasSlot(p, 'tab') || (isMobile && pluginHasSlot(p, 'panel'))))
     .map((p) => ({
       kind: 'plugin',
       id: `plugin:${p.name}` as AppTab,

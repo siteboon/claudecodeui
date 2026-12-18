@@ -5,16 +5,19 @@ import { useTheme } from '@/shared/context/ThemeContext';
 import { api } from '@/shared/api';
 import { usePlugins } from '@/modules/plugins/context/PluginsContext';
 import { usePluginProjectActions, usePluginSessionActions } from '@/modules/plugins/usePluginProjectActions';
-import type { Project, ProjectSession } from '@/shared/types';
+import type { PluginSlot, Project, ProjectSession } from '@/shared/types';
 
 type PluginTabContentProps = {
   pluginName: string;
   selectedProject: Project | null;
   selectedSession: ProjectSession | null;
+  /** Where this mount appears; the plugin reads it as `context.surface` to pick a compact layout in the side panel. */
+  surface?: PluginSlot;
 };
 
 type PluginContext = {
   theme: 'dark' | 'light';
+  surface: PluginSlot;
   // Plugin contract historically used `name` for the project identifier; we
   // keep that key and populate it from the DB `projectId` so external plugins
   // continue to receive a stable opaque id.
@@ -26,9 +29,11 @@ function buildContext(
   isDarkMode: boolean,
   selectedProject: Project | null,
   selectedSession: ProjectSession | null,
+  surface: PluginSlot,
 ): PluginContext {
   return {
     theme: isDarkMode ? 'dark' : 'light',
+    surface,
     project: selectedProject
       ? {
         name: selectedProject.projectId,
@@ -44,11 +49,12 @@ function buildContext(
   };
 }
 
-/** Rendered by the project-workspace module to host a plugin's own UI inside its workspace tab. */
+/** Rendered by the project-workspace module to host a plugin's own UI inside its workspace tab, and by PluginSidePanel to host it beside the chat. */
 export default function PluginTabContent({
   pluginName,
   selectedProject,
   selectedSession,
+  surface = 'tab',
 }: PluginTabContentProps) {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -57,7 +63,7 @@ export default function PluginTabContent({
   const { plugins } = usePlugins();
 
   // Stable refs so effects don't need context values in their dep arrays
-  const contextRef = useRef<PluginContext>(buildContext(isDarkMode, selectedProject, selectedSession));
+  const contextRef = useRef<PluginContext>(buildContext(isDarkMode, selectedProject, selectedSession, surface));
   const contextCallbacksRef = useRef<Set<(ctx: PluginContext) => void>>(new Set());
 
   const moduleRef = useRef<any>(null);
@@ -72,13 +78,13 @@ export default function PluginTabContent({
 
   // Keep contextRef current and notify the mounted plugin on every context change
   useEffect(() => {
-    const ctx = buildContext(isDarkMode, selectedProject, selectedSession);
+    const ctx = buildContext(isDarkMode, selectedProject, selectedSession, surface);
     contextRef.current = ctx;
 
     for (const cb of contextCallbacksRef.current) {
       try { cb(ctx); } catch { /* plugin error — ignore */ }
     }
-  }, [isDarkMode, selectedProject, selectedSession]);
+  }, [isDarkMode, selectedProject, selectedSession, surface]);
 
   useEffect(() => {
     // Drop any previous plugin's error before this load attempt starts, so a
