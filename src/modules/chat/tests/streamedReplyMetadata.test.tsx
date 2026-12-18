@@ -134,4 +134,16 @@ describe('a streamed Claude reply keeps the complete row', () => {
     assert.equal(mainReplies[0].id, 'msg-stable');
     assert.equal(all().filter((message) => message.id === 'sub-1').length, 1, 'the subagent row stays');
   });
+  it('does not let a subagent row with the same text replace the main reply', () => {
+    const { dispatch, all } = renderChat();
+
+    dispatch(event({ kind: 'stream_delta', content: 'Done.' }), event({ kind: 'stream_end' }));
+    // A background subagent happens to finish with the same words.
+    dispatch(event({ id: 'sub-text', kind: 'text', role: 'assistant', content: 'Done.', parentToolUseId: 'toolu_agent' }));
+    dispatch(event({ id: 'msg-stable', kind: 'text', role: 'assistant', content: 'Done.', model: 'claude-opus-5-5' }));
+
+    const mainReplies = all().filter((message) => message.kind === 'text' && message.role === 'assistant' && !message.parentToolUseId);
+    assert.equal(mainReplies.length, 1, 'the main reply stays visible');
+    assert.equal(mainReplies[0].id, 'msg-stable');
+  });
 });

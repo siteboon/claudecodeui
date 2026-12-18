@@ -302,7 +302,9 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
         if (ms.length > 0 && ms === (prev.content || '').trim()) {
           // A row closed by `stream_end` holds only the streamed text; the
           // complete reply after it carries the stable id and the model.
-          if (prev.streamFinalized && !m.streamFinalized) {
+          // A subagent row with the same words must not take its place: the
+          // renderer hides subagent text, so the main reply would vanish.
+          if (prev.streamFinalized && !m.streamFinalized && !m.parentToolUseId) {
             out[out.length - 1] = m;
           }
           continue;
