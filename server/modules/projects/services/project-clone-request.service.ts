@@ -1,10 +1,16 @@
 import { randomUUID } from 'node:crypto';
 
+import type { GitPlatformId } from '@/modules/git/index.js';
+
 export type PendingCloneRequest = {
   workspacePath: string;
+  // Semantics generalized: any git repository URL. The field name stays
+  // because clients and persisted requests carry it.
   githubUrl: string;
   githubTokenId: number | null;
   newGithubToken: string | null;
+  /** Explicit platform override; null means detect from the URL. */
+  platform: GitPlatformId | null;
 };
 
 export type PendingCloneRequests = {
