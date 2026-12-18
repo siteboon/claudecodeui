@@ -372,3 +372,20 @@ test('Codex token usage falls back to the whole file when the tail has no token_
     await rm(tempDirectory, { recursive: true, force: true });
   }
 });
+
+test('the newest main-thread request tells which prompt cache it wrote', () => {
+  const row = (cacheCreation: Record<string, number>, extra: Record<string, unknown> = {}) => ({
+    type: 'assistant',
+    ...extra,
+    message: { usage: { input_tokens: 3, cache_read_input_tokens: 4000, cache_creation_input_tokens: 80, output_tokens: 10, cache_creation: cacheCreation } },
+  });
+  assert.equal(summarizeClaudeTokenUsage([row({ ephemeral_5m_input_tokens: 80, ephemeral_1h_input_tokens: 0 })], '200000').promptCacheTtl, '5m');
+  assert.equal(summarizeClaudeTokenUsage([row({ ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 80 })], '200000').promptCacheTtl, '1h');
+  // A subagent's request does not speak for the main conversation's cache.
+  assert.equal(summarizeClaudeTokenUsage([
+    row({ ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 80 }),
+    row({ ephemeral_5m_input_tokens: 80, ephemeral_1h_input_tokens: 0 }, { isSidechain: true }),
+  ], '200000').promptCacheTtl, '1h');
+  // Nothing written (or no breakdown): unknown.
+  assert.equal(summarizeClaudeTokenUsage([row({ ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 })], '200000').promptCacheTtl, undefined);
+});

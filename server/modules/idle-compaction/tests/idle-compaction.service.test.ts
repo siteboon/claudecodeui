@@ -19,6 +19,7 @@ const base: Parameters<typeof decideIdleCompaction>[0] = {
   claudeSettings: {},
   env: {},
   contextTokens: 250_000,
+  observedCacheTtl: null,
   busy: false,
   idleMs: 54 * MINUTE,
 };
@@ -36,6 +37,8 @@ test('each switch and condition can stop it', () => {
     ['a five-minute cache (env)', { env: { CLAUDE_CODE_PROMPT_CACHE_TTL: '5m' } }],
     ['a forced five-minute cache', { env: { FORCE_PROMPT_CACHING_5M: '1' } }],
     ['an account past its plan limit', { pastPlanLimit: true }],
+    ['a five-minute cache written by the last request', { observedCacheTtl: '5m' }],
+    ['a forced five-minute cache in settings env over the host env', { claudeSettings: { env: { FORCE_PROMPT_CACHING_5M: '1' } }, env: { FORCE_PROMPT_CACHING_5M: '0' } }],
     ['a timer that fired late', { idleMs: 59.5 * MINUTE }],
     ['a busy session', { busy: true }],
     ['a small context', { contextTokens: 120_000 }],
@@ -50,6 +53,13 @@ test('the minimum context follows CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS, from the 
   const small = { ...base, contextTokens: 150_000 };
   assert.equal(decideIdleCompaction({ ...small, env: { CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: '100000' } }).compact, true);
   assert.equal(decideIdleCompaction({ ...small, claudeSettings: { env: { CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: '100000' } } }).compact, true);
+});
+
+test('a settings env value wins over the host env, as it does for the CLI', () => {
+  const small = { ...base, contextTokens: 150_000 };
+  assert.equal(decideIdleCompaction({
+    ...small, claudeSettings: { env: { CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: '100000' } }, env: { CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: '300000' },
+  }).compact, true);
 });
 
 test('an explicit one-hour cache overrides a five-minute setting', () => {
@@ -75,7 +85,7 @@ function harness(overrides: Partial<Parameters<typeof createIdleCompactionServic
     isPastPlanLimit: () => false,
     readClaudeSettings: () => ({}),
     env: {},
-    getContextTokens: async () => 300_000,
+    getContextUsage: async () => ({ tokens: 300_000, promptCacheTtl: null }),
     isBusy: () => false,
     runCompaction: async (sessionId, userId) => { compactions.push([sessionId, userId]); },
     log: (message) => { logs.push(message); },
@@ -129,7 +139,7 @@ test('the compaction turn itself does not arm another timer; the next real turn 
 });
 
 test('a skipped session is not compacted and says why', async () => {
-  const { service, compactions, logs, advance } = harness({ getContextTokens: async () => 50_000 });
+  const { service, compactions, logs, advance } = harness({ getContextUsage: async () => ({ tokens: 50_000, promptCacheTtl: null }) });
   service.handleRunSettled('s1');
   await advance(54 * MINUTE);
   assert.deepEqual(compactions, []);
@@ -155,7 +165,9 @@ test('close drops every pending timer', () => {
 /** A token lookup the test answers by hand, to act while a fired timer waits on it. */
 const deferredTokens = () => {
   let answer: (tokens: number) => void = () => {};
-  const lookup = () => new Promise<number | null>((resolve) => { answer = resolve; });
+  const lookup = () => new Promise<{ tokens: number | null; promptCacheTtl: null }>((resolve) => {
+    answer = (tokens) => resolve({ tokens, promptCacheTtl: null });
+  });
   return { lookup, answer: (tokens: number) => answer(tokens) };
 };
 const flush = () => new Promise((resolve) => { setImmediate(resolve); });
@@ -163,7 +175,7 @@ const flush = () => new Promise((resolve) => { setImmediate(resolve); });
 test('turning the switch off while the token lookup runs stops the compaction', async () => {
   const tokens = deferredTokens();
   let enabled = true;
-  const { service, compactions, advance } = harness({ getContextTokens: tokens.lookup, isEnabledByUser: () => enabled });
+  const { service, compactions, advance } = harness({ getContextUsage: tokens.lookup, isEnabledByUser: () => enabled });
   service.handleRunSettled('s1');
   await advance(54 * MINUTE);
 
@@ -175,7 +187,7 @@ test('turning the switch off while the token lookup runs stops the compaction', 
 
 test('a turn that settles while a fired timer waits on the lookup wins', async () => {
   const tokens = deferredTokens();
-  const { service, compactions, timers, advance } = harness({ getContextTokens: tokens.lookup });
+  const { service, compactions, timers, advance } = harness({ getContextUsage: tokens.lookup });
   service.handleRunSettled('s1');
   await advance(54 * MINUTE);
 
@@ -188,7 +200,7 @@ test('a turn that settles while a fired timer waits on the lookup wins', async (
 
 test('closing stops a fired timer that is still waiting on the lookup', async () => {
   const tokens = deferredTokens();
-  const { service, compactions, advance } = harness({ getContextTokens: tokens.lookup });
+  const { service, compactions, advance } = harness({ getContextUsage: tokens.lookup });
   service.handleRunSettled('s1');
   await advance(54 * MINUTE);
 
@@ -230,5 +242,34 @@ test('project and local settings override the user\'s, env blocks merge', async 
     assert.deepEqual(readClaudeSettingsForSession(path.join(root, 'missing'), path.join(root, 'none.json')), { env: {} });
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('the cache the last request wrote reaches the decision', async () => {
+  const { service, compactions, logs, advance } = harness({
+    getContextUsage: async () => ({ tokens: 300_000, promptCacheTtl: '5m' }),
+  });
+  service.handleRunSettled('s1');
+  await advance(54 * MINUTE);
+  assert.deepEqual(compactions, []);
+  assert.match(logs.join('\n'), /five-minute/);
+});
+
+test('a failing database read in a fired timer is logged, not left unhandled', async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const { service, compactions, logs, advance } = harness({
+      getUserId: () => { throw new Error('database is locked'); },
+    });
+    service.handleRunSettled('s1');
+    await advance(54 * MINUTE);
+    await flush();
+    assert.deepEqual(compactions, []);
+    assert.deepEqual(unhandled, []);
+    assert.match(logs.join('\n'), /database is locked/);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
   }
 });

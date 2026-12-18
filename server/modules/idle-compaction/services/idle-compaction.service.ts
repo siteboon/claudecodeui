@@ -27,6 +27,8 @@ const LATE_MARGIN_MS = 60 * 1000;
 // The terminal's default minimum; CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS moves it.
 const DEFAULT_MIN_CONTEXT_TOKENS = 200_000;
 
+type PromptCacheTtl = '5m' | '1h';
+
 type ClaudeSettings = {
   idleCompaction?: unknown;
   promptCacheTtl?: unknown;
@@ -41,6 +43,8 @@ type IdleCompactionInput = {
   claudeSettings: ClaudeSettings;
   env: Record<string, string | undefined>;
   contextTokens: number | null;
+  /** The prompt cache the session's last request wrote, from its transcript. */
+  observedCacheTtl: PromptCacheTtl | null;
   busy: boolean;
   idleMs: number;
 };
@@ -61,11 +65,18 @@ export function decideIdleCompaction(input: IdleCompactionInput): IdleCompaction
   if (input.claudeSettings.idleCompaction === false) {
     return { compact: false, reason: 'idleCompaction is false in Claude Code settings' };
   }
-  const env = { ...stringEnv(input.claudeSettings.env), ...input.env };
+  // A settings `env` block overrides the inherited environment for the CLI,
+  // so it does here too.
+  const env = { ...input.env, ...stringEnv(input.claudeSettings.env) };
   const fiveMinuteCache = env.FORCE_PROMPT_CACHING_5M === '1'
     || env.CLAUDE_CODE_PROMPT_CACHE_TTL === '5m'
     || (input.claudeSettings.promptCacheTtl === '5m' && env.CLAUDE_CODE_PROMPT_CACHE_TTL !== '1h');
   if (fiveMinuteCache) return { compact: false, reason: 'the prompt cache lives five minutes' };
+  // Whatever the reason (usage credits, a plan limit no event reported yet),
+  // the last request said its cache lives five minutes.
+  if (input.observedCacheTtl === '5m') {
+    return { compact: false, reason: 'the last request wrote a five-minute prompt cache' };
+  }
   if (input.pastPlanLimit) {
     return { compact: false, reason: 'the account is past its plan limit (five-minute cache)' };
   }
@@ -97,7 +108,7 @@ type IdleCompactionDependencies = {
   isPastPlanLimit: () => boolean;
   readClaudeSettings: (projectPath: string | null) => ClaudeSettings;
   env: Record<string, string | undefined>;
-  getContextTokens: (sessionId: string) => Promise<number | null>;
+  getContextUsage: (sessionId: string) => Promise<{ tokens: number | null; promptCacheTtl: PromptCacheTtl | null }>;
   isBusy: (sessionId: string) => boolean;
   runCompaction: (sessionId: string, userId: number) => Promise<void>;
   log: (message: string) => void;
@@ -126,7 +137,7 @@ export function createIdleCompactionService(dependencies: IdleCompactionDependen
   async function fire(sessionId: string, settledAt: number, generation: number): Promise<void> {
     timers.delete(sessionId);
     // The slow part first, so the switches below are read after it.
-    const contextTokens = await dependencies.getContextTokens(sessionId);
+    const usage = await dependencies.getContextUsage(sessionId);
     if (closed || generationOf(sessionId) !== generation) return;
     const userId = dependencies.getUserId();
     const session = dependencies.getSession(sessionId);
@@ -138,7 +149,8 @@ export function createIdleCompactionService(dependencies: IdleCompactionDependen
         pastPlanLimit: dependencies.isPastPlanLimit(),
         claudeSettings: dependencies.readClaudeSettings(session?.projectPath ?? null),
         env: dependencies.env,
-        contextTokens,
+        contextTokens: usage.tokens,
+        observedCacheTtl: usage.promptCacheTtl,
         busy: dependencies.isBusy(sessionId),
         idleMs: dependencies.now() - settledAt,
       });
@@ -171,7 +183,12 @@ export function createIdleCompactionService(dependencies: IdleCompactionDependen
       const generation = generationOf(sessionId) + 1;
       generations.set(sessionId, generation);
       const settledAt = dependencies.now();
-      timers.set(sessionId, dependencies.setTimer(() => { void fire(sessionId, settledAt, generation); }, IDLE_DELAY_MS));
+      timers.set(sessionId, dependencies.setTimer(() => {
+        // A database read in `fire` can throw; a timer has no caller to see it.
+        fire(sessionId, settledAt, generation).catch((error: unknown) => {
+          dependencies.log(`[IdleCompaction] ${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        });
+      }, IDLE_DELAY_MS));
     },
 
     /** Stops every pending timer (server shutdown). */
@@ -252,12 +269,14 @@ export function initializeIdleCompaction(runtime: ProviderRuntimeGateway): void 
     isPastPlanLimit: () => claudeUsageLimitService.isPastPlanLimit(),
     readClaudeSettings: (projectPath) => readClaudeSettingsForSession(projectPath, resolveClaudeUserSettingsPath()),
     env: process.env,
-    getContextTokens: async (sessionId) => {
+    getContextUsage: async (sessionId) => {
       try {
         const usage = await providerTokenUsageService.getSessionTokenUsage(sessionId);
-        return usage.unsupported ? null : usage.used;
+        return usage.unsupported
+          ? { tokens: null, promptCacheTtl: null }
+          : { tokens: usage.used, promptCacheTtl: usage.promptCacheTtl ?? null };
       } catch {
-        return null;
+        return { tokens: null, promptCacheTtl: null };
       }
     },
     isBusy: (sessionId) => chatRunRegistry.isProcessing(sessionId) || runtime.hasBackgroundWork(sessionId),
