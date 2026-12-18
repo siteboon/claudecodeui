@@ -52,10 +52,16 @@ function parseQueuedMessage(raw: string | null): unknown | null {
  * Joins a message queued later onto the one already waiting, so both are sent
  * in one turn, in the order they were queued. Text is separated by a blank
  * line and attachments keep their order. The later message's send options win:
- * they are the composer settings the user chose most recently.
+ * they are the composer settings the user chose most recently. `joinHeldWork`
+ * is the exception: it stays only when both messages carry it, so a refused
+ * steer cannot send a waiting message past background work it was to wait for.
  */
 function mergeQueuedMessages(earlier: QueuedChatMessage, later: QueuedChatMessage): QueuedChatMessage {
-  const options = later.options ?? earlier.options;
+  let options = later.options ?? earlier.options;
+  if (options && (earlier.options?.joinHeldWork !== true || later.options?.joinHeldWork !== true)) {
+    const { joinHeldWork: _joinHeldWork, ...waitingOptions } = options;
+    options = waitingOptions;
+  }
   return {
     content: [earlier.content, later.content].filter((part) => part.trim()).join('\n\n'),
     ...(options ? { options } : {}),
