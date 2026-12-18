@@ -4,6 +4,10 @@ export { providerMcpService } from './services/mcp.service.js';
 export { providerCapabilitiesService } from './services/provider-capabilities.service.js';
 export { providerRuntimeService } from './services/provider-runtime.service.js';
 
+// providerTokenUsageService: used by the idle-compaction module to read how large
+// an idle session's context is before compacting it.
+export { providerTokenUsageService } from './services/provider-token-usage.service.js';
+
 // providerModelsService: used by Commands to list models and resolve the active session model.
 export { providerModelsService } from './services/provider-models.service.js';
 

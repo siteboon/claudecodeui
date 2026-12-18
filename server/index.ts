@@ -48,6 +48,7 @@ import {
     initializeScheduledMessageDispatcher,
     scheduledMessagesRoutes,
 } from './modules/scheduled-messages/index.js';
+import { closeIdleCompaction, initializeIdleCompaction } from './modules/idle-compaction/index.js';
 import browserUseRoutes from './modules/browser-use/browser-use.routes.js';
 import { assetsRoutes } from './modules/assets/index.js';
 import { fileTreeRoutes } from './modules/file-tree/index.js';
@@ -416,6 +417,9 @@ async function startServer() {
             // Sends anything that came due while the server was not running,
             // then keeps polling.
             initializeScheduledMessageDispatcher(providerRuntimeService);
+            // Compacts idle Claude chats shortly before their prompt cache
+            // expires, through the same detached-turn path.
+            initializeIdleCompaction(providerRuntimeService);
 
             // Start server-side plugin processes for enabled plugins
             startEnabledPluginServers().catch(err => {
@@ -425,6 +429,7 @@ async function startServer() {
 
         await closeSessionsWatcher();
         closeScheduledMessageDispatcher();
+        closeIdleCompaction();
         // Clean up plugin processes on shutdown
         const shutdownRuntimeServices = async () => {
             keepAwakeService.shutdown();

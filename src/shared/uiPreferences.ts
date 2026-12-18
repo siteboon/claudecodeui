@@ -18,6 +18,12 @@ export type UiPreferences = {
   voiceEnabled: boolean;
   /** Says the project and session name after the notification sound. */
   speakSessionNames: boolean;
+  /**
+   * Lets the server compact an idle Claude chat shortly before its one-hour
+   * prompt cache expires, as Claude Code does in the terminal. Read by the
+   * server's idle-compaction module from the stored preference.
+   */
+  idleCompaction: boolean;
 };
 
 export type UiPreferenceKey = keyof UiPreferences;
@@ -34,6 +40,7 @@ const DEFAULTS: UiPreferences = {
   keepProjectsExpanded: false,
   voiceEnabled: false,
   speakSessionNames: false,
+  idleCompaction: true,
 };
 
 const PREFERENCE_KEYS = Object.keys(DEFAULTS) as UiPreferenceKey[];
