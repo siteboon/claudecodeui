@@ -451,6 +451,10 @@ export function mapCliOptionsToSDK(options: AnyRecord = {}) {
 
   sdkOptions.settingSources = ['project', 'user', 'local'];
 
+  // Text arrives as it is written: the SDK emits partial-message events
+  // (`stream_event`), which `queryClaudeSDK` forwards as `stream_delta`.
+  sdkOptions.includePartialMessages = true;
+
   // The SDK resumes with the provider-native session id, never the app id.
   // `resumeFromScratch` is set when the very first prompt of a conversation was
   // edited: there is nothing before it to resume through, so the turn has to
@@ -1631,6 +1635,9 @@ async function queryClaudeSDK(
 
     // Process streaming messages
     console.log('Starting async generator loop for session:', capturedSessionId || 'NEW');
+    // Whether `stream_delta` frames have gone out for a text block the client
+    // has not yet been told is finished.
+    let textStreamOpen = false;
     for await (const rawMessage of queryInstance) {
       const message = rawMessage as AnyRecord;
       // Capture session ID from first message
@@ -1651,6 +1658,34 @@ async function queryClaudeSDK(
         }
       } else {
         // session_id already captured
+      }
+
+      // Partial-message events. The SDK wraps each Anthropic stream event as
+      // `{ type: 'stream_event', event }`; the text deltas of the main thread
+      // go out as `stream_delta`, which the client already buffers into one
+      // growing row. The CLI emits the complete `assistant` message before the
+      // block's own `content_block_stop`, so the streamed row is closed with
+      // `stream_end` when that message arrives, ahead of its `text` row, which
+      // the client then folds into the streamed one. Subagent traffic
+      // (`parent_tool_use_id`) is not streamed: its rows belong in the card of
+      // the call that started it. Nothing else in a stream event is needed.
+      if (message.type === 'stream_event') {
+        const event = (message.event ?? {}) as AnyRecord;
+        if (
+          !message.parent_tool_use_id
+          && event.type === 'content_block_delta'
+          && event.delta?.type === 'text_delta'
+          && typeof event.delta.text === 'string'
+          && event.delta.text
+        ) {
+          textStreamOpen = true;
+          ws.send(createNormalizedMessage({ kind: 'stream_delta', content: event.delta.text, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+        }
+        continue;
+      }
+      if (textStreamOpen && message.type === 'assistant' && !message.parent_tool_use_id) {
+        textStreamOpen = false;
+        ws.send(createNormalizedMessage({ kind: 'stream_end', sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
       }
 
       // The follow-up turn for unread steered messages has started; its own

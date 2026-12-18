@@ -149,8 +149,8 @@ reload can make the transcript look completely different from what streamed.
 | Kind | Claude | Codex | Cursor | OpenCode |
 | --- | --- | --- | --- | --- |
 | `text` | yes, whole assistant messages | yes | history only | yes, one per finished `text` part |
-| `stream_delta` | **no** | **no** | yes, one per assistant chunk | **no** |
-| `stream_end` | **no** | **no** | **never** | yes, from `step-finish` parts |
+| `stream_delta` | yes, one per main-thread text delta | **no** | yes, one per assistant chunk | **no** |
+| `stream_end` | yes, before the complete `text` of a streamed block | **no** | **never** | yes, from `step-finish` parts |
 | `thinking` | yes | yes | history only | yes, from finished `reasoning` parts |
 | `tool_use` | yes | yes | history only | yes, once the call has finished |
 | `tool_result` | yes, a separate frame | yes, a separate frame | history only | **never** — attached to the `tool_use` frame instead |
@@ -161,14 +161,16 @@ reload can make the transcript look completely different from what streamed.
 
 Two entries deserve the emphasis:
 
-**Claude does not stream deltas today.** `claude-sessions.provider.ts:684` does contain a
-branch that turns `content_block_delta` into a `stream_delta`, which is why the opposite
-is widely believed. That branch is unreachable: `mapCliOptionsToSDK` in
-`claude-runtime.provider.js` builds its options object from scratch and never sets
-`includePartialMessages`, which the SDK defaults to false — and even with it enabled the
-SDK wraps partial events as `{ type: 'stream_event', event: … }`, a shape the branch does
-not match. What arrives live is one complete `text` row per assistant message, so a long
-Claude reply appears in whole paragraphs, not character by character.
+**Claude streams text deltas from the runtime, not the normalizer.** `mapCliOptionsToSDK` sets
+`includePartialMessages`, and the SDK then wraps every Anthropic stream event as
+`{ type: 'stream_event', event: … }`. `queryClaudeSDK` turns the main thread's `text_delta`
+events into `stream_delta` frames and drops the rest of the stream events. The CLI sends the
+complete `assistant` message *before* that block's `content_block_stop`, so the runtime sends
+`stream_end` when the complete message arrives; the client finalises the streamed row and
+`dedupeAdjacentAssistantEchoes` folds the identical `text` row that follows into it. Subagent
+traffic (`parent_tool_use_id`) is not streamed, and neither is thinking: both still arrive as
+whole rows. The `content_block_delta` branch in `claude-sessions.provider.ts` never sees these
+events, because the runtime consumes them first.
 
 **Cursor emits `stream_delta` and never `stream_end`.** There is no `stream_end` anywhere
 under `list/cursor/`. On Cursor the streaming placeholder is only ever finalised by the
