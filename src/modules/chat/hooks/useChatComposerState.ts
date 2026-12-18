@@ -1829,7 +1829,7 @@ export function useChatComposerState({
         event.key === 'ArrowRight'
         && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
         && promptSuggestion
-        && !inputValueRef.current
+        && !inputValueRef.current.trim()
       ) {
         event.preventDefault();
         applyPromptSuggestion();

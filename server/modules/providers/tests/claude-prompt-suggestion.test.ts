@@ -197,3 +197,36 @@ test('a blank suggestion is neither forwarded nor kept', async () => {
     assert.equal(promptSuggestionsService.get(SESSION_ID), null);
   });
 });
+
+test('a blank suggestion ends the wait for one', async () => {
+  await withRun({ promptSuggestions: true }, async ({ script, sent }) => {
+    script.emit(init());
+    script.emit(result());
+    await waitFor(() => sent.some((message) => message.kind === 'complete'));
+    await settle();
+    assert.equal(promptSuggestionsService.isPending(SESSION_ID), true);
+    script.emit(suggestion('   '));
+    await waitFor(() => script.released());
+    assert.equal(promptSuggestionsService.isPending(SESSION_ID), false);
+  });
+});
+
+test('an earlier run\'s grace timer does not end a later turn\'s wait', async () => {
+  // Turn A finishes and waits; the run then ends (the stream closes) before
+  // its grace period is over.
+  await withRun({ promptSuggestions: true }, async ({ script, sent }) => {
+    script.emit(init());
+    script.emit(result());
+    await waitFor(() => sent.some((message) => message.kind === 'complete'));
+    await settle();
+  }, 150);
+  // Turn B of the same session is waiting for its own suggestion when A's
+  // timer would have fired.
+  promptSuggestionsService.markPending(SESSION_ID);
+  try {
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    assert.equal(promptSuggestionsService.isPending(SESSION_ID), true);
+  } finally {
+    promptSuggestionsService.clear(SESSION_ID);
+  }
+});

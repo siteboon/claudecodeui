@@ -122,6 +122,18 @@ test('→ with text in the input moves the caret as usual', async () => {
   assert.equal(view.result.current.input, 'my own words');
 });
 
+test('→ in an input holding only spaces also takes the suggestion', async () => {
+  const view = renderComposer(vi.fn());
+  await waitFor(() => assert.equal(view.result.current.promptSuggestion, 'Run the tests'));
+  await act(async () => { view.result.current.setInput('  '); });
+
+  const right = keyEvent('ArrowRight');
+  await act(async () => { view.result.current.handleKeyDown(right.event); });
+
+  assert.equal(right.prevented(), true);
+  assert.equal(view.result.current.input, 'Run the tests');
+});
+
 test('Tab still cycles the permission mode while a suggestion is offered', async () => {
   const cyclePermissionMode = vi.fn();
   const view = renderHook(() => useChatComposerState({
