@@ -201,12 +201,14 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       const handle = await open(filePath, 'r');
       try {
         const { size } = await handle.stat();
-        const start = Math.max(0, size - PROVIDER_TITLE_TAIL_BYTES);
+        // One byte more than the tail: when that byte is a line break, the tail
+        // starts on a whole row, and the cut below keeps it.
+        const start = Math.max(0, size - PROVIDER_TITLE_TAIL_BYTES - 1);
         const buffer = Buffer.alloc(size - start);
         await handle.read(buffer, 0, buffer.length, start);
         content = buffer.toString('utf8');
         if (start > 0) {
-          // The tail starts inside a row; drop that partial row.
+          // Drop what is left of the row the read started in.
           content = content.slice(content.indexOf('\n') + 1);
         }
       } finally {

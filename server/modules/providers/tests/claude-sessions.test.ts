@@ -2396,3 +2396,24 @@ test('the title is found at the end of a transcript far longer than the part tha
     assert.equal(sessionsDb.getSessionById('app-session-1')?.custom_name, 'The latest title');
   });
 });
+
+test('a title row that starts exactly where the read tail starts is kept', { concurrency: false }, async () => {
+  // The read covers the last 2 MB. The rename is its very first row, and the
+  // generated title after it must not win because the rename was cut off.
+  const tailBytes = 2 * 1024 * 1024;
+  const rename = JSON.stringify({ type: 'custom-title', customTitle: 'Issue sweep', sessionId: 'test-session-1' });
+  const generated = JSON.stringify({ type: 'ai-title', aiTitle: 'Triage open GitHub issues', sessionId: 'test-session-1' });
+  const reply = (text: string) => JSON.stringify({ type: 'assistant', sessionId: 'test-session-1', text });
+
+  await withAppStartedSession([reply('before the tail')], async ({ transcriptPath, synchronizer }) => {
+    const head = `${(await readFile(transcriptPath, 'utf8')).trimEnd()}\n`;
+    const fixedBytes = Buffer.byteLength(`${rename}\n${reply('')}\n${generated}\n`);
+    const tail = `${rename}\n${reply('x'.repeat(tailBytes - fixedBytes))}\n${generated}\n`;
+    assert.equal(Buffer.byteLength(tail), tailBytes);
+    await writeFile(transcriptPath, head + tail);
+
+    await synchronizer.synchronizeFile(transcriptPath);
+
+    assert.equal(sessionsDb.getSessionById('app-session-1')?.custom_name, 'Issue sweep');
+  });
+});
