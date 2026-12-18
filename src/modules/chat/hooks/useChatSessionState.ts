@@ -572,14 +572,17 @@ export function useChatSessionState({
     // Rows also grow after they are on screen (highlighting, fonts, images), and
     // the browser's scroll anchoring then shifts the view down by part of that
     // growth and reports it as a scroll. That leaves a gap below, but the reader
-    // has not moved, so it must not stop the following.
+    // has not moved, so it must not stop the following. Without a recorded
+    // position there is no growth to speak of, and the scroll is the reader's.
     const grewBy = container.scrollHeight - previousPosition.height;
     const shiftedBy = container.scrollTop - previousPosition.top;
-    const isLayoutShift = grewBy > 0 && shiftedBy >= 0 && shiftedBy <= grewBy;
+    const isLayoutShift = previousPosition.height > 0 && grewBy > 0 && shiftedBy >= 0 && shiftedBy <= grewBy;
     setIsUserScrolledUp((wasScrolledUp) => {
       if (isLayoutShift && !restsOnBottom) return wasScrolledUp;
       if (!nearBottom || (movedUp && !restsOnBottom)) return true;
-      if (movedDown || restsOnBottom) return false;
+      // Still on the edge but on the way up is the start of a jump to an
+      // earlier row (revealMessage), which has already stopped the following.
+      if (movedDown || (restsOnBottom && !movedUp)) return false;
       return wasScrolledUp;
     });
     scrollPositionRef.current = {
@@ -1238,7 +1241,15 @@ export function useChatSessionState({
       // timestamp), or the first attempt scrolls to an unrelated row and the
       // retries never run.
       const element = container ? findRenderedMessageElement(container, message.timestamp, remaining === 0) : null;
-      if (element) {
+      if (container && element) {
+        // Jumping to an earlier row leaves the bottom on purpose. The smooth
+        // scroll reports its first movement only a frame or two later, and text
+        // streaming in before that would pin the view back and cancel it.
+        const paneTop = container.getBoundingClientRect().top;
+        const rowBox = element.getBoundingClientRect();
+        const rowOffset = rowBox.top + rowBox.height / 2 - paneTop - container.clientHeight / 2;
+        const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+        if (distanceFromBottom - rowOffset > BOTTOM_REST_TOLERANCE_PX) setIsUserScrolledUp(true);
         element.scrollIntoView({ behavior: 'smooth', block: 'center' });
         return;
       }

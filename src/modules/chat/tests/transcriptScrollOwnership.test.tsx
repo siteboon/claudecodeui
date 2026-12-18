@@ -388,6 +388,75 @@ describe('following a row that grows in place', () => {
     assert.equal(result.current.isUserScrolledUp, true);
   });
 
+  it('takes a scroll for the reader\'s when no earlier position is known', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, [buildMessage(0, '2026-01-01T00:00:00.000Z')]]]);
+    const { result } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store: createStore(messages),
+    });
+    // Attached after the last render, so the hook has not recorded a position.
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    container.element.scrollTop = 1000;
+
+    await act(async () => {
+      await result.current.handleScroll();
+    });
+
+    assert.equal(result.current.isUserScrolledUp, true);
+  });
+
+  /** Puts a row into the pane, `fromBottom` px above the bottom edge of the content, and jumps to it. */
+  async function revealRowAbove(session: Awaited<ReturnType<typeof openStreamingSession>>, fromBottom: number) {
+    const { container, result } = session;
+    const prompt = result.current.chatMessages[0];
+    const row = document.createElement('div');
+    row.setAttribute('data-message-timestamp', String(prompt.timestamp));
+    const scrollIntoView = vi.fn();
+    row.scrollIntoView = scrollIntoView;
+    row.getBoundingClientRect = () => (
+      { top: container.scrollHeight - fromBottom - container.element.scrollTop, height: 40 } as DOMRect
+    );
+    container.element.appendChild(row);
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      callback(0);
+      return 0;
+    });
+
+    await act(async () => {
+      result.current.revealMessage(prompt);
+    });
+    assert.equal(scrollIntoView.mock.calls.length, 1);
+  }
+
+  it('does not cancel a jump to an earlier row when text streams in before the jump moves', async () => {
+    const session = await openStreamingSession();
+    const { container, result, stream } = session;
+    await act(async () => {
+      container.userScrollTo(5000 - 500);
+    });
+    container.writes.length = 0;
+
+    await revealRowAbove(session, 4000);
+    stream('The first words, and more');
+    // The smooth scroll starts slowly: one pixel is still on the bottom edge.
+    await act(async () => {
+      container.userScrollTo(5000 - 500 - 1);
+    });
+    stream('The first words, and more, and more again');
+
+    assert.deepEqual(container.writes, [], 'the view must be left to the jump');
+    assert.equal(result.current.isUserScrolledUp, true);
+  });
+
+  it('keeps following after a jump to a row that is in view at the bottom', async () => {
+    const session = await openStreamingSession();
+
+    await revealRowAbove(session, 100);
+
+    assert.equal(session.result.current.isUserScrolledUp, false);
+  });
+
   it('follows again once the reader scrolls back down to the bottom', async () => {
     const { container, result, stream } = await openStreamingSession();
 
