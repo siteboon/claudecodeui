@@ -245,6 +245,10 @@ function emptyCodexTokenUsage(): TokenUsageResult {
  * window currently holds. Summing turns would count the same cached prefix
  * once per turn.
  *
+ * Right after a compaction no assistant turn describes the shrunken context
+ * yet, so the boundary's own post-compaction count is reported until the next
+ * reply is recorded.
+ *
  * The total is the window the SDK reported for the session when there is one,
  * and the CONTEXT_WINDOW setting otherwise.
  */
@@ -264,6 +268,18 @@ export function summarizeClaudeTokenUsage(
     // conversation's; reading one makes the counter drop to the subagent's
     // number and bounce back on the next main-thread turn.
     if (entry?.isSidechain === true) {
+      continue;
+    }
+
+    // A compaction newer than every assistant turn means the turn found below
+    // it is the request that filled the window, which the summary has since
+    // replaced. The boundary records what the context holds afterwards.
+    if (entry?.type === 'system' && entry.subtype === 'compact_boundary') {
+      const postCompactionTokens = readUsageNumber(entry.compactMetadata?.postTokens);
+      if (postCompactionTokens > 0) {
+        inputTokens = postCompactionTokens;
+        break;
+      }
       continue;
     }
 
