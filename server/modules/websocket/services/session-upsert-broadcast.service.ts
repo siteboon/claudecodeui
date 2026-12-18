@@ -39,6 +39,10 @@ async function buildSessionUpsertedEvent(
 
   return {
     kind: 'session_upserted',
+    // The filesystem watcher can index the copied transcript again after
+    // creation. Activity written after the fork keeps its regular semantics.
+    ...(row.forked_from_session_id && Date.parse(row.updated_at) <= Date.parse(row.created_at)
+      ? { forkCreated: true } : {}),
     sessionId: row.session_id,
     providerSessionId: row.provider_session_id ?? null,
     // The column is a plain TEXT and typed as `string` on the row, but only
@@ -65,11 +69,13 @@ async function buildSessionUpsertedEvent(
   };
 }
 
-/** Announces one session. Used by the chat run registry when a run reports its provider-native id. */
-export async function broadcastSessionUpserted(sessionIdOrProviderSessionId: string): Promise<void> {
+/** Announces one session. Fork creation publishes the sidebar entry without signaling new transcript activity. */
+export async function broadcastSessionUpserted(
+  sessionIdOrProviderSessionId: string, options?: { forkCreated: true },
+): Promise<void> {
   const event = await buildSessionUpsertedEvent(sessionIdOrProviderSessionId);
   if (event) {
-    broadcastToConnectedClients(JSON.stringify(event));
+    broadcastToConnectedClients(JSON.stringify({ ...event, ...options }));
   }
 }
 

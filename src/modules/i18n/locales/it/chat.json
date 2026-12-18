@@ -175,6 +175,7 @@
       "sessionMessages": "Caricamento messaggi della sessione..."
     },
     "messages": {
+      "newMessages": "Nuovi messaggi",
       "showingOf": "Visualizzati {{shown}} di {{total}} messaggi",
       "scrollToLoad": "Scorri in alto per caricare altri",
       "showingLast": "Visualizzati ultimi {{count}} messaggi ({{total}} totali)",

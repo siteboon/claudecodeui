@@ -232,6 +232,7 @@
       "sessionMessages": "Cargando mensajes de la sesión..."
     },
     "messages": {
+      "newMessages": "Mensajes nuevos",
       "showingOf": "Mostrando {{shown}} de {{total}} mensajes",
       "scrollToLoad": "Desplázate hacia arriba para cargar más",
       "showingLast": "Mostrando los últimos {{count}} mensajes ({{total}} en total)",

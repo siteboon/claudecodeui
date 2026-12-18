@@ -3,17 +3,19 @@ import type { MutableRefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { api } from '@/shared/api';
-import type { MarkSessionIdle, SessionActivityMap,Project,ProjectSession,LLMProvider,NormalizedMessage,ChatMessage,DiffCalculator } from '@/shared/types';
+import { useUnreadResponseNavigation } from '@/modules/chat/hooks/useUnreadResponseNavigation';
+import type { MarkSessionIdle, SessionActivityMap,Project,ProjectSession,LLMProvider,NormalizedMessage,ChatMessage,PendingPermissionRequest,DiffCalculator } from '@/shared/types';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
 import { createMessageHistoryRefreshCoordinator } from '@/modules/chat/utils/messageHistoryRefreshCoordinator';
 import { createCachedDiffCalculator } from '@/modules/chat/utils/messageTransforms';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
+import { getMessageKeys } from '@/modules/chat/utils/messageKeys';
 import { findSearchTargetIndex, hasCertainQuoteSource, resolveSearchWindowSize } from '@/modules/chat/utils/searchTargetLocator';
-import { readSelectedProvider } from '@/shared/selectedProvider';
 import { toServerTimeMs } from '@/shared/serverClock';
 import type { SearchTarget } from '@/modules/chat/utils/searchTargetLocator';
 import { takePendingQuoteJump } from '@/modules/chat/utils/quoteReply';
+import { readSelectedProvider } from '@/shared/selectedProvider';
 import { sideQuestionStore, useSideQuestions } from '@/modules/chat/hooks/useSideQuestions';
 import { mergeSideQuestions } from '@/modules/chat/utils/sideQuestions';
 
@@ -30,17 +32,17 @@ const SEARCH_TARGET_CONTEXT_MESSAGES = 20;
 const SEARCH_SCROLL_RETRIES = 20;
 const SEARCH_SCROLL_RETRY_DELAY_MS = 150;
 
-/**
- * Finds the rendered row for a resolved search target.
- *
- * Only an exact timestamp match counts while retries remain: the widened window
- * may not be committed yet, and accepting the nearest row then would scroll to
- * an arbitrary message and flash the highlight on it — the silent wrong answer
- * this rewrite exists to remove. `allowNearest` is used on the final attempt
- * because a hit on the second or later call of a collapsed tool group has no row
- * of its own; groupConsecutiveTools stamps the group with the run's FIRST
- * timestamp, so the group row is the nearest, not an exact, match.
- */
+/** Finds an exact search target even when its tool group is collapsed or unmounted. */
+function findRenderedSearchTarget(container: HTMLElement, key: string): HTMLElement | undefined {
+  const rows = container.querySelectorAll<HTMLElement>('[data-message-key], [data-group-message-keys]');
+  for (const row of rows) {
+    const { messageKey, groupMessageKeys } = row.dataset;
+    if (messageKey === key || (groupMessageKeys && (JSON.parse(groupMessageKeys) as string[]).includes(key))) return row;
+  }
+  return undefined;
+}
+
+/** Finds a timestamp anchor for explicit reveal, with a fallback for collapsed rows. */
 function findRenderedMessageElement(
   container: HTMLElement,
   timestamp: unknown,
@@ -95,6 +97,7 @@ export function visibleCountToReveal(total: number, index: number, current: numb
 }
 
 type UseChatSessionStateArgs = {
+  pendingPermissionRequests?: PendingPermissionRequest[];
   isActive: boolean;
   selectedProject: Project | null;
   selectedSession: ProjectSession | null;
@@ -221,6 +224,7 @@ export function useChatSessionState({
   sendMessage,
   externalMessageUpdate,
   newSessionTrigger,
+  pendingPermissionRequests,
   processingSessions,
   onSessionIdle,
   resetStreamingState,
@@ -231,29 +235,69 @@ export function useChatSessionState({
   const { t } = useTranslation('chat');
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(selectedSession?.id || null);
   const [isLoadingSessionMessages, setIsLoadingSessionMessages] = useState(false);
-  const [isLoadingMoreMessages, setIsLoadingMoreMessages] = useState(false);
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [totalMessages, setTotalMessages] = useState(0);
   const [isUserScrolledUp, setIsUserScrolledUp] = useState(false);
   const [tokenBudget, setTokenBudget] = useState<Record<string, unknown> | null>(null);
   const [visibleMessageCount, setVisibleMessageCount] = useState(INITIAL_VISIBLE_MESSAGES);
   const [allMessagesLoaded, setAllMessagesLoaded] = useState(false);
-  const [isLoadingAllMessages, setIsLoadingAllMessages] = useState(false);
-  const [loadAllJustFinished, setLoadAllJustFinished] = useState(false);
-  const [showLoadAllOverlay, setShowLoadAllOverlay] = useState(false);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const wasNearTopRef = useRef(false);
-  // The sidebar-search hit this transcript still owes the user a scroll to.
-  // State rather than a ref because resolving it widens the render window,
-  // and it is cleared once the row is on screen or the retries run out.
-  const [searchTarget, setSearchTarget] = useState<SearchTarget | null>(null);
+  // Pending history and quote jumps belong to the visit that started them, including A → B → A.
+  const selectedSessionId = selectedSession?.id;
+  const selectedProjectId = selectedProject?.projectId;
+  const historyVisit = useMemo(() => ({}), [isActive, selectedSessionId, selectedProjectId, sessionStore]);
+  const activeSessionId = selectedSessionId || currentSessionId || null;
+  const searchSnippet = selectedSession?.__searchTargetSnippet;
+  const searchTimestamp = selectedSession?.__searchTargetTimestamp;
+  const searchRequestId = selectedSession?.__searchTargetId;
+  const sidebarSearch = useMemo<{ sessionId: string; target: SearchTarget } | null>(() => {
+    if (!selectedSession?.id || typeof searchSnippet !== 'string' || !searchSnippet) return null;
+    return {
+      sessionId: selectedSession.id,
+      target: {
+        snippet: searchSnippet,
+        timestamp: typeof searchTimestamp === 'string' ? searchTimestamp : undefined,
+      },
+    };
+  }, [selectedSession?.id, searchRequestId, searchSnippet, searchTimestamp]);
+  // A quote jump supersedes the current sidebar target for this visit only.
+  const [quoteJump, setQuoteJump] = useState<{
+    visit: typeof historyVisit;
+    sidebarSearch: typeof sidebarSearch;
+    sessionId: string;
+    target: SearchTarget;
+    onEntry: boolean;
+  } | null>(null);
+  const quoteSelection = quoteJump?.visit === historyVisit
+    && quoteJump.sessionId === activeSessionId && quoteJump.sidebarSearch === sidebarSearch ? quoteJump : null;
+  const searchSelection = quoteSelection ?? sidebarSearch;
+  useLayoutEffect(() => {
+    if (!isActive || !selectedSessionId || sidebarSearch) return;
+    const target = takePendingQuoteJump(selectedSessionId);
+    if (target) setQuoteJump({ visit: historyVisit, sidebarSearch, sessionId: selectedSessionId, target, onEntry: true });
+  }, [historyVisit, isActive, selectedSessionId, sidebarSearch]);
+  // Full history belongs to the user's search selection. Effect restarts
+  // while the same search is pending must join its existing request.
+  const activeSearchRef = useRef(searchSelection);
+  activeSearchRef.current = searchSelection;
+  const searchHistoryRef = useRef<{
+    selection: NonNullable<typeof searchSelection>;
+    revision?: number;
+    signal?: AbortSignal;
+    request: ReturnType<SessionStore['fetchFromServer']>;
+  } | null>(null);
+  // Completing a quote must not make a previous sidebar result pending again.
+  const [settledSearch, setSettledSearch] = useState<{
+    sidebar: typeof sidebarSearch;
+    quote: typeof quoteSelection;
+  }>({ sidebar: null, quote: null });
+  const searchNavigation = quoteSelection
+    ? settledSearch.quote !== quoteSelection
+    : Boolean(sidebarSearch && settledSearch.sidebar !== sidebarSearch);
   const searchScrollActiveRef = useRef(false);
-  /**
-   * The pending step of the search-jump retry chain, so a session change can
-   * cancel a jump that belongs to the transcript the user just left.
-   */
-  const searchScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  searchScrollActiveRef.current = searchNavigation;
   /**
    * `isUserScrolledUp` readable from a timer callback. Both deferred
    * scroll-to-bottom calls are armed while the user is at the bottom and fire
@@ -261,16 +305,63 @@ export function useChatSessionState({
    * time, a scroll-up inside that window is silently undone.
    */
   const isUserScrolledUpRef = useRef(false);
-  const isLoadingMoreRef = useRef(false);
   const allMessagesLoadedRef = useRef(false);
   const topLoadLockRef = useRef(false);
   const pendingScrollRestoreRef = useRef<ScrollRestoreState | null>(null);
+  // An explicit jump supersedes the captured anchor of a pending history load.
+  const scrollRestoreRevisionRef = useRef(0);
   const pendingInitialScrollRef = useRef(true);
   const messagesOffsetRef = useRef(0);
   const scrollPositionRef = useRef({ height: 0, top: 0 });
   const loadAllFinishedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadAllOverlayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastLoadedSessionKeyRef = useRef<string | null>(null);
+  const historyVisitRef = useRef<typeof historyVisit | null>(null);
+  // Leaving a visit aborts its network requests so the next visit can use the store queue.
+  const historyAbortRef = useRef<AbortController | null>(null);
+  // The overlay and its success state are visible only on the visit that opened them.
+  const [loadAllOverlay, setLoadAllOverlay] = useState<{
+    visit: typeof historyVisit;
+    phase: 'offer' | 'loading' | 'finished';
+  } | null>(null);
+  const loadAllPhase = loadAllOverlay?.visit === historyVisit ? loadAllOverlay.phase : null;
+  const isLoadingAllMessages = loadAllPhase === 'loading';
+  // An explicit full load can queue behind pagination without allowing duplicate clicks.
+  const fullHistoryVisitRef = useRef<typeof historyVisit | null>(null);
+  const loadAllJustFinished = loadAllPhase === 'finished';
+  const showLoadAllOverlay = loadAllPhase !== null;
+  // Keep a visit's paging request from blocking a later visit.
+  const isLoadingMoreRef = useRef<typeof historyVisit | null>(null);
+  const [loadingOlderVisit, setLoadingOlderVisit] = useState<typeof historyVisit | null>(null);
+  const isLoadingMoreMessages = loadingOlderVisit === historyVisit;
+  const bottomFollowOwner = useMemo(() => ({}), [historyVisit, searchSelection]);
+  const bottomFollowOwnerRef = useRef(bottomFollowOwner);
+  useLayoutEffect(() => {
+    bottomFollowOwnerRef.current = bottomFollowOwner;
+    scrollRestoreRevisionRef.current++;
+    pendingScrollRestoreRef.current = null;
+  }, [bottomFollowOwner]);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    historyVisitRef.current = historyVisit;
+    historyAbortRef.current = controller;
+    wasNearTopRef.current = false;
+    topLoadLockRef.current = false;
+    if (loadAllOverlayTimerRef.current !== null) clearTimeout(loadAllOverlayTimerRef.current);
+    if (loadAllFinishedTimerRef.current !== null) clearTimeout(loadAllFinishedTimerRef.current);
+    loadAllOverlayTimerRef.current = null;
+    loadAllFinishedTimerRef.current = null;
+    return () => {
+      controller.abort();
+      historyVisitRef.current = null;
+      historyAbortRef.current = null;
+    };
+  }, [historyVisit]);
+  const initialHistoryRequestRef = useRef<{ visit: typeof historyVisit } | null>(null);
+  // An explicit reveal suspends receipts until its own scroll lands.
+  const [pendingReveal, setPendingReveal] = useState<{ sessionId: string | null } | null>(null);
+  // Delayed scroll writes must respect a reveal before its React state commits.
+  const revealRequestRef = useRef<{ sessionId: string | null; visit: typeof historyVisit } | null>(null);
   /**
    * Tracks the last processed value from `useProjectsState.newSessionTrigger`.
    *
@@ -307,8 +398,10 @@ export function useChatSessionState({
      * - No coupling to unrelated external update signals.
      */
     resetStreamingState();
+    initialHistoryRequestRef.current = null;
     setCurrentSessionId(null);
     setPendingUserMessage(null);
+    setIsLoadingSessionMessages(false);
     messagesOffsetRef.current = 0;
     setHasMoreMessages(false);
     setTotalMessages(0);
@@ -317,12 +410,8 @@ export function useChatSessionState({
     setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
     setAllMessagesLoaded(false);
     allMessagesLoadedRef.current = false;
-    setIsLoadingAllMessages(false);
-    setLoadAllJustFinished(false);
-    setShowLoadAllOverlay(false);
-    setSearchTarget(null);
+    setLoadAllOverlay(null);
     wasNearTopRef.current = false;
-    searchScrollActiveRef.current = false;
     topLoadLockRef.current = false;
     pendingScrollRestoreRef.current = null;
     pendingInitialScrollRef.current = true;
@@ -342,7 +431,6 @@ export function useChatSessionState({
   /*  Derive processing state for the viewed session                  */
   /* ---------------------------------------------------------------- */
 
-  const activeSessionId = selectedSession?.id || currentSessionId || null;
 
   // The activity indicator always reflects the latest status of the session
   // being viewed — never stale local UI state from the last time it was
@@ -367,15 +455,20 @@ export function useChatSessionState({
     async () => true,
   );
   latestRefreshExecutorRef.current = async (sessionId: string) => {
-    const result = await sessionStore.refreshLatestFromServer(sessionId, {
-      limit: SESSION_MESSAGES_PAGE_SIZE,
-      canRequest: () => (
-        isActiveRef.current
-        && activeSessionIdRef.current === sessionId
-      ),
-    });
+    const signal = historyAbortRef.current?.signal;
+    const canRequest = () => isActiveRef.current && activeSessionIdRef.current === sessionId;
+    const options = { limit: SESSION_MESSAGES_PAGE_SIZE, signal, canRequest };
+    const pendingEdit = sessionStore.getSessionSlot(sessionId)?._pendingHistoryEdit;
+    let result = await sessionStore.refreshLatestFromServer(sessionId, options);
+    // Retry a transient failure while the edit and visit still own this
+    // read. A newer edit needs its own terminal signal, and a lasting
+    // failure exposes the transcript's existing Retry action.
+    for (let attempt = 0; attempt < 2 && result.deferred && pendingEdit?.ready
+      && canRequest() && !signal?.aborted && result.slot?._pendingHistoryEdit === pendingEdit; attempt++) {
+      result = await sessionStore.refreshLatestFromServer(sessionId, options);
+    }
     const slot = result.slot;
-    if (slot && activeSessionIdRef.current === sessionId) {
+    if (slot && !signal?.aborted && activeSessionIdRef.current === sessionId) {
       setHasMoreMessages(slot.hasMore);
       setTotalMessages(slot.total);
       messagesOffsetRef.current = slot.offset;
@@ -440,8 +533,11 @@ export function useChatSessionState({
   const storeMessages = activeSessionId ? sessionStore.getMessages(activeSessionId) : NO_MESSAGES;
   const sideQuestions = useSideQuestions(activeSessionId);
 
+  const activePendingQuestions = useMemo(() => pendingPermissionRequests?.filter(
+    (request) => request.sessionId === activeSessionId,
+  ), [activeSessionId, pendingPermissionRequests]);
   const chatMessages = useMemo(() => {
-    const all = normalizedToChatMessages(storeMessages);
+    const all = normalizedToChatMessages(storeMessages, !isProcessing, activePendingQuestions);
     // Show pending user message when no session data exists yet (new session, pre-backend-response)
     if (pendingUserMessage && all.length === 0) {
       return [pendingUserMessage];
@@ -453,7 +549,7 @@ export function useChatSessionState({
       hasOlder: hasMoreMessages,
       failedText: t('sideQuestion.failed'),
     });
-  }, [storeMessages, pendingUserMessage, sideQuestions, hasMoreMessages, t]);
+  }, [storeMessages, isProcessing, activePendingQuestions, pendingUserMessage, sideQuestions, hasMoreMessages, t]);
 
   /* ---------------------------------------------------------------- */
   /*  addMessage                                                       */
@@ -503,25 +599,31 @@ export function useChatSessionState({
   }, []);
 
   const loadOlderMessages = useCallback(
-    async (container: HTMLDivElement) => {
+    async (container: HTMLDivElement, restoreScroll = true, fromHistoryStart = false) => {
       if (!isActive) return false;
-      if (!container || isLoadingMoreRef.current || isLoadingMoreMessages) return false;
+      if (!container || isLoadingMoreRef.current === historyVisit || isLoadingMoreMessages
+        || fullHistoryVisitRef.current === historyVisit) return false;
       if (allMessagesLoadedRef.current) return false;
       if (!hasMoreMessages || !selectedSession || !selectedProject) return false;
 
-      isLoadingMoreRef.current = true;
-      setIsLoadingMoreMessages(true);
-      const requestScrollState = captureScrollRestoreState(container);
+      isLoadingMoreRef.current = historyVisit;
+      setLoadingOlderVisit(historyVisit);
+      const requestScrollState = restoreScroll ? captureScrollRestoreState(container) : null;
+      const scrollRestoreRevision = scrollRestoreRevisionRef.current;
+      const historyRevision = sessionStore.getSessionSlot(selectedSession.id)?._historyRevision;
+      const ownsRequest = () => historyVisitRef.current === historyVisit;
 
       try {
-        const result = await sessionStore.fetchMore(selectedSession.id, {
-          limit: SESSION_MESSAGES_PAGE_SIZE,
-          canRequest: () => (
-            isActiveRef.current
-            && activeSessionIdRef.current === selectedSession.id
-          ),
-        });
-        const { slot, prependedCount } = result;
+        const options = { canRequest: ownsRequest, signal: historyAbortRef.current?.signal };
+        const previousOffset = messagesOffsetRef.current;
+        const result = fromHistoryStart
+          ? { slot: await sessionStore.fetchFromServer(selectedSession.id, { ...options, limit: null }), prependedCount: 0 }
+          : await sessionStore.fetchMore(selectedSession.id, { ...options, limit: SESSION_MESSAGES_PAGE_SIZE });
+        if (!ownsRequest()) return false;
+        const { slot } = result;
+        if (!slot || slot._historyRevision !== historyRevision) return false;
+        if (fromHistoryStart && (slot.status !== 'idle' || slot.hasMore || slot._pendingHistoryEdit)) return false;
+        const prependedCount = fromHistoryStart ? Math.max(0, slot.offset - previousOffset) : result.prependedCount;
         setHasMoreMessages(slot.hasMore);
         setTotalMessages(slot.total);
         messagesOffsetRef.current = slot.offset;
@@ -537,12 +639,14 @@ export function useChatSessionState({
               clearTimeout(loadAllOverlayTimerRef.current);
               loadAllOverlayTimerRef.current = null;
             }
-            setShowLoadAllOverlay(false);
+            setLoadAllOverlay((overlay) => overlay?.phase === 'offer' ? null : overlay);
           }
           return false;
         }
 
-        pendingScrollRestoreRef.current = latestScrollRestoreState(container, requestScrollState);
+        if (requestScrollState && scrollRestoreRevisionRef.current === scrollRestoreRevision) {
+          pendingScrollRestoreRef.current = latestScrollRestoreState(container, requestScrollState);
+        }
         setVisibleMessageCount((prev) => prev + SESSION_MESSAGES_PAGE_SIZE);
         if (!slot.hasMore) {
           allMessagesLoadedRef.current = true;
@@ -551,15 +655,15 @@ export function useChatSessionState({
             clearTimeout(loadAllOverlayTimerRef.current);
             loadAllOverlayTimerRef.current = null;
           }
-          setShowLoadAllOverlay(false);
+          setLoadAllOverlay((overlay) => overlay?.phase === 'offer' ? null : overlay);
         }
         return true;
       } finally {
-        isLoadingMoreRef.current = false;
-        setIsLoadingMoreMessages(false);
+        if (isLoadingMoreRef.current === historyVisit) isLoadingMoreRef.current = null;
+        setLoadingOlderVisit((owner) => owner === historyVisit ? null : owner);
       }
     },
-    [hasMoreMessages, isActive, isLoadingMoreMessages, selectedProject, selectedSession, sessionStore],
+    [hasMoreMessages, historyVisit, isActive, isLoadingMoreMessages, selectedProject, selectedSession, sessionStore],
   );
 
   const handleScroll = useCallback(async () => {
@@ -577,14 +681,15 @@ export function useChatSessionState({
     const scrolledNearTop = container.scrollTop < 100;
 
     // "Load all" prompt: appear (with fade-in) when the user reaches the top
-    if (scrolledNearTop && hasMoreMessages && !allMessagesLoadedRef.current) {
+    if (scrolledNearTop && hasMoreMessages && !allMessagesLoadedRef.current
+      && !isLoadingAllMessages && loadAllPhase !== 'finished') {
       if (!wasNearTopRef.current) {
         wasNearTopRef.current = true;
         if (loadAllOverlayTimerRef.current) clearTimeout(loadAllOverlayTimerRef.current);
 
-        setShowLoadAllOverlay(true);
+        setLoadAllOverlay({ visit: historyVisit, phase: 'offer' });
         loadAllOverlayTimerRef.current = setTimeout(() => {
-          setShowLoadAllOverlay(false);
+          setLoadAllOverlay((overlay) => overlay?.visit === historyVisit && overlay.phase === 'offer' ? null : overlay);
           loadAllOverlayTimerRef.current = null;
         }, 2500);
       }
@@ -601,7 +706,44 @@ export function useChatSessionState({
       const didLoad = await loadOlderMessages(container);
       if (didLoad) topLoadLockRef.current = true;
     }
-  }, [hasMoreMessages, isActive, isNearBottom, loadOlderMessages]);
+  }, [hasMoreMessages, historyVisit, isActive, isLoadingAllMessages, isNearBottom, loadAllPhase, loadOlderMessages]);
+
+  const unreadSlot = activeSessionId ? sessionStore.getSessionSlot(activeSessionId) : null;
+  const unreadEdit = unreadSlot?._pendingHistoryEdit;
+  const { unreadIndex, blockBottomFollow, cancelUnreadLanding, retryUnreadPage: retryOlderUnreadPage } = useUnreadResponseNavigation({
+    sessionId: isActive ? activeSessionId : null,
+    messages: chatMessages,
+    containerRef: scrollContainerRef,
+    ready: Boolean(isActive && unreadSlot?.fetchedAt && unreadSlot.status !== 'loading'
+      && (!unreadEdit || (unreadEdit.localCut && !unreadEdit.ready))
+      && !isLoadingSessionMessages && lastLoadedSessionKeyRef.current === `${activeSessionId}:${selectedProject?.projectId}`),
+    hasMore: Boolean(unreadSlot?.hasMore),
+    localEdit: unreadEdit?.localReadPosition,
+    projectEditBoundary: unreadEdit?.projectReadBoundary,
+    reconciledEdit: unreadSlot?._reconciledHistoryEdit,
+    historyRevision: unreadSlot?._historyRevision,
+    historyOffset: unreadSlot?.offset,
+    canLoadOlder: !unreadEdit && hasMoreMessages && !isLoadingAllMessages && !isLoadingMoreMessages
+      && isLoadingMoreRef.current !== historyVisit,
+    searchNavigation,
+    revealPending: pendingReveal !== null && pendingReveal.sessionId === activeSessionId,
+    initialHistoryFailed: unreadSlot?.status === 'error' && !unreadSlot.fetchedAt && !isLoadingSessionMessages,
+    scrolledUp: isUserScrolledUp,
+    loadOlder: loadOlderMessages,
+    visibleMessageCount,
+    widenWindow: (count) => setVisibleMessageCount((current) => Math.max(current, count)),
+    onLanding: () => {
+      scrollRestoreRevisionRef.current++;
+      pendingScrollRestoreRef.current = null;
+      pendingInitialScrollRef.current = false;
+      isUserScrolledUpRef.current = !isNearBottom();
+      setIsUserScrolledUp(isUserScrolledUpRef.current);
+    },
+  });
+
+  const retryUnreadPage = isActive && activeSessionId && unreadSlot?._pendingHistoryEdit?.ready && unreadSlot.status === 'error'
+    ? () => { void requestLatestMessages(activeSessionId); }
+    : retryOlderUnreadPage;
 
   const wasChatActiveRef = useRef(isActive);
   useLayoutEffect(() => {
@@ -625,32 +767,15 @@ export function useChatSessionState({
       return;
     }
 
-    if (becameActive) {
+    if (becameActive && !searchNavigation && !blockBottomFollow.current && unreadIndex < 0) {
       container.scrollTop = isUserScrolledUp
         ? scrollPositionRef.current.top
         : container.scrollHeight;
     }
-  }, [chatMessages.length, isActive, isUserScrolledUp]);
+  }, [blockBottomFollow, chatMessages.length, isActive, isUserScrolledUp, searchNavigation, unreadIndex]);
 
   // Reset scroll/pagination state on session change
   useEffect(() => {
-    // A search jump belongs to the transcript it was requested against. Left
-    // armed across a session change it did two visible things to the session
-    // the user actually opened: the initial scroll bailed (it declines while a
-    // jump is pending) so the transcript opened part-way up, and then, once the
-    // retries ran out and started accepting the nearest row by timestamp, it
-    // scrolled to an unrelated message and flashed the search highlight on it.
-    //
-    // Clearing it here is safe for the jump itself: the effect that reads
-    // `__searchTargetSnippet` off the newly selected session runs after this
-    // one, so a session opened *from* a search result re-arms immediately.
-    if (searchScrollTimerRef.current) {
-      clearTimeout(searchScrollTimerRef.current);
-      searchScrollTimerRef.current = null;
-    }
-    searchScrollActiveRef.current = false;
-    setSearchTarget(null);
-
     pendingInitialScrollRef.current = true;
     setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
     topLoadLockRef.current = false;
@@ -671,7 +796,7 @@ export function useChatSessionState({
   // frames. Cancels cleanly on session change via the pending flag.
   useEffect(() => {
     if (!isActive) return;
-    if (!pendingInitialScrollRef.current || !scrollContainerRef.current || isLoadingSessionMessages) return;
+    if (blockBottomFollow.current || !pendingInitialScrollRef.current || !scrollContainerRef.current || isLoadingSessionMessages) return;
     if (chatMessages.length === 0) { pendingInitialScrollRef.current = false; return; }
     if (searchScrollActiveRef.current) { pendingInitialScrollRef.current = false; return; }
 
@@ -682,7 +807,8 @@ export function useChatSessionState({
     let rafId = 0;
 
     const tick = () => {
-      if (!pendingInitialScrollRef.current || !scrollContainerRef.current) return;
+      if (blockBottomFollow.current || searchScrollActiveRef.current
+        || !pendingInitialScrollRef.current || !scrollContainerRef.current) return;
       container.scrollTop = container.scrollHeight;
       if (container.scrollHeight === lastHeight) {
         stableCount++;
@@ -701,7 +827,7 @@ export function useChatSessionState({
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [chatMessages.length, isActive, isLoadingSessionMessages, scrollToBottom]);
+  }, [blockBottomFollow, chatMessages.length, isActive, isLoadingSessionMessages, scrollToBottom, searchNavigation]);
 
   // Session replay/subscription remains active regardless of which main tab is
   // visible. Only persisted-history HTTP traffic is visibility-gated below.
@@ -714,9 +840,10 @@ export function useChatSessionState({
       sessions: [{
         sessionId: selectedSession.id,
         lastSeq: lastSeqRef.current.get(selectedSession.id) ?? 0,
+        historyRevision: sessionStore.getSessionSlot(selectedSession.id)?._historyRevision ?? 0,
       }],
     });
-  }, [lastSeqRef, selectedProject, selectedSession, sendMessage, statusCheckSentAtRef, ws]);
+  }, [lastSeqRef, selectedProject, selectedSession, sendMessage, sessionStore, statusCheckSentAtRef, ws]);
 
   // Main session loading effect — store-based.
   //
@@ -728,7 +855,9 @@ export function useChatSessionState({
   // after every load. Both are always current when the effect does run,
   // because React recreates the closure on each render.
   useEffect(() => {
-    if (!selectedSession || !selectedProject) {
+    if (!selectedSessionId || !selectedProjectId) {
+      initialHistoryRequestRef.current = null;
+      setIsLoadingSessionMessages(false);
       // A freshly created session can be mid-run before the router has a
       // canonical selectedSession (the URL effect synthesizes one on the
       // next render). Keep the active view intact instead of wiping it — but
@@ -751,12 +880,15 @@ export function useChatSessionState({
     }
 
     if (!isActive) {
+      if (initialHistoryRequestRef.current) lastLoadedSessionKeyRef.current = null;
+      initialHistoryRequestRef.current = null;
       setIsLoadingSessionMessages(false);
       return;
     }
 
-    const selectedSessionId = selectedSession.id;
-    const sessionKey = `${selectedSessionId}:${selectedProject.projectId}`;
+    if (initialHistoryRequestRef.current?.visit === historyVisit) return;
+    initialHistoryRequestRef.current = null;
+    const sessionKey = `${selectedSessionId}:${selectedProjectId}`;
 
     const existingSlot = sessionStore.getSessionSlot(selectedSessionId);
     const isCurrentHydratedSession =
@@ -765,7 +897,13 @@ export function useChatSessionState({
 
     // Returning from another tab must not reset pagination or scroll. Refresh
     // a stale hydrated session through the bounded tail path instead.
-    if (isCurrentHydratedSession) {
+    if (isCurrentHydratedSession && existingSlot) {
+      setHasMoreMessages(existingSlot.hasMore);
+      setTotalMessages(existingSlot.total);
+      messagesOffsetRef.current = existingSlot.offset;
+      if (existingSlot.tokenUsage !== undefined) {
+        setTokenBudget((existingSlot.tokenUsage as Record<string, unknown> | null) ?? null);
+      }
       if (sessionStore.isStale(selectedSessionId)) {
         void requestLatestMessages(selectedSessionId);
       }
@@ -784,9 +922,7 @@ export function useChatSessionState({
     setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
     setAllMessagesLoaded(false);
     allMessagesLoadedRef.current = false;
-    setIsLoadingAllMessages(false);
-    setLoadAllJustFinished(false);
-    setShowLoadAllOverlay(false);
+    setLoadAllOverlay(null);
     wasNearTopRef.current = false;
     if (loadAllOverlayTimerRef.current) clearTimeout(loadAllOverlayTimerRef.current);
     if (loadAllFinishedTimerRef.current) clearTimeout(loadAllFinishedTimerRef.current);
@@ -801,14 +937,26 @@ export function useChatSessionState({
 
     // Fetch from server → store updates → chatMessages re-derives automatically
     setIsLoadingSessionMessages(true);
-    sessionStore.fetchFromServer(selectedSessionId, {
+    const request = { visit: historyVisit };
+    initialHistoryRequestRef.current = request;
+    const ownsRequest = () => historyVisitRef.current === historyVisit && initialHistoryRequestRef.current === request;
+    const options = {
       limit: SESSION_MESSAGES_PAGE_SIZE,
       offset: 0,
-      canRequest: () => (
-        isActiveRef.current
-        && activeSessionIdRef.current === selectedSessionId
-      ),
-    }).then(slot => {
+      canRequest: ownsRequest,
+      signal: historyAbortRef.current?.signal,
+    };
+    const loadInitialHistory = async () => {
+      while (ownsRequest() && !options.signal?.aborted) {
+        const slot = await sessionStore.fetchFromServer(selectedSessionId, options);
+        // A null slot on the same visit means an edit invalidated the page.
+        if (slot) return slot;
+      }
+      return null;
+    };
+    void loadInitialHistory().then(slot => {
+      if (!ownsRequest()) return;
+      initialHistoryRequestRef.current = null;
       if (slot) {
         setHasMoreMessages(slot.hasMore);
         setTotalMessages(slot.total);
@@ -819,14 +967,17 @@ export function useChatSessionState({
       }
       setIsLoadingSessionMessages(false);
     }).catch(() => {
+      if (!ownsRequest()) return;
+      initialHistoryRequestRef.current = null;
       setIsLoadingSessionMessages(false);
     });
   }, [
+    historyVisit,
     isActive,
     resetStreamingState,
     requestLatestMessages,
-    selectedProject,
-    selectedSession?.id,
+    selectedProjectId,
+    selectedSessionId,
     sessionStore,
   ]);
 
@@ -853,12 +1004,18 @@ export function useChatSessionState({
       try {
         // Skip store refresh during active streaming
         if (!isProcessing) {
-          const shouldStickToBottom = isActiveRef.current && isNearBottom();
+          const shouldStickToBottom = isActiveRef.current && !searchScrollActiveRef.current && isNearBottom();
+          const scrollRevision = scrollRestoreRevisionRef.current;
+          const scrollOwner = bottomFollowOwnerRef.current;
           await requestLatestMessages(selectedSession.id);
 
           if (shouldStickToBottom) {
             setTimeout(() => {
-              if (!isUserScrolledUpRef.current) {
+              if (bottomFollowOwnerRef.current === scrollOwner && scrollRestoreRevisionRef.current === scrollRevision
+                && revealRequestRef.current?.visit !== historyVisitRef.current
+                && isLoadingMoreRef.current !== historyVisitRef.current
+                && fullHistoryVisitRef.current !== historyVisitRef.current
+                && !pendingScrollRestoreRef.current && !searchScrollActiveRef.current && !blockBottomFollow.current && !isUserScrolledUpRef.current) {
                 scrollToBottom();
               }
             }, 200);
@@ -871,7 +1028,9 @@ export function useChatSessionState({
 
     reloadExternalMessages();
   }, [
+    blockBottomFollow,
     externalMessageUpdate,
+    isNearBottom,
     requestLatestMessages,
     scrollToBottom,
     selectedProject,
@@ -879,158 +1038,135 @@ export function useChatSessionState({
     isProcessing,
   ]);
 
-  // Search navigation target
+  // Once the initial page is usable, search owns the viewport until its jump settles.
+  const searchProjectId = selectedProject?.projectId;
+  // This is the initial page's lifecycle, independent of the search's own
+  // request temporarily moving the store slot back to loading or error.
+  const searchReady = !isLoadingSessionMessages && (searchProjectId
+    ? lastLoadedSessionKeyRef.current === `${activeSessionId}:${searchProjectId}`
+    : chatMessages.length > 0);
+  const fetchSearchHistory = sessionStore.fetchFromServer;
+  const readSearchMessages = sessionStore.getMessages;
+  const readSearchSlot = sessionStore.getSessionSlot;
+  const searchSlot = activeSessionId ? readSearchSlot(activeSessionId) : undefined;
+  const searchEdit = searchSlot?._pendingHistoryEdit;
+  const searchRevision = searchSlot?._historyRevision;
+  const searchWaitsForEdit = Boolean(searchEdit && !searchEdit.ready);
+  const quoteSearchMessages = searchSelection?.target.quote !== undefined ? chatMessages : null;
   useEffect(() => {
-    const session = selectedSession as Record<string, unknown> | null;
-    const targetSnippet = session?.__searchTargetSnippet;
-    const targetTimestamp = session?.__searchTargetTimestamp;
-    if (typeof targetSnippet === 'string' && targetSnippet) {
-      searchScrollActiveRef.current = true;
-      setSearchTarget({
-        snippet: targetSnippet,
-        timestamp: typeof targetTimestamp === 'string' ? targetTimestamp : undefined,
-      });
-      return;
-    }
-
-    // A quote whose source is in this session was clicked in another one; the
-    // jump was left waiting for this session to open.
-    const pendingQuoteJump = takePendingQuoteJump(selectedSession?.id);
-    if (pendingQuoteJump) {
-      searchScrollActiveRef.current = true;
-      setSearchTarget(pendingQuoteJump);
-    }
-  }, [selectedSession]);
-
-  // Scroll to search target
-  useEffect(() => {
-    if (!isActive || !searchTarget || chatMessages.length === 0 || isLoadingSessionMessages) return;
-
-    const target = searchTarget;
-    setSearchTarget(null);
+    if (!isActive || !searchReady || !searchNavigation || !searchSelection || searchWaitsForEdit) return;
+    const { sessionId, target } = searchSelection;
+    let cancelled = false;
+    const signal = historyAbortRef.current?.signal;
+    let scrollTimer: ReturnType<typeof setTimeout> | undefined;
+    const ownsSearch = () => !signal?.aborted && isActiveRef.current && activeSessionIdRef.current === sessionId
+      && activeSearchRef.current === searchSelection && readSearchSlot(sessionId)?._historyRevision === searchRevision;
+    const canSearch = () => !cancelled && ownsSearch();
+    const finishSearch = (landed = false) => {
+      if (!landed && (!quoteSelection || quoteSelection.onEntry)) {
+        pendingInitialScrollRef.current = true;
+      }
+      setSettledSearch({ sidebar: sidebarSearch, quote: quoteSelection });
+    };
 
     const scrollToTarget = async () => {
-      // A quote is usually taken from a reply still on screen, so the loaded
-      // page is tried first; a search hit can be anywhere and always needs
-      // the whole transcript. Only a reply that says all of the quote settles
-      // it: one that shares a part of it may be standing in for the real
-      // source further back.
-      const isLoadedQuoteSource = hasCertainQuoteSource(chatMessages, target);
-      // Whether the transcript will still be missing its older pages once
-      // this has run, which decides where side questions are drawn in it.
-      let hasOlderPages = hasMoreMessages;
-      if (!allMessagesLoadedRef.current && !isLoadedQuoteSource && selectedSession && selectedProject) {
-          try {
-            // Load all messages into the store for search navigation
-            const slot = await sessionStore.fetchFromServer(selectedSession.id, {
-              limit: null,
-              offset: 0,
-              canRequest: () => (
-                isActiveRef.current
-                && activeSessionIdRef.current === selectedSession.id
-              ),
-            });
-            if (slot) {
-              // Fetch the whole transcript so an old hit can be found, but do
-              // not render all of it — the window below is widened to exactly
-              // what the resolved target needs.
-              setHasMoreMessages(false);
-              hasOlderPages = false;
-              setTotalMessages(slot.total);
-              messagesOffsetRef.current = slot.offset;
-              setAllMessagesLoaded(true);
-              allMessagesLoadedRef.current = true;
-            } else if (!isActiveRef.current) {
-              setSearchTarget(target);
-              return;
+      const pendingEdit = readSearchSlot(sessionId)?._pendingHistoryEdit;
+      // A quote that is fully present on the loaded page can jump immediately.
+      // A partial match still needs the older transcript, and an edit needs reconciliation.
+      const loadedQuoteSource = quoteSearchMessages && hasCertainQuoteSource(quoteSearchMessages, target);
+      if (searchProjectId && (pendingEdit || (!allMessagesLoadedRef.current && !loadedQuoteSource))) {
+        // Fetch the whole transcript, then render only the window the hit needs.
+        let history = searchHistoryRef.current;
+        if (history?.selection !== searchSelection || history.signal !== signal || history.revision !== searchRevision) {
+          const options = { limit: null, offset: 0, canRequest: ownsSearch, signal };
+          const request = async () => {
+            const slot = await fetchSearchHistory(sessionId, options);
+            if (ownsSearch() && (!slot || (slot._pendingHistoryEdit?.ready && slot.status === 'error'))) {
+              return fetchSearchHistory(sessionId, options);
             }
-          } catch {
-            // Fall through and scroll in current messages
-          }
+            return slot;
+          };
+          history = { selection: searchSelection, revision: searchRevision, signal, request: request().catch(() => null) };
+          searchHistoryRef.current = history;
+        }
+        const slot = await history.request;
+        if (readSearchSlot(sessionId)?._pendingHistoryEdit) {
+          if (searchHistoryRef.current === history) searchHistoryRef.current = null;
+          // A cut can invalidate the request, while an error after it settles
+          // lets the reader resume normal navigation and reselect the result.
+          if (canSearch() && slot?.status === 'error') finishSearch();
+          return;
+        }
+        if (!slot && !ownsSearch() && searchHistoryRef.current === history) searchHistoryRef.current = null;
+        if (!canSearch()) return;
+        if (slot?.status === 'idle') {
+          setHasMoreMessages(slot.hasMore);
+          setTotalMessages(slot.total);
+          messagesOffsetRef.current = slot.offset;
+          setAllMessagesLoaded(!slot.hasMore);
+          allMessagesLoadedRef.current = !slot.hasMore;
+        }
       }
-      // Resolve the target against the loaded transcript rather than the DOM.
-      // The store is the freshest source here: the `fetchFromServer` above has
-      // landed but `chatMessages` is from the render that scheduled this effect.
-      const searchedSessionId = activeSessionIdRef.current;
-      let messagesForSearch = searchedSessionId
-        ? normalizedToChatMessages(sessionStore.getMessages(searchedSessionId))
-        : chatMessages;
-      if (target.quote !== undefined && searchedSessionId) {
-        // A side question's answer can be quoted too, and the store holds only
-        // the session's own turns. They are merged in here, the way the
-        // transcript will draw them, rather than taken from `chatMessages`:
-        // that list predates the fetch above and leaves out the side
-        // questions older than the page that was loaded then. One list also
-        // lets a reply that says the whole quote win over one that shares a
-        // part of it, whichever of the two kinds each is.
-        messagesForSearch = mergeSideQuestions(
-          messagesForSearch,
-          sideQuestionStore.forSession(searchedSessionId),
-          { hasOlder: hasOlderPages, failedText: t('sideQuestion.failed') },
-        );
-      }
-      const targetIndex = findSearchTargetIndex(messagesForSearch, target);
+      if (!canSearch()) return;
+
+      const messagesForSearch = normalizedToChatMessages(readSearchMessages(sessionId), !isProcessing, activePendingQuestions);
+      const renderedTranscript = mergeSideQuestions(messagesForSearch, sideQuestionStore.forSession(sessionId), {
+        hasOlder: readSearchSlot(sessionId)?.hasMore,
+        failedText: t('sideQuestion.failed'),
+      });
+      const candidates = target.quote !== undefined ? renderedTranscript : messagesForSearch;
+      const targetIndex = findSearchTargetIndex(candidates, target);
       if (targetIndex < 0) {
-        // The target is not in the transcript at all. Scrolling somewhere
-        // plausible would claim a hit that does not exist.
-        searchScrollActiveRef.current = false;
+        finishSearch();
         return;
       }
 
-      // Widen the window so the target is rendered. `visibleMessages` is a tail
-      // slice, so covering index N means rendering everything after it.
+      const targetMessage = candidates[targetIndex];
+      const targetKey = getMessageKeys(renderedTranscript).get(targetMessage);
+      if (targetKey === undefined) {
+        finishSearch();
+        return;
+      }
       const requiredVisibleCount = resolveSearchWindowSize(
-        messagesForSearch.length,
-        targetIndex,
-        SEARCH_TARGET_CONTEXT_MESSAGES,
+        renderedTranscript.length, renderedTranscript.indexOf(targetMessage), SEARCH_TARGET_CONTEXT_MESSAGES,
       );
       setVisibleMessageCount((previous) => Math.max(previous, requiredVisibleCount));
 
-      const targetTimestamp = messagesForSearch[targetIndex].timestamp;
-
       const scrollToRenderedTarget = (retriesLeft: number) => {
+        if (!canSearch()) return;
         const container = scrollContainerRef.current;
-        if (!container) return;
-
-        // The target is inside the window by construction, so this only waits
-        // for React to commit the widened list. A target collapsed inside a
-        // tool group resolves to that group, which carries the same timestamp.
-        const targetElement = findRenderedMessageElement(
-          container,
-          targetTimestamp,
-          retriesLeft === 0,
-        );
-
-        if (targetElement) {
-          targetElement.scrollIntoView({ block: 'center', behavior: 'smooth' });
-          targetElement.classList.add('search-highlight-flash');
-          setTimeout(() => targetElement.classList.remove('search-highlight-flash'), 4000);
-          searchScrollTimerRef.current = null;
-          searchScrollActiveRef.current = false;
-          return;
+        const row = container && findRenderedSearchTarget(container, targetKey);
+        if (row) {
+          // Complete the jump before receipts resume so intermediate rows
+          // traversed by a smooth scroll do not count as read.
+          scrollRestoreRevisionRef.current++;
+          pendingScrollRestoreRef.current = null;
+          row.scrollIntoView({ block: 'center', behavior: 'instant' });
+          cancelUnreadLanding();
+          pendingInitialScrollRef.current = false;
+          isUserScrolledUpRef.current = !isNearBottom();
+          setIsUserScrolledUp(isUserScrolledUpRef.current);
+          row.classList.add('search-highlight-flash');
+          setTimeout(() => row.classList.remove('search-highlight-flash'), 4000);
+          finishSearch(true);
+        } else if (retriesLeft > 0) {
+          scrollTimer = setTimeout(() => scrollToRenderedTarget(retriesLeft - 1), SEARCH_SCROLL_RETRY_DELAY_MS);
+        } else {
+          finishSearch();
         }
-
-        if (retriesLeft > 0) {
-          searchScrollTimerRef.current = setTimeout(
-            () => scrollToRenderedTarget(retriesLeft - 1),
-            SEARCH_SCROLL_RETRY_DELAY_MS,
-          );
-          return;
-        }
-
-        searchScrollTimerRef.current = null;
-        searchScrollActiveRef.current = false;
       };
 
-      searchScrollTimerRef.current = setTimeout(
-        () => scrollToRenderedTarget(SEARCH_SCROLL_RETRIES),
-        150,
-      );
+      scrollTimer = setTimeout(() => scrollToRenderedTarget(SEARCH_SCROLL_RETRIES), SEARCH_SCROLL_RETRY_DELAY_MS);
     };
 
-    scrollToTarget();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatMessages.length, isActive, isLoadingSessionMessages, searchTarget]);
+    void scrollToTarget();
+    return () => {
+      cancelled = true;
+      clearTimeout(scrollTimer);
+    };
+  }, [activePendingQuestions, cancelUnreadLanding, fetchSearchHistory, historyVisit, isActive, isNearBottom, isProcessing, quoteSearchMessages, quoteSelection, readSearchMessages,
+    readSearchSlot, searchEdit, searchNavigation, searchProjectId, searchReady, searchRevision, searchSelection, searchWaitsForEdit,
+    sidebarSearch, t]);
 
   // Initial token usage fetch for providers with file-backed usage data.
   useEffect(() => {
@@ -1070,17 +1206,23 @@ export function useChatSessionState({
   useEffect(() => {
     if (!isActive) return;
     if (!scrollContainerRef.current || chatMessages.length === 0) return;
-    if (isLoadingMoreRef.current || isLoadingMoreMessages || pendingScrollRestoreRef.current) return;
+    if (isLoadingMoreRef.current === historyVisit || isLoadingMoreMessages || isLoadingAllMessages
+      || pendingScrollRestoreRef.current) return;
     if (searchScrollActiveRef.current) return;
 
-    if (!isUserScrolledUp) {
+    if (!isUserScrolledUp && revealRequestRef.current?.visit !== historyVisit) {
+      const scrollRevision = scrollRestoreRevisionRef.current;
       setTimeout(() => {
-        if (!isUserScrolledUpRef.current) {
+        if (bottomFollowOwnerRef.current === bottomFollowOwner && scrollRestoreRevisionRef.current === scrollRevision
+          && revealRequestRef.current?.visit !== historyVisit && fullHistoryVisitRef.current !== historyVisit
+          && isLoadingMoreRef.current !== historyVisit && !pendingScrollRestoreRef.current
+          && !searchScrollActiveRef.current && !blockBottomFollow.current && !isUserScrolledUpRef.current) {
           scrollToBottom();
         }
       }, 50);
     }
-  }, [chatMessages.length, isActive, isLoadingMoreMessages, isUserScrolledUp, scrollToBottom]);
+  }, [blockBottomFollow, bottomFollowOwner, chatMessages.length, historyVisit, isActive,
+    isLoadingAllMessages, isLoadingMoreMessages, isUserScrolledUp, scrollToBottom]);
 
   useEffect(() => {
     const container = scrollContainerRef.current;
@@ -1095,12 +1237,11 @@ export function useChatSessionState({
   const loadAllMessages = useCallback(async () => {
     if (!isActive) return;
     if (!selectedSession || !selectedProject) return;
-    if (isLoadingAllMessages) return;
+    if (fullHistoryVisitRef.current === historyVisit) return;
+    const ownsRequest = () => historyVisitRef.current === historyVisit;
     const requestSessionId = selectedSession.id;
-    allMessagesLoadedRef.current = true;
-    isLoadingMoreRef.current = true;
-    setIsLoadingAllMessages(true);
-    setShowLoadAllOverlay(true);
+    fullHistoryVisitRef.current = historyVisit;
+    setLoadAllOverlay({ visit: historyVisit, phase: 'loading' });
     if (loadAllOverlayTimerRef.current) {
       clearTimeout(loadAllOverlayTimerRef.current);
       loadAllOverlayTimerRef.current = null;
@@ -1108,21 +1249,20 @@ export function useChatSessionState({
 
     const container = scrollContainerRef.current;
     const requestScrollState = container ? captureScrollRestoreState(container) : null;
+    const scrollRestoreRevision = scrollRestoreRevisionRef.current;
 
     try {
       const slot = await sessionStore.fetchFromServer(requestSessionId, {
         limit: null,
         offset: 0,
-        canRequest: () => (
-          isActiveRef.current
-          && activeSessionIdRef.current === requestSessionId
-        ),
+        canRequest: ownsRequest,
+        signal: historyAbortRef.current?.signal,
       });
 
-      if (currentSessionId !== requestSessionId) return;
+      if (!ownsRequest()) return;
 
-      if (slot) {
-        if (container && requestScrollState) {
+      if (slot?.status === 'idle' && !slot.hasMore && !slot._pendingHistoryEdit) {
+        if (container && requestScrollState && scrollRestoreRevisionRef.current === scrollRestoreRevision) {
           pendingScrollRestoreRef.current = latestScrollRestoreState(container, requestScrollState);
         }
 
@@ -1130,28 +1270,27 @@ export function useChatSessionState({
         setTotalMessages(slot.total);
         messagesOffsetRef.current = slot.offset;
         setVisibleMessageCount(Infinity);
+        allMessagesLoadedRef.current = true;
         setAllMessagesLoaded(true);
-
-        setLoadAllJustFinished(true);
+        setLoadAllOverlay({ visit: historyVisit, phase: 'finished' });
         if (loadAllFinishedTimerRef.current) clearTimeout(loadAllFinishedTimerRef.current);
         loadAllFinishedTimerRef.current = setTimeout(() => {
-          setLoadAllJustFinished(false);
-          setShowLoadAllOverlay(false);
+          setLoadAllOverlay((overlay) => overlay?.visit === historyVisit ? null : overlay);
           loadAllFinishedTimerRef.current = null;
         }, 2500);
       } else {
-        allMessagesLoadedRef.current = false;
-        setShowLoadAllOverlay(false);
+        wasNearTopRef.current = false;
+        setLoadAllOverlay(null);
       }
     } catch (error) {
+      if (!ownsRequest()) return;
       console.error('Error loading all messages:', error);
-      allMessagesLoadedRef.current = false;
-      setShowLoadAllOverlay(false);
+      wasNearTopRef.current = false;
+      setLoadAllOverlay(null);
     } finally {
-      isLoadingMoreRef.current = false;
-      setIsLoadingAllMessages(false);
+      if (fullHistoryVisitRef.current === historyVisit) fullHistoryVisitRef.current = null;
     }
-  }, [isActive, selectedSession, selectedProject, isLoadingAllMessages, currentSessionId, sessionStore]);
+  }, [historyVisit, isActive, selectedSession, selectedProject, sessionStore]);
 
   /**
    * Fetches the whole transcript into the store and returns it, without
@@ -1163,21 +1302,24 @@ export function useChatSessionState({
    */
   const loadFullTranscript = useCallback(async (): Promise<ChatMessage[]> => {
     const sessionId = activeSessionIdRef.current;
-    if (!sessionId) {
-      return [];
-    }
+    if (!sessionId) throw new Error('There is no active transcript to export');
 
-    await sessionStore.fetchFromServer(sessionId, {
+    const slot = await sessionStore.fetchFromServer(sessionId, {
       limit: null,
       offset: 0,
       canRequest: () => activeSessionIdRef.current === sessionId,
     });
+    if (!slot || slot.status !== 'idle' || slot.hasMore || slot._pendingHistoryEdit
+      || activeSessionIdRef.current !== sessionId
+      || slot._historyRevision !== sessionStore.getSessionSlot(sessionId)?._historyRevision) {
+      throw new Error('Complete transcript is not available for export');
+    }
 
     // The whole transcript is loaded (`limit: null`), so there is no older
     // page left to protect a pair against: `hasOlder` is false here even
     // though the live view may still have more pages pending.
     return mergeSideQuestions(
-      normalizedToChatMessages(sessionStore.getMessages(sessionId)),
+      normalizedToChatMessages(slot.merged),
       sideQuestionStore.forSession(sessionId),
       { hasOlder: false, failedText: t('sideQuestion.failed') },
     );
@@ -1192,12 +1334,33 @@ export function useChatSessionState({
   // then scroll to the row's wrapper, which is in the DOM as soon as the row
   // is inside the window, mounted or not.
   const revealMessage = useCallback((message: ChatMessage) => {
+    const search = activeSearchRef.current;
+    if (search) {
+      activeSearchRef.current = null;
+      setSettledSearch({ sidebar: sidebarSearch, quote: quoteSelection });
+    }
+    const request = { sessionId: activeSessionId, visit: historyVisit };
+    revealRequestRef.current = request;
+    scrollRestoreRevisionRef.current++;
+    pendingScrollRestoreRef.current = null;
+    setPendingReveal(request);
+    cancelUnreadLanding();
+    pendingInitialScrollRef.current = false;
     const index = chatMessages.indexOf(message);
     if (index >= 0) {
       setVisibleMessageCount((prev) => visibleCountToReveal(chatMessages.length, index, prev));
     }
 
+    const finishReveal = () => {
+      if (revealRequestRef.current === request) revealRequestRef.current = null;
+      setPendingReveal((current) => current === request ? null : current);
+    };
     const attempt = (remaining: number) => {
+      if (revealRequestRef.current !== request || historyVisitRef.current !== historyVisit
+        || activeSessionIdRef.current !== request.sessionId) {
+        finishReveal();
+        return;
+      }
       const container = scrollContainerRef.current;
       // The widened window commits after this frame, so the row can be absent
       // on the first attempts; only the last one may settle for the nearest
@@ -1206,24 +1369,28 @@ export function useChatSessionState({
       // retries never run.
       const element = container ? findRenderedMessageElement(container, message.timestamp, remaining === 0) : null;
       if (element) {
-        element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        element.scrollIntoView({ behavior: 'instant', block: 'center' });
+        finishReveal();
         return;
       }
       if (remaining > 0) {
         requestAnimationFrame(() => attempt(remaining - 1));
+      } else {
+        finishReveal();
       }
     };
     requestAnimationFrame(() => attempt(10));
-  }, [chatMessages]);
+  }, [activeSessionId, cancelUnreadLanding, chatMessages, historyVisit, quoteSelection, sidebarSearch]);
 
   // Scrolls to the reply a quote in a later turn was taken from, and flashes
   // it. Goes through the search jump because it needs the same things: the
   // rest of the transcript when the reply is on an older page, a window wide
   // enough to render it, and no scroll at all when nothing matches.
   const revealQuoteSource = useCallback((quote: string, quotedAt?: ChatMessage['timestamp']) => {
+    if (!activeSessionId) return;
     searchScrollActiveRef.current = true;
-    setSearchTarget({ quote, quotedAt });
-  }, []);
+    setQuoteJump({ visit: historyVisit, sidebarSearch, sessionId: activeSessionId, target: { quote, quotedAt }, onEntry: false });
+  }, [activeSessionId, historyVisit, sidebarSearch]);
 
   return {
     chatMessages,
@@ -1243,6 +1410,8 @@ export function useChatSessionState({
     setTokenBudget,
     visibleMessageCount,
     visibleMessages,
+    unreadIndex,
+    retryUnreadPage,
     loadEarlierMessages,
     revealMessage,
     revealQuoteSource,

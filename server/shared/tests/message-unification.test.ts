@@ -216,3 +216,19 @@ test('a search result keeps every file it found', () => {
   assert.equal(result.numFiles, 900);
   assert.deepEqual(result.filenames, filenames);
 });
+
+test('a persisted Codex async question preserves its options and paired answer', () => {
+  const questions = [{ id: 'folder', question: 'Which folder?', options: [
+    { label: 'src', description: 'Source folder' },
+    { label: 'tests', description: 'Test folder' },
+  ] }];
+  const [unified] = prepareTranscriptMessages([
+    message({ provider: 'codex', kind: 'tool_use', toolName: 'request_user_input_async', toolId: 'ask-folder',
+      toolInput: JSON.stringify({ questions }), toolResult: {
+        content: '{"answers":{"folder":{"answers":["src"]}}}',
+      } }),
+  ]);
+  assert.equal(unified.toolName, 'AskUserQuestion');
+  assert.equal(unified.toolId, 'ask-folder');
+  assert.deepEqual(unified.toolInput, { questions, answers: { 'Which folder?': 'src' } });
+});

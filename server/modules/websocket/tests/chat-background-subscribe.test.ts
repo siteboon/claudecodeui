@@ -84,11 +84,12 @@ test('a tab that subscribes during background work receives the run\'s later eve
       { user: { id: 1 } } as never,
       { runtime: { hasBackgroundWork: (sessionId: string) => sessionId === SESSION_ID, getPendingApprovalsForSession: () => [] } as never },
     );
-    newTab.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: SESSION_ID, lastSeq: 0 }] }));
+    newTab.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: SESSION_ID, lastSeq: 0, historyRevision: 7 }] }));
     await settle();
 
     // Not processing — the composer stays usable — but attached.
     assert.equal(newTab.frames[0]?.kind, 'chat_subscribed');
+    assert.equal(newTab.frames[0]?.historyRevision, 7);
     assert.equal(newTab.frames[0]?.isProcessing, false);
 
     run.writer.send({ kind: 'task_status', provider: 'claude', sessionId: 'native-1', event: 'notification', taskId: 't1', status: 'completed' } as never);

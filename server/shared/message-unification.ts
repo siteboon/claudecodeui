@@ -27,7 +27,7 @@ const CHECKLIST_TOOL = 'TodoWrite';
 const ASK_TOOL = 'AskUserQuestion';
 
 /** Provider spellings of the ask-the-user tool. Codex calls it `request_user_input`. */
-const ASK_TOOL_ALIASES = new Set([ASK_TOOL, 'request_user_input']);
+const ASK_TOOL_ALIASES = new Set([ASK_TOOL, 'request_user_input', 'request_user_input_async']);
 
 /**
  * Claude's incremental task tracker. Each call mutates one entry of a list the

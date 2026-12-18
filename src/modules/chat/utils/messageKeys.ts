@@ -36,3 +36,16 @@ export const getIntrinsicMessageKey = (message: ChatMessage): string | null => {
   const toolName = typeof message.toolName === 'string' ? message.toolName : '';
   return `message-${message.type}-${timestamp}-${toolName}-${contentPreview}`;
 };
+
+/** Uses the complete projected order to disambiguate repeated intrinsic keys across visible windows. */
+export function getMessageKeys(messages: ChatMessage[]): WeakMap<ChatMessage, string> {
+  const keys = new WeakMap<ChatMessage, string>();
+  const occurrences = new Map<string | null, number>();
+  for (const message of messages) {
+    const intrinsicKey = getIntrinsicMessageKey(message);
+    const occurrence = occurrences.get(intrinsicKey) ?? 0;
+    occurrences.set(intrinsicKey, occurrence + 1);
+    keys.set(message, JSON.stringify([intrinsicKey, occurrence]));
+  }
+  return keys;
+}

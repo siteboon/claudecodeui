@@ -102,6 +102,7 @@ async function withGateway(
       {
         runtime: {
           hasRuntime: () => true,
+          abort: async () => false,
           run: async (runProvider: string, command: string, options: Record<string, unknown>) => {
             runs.push({ provider: runProvider, command, options });
             if (holdRun) {
@@ -225,6 +226,7 @@ test('every subscribed client is told to drop the superseded turns', async () =>
     const truncation = socket.frames.find((frame) => frame.kind === 'history_truncated');
     assert.ok(truncation, 'a history_truncated frame is emitted');
     assert.equal(truncation?.anchorId, 'e-u2');
+    assert.equal(truncation?.resumeThroughId, 'e-a1');
     assert.equal(truncation?.sessionId, SESSION_ID);
     // Sequenced like every other run event, so a reconnecting tab replays it.
     assert.equal(typeof truncation?.seq, 'number');
@@ -349,7 +351,45 @@ test('a provider that has to branch to rewind is rewound before the run, not dur
     // business. And they hear about it first: a rewind that branches waits on
     // a spawned process, and holding the frame until it returned left the
     // replaced message on screen for about a second.
-    assert.ok(socket.frames.some((frame) => frame.kind === 'history_truncated'));
+    const truncation = socket.frames.find((frame) => frame.kind === 'history_truncated');
+    assert.equal(truncation?.resumeThroughId, 'turn-a');
     assert.equal(truncatedBeforeRewind, true);
+  }, CODEX_TRANSCRIPT_ROWS);
+});
+
+test('a stop during a Codex rewind completes only after the rewind settles', async () => {
+  await withGateway('codex', async ({ socket, runs }) => {
+    const rewind = sessionsService.rewindSessionForEdit;
+    // Await the registered WebSocket handler rather than guessing when its
+    // async transcript lookup and edit setup will finish.
+    const receive = socket.listeners('message')[0] as (message: string) => Promise<void>;
+    let enteredRewind!: () => void;
+    const started = new Promise<void>((resolve) => { enteredRewind = resolve; });
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    sessionsService.rewindSessionForEdit = () => {
+      enteredRewind();
+      return pending;
+    };
+    const edit = receive(JSON.stringify({
+      type: 'chat.edit-send', sessionId: SESSION_ID, anchorId: 'turn-b', content: 'replacement',
+    }));
+    try {
+      const rewindStarted = await Promise.race([started.then(() => true), edit.then(() => false)]);
+      assert.equal(rewindStarted, true, 'the edit entered the provider rewind');
+      assert.ok(socket.frames.some((frame) => frame.kind === 'history_truncated'));
+      await receive(JSON.stringify({ type: 'chat.abort', sessionId: SESSION_ID }));
+      assert.equal(socket.frames.some((frame) => frame.kind === 'complete'), false);
+      release();
+      await edit;
+      assert.equal(runs.length, 0);
+      const completed = socket.frames.filter((frame) => frame.kind === 'complete');
+      assert.equal(completed.length, 1);
+      assert.equal(completed[0].aborted, true);
+    } finally {
+      release();
+      await edit;
+      sessionsService.rewindSessionForEdit = rewind;
+    }
   }, CODEX_TRANSCRIPT_ROWS);
 });
