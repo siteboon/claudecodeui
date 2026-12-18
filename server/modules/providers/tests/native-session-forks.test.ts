@@ -92,7 +92,7 @@ test('the file synchronizer links late-arriving Codex parents and keeps canonica
   const root = await writeRollout('codex-root');
   const update = await sessionSynchronizerService.synchronizeProviderFile('codex', root);
   assert.equal(update.sessionId, 'app-root');
-  assert.deepEqual(update.linkedForkIds, ['codex-child']);
+  assert.deepEqual(update.linkedForkIds, ['codex-child', 'codex-grandchild']);
   assert.equal(sessionsDb.getSessionById('codex-other-project')?.forked_from_session_id, null);
   assert.deepEqual(sessionsDb.getForkAncestors('codex-grandchild').map(({ id }) => id).sort(), ['app-root', 'codex-child']);
   assert.deepEqual((await sessionSynchronizerService.synchronizeProviderFile('codex', root)).linkedForkIds, []);
@@ -326,6 +326,62 @@ for (const provider of ['claude', 'codex'] as const) {
     assert.deepEqual(again.linkedForkIds, []);
   });
 }
+
+test('full scan refreshes an already linked descendant after Claude parent recovery', async () => {
+  sessionsDb.createAppSession('child', 'claude', projectPath);
+  sessionsDb.assignProviderSessionId('child', 'retired');
+  sessionsDb.clearProviderSessionContext('child');
+  const leaf = await writeClaudeTranscript('leaf', 'retired');
+  await sessionSynchronizerService.synchronizeProviderFile('claude', leaf);
+  assert.deepEqual(sessionsDb.getForkAncestors('leaf').map(({ id }) => id), ['child']);
+
+  await writeClaudeTranscript('root');
+  await writeClaudeTranscript('retired', 'root');
+  const ancestry: string[][] = [];
+  const client = {
+    readyState: WS_OPEN_STATE,
+    send(payload: string) {
+      const event = JSON.parse(payload);
+      if (event.kind === 'session_upserted' && event.sessionId === 'leaf') {
+        ancestry.push(event.session.forkAncestors.map(({ id }: { id: string }) => id));
+      }
+    },
+  } as unknown as RealtimeClientConnection;
+  connectedClients.add(client);
+  try {
+    await sessionSynchronizerService.synchronizeSessions();
+    assert.equal(sessionsDb.getSessionById('child')?.forked_from_session_id, 'root');
+    assert.deepEqual(ancestry, [['child', 'root']]);
+    await sessionSynchronizerService.synchronizeSessions();
+    assert.equal(ancestry.length, 1);
+  } finally {
+    connectedClients.delete(client);
+  }
+});
+
+test('Claude recovery re-emits descendants after linking a retired parent', async () => {
+  const parentId = 'claude-recovery-tree-parent';
+  const nativeId = 'claude-recovery-tree-child';
+  const canonicalId = 'claude-recovery-tree-canonical';
+  const descendantId = 'claude-recovery-tree-descendant';
+  const parent = await writeClaudeTranscript(parentId);
+  await sessionSynchronizerService.synchronizeProviderFile('claude', parent);
+  sessionsDb.createAppSession(canonicalId, 'claude', projectPath, 'Kept name');
+  sessionsDb.assignProviderSessionId(canonicalId, nativeId);
+  sessionsDb.clearProviderSessionContext(canonicalId);
+  sessionsDb.createSession(descendantId, 'claude', projectPath, 'Descendant', undefined, undefined, null, nativeId);
+  assert.deepEqual(sessionsDb.reconcileNativeForks(descendantId), [descendantId]);
+
+  const result = await sessionSynchronizerService.synchronizeProviderFile(
+    'claude',
+    await writeClaudeTranscript(nativeId, parentId),
+  );
+
+  assert.deepEqual(result.recoveredSessionIds, [canonicalId]);
+  assert.deepEqual(result.linkedForkIds, [canonicalId, descendantId]);
+  assert.equal(sessionsDb.getSessionById(canonicalId)?.forked_from_session_id, parentId);
+  assert.deepEqual(sessionsDb.getForkAncestors(descendantId).map(({ id }) => id), [canonicalId, parentId]);
+});
 
 for (const provider of ['claude', 'codex'] as const) {
   test(`${provider} backfill rejects parents in the same edited app session`, async () => {

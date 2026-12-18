@@ -51,7 +51,12 @@ function replaceSessionPreservingReferences(sourceId: string, targetId: string, 
     WHERE forked_from_session_id = ? AND native_fork_parent_id IS NOT NULL AND session_id <> ?
     RETURNING session_id`
   ).all(targetId, sourceId, targetId) as Array<{ session_id: string }>;
-  if (redirected.length === 0) return [];
+  return visibleForkSubtrees(redirected, targetId);
+}
+
+function visibleForkSubtrees(roots: Array<{ session_id: string }>, excludedId: string | null = null): string[] {
+  if (roots.length === 0) return [];
+  const db = getConnection();
 
   // A paginated descendant can carry the old ancestor hint even if its own
   // parent didn't change. Follow the same visibility boundaries as its summary.
@@ -62,10 +67,10 @@ function replaceSessionPreservingReferences(sourceId: string, targetId: string, 
       SELECT child.session_id, child.provider, child.project_path FROM sessions AS child
       JOIN affected_forks AS parent ON child.forked_from_session_id = parent.session_id
         AND child.provider = parent.provider AND child.project_path = parent.project_path
-      WHERE child.isArchived = 0 AND child.session_id <> ?
+      WHERE child.isArchived = 0 AND child.session_id IS NOT ?
     )
     SELECT session_id FROM affected_forks`
-  ).all(JSON.stringify(redirected.map((row) => row.session_id)), targetId) as Array<{ session_id: string }>;
+  ).all(JSON.stringify(roots.map((row) => row.session_id)), excludedId) as Array<{ session_id: string }>;
   return affected.map((row) => row.session_id);
 }
 
@@ -257,7 +262,7 @@ export const sessionsDb = {
    * Providers calls this after importing files. Keep the native id until the
    * parent is indexed, then store its stable app id. Links already set by the
    * app or by a previous import survive transcript rewrites and re-indexing.
-   * The watcher passes one touched row and receives only newly linked child ids.
+   * Both scans and the watcher refresh newly linked children and their visible descendants.
    */
   reconcileNativeForks(sessionId?: string): string[] {
     const rows = getConnection().prepare(`
@@ -276,7 +281,7 @@ export const sessionsDb = {
         ${sessionId === undefined ? '' : 'AND (child.session_id = ? OR parent.session_id = ?)'}
       RETURNING session_id
     `).all(...(sessionId === undefined ? [] : [sessionId, sessionId])) as Array<{ session_id: string }>;
-    return rows.map((row) => row.session_id);
+    return visibleForkSubtrees(rows);
   },
 
   /**
