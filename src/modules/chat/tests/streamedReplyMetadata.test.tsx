@@ -117,4 +117,21 @@ describe('a streamed Claude reply keeps the complete row', () => {
     const replies = all().filter((message) => message.kind === 'text' && message.role === 'assistant');
     assert.deepEqual(replies.map((message) => message.id), ['msg-1', 'msg-2']);
   });
+
+  it('finds the streamed row past a background subagent\'s rows', () => {
+    const { dispatch, all } = renderChat();
+
+    dispatch(event({ kind: 'stream_delta', content: 'Working on it.' }));
+    // A background subagent reports while the main thread is mid-sentence.
+    dispatch(event({ id: 'sub-1', kind: 'tool_use', toolName: 'Bash', toolId: 'toolu_sub', toolInput: {}, parentToolUseId: 'toolu_agent' }));
+    dispatch(
+      event({ kind: 'stream_end' }),
+      event({ id: 'msg-stable', kind: 'text', role: 'assistant', content: 'Working on it.', model: 'claude-opus-5-5' }),
+    );
+
+    const mainReplies = all().filter((message) => message.kind === 'text' && message.role === 'assistant' && !message.parentToolUseId);
+    assert.equal(mainReplies.length, 1, 'one bubble');
+    assert.equal(mainReplies[0].id, 'msg-stable');
+    assert.equal(all().filter((message) => message.id === 'sub-1').length, 1, 'the subagent row stays');
+  });
 });

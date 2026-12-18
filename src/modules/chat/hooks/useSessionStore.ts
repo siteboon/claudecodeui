@@ -269,6 +269,19 @@ function isAssistantTextEchoedInSameTurnOnServer(
 function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedMessage[] {
   const out: NormalizedMessage[] = [];
   for (const m of merged) {
+    // A background subagent's rows can land between a row `stream_end` closed
+    // and the complete reply that follows it; they are not part of the main
+    // thread, so look past them for the closed row (and leave them in place).
+    if (m.kind === 'text' && m.role === 'assistant' && !m.parentToolUseId && !m.streamFinalized) {
+      let mainIndex = out.length - 1;
+      while (mainIndex >= 0 && out[mainIndex].parentToolUseId) mainIndex -= 1;
+      const closed = mainIndex >= 0 && mainIndex < out.length - 1 ? out[mainIndex] : null;
+      const ms = (m.content || '').trim();
+      if (closed?.streamFinalized && ms.length > 0 && ms === (closed.content || '').trim()) {
+        out[mainIndex] = m;
+        continue;
+      }
+    }
     const prev = out[out.length - 1];
     if (prev) {
       if (prev.kind === 'stream_delta' && m.kind === 'text' && m.role === 'assistant') {
