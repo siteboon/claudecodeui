@@ -395,6 +395,14 @@
     "forkFromHere": "Fork from here",
     "answeredBy": "Answered by {{model}}"
   },
+  "quote": {
+    "reply": "Quote in reply",
+    "replyInNewSession": "Quote in new session",
+    "copy": "Copy",
+    "menuLabel": "Selected text actions",
+    "goToSource": "Go to the quoted message",
+    "untitledSource": "earlier session"
+  },
   "export": {
     "trigger": "Export conversation",
     "heading": "Export as",

@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { readFile } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import {
@@ -13,6 +13,9 @@ import {
   readOptionalString,
 } from '@/shared/index.js';
 import type { IProviderSessionSynchronizer, ProviderFileSynchronizationResult, ProviderTranscriptSession } from '@/shared/index.js';
+
+// How much of a transcript's end is searched for Claude's title rows.
+const PROVIDER_TITLE_TAIL_BYTES = 2 * 1024 * 1024;
 
 /**
  * Session indexer for Claude transcript artifacts.
@@ -60,18 +63,9 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
         continue;
       }
 
-      const timestamps = await readFileTimestamps(filePath);
-      sessionsDb.createSession(
-        parsed.sessionId,
-        this.provider,
-        parsed.projectPath,
-        parsed.sessionName,
-        timestamps.createdAt,
-        timestamps.updatedAt,
-        filePath,
-        parsed.nativeForkParentId
-      );
-      processed += 1;
+      if (await this.indexSession(parsed, filePath)) {
+        processed += 1;
+      }
     }
 
     return processed;
@@ -100,8 +94,28 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       return { sessionId: null, recoveredSessionIds };
     }
 
+    const sessionId = await this.indexSession(parsed, filePath, recoveredSessionIds);
+    return { sessionId, recoveredSessionIds };
+  }
+
+  /**
+   * Upserts the row of a parsed transcript and returns its session id.
+   *
+   * The chat may have been cleared while the transcript was being read, so
+   * whether it is retired is asked once more, with nothing awaited between the
+   * answer and the write. Returns null, writing no session, when it is.
+   */
+  private async indexSession(
+    parsed: ProviderTranscriptSession,
+    filePath: string,
+    recoveredSessionIds?: string[],
+  ): Promise<string | null> {
     const timestamps = await readFileTimestamps(filePath);
-    const sessionId = sessionsDb.createSession(
+    if (this.skipRetiredTranscript(parsed, filePath, recoveredSessionIds)) {
+      return null;
+    }
+
+    return sessionsDb.createSession(
       parsed.sessionId,
       this.provider,
       parsed.projectPath,
@@ -111,7 +125,35 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       filePath,
       parsed.nativeForkParentId
     );
-    return { sessionId, recoveredSessionIds };
+  }
+
+  /**
+   * Whether a session's context was cleared off this transcript.
+   *
+   * Such a transcript stays on disk as an earlier part of that conversation.
+   * Re-indexing it would list it as a session of its own — and for a session
+   * discovered from disk, whose app id is that transcript's id, it would hand
+   * the row back to the context the user cleared.
+   */
+  private skipRetiredTranscript(
+    parsed: ProviderTranscriptSession,
+    filePath: string,
+    recoveredSessionIds?: string[],
+  ): boolean {
+    const { sessionId: providerSessionId, nativeForkParentId } = parsed;
+    if (!sessionsDb.isProviderSessionSuperseded(providerSessionId, this.provider)) {
+      return false;
+    }
+
+    if (nativeForkParentId) {
+      const recoveredId = sessionsDb.recordSupersededNativeForkParent(this.provider, providerSessionId, nativeForkParentId);
+      if (recoveredId) recoveredSessionIds?.push(recoveredId);
+    }
+
+    // Cleared before this file was ever indexed: its path is not on record
+    // yet, and the history reader needs it to show that part.
+    sessionsDb.recordSupersededTranscriptPath(providerSessionId, this.provider, filePath);
+    return true;
   }
 
   /**
@@ -146,19 +188,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       return null;
     }
 
-    // A transcript a session's context was cleared off stays on disk as an
-    // earlier part of that conversation. Re-indexing it would list it as a
-    // session of its own — and for a session discovered from disk, whose app
-    // id is that transcript's id, it would hand the row back to the context
-    // the user cleared.
-    if (sessionsDb.isProviderSessionSuperseded(parsed.sessionId, this.provider)) {
-      if (parsed.nativeForkParentId) {
-        const recoveredId = sessionsDb.recordSupersededNativeForkParent(this.provider, parsed.sessionId, parsed.nativeForkParentId);
-        if (recoveredId) recoveredSessionIds?.push(recoveredId);
-      }
-      // Cleared before this file was ever indexed: its path is not on record
-      // yet, and the history reader needs it to show that part.
-      sessionsDb.recordSupersededTranscriptPath(parsed.sessionId, this.provider, filePath);
+    if (this.skipRetiredTranscript(parsed, filePath, recoveredSessionIds)) {
       return null;
     }
 
@@ -167,6 +197,18 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     const existingSession = sessionsDb.getSessionByProviderSessionId(parsed.sessionId)
       ?? sessionsDb.getSessionById(parsed.sessionId);
     const existingSessionName = existingSession?.custom_name;
+    // A session started from CloudCLI is named after the first words of its
+    // first message until Claude titles the conversation. That title, or one
+    // set with /rename, replaces the placeholder once. A prompt is never a
+    // replacement: it would be one placeholder for another.
+    if (existingSession?.name_is_provisional) {
+      const providerTitle = await this.extractProviderTitle(filePath, parsed.sessionId);
+      if (providerTitle) {
+        const sessionName = normalizeSessionName(providerTitle, 'Untitled Claude Session');
+        sessionsDb.adoptProviderSessionTitle(existingSession.session_id, parsed.sessionId, sessionName);
+        return { ...parsed, sessionName };
+      }
+    }
     if (existingSessionName && existingSessionName !== 'Untitled Claude Session') {
       return {
         ...parsed,
@@ -183,6 +225,68 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       ...parsed,
       sessionName: normalizeSessionName(sessionName, 'Untitled Claude Session'),
     };
+  }
+
+  /**
+   * Returns the title Claude or the user gave a session, read from the end of
+   * its transcript: the last `custom-title` (a manual `/rename`), else the
+   * last `ai-title`. Never a prompt.
+   *
+   * This runs on every change to the transcript of a session whose name is
+   * still a placeholder, so it reads a bounded tail instead of the whole file.
+   * Claude repeats its title rows as a conversation goes on, and a transcript
+   * shorter than the tail is read in full.
+   */
+  private async extractProviderTitle(filePath: string, sessionId: string): Promise<string | undefined> {
+    let content: string;
+    try {
+      const handle = await open(filePath, 'r');
+      try {
+        const { size } = await handle.stat();
+        // One byte more than the tail: when that byte is a line break, the tail
+        // starts on a whole row, and the cut below keeps it.
+        const start = Math.max(0, size - PROVIDER_TITLE_TAIL_BYTES - 1);
+        const buffer = Buffer.alloc(size - start);
+        await handle.read(buffer, 0, buffer.length, start);
+        content = buffer.toString('utf8');
+        if (start > 0) {
+          // Drop what is left of the row the read started in.
+          content = content.slice(content.indexOf('\n') + 1);
+        }
+      } finally {
+        await handle.close();
+      }
+    } catch {
+      // Ignore missing/unreadable files so sync can continue.
+      return undefined;
+    }
+
+    let customTitle: string | undefined;
+    let aiTitle: string | undefined;
+    for (const line of content.split(/\r?\n/)) {
+      // Cheap filter: almost every row is a message, and those are not parsed.
+      if (!line.includes('-title"')) {
+        continue;
+      }
+
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      if (data.sessionId !== sessionId) {
+        continue;
+      }
+
+      if (data.type === 'custom-title' && typeof data.customTitle === 'string' && data.customTitle.trim()) {
+        customTitle = data.customTitle;
+      } else if (data.type === 'ai-title' && typeof data.aiTitle === 'string' && data.aiTitle.trim()) {
+        aiTitle = data.aiTitle;
+      }
+    }
+
+    return customTitle || aiTitle;
   }
 
   /**

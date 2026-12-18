@@ -149,6 +149,30 @@ test('the first scan after upgrading backfills existing Codex and Claude forks',
   assert.deepEqual(scanStateDb.getLastScannedAt(), cursor);
 });
 
+test('clearing a Claude fork during indexing recovers its parent without reviving the transcript', async (t) => {
+  const child = await writeClaudeTranscript('native-child', 'native-root');
+  sessionsDb.createSession('native-root', 'claude', projectPath);
+  sessionsDb.createAppSession('app-child', 'claude', projectPath);
+  sessionsDb.assignProviderSessionId('app-child', 'native-child');
+
+  // Clear after the initial retirement check but before the final upsert.
+  const findSession = sessionsDb.getSessionByProviderSessionId;
+  const lookup = t.mock.method(sessionsDb, 'getSessionByProviderSessionId', (id: string) => {
+    const session = findSession(id);
+    sessionsDb.clearProviderSessionContext('app-child');
+    return session;
+  }, { times: 1 });
+  const result = await sessionSynchronizerService.synchronizeProviderFile('claude', child);
+  lookup.mock.restore();
+
+  assert.equal(result.indexed, false);
+  assert.deepEqual(result.recoveredSessionIds, ['app-child']);
+  assert.deepEqual(result.linkedForkIds, ['app-child']);
+  assert.equal(sessionsDb.getSessionById('native-child'), null);
+  assert.equal(sessionsDb.getSessionById('app-child')?.forked_from_session_id, 'native-root');
+  assert.equal(sessionsDb.getClearedContextSegments('app-child')[0]?.jsonlPath, child);
+});
+
 test('OpenCode links forks from its explicit column and keeps subagents excluded', async () => {
   await initializeDatabase();
   const { filePath, db } = await openCodeFixture(true);
