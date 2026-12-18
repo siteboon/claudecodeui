@@ -1015,7 +1015,12 @@ router.get(
 router.get(
   '/sessions/pinned',
   asyncHandler(async (req: Request, res: Response) => {
-    res.json(createApiSuccessResponse({ sessions: sessionsService.listPinnedSessions(readPinUserId(req)) }));
+    const userId = readPinUserId(req);
+    const confirmSessionId = req.query.confirmSessionId;
+    const confirmedIsPinned = confirmSessionId === undefined
+      ? undefined
+      : sessionsService.isSessionPinned(userId, parseSessionId(confirmSessionId));
+    res.json(createApiSuccessResponse({ sessions: sessionsService.listPinnedSessions(userId), confirmedIsPinned }));
   }),
 );
 
