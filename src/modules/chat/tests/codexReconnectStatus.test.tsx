@@ -94,6 +94,32 @@ test('a reconnect attempt replaces the activity label with its count and cause u
   assert.equal(activity()?.canInterrupt, true);
 });
 
+test('a reconnect and recovery replayed in one batch restore the default label', () => {
+  const { hook, dispatch, activity } = renderLiveActivity();
+  act(() => hook.result.current.markSessionProcessing(SESSION));
+  const startedAt = activity()!.startedAt;
+
+  act(() => {
+    dispatch({ kind: 'status', text: 'Reconnecting 2/5', statusDetail: OVERLOADED, canInterrupt: false });
+    dispatch({ kind: 'status', clearStatus: true });
+  });
+
+  assert.equal(activity()?.statusText, null);
+  assert.equal(activity()?.statusDetail, null);
+  assert.equal(activity()?.startedAt, startedAt);
+  assert.equal(activity()?.canInterrupt, false);
+});
+
+test('a completion and clear replayed together do not restart the response', () => {
+  const { dispatch, activity } = renderLiveActivity();
+  dispatch({ kind: 'status', text: 'Reconnecting 1/5', statusDetail: OVERLOADED });
+  act(() => {
+    dispatch({ kind: 'complete', exitCode: 0 });
+    dispatch({ kind: 'status', clearStatus: true });
+  });
+  assert.equal(activity(), undefined);
+});
+
 test('a clear that arrives after the response ended does not revive the session', () => {
   const { hook, dispatch, activity } = renderLiveActivity();
   act(() => hook.result.current.markSessionProcessing(SESSION));
@@ -132,5 +158,7 @@ test('the indicator shows the attempt as its label and the cause beside it', () 
   const detail = container.querySelector(`[title="${OVERLOADED}"]`);
   assert.ok(detail, 'the cause is shown, truncated with its full text in a tooltip');
   assert.equal(detail.textContent, OVERLOADED);
+  assert.ok(detail.classList.contains('truncate'));
+  assert.ok(detail.classList.contains('pointer-events-auto'), 'the detail accepts hover inside the noninteractive indicator');
   assert.ok(container.querySelector('button[aria-label="Stop"]'), 'the waiting turn can still be stopped');
 });

@@ -71,6 +71,16 @@ export function useSessionProtection() {
 
     setProcessingSessions((prev) => {
       const existing = prev.get(sessionId);
+      // Replay can batch a retry or completion with its clear before React renders.
+      if (activity?.clearStatus) {
+        if (!existing || existing.background || existing.statusText === null) {
+          return prev;
+        }
+        const updated = new Map(prev);
+        updated.set(sessionId, { ...existing, statusText: null, statusDetail: null });
+        return updated;
+      }
+
       // A new turn on a session that was only doing background work starts
       // its own clock: the stale idle-ack guard compares against it, and the
       // tasks' start is not when this response began.

@@ -118,7 +118,7 @@ export default function ActivityIndicator({ activity, onAbort, isInputFocused = 
           />
           <Shimmer className="shrink-0 font-medium">{`${label}…`}</Shimmer>
           {detail && (
-            <span className="min-w-0 truncate text-muted-foreground" title={detail}>{detail}</span>
+            <span className="pointer-events-auto min-w-0 truncate text-muted-foreground" title={detail}>{detail}</span>
           )}
           <span className="shrink-0 tabular-nums text-muted-foreground/60">{elapsedLabel}</span>
         </div>
