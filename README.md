@@ -95,6 +95,34 @@ Open `http://localhost:3001` — all your existing sessions are discovered autom
 
 Visit the **[documentation →](https://cloudcli.ai/docs)** for full configuration options, PM2, remote server setup and more.
 
+#### Amazon Bedrock Runtime
+
+Use Bedrock Runtime for both Claude Code and Codex to pick up newer models as AWS adds them to Runtime. Model availability depends on your AWS account, Region and installed agent CLI.
+
+Claude Code uses Runtime when `CLAUDE_CODE_USE_BEDROCK=1`. A `"0"` in the `env` block of Claude’s `settings.json` overrides a `1` in the CloudCLI server environment. Change it to `"1"` or remove the entry to inherit the server value.
+
+For Codex, run both commands as the account that runs the CloudCLI server. If the server sets `CODEX_HOME`, export the absolute path to that directory in the shell first. A relative service setting resolves from the service’s working directory. List the Runtime model IDs known to the installed Codex CLI, then replace the example ID with one available in your Region.
+
+With **npx**
+
+```sh
+npx @cloudcli-ai/cloudcli bedrock-runtime
+npx @cloudcli-ai/cloudcli bedrock-runtime us.openai.gpt-6-astra
+```
+
+With a **global installation**
+
+```sh
+cloudcli bedrock-runtime
+cloudcli bedrock-runtime us.openai.gpt-6-astra
+```
+
+This sets `model_provider = "amazon-bedrock-runtime"` and the default `model` in the Codex user configuration (`$CODEX_HOME/config.toml`, normally `~/.codex/config.toml`). When switching from Mantle, the command asks before copying an AWS profile or Region that Runtime lacks. With a Runtime `aws.credential_export`, only a missing Region needs a choice. With a Runtime `auth.command`, the command switches immediately and writes only the provider and model, even with `--pin-mantle-aws`. Append `--use-runtime-aws` after the model ID to use Runtime settings and AWS defaults. Append `--pin-mantle-aws` to copy eligible Mantle values for fields missing when Codex reads the Runtime configuration. Each copy is a user override that takes precedence over concurrent and later machine changes to that field. Open the model library and select **Refresh** to list active inference profiles for your Region.
+
+Before enabling machine-wide Runtime `auth.command`, remove `model_providers.amazon-bedrock-runtime.aws` from every active Codex configuration layer, including the machine config and each service account’s user config. Codex rejects `aws` and `auth` together after merging the layers. Under `[model_providers.amazon-bedrock-runtime]`, remove dotted keys such as `aws.region` and inline tables such as `aws = { region = "us-east-1" }`. Remove each explicit Runtime `aws` table in full, including its entries, subtables, and any empty headers. If Codex reports `provider aws cannot be combined with auth`, edit the layers that define Runtime `aws` or roll back the `auth.command` change to restore startup.
+
+Existing Codex chats remember their original provider. To continue one in CloudCLI, choose **Fork session** in the sidebar and select a Runtime model in the fork before sending a message. From a terminal on the server, `codex fork -m <runtime-model-id> <original-thread-id>` does this in one step.
+
 #### Docker Sandboxes (Experimental)
 
 Run agents in isolated sandboxes with hypervisor-level isolation. Starts Claude Code by default. Requires the [`sbx` CLI](https://docs.docker.com/ai/sandboxes/get-started/).

@@ -1449,6 +1449,8 @@ export type ProviderAuthSubscriptionOverride = {
 /** Sign-in state of one LLM provider CLI - whether it is authenticated, the account email and method, plus in-flight loading and error state - polled by the provider-auth module and rendered by the settings and onboarding account views. `subscriptionOverride` is only present when an API key is bypassing a valid subscription login. */
 export type ProviderAuthStatus = {
   authenticated: boolean;
+  /** Codex reports `configured` for unverified Bedrock access and `unknown` when provider lookup fails. Both suppress CLI login. */
+  configurationStatus?: 'configured' | 'unknown';
   email: string | null;
   method: string | null;
   error: string | null;

@@ -28,6 +28,9 @@
     "views": "Zobrazení pracovního prostoru"
   },
   "status": {
+    "configured": "Nakonfigurováno",
+    "bedrockAccessUnverified": "{{provider}} (přístup k AWS nebyl ověřen)",
+    "unknown": "Neznámý stav",
     "loading": "Načítání...",
     "success": "Úspěch",
     "error": "Chyba",

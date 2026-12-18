@@ -16,6 +16,7 @@ function createHarness() {
   };
   let serverStarts = 0;
   let sandboxArguments: string[] = [];
+  const bedrockModels: (string | undefined)[] = [];
   const service = createCliService({
     applicationRoot: '/application',
     defaultDatabasePath: '/home/user/.cloudcli/auth.db',
@@ -43,6 +44,10 @@ function createHarness() {
       serverStarts += 1;
     },
     startBrowserUseMcp: async () => undefined,
+    configureCodexBedrockRuntime: async (model) => {
+      bedrockModels.push(model);
+      return model === undefined ? ['us.openai.example'] : undefined;
+    },
   });
 
   return {
@@ -52,6 +57,7 @@ function createHarness() {
     errorMessages,
     getServerStarts: () => serverStarts,
     getSandboxArguments: () => sandboxArguments,
+    bedrockModels,
   };
 }
 
@@ -86,6 +92,18 @@ test('returns a failure code for an unknown command without exiting the process'
 
   assert.equal(exitCode, 1);
   assert.match(harness.errorMessages[0], /Unknown command: unknown/);
+});
+
+test('bedrock-runtime lists candidates or forwards one chosen model to the provider', async () => {
+  const harness = createHarness();
+  assert.equal(await harness.service.run(['bedrock-runtime']), 0);
+  assert.match(harness.logMessages[0], /us\.openai\.example/);
+  assert.equal(await harness.service.run(['bedrock-runtime', 'us.openai.example']), 0);
+  assert.equal(await harness.service.run(['bedrock-runtime', 'us.openai.example', 'extra']), 1);
+  assert.equal(await harness.service.run(['bedrock-runtime', '--pin-mantle-aws']), 1);
+  assert.equal(await harness.service.run(['bedrock-runtime', 'us.openai.example', '--pin-mantle-aws', '--use-runtime-aws']), 1);
+  assert.deepEqual(harness.bedrockModels, [undefined, 'us.openai.example']);
+  assert.equal(harness.getServerStarts(), 0);
 });
 
 test('status prints the upload size cap the server will enforce', async () => {

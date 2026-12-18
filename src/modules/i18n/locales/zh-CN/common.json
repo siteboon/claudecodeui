@@ -28,6 +28,9 @@
     "views": "工作区视图"
   },
   "status": {
+    "configured": "已配置",
+    "bedrockAccessUnverified": "{{provider}}（AWS 访问权限未经验证）",
+    "unknown": "未知",
     "loading": "加载中...",
     "success": "成功",
     "error": "错误",

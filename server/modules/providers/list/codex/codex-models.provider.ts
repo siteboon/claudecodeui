@@ -1,13 +1,10 @@
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 
-import TOML from '@iarna/toml';
-
+import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { CodexProviderAuth } from '@/modules/providers/list/codex/codex-auth.provider.js';
 import { createCodexProcessEnv, resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import { bedrockModelsService } from '@/modules/providers/services/bedrock-models.service.js';
+import type { BedrockRuntimeAwsChoice } from '@/shared/index.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
   BedrockTarget,
@@ -20,6 +17,7 @@ import {
   formatBedrockGeography,
   readObjectRecord,
   readOptionalString,
+  resolveCodexUserConfigCommand,
 } from '@/shared/utils.js';
 
 /** Curated Codex catalog shipped as immutable CloudCLI defaults. */
@@ -170,8 +168,6 @@ export const CODEX_PREDEFINED_MODELS: ProviderModelsDefinition = {
   DEFAULT: 'gpt-5.6-sol',
 };
 
-const CODEX_CONFIG_PATH = path.join(os.homedir(), '.codex', 'config.toml');
-
 const CODEX_CLI_CATALOG_TIMEOUT_MS = 30_000;
 // The catalog holds each model's base instructions and runs to several hundred kilobytes.
 const CODEX_CLI_CATALOG_MAX_BYTES = 64 * 1024 * 1024;
@@ -182,19 +178,20 @@ const CODEX_CLI_CATALOG_MAX_BYTES = 64 * 1024 * 1024;
  * them from a table it ships: the answer is the same in every Region and for
  * every account, and says nothing about what Bedrock has.
  */
-const readCodexCliCatalog = (): Promise<unknown> => new Promise((resolve, reject) => {
+const readCodexCliCatalog = (configArgs: string[] = []): Promise<unknown> => new Promise((resolve, reject) => {
   const cli = resolveCodexCli();
   if (!cli) {
     reject(new Error('The Codex CLI is not installed.'));
     return;
   }
 
+  const { command, cwd, env } = resolveCodexUserConfigCommand(cli.executablePath, createCodexProcessEnv(cli));
   const child = execFile(
-    cli.executablePath,
-    ['debug', 'models'],
+    command,
+    [...configArgs, 'debug', 'models'],
     {
-      cwd: os.homedir(),
-      env: createCodexProcessEnv(cli),
+      cwd,
+      env,
       timeout: CODEX_CLI_CATALOG_TIMEOUT_MS,
       maxBuffer: CODEX_CLI_CATALOG_MAX_BYTES,
     },
@@ -272,15 +269,24 @@ type CodexProviderModelsDependencies = {
   readConfiguredModel?: () => Promise<string | undefined>;
 };
 
-/** The `model` of ~/.codex/config.toml, which the CLI runs when a chat names none. */
-const readCodexConfiguredModel = async (): Promise<string | undefined> => {
-  try {
-    const raw = await readFile(CODEX_CONFIG_PATH, 'utf8');
-    return readOptionalString(readObjectRecord(TOML.parse(raw))?.model);
-  } catch {
-    return undefined;
+/** Used by the CLI's bedrock-runtime command to list Runtime IDs or select one as the Codex default. */
+export async function configureCodexBedrockRuntime(
+  model?: string,
+  awsChoice?: BedrockRuntimeAwsChoice,
+): Promise<string[] | void> {
+  const catalog = await readCodexCliCatalog(['-c', 'model_provider="amazon-bedrock-runtime"']);
+  const ids = buildCodexBedrockModelOptions(catalog, null).map((option) => option.value);
+  if (!ids.length) {
+    throw new Error('The installed Codex CLI lists no Bedrock Runtime models.');
   }
-};
+  if (model === undefined) {
+    return ids;
+  }
+  if (!ids.includes(model)) {
+    throw new Error(`Codex does not list "${model}" for Bedrock Runtime. Run the same command without a model ID to see the list.`);
+  }
+  await codexAppServer.setBedrockRuntimeModel(model, awsChoice);
+}
 
 /** Provider registry model adapter for Codex predefined models and active config. */
 export class CodexProviderModels implements IProviderModels {
@@ -294,7 +300,7 @@ export class CodexProviderModels implements IProviderModels {
       ?? (() => new CodexProviderAuth().readBedrockTarget());
     this.loadBedrockCatalog = dependencies.loadBedrockCatalog ?? bedrockModelsService.loadCatalog;
     this.readCliCatalog = dependencies.readCliCatalog ?? readCodexCliCatalog;
-    this.readConfiguredModel = dependencies.readConfiguredModel ?? readCodexConfiguredModel;
+    this.readConfiguredModel = dependencies.readConfiguredModel ?? (() => new CodexProviderAuth().readConfiguredModel());
   }
 
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
@@ -309,8 +315,8 @@ export class CodexProviderModels implements IProviderModels {
   /**
    * The built-in catalog, or while config.toml selects a Bedrock model
    * provider the models the CLI lists for that provider and Bedrock reports
-   * as available. The built-in ids are OpenAI's own and Bedrock takes none of
-   * them. They stand in only when the CLI cannot list its models at all.
+   * as available. A credential command limits this to the CLI's catalog.
+   * Other Bedrock targets use the built-ins if the CLI cannot list its models.
    */
   private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
     const target = await this.readBedrockTarget();
@@ -324,6 +330,9 @@ export class CodexProviderModels implements IProviderModels {
       refresh,
       build: async (bedrock) => {
         const cliCatalog = await this.readCliCatalog();
+        if (target.authentication === 'command') {
+          return { options: buildCodexBedrockModelOptions(cliCatalog, null) };
+        }
         try {
           const availableIds = target.endpoint === 'mantle'
             ? await bedrock.listMantleModelIds()
@@ -339,6 +348,10 @@ export class CodexProviderModels implements IProviderModels {
       },
     });
     if (!options) {
+      if (target.authentication === 'command') {
+        // Keep the listing error and any configured default available to the model library.
+        return { OPTIONS: [], DEFAULT: await this.readConfiguredModel() ?? '', BEDROCK: source };
+      }
       return { ...CODEX_PREDEFINED_MODELS, BEDROCK: source };
     }
 

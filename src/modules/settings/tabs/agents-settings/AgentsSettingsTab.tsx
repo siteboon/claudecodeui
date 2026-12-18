@@ -10,6 +10,7 @@ type ProviderAuthStatusByProvider = Record<AgentProvider, ProviderAuthStatus>;
 type AgentsSettingsTabProps = {
   providerAuthStatus: ProviderAuthStatusByProvider;
   onProviderLogin: (provider: AgentProvider) => void;
+  onRetryProviderStatus: (provider: AgentProvider) => void;
   claudePermissions: ClaudePermissionsState;
   onClaudePermissionsChange: (value: ClaudePermissionsState) => void;
   cursorPermissions: CursorPermissionsState;
@@ -23,6 +24,7 @@ type AgentsSettingsTabProps = {
 export default function AgentsSettingsTab({
   providerAuthStatus,
   onProviderLogin,
+  onRetryProviderStatus,
   claudePermissions,
   onClaudePermissionsChange,
   cursorPermissions,
@@ -95,6 +97,7 @@ export default function AgentsSettingsTab({
           selectedAgent={selectedAgent}
           selectedCategory={selectedCategory}
           agentContextById={agentContextById}
+          onRetry={() => onRetryProviderStatus(selectedAgent)}
           claudePermissions={claudePermissions}
           onClaudePermissionsChange={onClaudePermissionsChange}
           cursorPermissions={cursorPermissions}

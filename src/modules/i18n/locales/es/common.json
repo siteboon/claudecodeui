@@ -28,6 +28,9 @@
     "views": "Vistas del espacio de trabajo"
   },
   "status": {
+    "configured": "Configurado",
+    "bedrockAccessUnverified": "{{provider}} (acceso a AWS sin verificar)",
+    "unknown": "Desconocido",
     "loading": "Cargando...",
     "success": "Éxito",
     "error": "Error",
