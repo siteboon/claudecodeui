@@ -40,6 +40,10 @@ type TokenUsageResult = {
   cacheReadTokens?: number;
   cacheCreationTokens?: number;
   cacheTokens?: number;
+  /** Claude only: the prompt cache the newest request wrote, when it says. */
+  promptCacheTtl?: '5m' | '1h';
+  /** Claude only: when the newest request was answered (ISO time), when known. */
+  lastRequestAt?: string;
   breakdown: {
     input: number;
     output: number;
@@ -232,6 +236,15 @@ function emptyCodexTokenUsage(): TokenUsageResult {
   };
 }
 
+/** The lifetime of the prompt cache a request's usage block says it wrote. */
+function writtenCacheTtl(usage: AnyRecord | null | undefined): '5m' | '1h' | undefined {
+  const written = usage?.cache_creation;
+  if (!written || typeof written !== 'object') return undefined;
+  if (readUsageNumber(written.ephemeral_1h_input_tokens) > 0) return '1h';
+  if (readUsageNumber(written.ephemeral_5m_input_tokens) > 0) return '5m';
+  return undefined;
+}
+
 /**
  * Latest context-window usage from a Claude transcript's already-parsed rows.
  *
@@ -257,9 +270,19 @@ export function summarizeClaudeTokenUsage(
   let outputTokens = 0;
   let cacheReadTokens = 0;
   let cacheCreationTokens = 0;
+  let promptCacheTtl: '5m' | '1h' | undefined;
+  let lastRequestAt: string | undefined;
+  // A compaction starts a new cache: a request from before the newest
+  // boundary still counts for the token counter, but says nothing about
+  // the cache's age or lifetime now.
+  let pastCompaction = false;
 
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index];
+    if (entry?.type === 'system' && entry.subtype === 'compact_boundary') {
+      pastCompaction = true;
+      continue;
+    }
     // A subagent's turns report the subagent's context window, not this
     // conversation's; reading one makes the counter drop to the subagent's
     // number and bounce back on the next main-thread turn.
@@ -296,6 +319,19 @@ export function summarizeClaudeTokenUsage(
     cacheCreationTokens = rowCacheCreationTokens;
     inputTokens = rowInputTokens;
     outputTokens = rowOutputTokens;
+    if (pastCompaction) break;
+    if (typeof entry.timestamp === 'string') lastRequestAt = entry.timestamp;
+    // The API splits the cache write by lifetime; Claude Code drops to the
+    // five-minute cache past the plan limit, on usage credits, or by setting.
+    // A request that only read the cache refreshed the entry an earlier one
+    // wrote, so the lifetime comes from the newest write, within the current
+    // conversation (a compaction starts a new cache).
+    for (let older = index; older >= 0 && !promptCacheTtl; older -= 1) {
+      const row = entries[older];
+      if (row?.type === 'system' && row.subtype === 'compact_boundary') break;
+      if (row?.isSidechain === true || row?.type !== 'assistant') continue;
+      promptCacheTtl = writtenCacheTtl(row.message?.usage);
+    }
     break;
   }
 
@@ -314,6 +350,8 @@ export function summarizeClaudeTokenUsage(
     cacheReadTokens,
     cacheCreationTokens,
     cacheTokens,
+    ...(promptCacheTtl ? { promptCacheTtl } : {}),
+    ...(lastRequestAt ? { lastRequestAt } : {}),
     breakdown: { input: inputTokens, output: outputTokens },
   };
 }
@@ -410,7 +448,12 @@ export function createProviderTokenUsageService(
      * Resolves all provider-specific storage details from one app-facing
      * session id, then returns the latest usage snapshot for that provider.
      */
-    async getSessionTokenUsage(sessionId: string): Promise<TokenUsageResult> {
+    async getSessionTokenUsage(
+      sessionId: string,
+      // Idle compaction needs the Claude cache's lifetime even when the last
+      // write sits before the read tail; the token counter does not.
+      options: { resolvePromptCache?: boolean } = {},
+    ): Promise<TokenUsageResult> {
       const session = dependencies.getSessionById(sessionId);
       if (!session) {
         throw new AppError(`Session "${sessionId}" was not found.`, {
@@ -536,11 +579,19 @@ export function createProviderTokenUsageService(
       if (!claudeEntriesHaveUsage(entries) && !tail.isComplete) {
         entries = parseClaudeUsageEntries(await dependencies.readTextFile(sessionFilePath));
       }
-      return summarizeClaudeTokenUsage(
+      const summarize = () => summarizeClaudeTokenUsage(
         entries,
         dependencies.getClaudeContextWindow(),
         dependencies.getReportedClaudeContextWindow(providerSessionId),
       );
+      const usage = summarize();
+      // The newest requests only read the cache and the write that set its
+      // lifetime is older than the tail: look through the whole file.
+      if (options.resolvePromptCache && !tail.isComplete && usage.lastRequestAt && !usage.promptCacheTtl) {
+        entries = parseClaudeUsageEntries(await dependencies.readTextFile(sessionFilePath));
+        return summarize();
+      }
+      return usage;
     },
   };
 }
