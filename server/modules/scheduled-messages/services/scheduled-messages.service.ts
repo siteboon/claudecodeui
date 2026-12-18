@@ -1,6 +1,6 @@
 import { scheduledMessagesDb, sessionsDb } from '@/modules/database/index.js';
 import type { ScheduledMessageRow } from '@/modules/database/index.js';
-import { WS_OPEN_STATE, connectedClients } from '@/modules/websocket/index.js';
+import { WS_OPEN_STATE, broadcastSessionUpserted, connectedClients } from '@/modules/websocket/index.js';
 import { AppError } from '@/shared/utils.js';
 
 /** How far ahead a message may be scheduled. Beyond this it is almost certainly a mistake. */
@@ -159,5 +159,24 @@ export const scheduledMessagesService = {
       });
     }
     announceScheduledMessagesChanged(sessionId);
+  },
+
+  /**
+   * Turns periodic progress check-ins on or off for one session. The
+   * dispatcher then wakes it on a timer (see `dispatchSessionCheckIns`), and
+   * the session update shows the change in every open sidebar.
+   */
+  setCheckIn(userId: number, sessionId: string, enabled: boolean): { sessionId: string; checkIn: boolean } {
+    if (!sessionsDb.getSessionById(sessionId)) {
+      throw new AppError(`Session "${sessionId}" was not found.`, {
+        code: 'SESSION_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+    sessionsDb.setSessionCheckIn(sessionId, enabled ? userId : null);
+    void broadcastSessionUpserted(sessionId).catch((error: unknown) => {
+      console.error('[ScheduledMessages] Check-in change broadcast failed', { sessionId, error });
+    });
+    return { sessionId, checkIn: enabled };
   },
 };
