@@ -19,6 +19,9 @@ import type { BedrockTarget } from '@/shared/types.js';
 // Bedrock's models. These tests run the adapters over the real Bedrock models
 // service, with Bedrock itself replaced by canned answers.
 
+// Keeps the Claude settings of the machine running the tests out of them.
+const noRestrictions = async () => null;
+
 const NOW = new Date('2026-12-03T00:00:00.000Z');
 
 type BedrockAnswers = {
@@ -124,7 +127,7 @@ const CLAUDE_ANSWERS: BedrockAnswers = {
 const CLAUDE_ALIASES = ['default', 'best', 'fable', 'sonnet', 'sonnet[1m]', 'opus', 'opus[1m]', 'haiku', 'opusplan'];
 
 test('Claude off Bedrock answers with the built-in catalog', async () => {
-  const models = new ClaudeProviderModels({ readBedrockTarget: async () => null });
+  const models = new ClaudeProviderModels({ readBedrockTarget: async () => null, readModelRestrictions: noRestrictions });
 
   assert.equal(await models.getSupportedModels(), CLAUDE_PREDEFINED_MODELS);
   assert.equal(await models.refreshSupportedModels(), CLAUDE_PREDEFINED_MODELS);
@@ -132,7 +135,11 @@ test('Claude off Bedrock answers with the built-in catalog', async () => {
 
 test('Claude on Bedrock lists the aliases, then one row per Anthropic inference profile whose model Bedrock lists', async () => {
   await withBedrock(CLAUDE_ANSWERS, async ({ loadCatalog }) => {
-    const models = new ClaudeProviderModels({ readBedrockTarget: async () => CLAUDE_TARGET, loadBedrockCatalog: loadCatalog });
+    const models = new ClaudeProviderModels({
+      readBedrockTarget: async () => CLAUDE_TARGET,
+      loadBedrockCatalog: loadCatalog,
+      readModelRestrictions: noRestrictions,
+    });
 
     const catalog = await models.getSupportedModels();
 
@@ -162,7 +169,11 @@ test('Claude on Bedrock lists the aliases, then one row per Anthropic inference 
 
 test('a Claude Bedrock row takes the effort control of the same release in the built-in catalog', async () => {
   await withBedrock(CLAUDE_ANSWERS, async ({ loadCatalog }) => {
-    const models = new ClaudeProviderModels({ readBedrockTarget: async () => CLAUDE_TARGET, loadBedrockCatalog: loadCatalog });
+    const models = new ClaudeProviderModels({
+      readBedrockTarget: async () => CLAUDE_TARGET,
+      loadBedrockCatalog: loadCatalog,
+      readModelRestrictions: noRestrictions,
+    });
 
     const catalog = await models.getSupportedModels();
     const row = (value: string) => catalog.OPTIONS.find((option) => option.value === value);
@@ -183,7 +194,11 @@ test('a Claude Bedrock row takes the effort control of the same release in the b
 
 test('Claude on Bedrock keeps the built-in catalog while Bedrock cannot be listed, and carries the reason', async () => {
   await withBedrock({ refuseWith: 403 }, async ({ loadCatalog }) => {
-    const models = new ClaudeProviderModels({ readBedrockTarget: async () => CLAUDE_TARGET, loadBedrockCatalog: loadCatalog });
+    const models = new ClaudeProviderModels({
+      readBedrockTarget: async () => CLAUDE_TARGET,
+      loadBedrockCatalog: loadCatalog,
+      readModelRestrictions: noRestrictions,
+    });
 
     const catalog = await models.getSupportedModels();
 
@@ -199,7 +214,11 @@ test('Claude on Bedrock keeps the built-in catalog while Bedrock cannot be liste
 
 test('Claude lists Bedrock once, answers later reads from the stored catalog, and lists again on a refresh', async () => {
   await withBedrock(CLAUDE_ANSWERS, async ({ loadCatalog, requests }) => {
-    const models = new ClaudeProviderModels({ readBedrockTarget: async () => CLAUDE_TARGET, loadBedrockCatalog: loadCatalog });
+    const models = new ClaudeProviderModels({
+      readBedrockTarget: async () => CLAUDE_TARGET,
+      loadBedrockCatalog: loadCatalog,
+      readModelRestrictions: noRestrictions,
+    });
 
     await models.getSupportedModels();
     await models.getSupportedModels();

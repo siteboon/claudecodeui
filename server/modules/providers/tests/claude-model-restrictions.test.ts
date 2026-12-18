@@ -95,6 +95,29 @@ test('a denied model is hidden even when the allowlist covers it', () => {
   assert.deepEqual(values.filter((value) => value.includes('fable')), []);
 });
 
+test('an entry that names a version switches its family entry off', () => {
+  const values = allowedValues({ available: ['opus', 'claude-opus-4-6', 'haiku'] });
+
+  assert.ok(values.includes('claude-opus-4-6'));
+  assert.ok(!values.includes('claude-opus-5-5'));
+  assert.ok(values.includes('opus'));
+  assert.ok(values.includes('haiku'));
+});
+
+test('a family alias goes when the denied models leave none of its allowed versions', () => {
+  const values = allowedValues({ available: ['claude-opus-5', 'sonnet'], denied: ['claude-opus-5'] });
+
+  assert.deepEqual(values.filter((value) => value.includes('opus')), []);
+  assert.ok(values.includes('sonnet'));
+});
+
+test('a denied ".0" version blocks that version alone', () => {
+  const values = allowedValues({ denied: ['claude-opus-5-0'] });
+
+  assert.ok(!values.includes('claude-opus-5'));
+  assert.ok(values.includes('claude-opus-5-5'));
+});
+
 test('a name outside the Claude families is never hidden', () => {
   const custom = [{ value: 'route/claude-opus-5', label: 'Gateway Opus' }, { value: 'Claude Sonnet 5.5', label: 'Gateway' }];
 
@@ -114,13 +137,47 @@ test('a managed allowlist replaces the one in the user settings', async () => {
     await readRestrictionsFrom({ managed: { availableModels: ['sonnet'] }, user: { availableModels: ['opus'] } }),
     { available: ['sonnet'], match: 'prefix', denied: [] },
   );
-  // Server-managed settings come before the file installed on the machine.
+});
+
+test('only the highest managed source that sets a policy counts', async () => {
+  const managed = { availableModels: ['sonnet'], deniedModels: ['claude-haiku-4-5'] };
+
+  // Server-managed settings come before the file installed on the machine, and
+  // the file is then ignored even for what they leave unset.
+  assert.deepEqual(
+    await readRestrictionsFrom({ remote: { availableModels: ['haiku'], availableModelsMatch: 'exact' }, managed }),
+    { available: ['haiku'], match: 'exact', denied: [] },
+  );
+  assert.equal(await readRestrictionsFrom({ remote: { permissions: {} }, managed }), null);
+  // Server-managed settings that set nothing do not hide the file.
+  assert.deepEqual(
+    await readRestrictionsFrom({ remote: {}, managed }),
+    { available: ['sonnet'], match: 'prefix', denied: ['claude-haiku-4-5'] },
+  );
+});
+
+test('managed sources combine when the administrator asks for it', async () => {
   assert.deepEqual(
     await readRestrictionsFrom({
-      remote: { availableModels: ['haiku'], availableModelsMatch: 'exact' },
-      managed: { availableModels: ['sonnet'], deniedModels: ['claude-haiku-4-5'] },
+      remote: { managedSourcesBehavior: 'merge', availableModels: ['haiku', 'opus'], deniedModels: ['claude-opus-5-5'] },
+      managed: { availableModels: ['sonnet'], deniedModels: ['claude-opus-4-6'], availableModelsMatch: 'exact' },
     }),
-    { available: ['haiku'], match: 'exact', denied: ['claude-haiku-4-5'] },
+    { available: ['haiku', 'opus'], match: 'exact', denied: ['claude-opus-5-5', 'claude-opus-4-6'] },
+  );
+  // The lower source cannot opt itself in.
+  assert.deepEqual(
+    await readRestrictionsFrom({
+      remote: { availableModels: ['haiku'] },
+      managed: { managedSourcesBehavior: 'merge', deniedModels: ['claude-haiku-4-5'] },
+    }),
+    { available: ['haiku'], match: 'prefix', denied: [] },
+  );
+});
+
+test('a managed file without an allowlist leaves the one in the user settings in force', async () => {
+  assert.deepEqual(
+    await readRestrictionsFrom({ managed: { permissions: { deny: ['WebFetch'] } }, user: { availableModels: ['opus'] } }),
+    { available: ['opus'], match: 'prefix', denied: [] },
   );
 });
 

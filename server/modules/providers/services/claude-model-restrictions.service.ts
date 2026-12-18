@@ -73,9 +73,27 @@ const versionIsAllowed = (version: string, entryVersion: string, match: 'prefix'
   return entryVersion.startsWith(`${version}-`) && /^\d{8}/.test(entryVersion.slice(version.length + 1));
 };
 
-/** The first managed file that defines `key` decides it; managed sources never merge. */
-const readManagedSetting = (managedSettings: AnyRecord[], key: string): unknown =>
-  managedSettings.find((settings) => settings[key] !== undefined)?.[key];
+/** Keys that steer how managed sources combine; a source with nothing else sets no policy. */
+const MANAGED_CONTROL_KEYS = new Set(['managedSourcesBehavior', 'wslInheritsWindowsSettings']);
+
+const setsPolicy = (settings: AnyRecord): boolean => Object.entries(settings)
+  .some(([key, value]) => value !== null && value !== undefined && !MANAGED_CONTROL_KEYS.has(key));
+
+/**
+ * The managed sources the CLI applies, highest precedence first.
+ *
+ * By default that is only the highest one that sets any policy: the others are
+ * ignored, also for keys that one leaves unset. An administrator can have them
+ * combined with `managedSourcesBehavior: "merge"`, read from the highest source
+ * that carries that key or a policy.
+ */
+const selectManagedSettings = (managedSettings: AnyRecord[]): AnyRecord[] => {
+  const behavior = managedSettings
+    .find((settings) => settings.managedSourcesBehavior !== undefined || setsPolicy(settings))
+    ?.managedSourcesBehavior;
+  const sources = managedSettings.filter(setsPolicy);
+  return behavior === 'merge' ? sources : sources.slice(0, 1);
+};
 
 const defaultRestrictionPaths = (): ClaudeModelRestrictionPaths => {
   const userSettingsPath = resolveClaudeUserSettingsPath();
@@ -106,20 +124,23 @@ export const claudeModelRestrictionsService = {
       readClaudeSettingsFile(paths.user),
       ...paths.managed.map((managedPath) => readClaudeSettingsFile(managedPath)),
     ]);
-    const managedSettings = managedFiles.map((file) => file.settings);
+    const managedSettings = selectManagedSettings(managedFiles.map((file) => file.settings));
 
     // A managed allowlist is applied as it stands and the user's own is then
-    // ignored. The other two settings are read from managed settings only.
-    const available = readStringArray(readManagedSetting(managedSettings, 'availableModels'))
-      ?? readStringArray(userFile.settings.availableModels);
-    const denied = readStringArray(readManagedSetting(managedSettings, 'deniedModels')) ?? [];
+    // ignored. Managed settings without an allowlist leave the user's own in
+    // force. The other two settings are read from managed settings only; where
+    // sources are combined, denied models add up and the strictest match wins.
+    const available = readStringArray(
+      managedSettings.find((settings) => settings.availableModels !== undefined)?.availableModels,
+    ) ?? readStringArray(userFile.settings.availableModels);
+    const denied = managedSettings.flatMap((settings) => readStringArray(settings.deniedModels) ?? []);
     if (available === undefined && denied.length === 0) {
       return null;
     }
 
     return {
       ...(available ? { available } : {}),
-      match: readManagedSetting(managedSettings, 'availableModelsMatch') === 'exact' ? 'exact' : 'prefix',
+      match: managedSettings.some((settings) => settings.availableModelsMatch === 'exact') ? 'exact' : 'prefix',
       denied,
     };
   },
@@ -163,24 +184,33 @@ export const claudeModelRestrictionsService = {
       }
 
       const familyEntries = (entries: ClaudeModelName[]) => entries.filter((entry) => entry.family === model.family);
-      // A family alias ("opus") is blocked only by its own name: with single
-      // versions blocked, the CLI steps down to one that is allowed.
-      const isDenied = familyEntries(denied).some((entry) => entry.version === '' || (
-        model.version !== ''
-        && (model.version === entry.version || model.version.startsWith(`${entry.version}-`))
+      // A family name ("opus", as an alias or an entry) is blocked only by its
+      // own name: with single versions blocked, others of the family are left.
+      // "claude-opus-5" also blocks 5.5; "claude-opus-5-0" blocks Opus 5 alone.
+      const isDenied = (version: string) => familyEntries(denied).some((entry) => entry.version === '' || (
+        version !== ''
+        && (version === entry.version || version.startsWith(`${entry.version}-`) || entry.version === `${version}-0`)
       ));
-      if (isDenied) {
+      if (isDenied(model.version)) {
         return false;
       }
       if (allowed === undefined) {
         return true;
       }
 
-      // The alias resolves to the newest version the list allows, so any entry
-      // of its family keeps it.
-      return familyEntries(allowed).some((entry) => model.version === ''
-        || entry.version === ''
-        || versionIsAllowed(model.version, entry.version, restrictions.match));
+      // An entry that names a version switches its family's own entry off:
+      // ["opus", "claude-opus-4-6"] allows Opus 4.6 only.
+      const entries = familyEntries(allowed);
+      const versionEntries = entries.filter((entry) => entry.version !== '');
+      if (versionEntries.length === 0) {
+        return entries.length > 0;
+      }
+
+      // The alias resolves to the newest version that may run, so it needs one
+      // the denied models leave over.
+      return model.version === ''
+        ? versionEntries.some((entry) => !isDenied(entry.version))
+        : versionEntries.some((entry) => versionIsAllowed(model.version, entry.version, restrictions.match));
     };
 
     return options.filter((option) => isAllowed(option.value));

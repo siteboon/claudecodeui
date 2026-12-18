@@ -11,6 +11,7 @@ import type {
   ProviderSkillListOptions,
   ProviderAuthStatus,
   ProviderCurrentActiveModel,
+  ProviderModelOption,
   ProviderModelsDefinition,
   ProviderMcpServer,
   ProviderSkillCreateInput,
@@ -150,6 +151,16 @@ export interface IProviderModels {
    * back to `getSupportedModels()` for the rest.
    */
   refreshSupportedModels?(): Promise<ProviderModelsDefinition>;
+
+  /**
+   * Leaves out the models the provider's own settings do not allow.
+   *
+   * `getSupportedModels()` already has them left out. The Providers service
+   * calls this for the user's custom models, so one that names a restricted
+   * model is not offered either. A model the adapter cannot place must be kept.
+   * Only adapters whose CLI enforces such restrictions implement it: Claude.
+   */
+  filterAllowedModels?(options: ProviderModelOption[]): Promise<ProviderModelOption[]>;
 
   /**
    * Reads the model the provider itself believes one session is running with.

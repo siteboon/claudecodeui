@@ -519,6 +519,14 @@ export class ClaudeProviderModels implements IProviderModels {
   }
 
   /**
+   * Applies the CLI's model restrictions to rows from outside this adapter's
+   * catalog: the Providers service passes the user's own models through it.
+   */
+  async filterAllowedModels(options: ProviderModelOption[]): Promise<ProviderModelOption[]> {
+    return claudeModelRestrictionsService.filterOptions(options, await this.readModelRestrictions());
+  }
+
+  /**
    * The catalog the picker shows: every model CloudCLI knows, less the ones the
    * CLI's own model restrictions (`availableModels`, `deniedModels`) rule out.
    */
