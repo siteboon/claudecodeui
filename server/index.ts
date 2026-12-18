@@ -121,6 +121,7 @@ createWebSocketServer(server, {
 
             return null;
         },
+        resolveSessionModel: (sessionId) => sessionsDb.getSessionById(sessionId)?.model ?? null,
     },
     getPluginPort,
 });

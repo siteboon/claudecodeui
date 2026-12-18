@@ -917,3 +917,101 @@ test('reattaching cancels the cleanup and replays what the pty printed meanwhile
   shell.tick(1);
   assert.equal(shell.pty.killed, true);
 });
+
+// The chat composer's model rides along with a Claude launch, so the terminal
+// runs the model the chat does instead of the CLI's own default.
+test('claude launches on the model the chat composer sends', (t) => {
+  if (os.platform() === 'win32') {
+    t.skip('asserts the bash launch');
+    return;
+  }
+  const { calls, dependencies } = spawnRecorder();
+
+  launch(dependencies, { provider: 'claude', model: 'claude-opus-5-5' });
+  launch(dependencies, { provider: 'claude', model: 'claude-sonnet-5-5[1m]', bypassPermissions: true });
+  // Gateway names can hold spaces; the id stays one quoted argument.
+  launch(dependencies, { provider: 'claude', model: '  My Gateway Opus  ' });
+
+  assert.deepEqual(calls.map((call) => call.command), [
+    "claude --model 'claude-opus-5-5'",
+    "claude --dangerously-skip-permissions --model 'claude-sonnet-5-5[1m]'",
+    "claude --model 'My Gateway Opus'",
+  ]);
+});
+
+test('the "default" model, no model and other providers launch without a model flag', () => {
+  const { calls, dependencies } = spawnRecorder(null, ['codex']);
+
+  launch(dependencies, { provider: 'claude', model: 'default' });
+  launch(dependencies, { provider: 'claude' });
+  launch(dependencies, { provider: 'claude', model: 42 });
+  launch(dependencies, { provider: 'cursor', model: 'claude-opus-5-5' });
+  launch(dependencies, { provider: 'codex', model: 'claude-opus-5-5' });
+  launch(dependencies, { provider: 'plain-shell', isPlainShell: true, initialCommand: 'ls', model: 'claude-opus-5-5' });
+
+  for (const call of calls) {
+    assert.ok(!call.command.includes('--model'), call.command);
+  }
+  assert.deepEqual(calls.slice(0, 3).map((call) => call.command), ['claude', 'claude', 'claude']);
+});
+
+test('a model id with shell syntax or a leading dash is dropped, never put on the command line', () => {
+  const { calls, dependencies } = spawnRecorder();
+  const unsafeModels = [
+    "opus'; touch pwned; echo '",
+    'opus; touch pwned',
+    '$(touch pwned)',
+    '`touch pwned`',
+    'opus\ntouch pwned',
+    '--dangerously-skip-permissions',
+    'x'.repeat(201),
+  ];
+
+  for (const model of unsafeModels) {
+    launch(dependencies, { provider: 'claude', model });
+  }
+
+  assert.deepEqual(calls.map((call) => call.command), unsafeModels.map(() => 'claude'));
+});
+
+test('a resumed claude session starts on the model recorded on it, on both sides of the fallback', (t) => {
+  if (os.platform() === 'win32') {
+    t.skip('asserts the bash launch');
+    return;
+  }
+  const { calls, dependencies } = spawnRecorder('resumed-session-id');
+  const sessionModels = new Map([['recorded', 'claude-haiku-4-5'], ['unrecorded', null]]);
+  const withSessionModels = {
+    ...dependencies,
+    resolveSessionModel: (sessionId: string) => sessionModels.get(sessionId) ?? null,
+  };
+
+  launch(withSessionModels, { provider: 'claude', hasSession: true, sessionId: 'recorded', model: 'claude-opus-5-5' });
+  launch(withSessionModels, { provider: 'claude', hasSession: true, sessionId: 'unrecorded', model: 'claude-opus-5-5' });
+
+  assert.deepEqual(calls.map((call) => call.command), [
+    `claude --resume "resumed-session-id" --model 'claude-haiku-4-5' || claude --model 'claude-haiku-4-5'`,
+    `claude --resume "resumed-session-id" --model 'claude-opus-5-5' || claude --model 'claude-opus-5-5'`,
+  ]);
+});
+
+test('a session model lookup that throws falls back to the model the client sent', (t) => {
+  if (os.platform() === 'win32') {
+    t.skip('asserts the bash launch');
+    return;
+  }
+  t.mock.method(console, 'error', () => undefined);
+  const { calls, dependencies } = spawnRecorder('resumed-session-id');
+  const throwingDependencies = {
+    ...dependencies,
+    resolveSessionModel: () => {
+      throw new Error('database is locked');
+    },
+  };
+
+  launch(throwingDependencies, { provider: 'claude', hasSession: true, sessionId: 'any', model: 'claude-opus-5-5' });
+
+  assert.deepEqual(calls.map((call) => call.command), [
+    `claude --resume "resumed-session-id" --model 'claude-opus-5-5' || claude --model 'claude-opus-5-5'`,
+  ]);
+});

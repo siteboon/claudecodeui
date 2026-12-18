@@ -22,6 +22,7 @@ type ShellIncomingMessage = {
   forceRestart?: boolean;
   bypassPermissions?: boolean;
   colorScheme?: string;
+  model?: string;
 };
 
 type ShellColorScheme = 'light' | 'dark';
@@ -128,6 +129,11 @@ type ShellWebSocketDependencies = {
   spawnPty?: typeof pty.spawn;
   /** Program and arguments that start Codex; tests replace the real resolver. */
   resolveCodexCommandLine?: () => string[] | null;
+  /**
+   * The model recorded on an app session, or null when it has none. A resumed
+   * Claude CLI starts on it, as the chat's next turn on that session would.
+   */
+  resolveSessionModel?: (sessionId: string) => string | null | undefined;
 };
 
 /**
@@ -273,8 +279,9 @@ function buildShellCommand(
   const bypassFlag = readBoolean(message.bypassPermissions)
     ? ' --dangerously-skip-permissions'
     : '';
+  const modelFlag = buildClaudeModelFlag(message, dependencies);
   const theme = buildClaudeThemeLaunch(readColorScheme(message.colorScheme), projectPath);
-  const launchFlags = `${bypassFlag}${theme.flag}`;
+  const launchFlags = `${bypassFlag}${modelFlag}${theme.flag}`;
   if (resumeSessionId) {
     const command = os.platform() === 'win32'
       ? `claude --resume "${resumeSessionId}"${launchFlags}; if ($LASTEXITCODE -ne 0) { claude${launchFlags} }`
@@ -286,6 +293,47 @@ function buildShellCommand(
     return otherProgram(initialCommand);
   }
   return { command: `claude${launchFlags}`, claudeFollowsAppTheme: theme.followsAppTheme };
+}
+
+// The Claude catalog's "Default (recommended)" entry. It is no model id: the
+// CLI then starts on the model its own settings name, so it gets no flag.
+const CLAUDE_DEFAULT_MODEL = 'default';
+
+// Letters, digits and the punctuation of catalog ids (`claude-sonnet-5-5[1m]`),
+// Bedrock ARNs and gateway names, which can hold spaces. The id is quoted for
+// the shell anyway: this only keeps anything else off the command line, and a
+// leading `-` from being read as another CLI option.
+const SAFE_CLAUDE_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 ._:/@+=[\]-]{0,199}$/;
+
+/**
+ * Builds the `--model` flag that starts the Claude CLI on the chat's model. A
+ * resumed session uses the model recorded on it, else the composer's choice
+ * that the client sends. No flag for "default", for no model, or for a value
+ * that fails SAFE_CLAUDE_MODEL_PATTERN: the CLI then uses its own default.
+ */
+function buildClaudeModelFlag(
+  message: ShellIncomingMessage,
+  dependencies: ShellWebSocketDependencies
+): string {
+  const sessionId = readBoolean(message.hasSession) ? readString(message.sessionId) : '';
+  let sessionModel: string | null | undefined;
+  if (sessionId && dependencies.resolveSessionModel) {
+    try {
+      sessionModel = dependencies.resolveSessionModel(sessionId);
+    } catch (error) {
+      console.error('Failed to resolve the session model for the shell:', error);
+    }
+  }
+
+  const model = sessionModel?.trim() || readString(message.model).trim();
+  if (!model || model === CLAUDE_DEFAULT_MODEL) {
+    return '';
+  }
+  if (!SAFE_CLAUDE_MODEL_PATTERN.test(model)) {
+    console.warn('[WARN] Shell: ignoring a Claude model id with unexpected characters');
+    return '';
+  }
+  return ` --model ${quoteShellArgument(model)}`;
 }
 
 // Claude Code's built-in theme ids (the `/theme` picker of CLI 2.1.280). A
