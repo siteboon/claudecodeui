@@ -287,6 +287,11 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
       ) {
         const ms = (m.content || '').trim();
         if (ms.length > 0 && ms === (prev.content || '').trim()) {
+          // A row closed by `stream_end` holds only the streamed text; the
+          // complete reply after it carries the stable id and the model.
+          if (prev.streamFinalized && !m.streamFinalized) {
+            out[out.length - 1] = m;
+          }
           continue;
         }
       }
@@ -856,6 +861,7 @@ export function useSessionStore() {
         id: `text_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         kind: 'text',
         role: 'assistant',
+        streamFinalized: true,
       };
       recomputeMergedIfNeeded(slot);
       notify(sessionId);
