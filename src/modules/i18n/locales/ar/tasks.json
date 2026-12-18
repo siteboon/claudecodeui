@@ -1,0 +1,158 @@
+{
+  "notConfigured": {
+    "title": "لم تتم تهيئة TaskMaster AI",
+    "description": "يساعدك TaskMaster على تقسيم المشاريع المعقدة إلى مهام يسهل إنجازها بمساعدة الذكاء الاصطناعي",
+    "whatIsTitle": "🎯 ما هو TaskMaster؟",
+    "features": {
+      "aiPowered": "إدارة المهام بالذكاء الاصطناعي: قسّم المشاريع المعقدة إلى مهام فرعية يسهل إنجازها",
+      "prdTemplates": "قوالب PRD: أنشئ المهام من مستندات متطلبات المنتج",
+      "dependencyTracking": "تتبّع الاعتماديات: افهم العلاقات بين المهام وترتيب تنفيذها",
+      "progressVisualization": "عرض التقدم: لوحات كانبان وتحليلات مفصلة للمهام",
+      "cliIntegration": "التكامل مع CLI: استخدم أوامر taskmaster في مسارات العمل المتقدمة"
+    },
+    "initializeButton": "تهيئة TaskMaster AI"
+  },
+  "gettingStarted": {
+    "title": "البدء مع TaskMaster",
+    "subtitle": "تمت تهيئة TaskMaster! إليك الخطوات التالية:",
+    "steps": {
+      "createPRD": {
+        "title": "إنشاء مستند متطلبات المنتج (PRD)",
+        "description": "ناقش فكرة مشروعك وأنشئ PRD يصف ما تريد بناءه.",
+        "addButton": "إضافة PRD",
+        "existingPRDs": "مستندات PRD الحالية:"
+      },
+      "generateTasks": {
+        "title": "إنشاء مهام من PRD",
+        "description": "بعد أن يصبح لديك PRD، اطلب من مساعد الذكاء الاصطناعي تحليله، وسيقسمه TaskMaster تلقائيًا إلى مهام يسهل إنجازها مع تفاصيل التنفيذ."
+      },
+      "analyzeTasks": {
+        "title": "تحليل وتوسيع المهام",
+        "description": "اطلب من مساعد الذكاء الاصطناعي تحليل مدى تعقيد المهام وتوسيعها إلى مهام فرعية مفصلة لتسهيل التنفيذ."
+      },
+      "startBuilding": {
+        "title": "بدء البناء",
+        "description": "اطلب من مساعد الذكاء الاصطناعي بدء العمل على المهام وتحديث حالتها وإضافة مهام جديدة مع تطور مشروعك."
+      }
+    },
+    "tip": "💡 نصيحة: ابدأ بمستند PRD لتحقق أقصى استفادة من إنشاء المهام بالذكاء الاصطناعي في TaskMaster"
+  },
+  "setupModal": {
+    "title": "إعداد TaskMaster",
+    "subtitle": "واجهة CLI تفاعلية للمشروع {{projectName}}",
+    "willStart": "ستبدأ تهيئة TaskMaster تلقائيًا",
+    "completed": "اكتمل إعداد TaskMaster! يمكنك الآن إغلاق هذه النافذة.",
+    "closeButton": "إغلاق",
+    "closeContinueButton": "إغلاق ومتابعة"
+  },
+  "helpGuide": {
+    "title": "البدء مع TaskMaster",
+    "subtitle": "دليلك إلى إدارة مهام أكثر إنتاجية",
+    "examples": {
+      "parsePRD": "💬 مثال:\n\"هيّأتُ للتو مشروعًا جديدًا باستخدام Claude Task Master، ولدي مستند PRD في .taskmaster/docs/prd.txt. هل يمكنك مساعدتي في تحليله وإعداد المهام الأولى؟\"",
+      "expandTask": "💬 مثال:\n\"تبدو المهمة 5 معقدة. هل يمكنك تقسيمها إلى مهام فرعية؟\"",
+      "addTask": "💬 مثال:\n\"يرجى إضافة مهمة جديدة لتنفيذ رفع صور الملف الشخصي للمستخدمين باستخدام Cloudinary، مع البحث عن أفضل طريقة لذلك.\""
+    },
+    "moreExamples": "عرض المزيد من الأمثلة وأنماط الاستخدام ←",
+    "proTips": {
+      "title": "💡 نصائح احترافية",
+      "search": "استخدم شريط البحث للعثور على مهام محددة بسرعة",
+      "views": "بدّل بين عرض كانبان والقائمة والشبكة من أزرار طريقة العرض",
+      "filters": "استخدم عوامل التصفية للتركيز على حالات أو أولويات محددة",
+      "details": "انقر على أي مهمة لعرض معلومات تفصيلية وإدارة المهام الفرعية"
+    },
+    "learnMore": {
+      "title": "📚 معرفة المزيد",
+      "description": "TaskMaster AI نظام متقدم لإدارة المهام مصمم للمطورين. اطّلع على التوثيق والأمثلة وساهم في المشروع.",
+      "githubButton": "عرض على GitHub"
+    }
+  },
+  "search": {
+    "placeholder": "بحث في المهام..."
+  },
+  "filters": {
+    "button": "عوامل التصفية",
+    "status": "الحالة",
+    "priority": "الأولوية",
+    "sortBy": "الفرز حسب",
+    "allStatuses": "جميع الحالات",
+    "allPriorities": "جميع الأولويات",
+    "showing": "المهام المعروضة: {{filtered}} من {{total}}",
+    "clearFilters": "مسح عوامل التصفية"
+  },
+  "sort": {
+    "id": "المعرف",
+    "status": "الحالة",
+    "priority": "الأولوية",
+    "idAsc": "المعرف (تصاعدي)",
+    "idDesc": "المعرف (تنازلي)",
+    "titleAsc": "العنوان (أ-ي)",
+    "titleDesc": "العنوان (ي-أ)",
+    "statusAsc": "الحالة (قيد الانتظار أولًا)",
+    "statusDesc": "الحالة (المكتملة أولًا)",
+    "priorityAsc": "الأولوية (العالية أولًا)",
+    "priorityDesc": "الأولوية (المنخفضة أولًا)"
+  },
+  "views": {
+    "kanban": "عرض كانبان",
+    "list": "عرض القائمة",
+    "grid": "عرض الشبكة"
+  },
+  "kanban": {
+    "pending": "📋 للتنفيذ",
+    "inProgress": "🚀 قيد التنفيذ",
+    "done": "✅ مكتملة",
+    "blocked": "🚫 متوقفة",
+    "deferred": "⏳ مؤجلة",
+    "cancelled": "❌ ملغاة",
+    "noTasksYet": "لا توجد مهام بعد",
+    "tasksWillAppear": "ستظهر المهام هنا",
+    "moveTasksHere": "انقل المهام إلى هنا عند بدئها",
+    "completedTasksHere": "تظهر المهام المكتملة هنا",
+    "statusTasksHere": "ستظهر هنا المهام التي لها هذه الحالة"
+  },
+  "buttons": {
+    "help": "دليل البدء مع TaskMaster",
+    "prds": "مستندات PRD",
+    "addPRD": "إضافة PRD",
+    "addTask": "إضافة مهمة",
+    "createNewPRD": "إنشاء PRD جديد",
+    "prdsAvailable": "مستندات PRD المتاحة: {{count}}"
+  },
+  "prd": {
+    "modified": "آخر تعديل: {{date}}"
+  },
+  "statuses": {
+    "pending": "قيد الانتظار",
+    "in-progress": "قيد التنفيذ",
+    "done": "مكتملة",
+    "blocked": "متوقفة",
+    "deferred": "مؤجلة",
+    "cancelled": "ملغاة"
+  },
+  "priorities": {
+    "high": "عالية",
+    "medium": "متوسطة",
+    "low": "منخفضة",
+    "highTitle": "أولوية عالية",
+    "mediumTitle": "أولوية متوسطة",
+    "lowTitle": "أولوية منخفضة"
+  },
+  "noMatchingTasks": {
+    "title": "لا توجد مهام تطابق عوامل التصفية",
+    "description": "جرّب تعديل معايير البحث أو التصفية."
+  },
+  "banner": {
+    "initialize": "تهيئة",
+    "hideDetails": "إخفاء التفاصيل",
+    "whatIsTaskmaster": "ما هو TaskMaster؟",
+    "detailAiPowered": "- إدارة المهام بالذكاء الاصطناعي مع الاعتماديات والمهام الفرعية.",
+    "detailPrdDriven": "- إنشاء المهام انطلاقًا من PRD لبدء المشاريع بسرعة أكبر.",
+    "detailKanbanList": "- عرض كانبان والقائمة للعمل اليومي.",
+    "startTask": "بدء مهمة",
+    "viewTaskDetails": "عرض تفاصيل المهمة",
+    "viewAllTasks": "عرض جميع المهام",
+    "allComplete": "اكتملت جميع المهام",
+    "noPending": "لا توجد مهام قيد الانتظار"
+  }
+}

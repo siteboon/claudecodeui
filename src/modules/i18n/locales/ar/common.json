@@ -1,0 +1,451 @@
+{
+  "buttons": {
+    "save": "حفظ",
+    "cancel": "إلغاء",
+    "delete": "حذف",
+    "create": "إنشاء",
+    "edit": "تعديل",
+    "close": "إغلاق",
+    "confirm": "تأكيد",
+    "submit": "إرسال",
+    "retry": "إعادة المحاولة",
+    "refresh": "تحديث",
+    "search": "بحث",
+    "clear": "مسح",
+    "copy": "نسخ",
+    "download": "تنزيل",
+    "upload": "رفع",
+    "browse": "استعراض"
+  },
+  "tabs": {
+    "chat": "المحادثة",
+    "shell": "الصدفة (Shell)",
+    "files": "الملفات",
+    "git": "التحكم بالمصادر",
+    "tasks": "المهام",
+    "browser": "المتصفح",
+    "computer": "الحاسوب",
+    "views": "طرق عرض مساحة العمل"
+  },
+  "status": {
+    "loading": "جارٍ التحميل...",
+    "success": "تم بنجاح",
+    "error": "خطأ",
+    "failed": "فشل",
+    "pending": "قيد الانتظار",
+    "completed": "مكتمل",
+    "inProgress": "قيد التنفيذ",
+    "reconnecting": "جارٍ إعادة الاتصال...",
+    "chatConnectionLost": "انقطع اتصال المحادثة. جارٍ إعادة الاتصال..."
+  },
+  "messages": {
+    "savedSuccessfully": "تم الحفظ بنجاح",
+    "deletedSuccessfully": "تم الحذف بنجاح",
+    "updatedSuccessfully": "تم التحديث بنجاح",
+    "operationFailed": "تعذّرت العملية",
+    "networkError": "خطأ في الشبكة. يرجى التحقق من اتصالك.",
+    "unauthorized": "غير مصرّح لك. يرجى تسجيل الدخول.",
+    "notFound": "غير موجود",
+    "invalidInput": "إدخال غير صالح",
+    "requiredField": "هذا الحقل مطلوب",
+    "unknownError": "حدث خطأ غير معروف"
+  },
+  "navigation": {
+    "settings": "الإعدادات",
+    "home": "الرئيسية",
+    "back": "رجوع",
+    "next": "التالي",
+    "previous": "السابق",
+    "logout": "تسجيل الخروج",
+    "scrollTabsLeft": "تمرير علامات التبويب إلى اليسار",
+    "scrollTabsRight": "تمرير علامات التبويب إلى اليمين"
+  },
+  "common": {
+    "language": "اللغة",
+    "theme": "السمة",
+    "darkMode": "الوضع الداكن",
+    "lightMode": "الوضع الفاتح",
+    "name": "الاسم",
+    "description": "الوصف",
+    "enabled": "مفعّل",
+    "disabled": "معطّل",
+    "optional": "اختياري",
+    "version": "الإصدار",
+    "select": "تحديد",
+    "selectAll": "تحديد الكل",
+    "deselectAll": "إلغاء تحديد الكل",
+    "cancel": "إلغاء",
+    "done": "تم",
+    "failed": "فشل"
+  },
+  "time": {
+    "justNow": "الآن",
+    "minutesAgo": "منذ {{count}} د",
+    "hoursAgo": "منذ {{count}} س",
+    "daysAgo": "منذ {{count}} ي",
+    "yesterday": "أمس"
+  },
+  "fileOperations": {
+    "newFile": "ملف جديد",
+    "newFolder": "مجلد جديد",
+    "rename": "إعادة تسمية",
+    "move": "نقل",
+    "copyPath": "نسخ المسار",
+    "openInEditor": "فتح في المحرر"
+  },
+  "mainContent": {
+    "loading": "جارٍ تحميل CloudCLI",
+    "settingUpWorkspace": "جارٍ إعداد مساحة العمل...",
+    "chooseProject": "اختر مشروعك",
+    "selectProjectDescription": "اختر مشروعًا من الشريط الجانبي لبدء البرمجة مع Claude. يضم كل مشروع جلسات المحادثة وسجل الملفات الخاصة به.",
+    "tip": "نصيحة",
+    "createProjectMobile": "اضغط زر القائمة في الأعلى للوصول إلى المشاريع",
+    "createProjectDesktop": "أنشئ مشروعًا جديدًا بالنقر على أيقونة المجلد في الشريط الجانبي",
+    "newSession": "جلسة جديدة",
+    "untitledSession": "جلسة بدون عنوان",
+    "projectFiles": "ملفات المشروع",
+    "renameSessionHint": "{{title}} (انقر نقرًا مزدوجًا لإعادة التسمية)",
+    "renameSessionLabel": "عنوان الجلسة"
+  },
+  "fileTree": {
+    "loading": "جارٍ تحميل الملفات...",
+    "files": "الملفات",
+    "simpleView": "عرض بسيط",
+    "compactView": "عرض مضغوط",
+    "detailedView": "عرض مفصل",
+    "searchPlaceholder": "بحث في الملفات والمجلدات...",
+    "clearSearch": "مسح البحث",
+    "name": "الاسم",
+    "size": "الحجم",
+    "modified": "تاريخ التعديل",
+    "permissions": "الصلاحيات",
+    "noFilesFound": "لم يتم العثور على ملفات",
+    "checkProjectPath": "تحقق من إمكانية الوصول إلى مسار المشروع",
+    "loadFailed": "تعذّر تحميل الملفات",
+    "noMatchesFound": "لا توجد نتائج مطابقة",
+    "tryDifferentSearch": "جرّب عبارة بحث مختلفة أو امسح البحث",
+    "justNow": "الآن",
+    "minAgo": "منذ {{count}} د",
+    "hoursAgo": "منذ {{count}} س",
+    "daysAgo": "منذ {{count}} ي",
+    "newFile": "ملف جديد (Cmd+N)",
+    "newFolder": "مجلد جديد (Cmd+Shift+N)",
+    "refresh": "تحديث",
+    "collapseAll": "طي الكل",
+    "context": {
+      "rename": "إعادة تسمية",
+      "delete": "حذف",
+      "copyPath": "نسخ المسار",
+      "download": "تنزيل",
+      "newFile": "ملف جديد",
+      "newFolder": "مجلد جديد",
+      "upload": "رفع الملفات",
+      "refresh": "تحديث",
+      "menuLabel": "قائمة سياق الملف",
+      "loading": "جارٍ التحميل..."
+    },
+    "uploadToFolder": "رفع الملفات إلى \"{{folder}}\"",
+    "dropToUploadTo": "أفلِت الملفات لرفعها إلى \"{{folder}}\"",
+    "dropToUpload": "أفلِت الملفات لرفعها",
+    "delete": {
+      "title": "تأكيد الحذف",
+      "folderWarning": "سيُحذف هذا المجلد وكل محتوياته نهائيًا.",
+      "fileWarning": "سيُحذف هذا الملف نهائيًا.",
+      "confirm": "حذف"
+    },
+    "uploadingFiles": "جارٍ رفع الملفات",
+    "uploadComplete": "اكتمل الرفع",
+    "uploadFailed": "تعذّر الرفع",
+    "uploadedCount": "تم رفع {{uploaded}} من أصل {{total}}",
+    "validation": {
+      "emptyName": "لا يمكن أن يكون اسم الملف فارغًا",
+      "invalidChars": "اسم الملف يحتوي على أحرف غير صالحة",
+      "reserved": "اسم الملف اسم محجوز",
+      "dotsOnly": "لا يمكن أن يكون اسم الملف نقاطًا فقط"
+    },
+    "toast": {
+      "renamed": "تمت إعادة التسمية بنجاح",
+      "folderDeleted": "تم حذف المجلد",
+      "fileDeleted": "تم حذف الملف",
+      "fileCreated": "تم إنشاء الملف بنجاح",
+      "folderCreated": "تم إنشاء المجلد بنجاح",
+      "pathCopied": "تم نسخ المسار إلى الحافظة",
+      "copyFailed": "تعذّر نسخ المسار",
+      "folderDownloaded": "نُزّل المجلد كملف ZIP"
+    },
+    "uploadFiles": "رفع الملفات (الحد الأقصى {{size}} للملف الواحد)"
+  },
+  "projectWizard": {
+    "title": "إنشاء مشروع جديد",
+    "steps": {
+      "type": "النوع",
+      "configure": "تهيئة",
+      "confirm": "تأكيد"
+    },
+    "step1": {
+      "question": "هل لديك مساحة عمل بالفعل، أم تريد إنشاء مساحة جديدة؟",
+      "existing": {
+        "title": "مساحة عمل موجودة",
+        "description": "لدي مساحة عمل على الخادم بالفعل وأريد فقط إضافتها إلى قائمة المشاريع"
+      },
+      "new": {
+        "title": "مساحة عمل جديدة",
+        "description": "أنشئ مساحة عمل جديدة، مع إمكانية الاستنساخ من مستودع GitHub"
+      }
+    },
+    "step2": {
+      "existingPath": "مسار مساحة العمل",
+      "newPath": "مسار مساحة العمل",
+      "existingPlaceholder": "/path/to/existing/workspace",
+      "newPlaceholder": "/path/to/new/workspace",
+      "existingHelp": "المسار الكامل لمجلد مساحة العمل الحالية",
+      "newHelp": "المسار الكامل لمجلد مساحة العمل",
+      "githubUrl": "رابط GitHub (اختياري)",
+      "githubPlaceholder": "https://github.com/username/repository",
+      "githubHelp": "اختياري: أدخل رابط GitHub لاستنساخ مستودع",
+      "githubAuth": "مصادقة GitHub (اختياري)",
+      "githubAuthHelp": "مطلوبة للمستودعات الخاصة فقط. يمكن استنساخ المستودعات العامة دون مصادقة.",
+      "loadingTokens": "جارٍ تحميل رموز الوصول المحفوظة...",
+      "storedToken": "رمز وصول محفوظ",
+      "newToken": "رمز وصول جديد",
+      "nonePublic": "بلا (مستودع عام)",
+      "selectToken": "اختيار رمز الوصول",
+      "selectTokenPlaceholder": "-- اختر رمز وصول --",
+      "tokenPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tokenHelp": "سيُستخدم رمز الوصول هذا لهذه العملية فقط",
+      "publicRepoInfo": "لا تتطلب المستودعات العامة مصادقة. يمكنك ترك رمز الوصول فارغًا عند استنساخ مستودع عام.",
+      "noTokensHelp": "لا توجد رموز وصول محفوظة. يمكنك إضافتها من الإعدادات ← مفاتيح API لإعادة استخدامها بسهولة.",
+      "optionalTokenPublic": "رمز وصول GitHub (اختياري للمستودعات العامة)",
+      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (اتركه فارغًا للمستودعات العامة)"
+    },
+    "step3": {
+      "reviewConfig": "راجع التهيئة",
+      "existingWorkspace": "مساحة عمل حالية",
+      "newWorkspace": "مساحة عمل جديدة",
+      "path": "المسار:",
+      "cloneFrom": "استنساخ من:",
+      "authentication": "المصادقة:",
+      "usingStoredToken": "باستخدام رمز الوصول المحفوظ:",
+      "usingProvidedToken": "باستخدام رمز الوصول المُدخل",
+      "noAuthentication": "بلا مصادقة",
+      "sshKey": "مفتاح SSH",
+      "existingInfo": "ستُضاف مساحة العمل إلى قائمة مشاريعك وستكون متاحة لجلسات Claude و Cursor.",
+      "newWithClone": "سيُستنسخ المستودع في هذا المجلد.",
+      "newEmpty": "ستُضاف مساحة العمل إلى قائمة مشاريعك وستكون متاحة لجلسات Claude و Cursor.",
+      "cloningRepository": "جارٍ استنساخ المستودع..."
+    },
+    "buttons": {
+      "cancel": "إلغاء",
+      "back": "رجوع",
+      "next": "التالي",
+      "createProject": "إنشاء مشروع",
+      "creating": "جارٍ الإنشاء...",
+      "cloning": "جارٍ الاستنساخ..."
+    },
+    "errors": {
+      "selectType": "يرجى تحديد ما إذا كانت لديك مساحة عمل أو تريد إنشاء مساحة جديدة",
+      "providePath": "يرجى إدخال مسار مساحة العمل",
+      "failedToCreate": "تعذّر إنشاء مساحة العمل",
+      "failedToCreateFolder": "تعذّر إنشاء المجلد"
+    }
+  },
+  "notifications": {
+    "genericTool": "أداة",
+    "codes": {
+      "generic": {
+        "info": {
+          "title": "إشعار"
+        }
+      },
+      "permission": {
+        "required": {
+          "title": "إجراء مطلوب",
+          "body": "تنتظر {{toolName}} قرارك."
+        }
+      },
+      "run": {
+        "stopped": {
+          "title": "توقّف التشغيل",
+          "body": "السبب: {{reason}}"
+        },
+        "failed": {
+          "title": "تعذّر التشغيل"
+        }
+      },
+      "agent": {
+        "notification": {
+          "title": "إشعار الوكيل"
+        }
+      }
+    }
+  },
+  "versionUpdate": {
+    "title": "يتوفر تحديث",
+    "newVersionReady": "إصدار جديد جاهز",
+    "currentVersion": "الإصدار الحالي",
+    "latestVersion": "أحدث إصدار",
+    "whatsNew": "ما الجديد:",
+    "viewFullRelease": "عرض الإصدار كاملًا",
+    "updateProgress": "تقدّم التحديث:",
+    "manualUpgrade": "الترقية يدويًا:",
+    "npmUpgradeCommand": "npm install -g @cloudcli-ai/cloudcli@latest",
+    "manualUpgradeHint": "أو انقر \"تحديث الآن\" لتشغيل التحديث تلقائيًا.",
+    "updateCompleted": "تم التحديث بنجاح!",
+    "restartServer": "يرجى إعادة تشغيل الخادم لتطبيق التغييرات.",
+    "updateFailed": "تعذّر التحديث",
+    "buttons": {
+      "close": "إغلاق",
+      "later": "لاحقًا",
+      "copyCommand": "نسخ الأمر",
+      "updateNow": "تحديث الآن",
+      "updating": "جارٍ التحديث..."
+    },
+    "ariaLabels": {
+      "closeModal": "إغلاق نافذة الترقية",
+      "showSidebar": "إظهار الشريط الجانبي",
+      "settings": "الإعدادات",
+      "updateAvailable": "يتوفر تحديث",
+      "closeSidebar": "إغلاق الشريط الجانبي",
+      "resizeSidebar": "تغيير حجم الشريط الجانبي"
+    },
+    "startingUpdate": "جارٍ بدء التحديث...",
+    "updateStartedRestarting": "بدأ التحديث. يبدو أن الخادم يُعاد تشغيله لتطبيقه.",
+    "unexpectedResponse": "أعادت نقطة نهاية التحديث استجابة غير متوقعة (HTTP {{status}}). حدّث يدويًا باستخدام الأمر أدناه.",
+    "connectionInterrupted": "انقطع الاتصال بالخادم، والأرجح أنه يُعاد تشغيله لتطبيق التحديث.",
+    "unknownError": "خطأ غير معروف",
+    "refreshNow": "جارٍ تحديث النافذة الآن...",
+    "refreshIn_zero": "ستُحدَّث النافذة الآن. إذا لم يُطبَّق التحديث، فأعد تشغيل البيئة بالكامل.",
+    "refreshIn_one": "ستُحدَّث النافذة بعد ثانية واحدة. إذا لم يُطبَّق التحديث، فأعد تشغيل البيئة بالكامل.",
+    "refreshIn_two": "ستُحدَّث النافذة بعد ثانيتين. إذا لم يُطبَّق التحديث، فأعد تشغيل البيئة بالكامل.",
+    "refreshIn_few": "ستُحدَّث النافذة بعد {{count}} ثوانٍ. إذا لم يُطبَّق التحديث، فأعد تشغيل البيئة بالكامل.",
+    "refreshIn_many": "ستُحدَّث النافذة بعد {{count}} ثانيةً. إذا لم يُطبَّق التحديث، فأعد تشغيل البيئة بالكامل.",
+    "refreshIn_other": "ستُحدَّث النافذة بعد {{count}} ثانية. إذا لم يُطبَّق التحديث، فأعد تشغيل البيئة بالكامل."
+  },
+  "commandPalette": {
+    "title": "لوحة الأوامر",
+    "pages": {
+      "actions": "الإجراءات",
+      "files": "الملفات",
+      "sessions": "الجلسات",
+      "commits": "الإيداعات",
+      "branches": "الفروع"
+    },
+    "backToAll": "الرجوع إلى الكل",
+    "backspaceHint": "اضغط Backspace للرجوع",
+    "searchPage": "بحث في {{page}}…",
+    "searchAnything": "اكتب للبحث عن أي شيء…",
+    "noResults": "لا توجد نتائج.",
+    "groupActions": "الإجراءات",
+    "groupNavigate": "التنقل",
+    "groupGit": "Git",
+    "groupSettings": "الإعدادات",
+    "groupSessions": "الجلسات",
+    "groupFiles": "الملفات",
+    "groupCommits": "الإيداعات",
+    "groupBranches": "الفروع",
+    "startNewChat": "بدء محادثة جديدة",
+    "selectProjectFirst": "اختر مشروعًا أولًا",
+    "openSettings": "فتح الإعدادات",
+    "toggleTheme": "التبديل بين السمة الفاتحة والداكنة",
+    "navChat": "الانتقال إلى المحادثة",
+    "navFiles": "الانتقال إلى الملفات",
+    "navShell": "الانتقال إلى الصدفة",
+    "navGit": "الانتقال إلى Git",
+    "navTasks": "الانتقال إلى المهام",
+    "gitFetch": "Git: جلب",
+    "gitPull": "Git: سحب",
+    "gitPush": "Git: دفع",
+    "settingsItem": "الإعدادات: {{label}}",
+    "browseAllSessions": "استعراض جميع الجلسات ({{count}})",
+    "browseAllFiles": "استعراض جميع الملفات ({{count}})",
+    "browseAllCommits": "استعراض جميع الإيداعات ({{count}})",
+    "browseAllBranches": "استعراض جميع الفروع ({{count}})",
+    "switchTo": "التبديل إلى: {{name}}"
+  },
+  "folderBrowser": {
+    "title": "تحديد مجلد",
+    "hideHidden": "إخفاء المجلدات المخفية",
+    "showHidden": "إظهار المجلدات المخفية",
+    "createNew": "إنشاء مجلد جديد",
+    "newFolderPlaceholder": "اسم المجلد الجديد",
+    "create": "إنشاء",
+    "loadFailed": "تعذّر تحميل المجلدات",
+    "createFailed": "تعذّر إنشاء المجلد",
+    "noSubfolders": "لا توجد مجلدات فرعية",
+    "select": "تحديد",
+    "pathLabel": "المسار:",
+    "useThisFolder": "استخدام هذا المجلد"
+  },
+  "misc": {
+    "errorTitle": "حدث خطأ ما",
+    "errorDescription": "حدث خطأ أثناء تحميل واجهة المحادثة.",
+    "errorDetails": "تفاصيل الخطأ",
+    "tryAgain": "إعادة المحاولة",
+    "projectFallback": "المشروع",
+    "openMenu": "فتح القائمة",
+    "noProjectSelected": "لم يُحدَّد أي مشروع",
+    "projectRequiredForShell": "يلزم اختيار مشروع لفتح الصدفة",
+    "completedBadge": "(مكتمل)",
+    "close": "إغلاق",
+    "hideToken": "إخفاء رمز الوصول",
+    "showToken": "إظهار رمز الوصول",
+    "unknownProvider": "غير معروف",
+    "browseFolders": "استعراض المجلدات",
+    "closeLoginModal": "إغلاق نافذة تسجيل الدخول",
+    "pluginLoadFailed": "تعذّر تحميل الإضافة: {{error}}"
+  },
+  "workflow": {
+    "title": "سير العمل",
+    "status": {
+      "running": "قيد التشغيل",
+      "completed": "اكتمل",
+      "failed": "فشل",
+      "stopped": "بلا نتيجة"
+    },
+    "stoppedHint": "انتهى التشغيل قبل أن يُرسل سير العمل هذا نتيجته",
+    "phases": "المراحل",
+    "agents": "الوكلاء",
+    "agentsFinished_zero": "انتهى {{finished}} من أصل {{count}} وكيل",
+    "agentsFinished_one": "انتهى {{finished}} من أصل وكيل واحد",
+    "agentsFinished_two": "انتهى {{finished}} من أصل وكيلين",
+    "agentsFinished_few": "انتهى {{finished}} من أصل {{count}} وكلاء",
+    "agentsFinished_many": "انتهى {{finished}} من أصل {{count}} وكيلًا",
+    "agentsFinished_other": "انتهى {{finished}} من أصل {{count}} وكيل",
+    "agentsFailed": "الوكلاء الفاشلون: {{count}}",
+    "agentsProgress_zero": "الوكلاء: {{finished}}/{{count}}",
+    "agentsProgress_one": "الوكلاء: {{finished}}/{{count}}",
+    "agentsProgress_two": "الوكلاء: {{finished}}/{{count}}",
+    "agentsProgress_few": "الوكلاء: {{finished}}/{{count}}",
+    "agentsProgress_many": "الوكلاء: {{finished}}/{{count}}",
+    "agentsProgress_other": "الوكلاء: {{finished}}/{{count}}",
+    "agentStatus": {
+      "queued": "في الانتظار",
+      "running": "قيد التشغيل",
+      "completed": "اكتمل",
+      "failed": "فشل",
+      "stopped": "بلا نتيجة"
+    },
+    "agentTokens": "الرموز (Tokens): {{tokens}}",
+    "agentToolCalls_zero": "لا استدعاءات أدوات",
+    "agentToolCalls_one": "استدعاء أداة واحد",
+    "agentToolCalls_two": "استدعاءان للأدوات",
+    "agentToolCalls_few": "{{count}} استدعاءات للأدوات",
+    "agentToolCalls_many": "{{count}} استدعاءً للأدوات",
+    "agentToolCalls_other": "{{count}} استدعاء للأدوات",
+    "agentTimelineLoading": "جارٍ قراءة خطوات الوكيل…",
+    "agentTimelineEmpty": "لم يُسجَّل شيء بعد",
+    "agentTimelineUnavailable": "الخطوات غير متاحة: {{reason}}",
+    "usage": "استخدامات الأدوات: {{toolUses}} · {{elapsed}}",
+    "currentAgent": "الحالي: {{label}}",
+    "result": "النتيجة",
+    "script": "النص البرمجي",
+    "backgroundTasks": "المهام في الخلفية",
+    "backgroundAgent": "الوكيل",
+    "backgroundCommand": "الأمر",
+    "backgroundMonitor": "المراقِب",
+    "stopTask": "إيقاف",
+    "taskRowNotLoaded": "بدأ في وقت سابق من هذه المحادثة، انقر لتحميله",
+    "taskOfAgent": "بدأه أحد وكلاء هذه الجلسة"
+  },
+  "cancel": "إلغاء"
+}
