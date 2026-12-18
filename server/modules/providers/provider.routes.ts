@@ -619,8 +619,12 @@ const parseCustomProviderModelPayload = (payload: unknown): CustomProviderModelI
       statusCode: 400,
     });
   }
-  if (id.length > 200 || /\s/.test(id)) {
-    throw new AppError('id must be 200 characters or fewer and cannot contain whitespace.', {
+  // The id is the exact name the provider or the gateway behind it accepts,
+  // and some gateways name models with spaces ("Claude Sonnet 5.5"). Every
+  // runtime hands it over as one value, so a space is safe. Line breaks, tabs
+  // and other whitespace never belong to a model name and stay refused.
+  if (id.length > 200 || /[^\S ]/.test(id)) {
+    throw new AppError('id must be 200 characters or fewer and cannot contain line breaks or tabs.', {
       code: 'INVALID_MODEL_ID',
       statusCode: 400,
     });
