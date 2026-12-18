@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, test, vi } from 'vitest';
 
@@ -59,6 +59,8 @@ const makeActions = (overrides: Partial<SessionRowActions> = {}): SessionRowActi
 const renderList = (
   conversations: RecentConversationListItem[],
   sessionActions: SessionRowActions,
+  hasError = false,
+  onRetry = noop,
 ) => render(
   <SidebarRecentConversations
     conversations={conversations}
@@ -66,13 +68,13 @@ const renderList = (
     hasMore={false}
     isLoading={false}
     isLoadingMore={false}
-    hasError={false}
+    hasError={hasError}
     selectedSession={null}
     currentTime={NOW}
     sessionActions={sessionActions}
     onConversationSelect={noop}
     onLoadMore={noop}
-    onRetry={noop}
+    onRetry={onRetry}
     t={t}
   />,
 );
@@ -159,4 +161,15 @@ test('a session needing attention gets the amber dot', () => {
   assert.equal(dots.length, 1);
   const rows = container.querySelectorAll('[data-testid="recent-conversation-row"]');
   assert.equal(rows.length, 2);
+});
+
+
+test('a failed live refresh retains rows and exposes a working retry action', () => {
+  const retry = vi.fn();
+  const view = renderList([conversation('s1')], makeActions(), true, retry);
+  assert.equal(view.getAllByTestId('recent-conversation-row').length, 1);
+  const alert = view.getByRole('alert');
+  assert.ok(alert.textContent?.includes('recent.loadFailed'));
+  fireEvent.click(view.getByRole('button', { name: 'common:buttons.retry' }));
+  assert.equal(retry.mock.calls.length, 1);
 });

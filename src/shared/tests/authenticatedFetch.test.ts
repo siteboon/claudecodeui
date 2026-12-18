@@ -64,6 +64,18 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+test('recent conversation reads forward their abort signal to fetch', async () => {
+  const fetchMock = respondWith();
+  const controller = new AbortController();
+  await loadFetch(false);
+  const { api } = await import('@/shared/api');
+
+  await api.recentConversations({ limit: 100, offset: 40 }, { signal: controller.signal });
+
+  assert.equal(fetchMock.mock.calls[0][0], '/api/providers/sessions/recent?limit=100&offset=40');
+  assert.equal(lastInit?.signal, controller.signal);
+});
+
 test('a live token is sent as a bearer credential', async () => {
   const token = liveToken();
   localStorage.setItem('auth-token', token);

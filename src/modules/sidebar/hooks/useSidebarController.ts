@@ -4,7 +4,7 @@ import type { TFunction } from 'i18next';
 import { api } from '@/shared/api';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
 import { usePaletteOps } from '@/modules/command-palette';
-import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, SessionTitleSearchResult, SessionWithProvider, SidebarSearchMode, SidebarSessionSelection } from '@/shared/types';
+import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, ServerEvent, SessionTitleSearchResult, SessionWithProvider, SidebarSearchMode, SidebarSessionSelection, SubscribeToWorkspaceTitleRenames } from '@/shared/types';
 import {
   filterProjects,
   getAllSessions,
@@ -18,6 +18,11 @@ import {
 
 
 const EXPANDED_PROJECTS_STORAGE_KEY = 'cloudcli-expanded-projects';
+const CONVERSATIONS_PAGE_SIZE = 40;
+const CONVERSATIONS_API_LIMIT = 100;
+const CONVERSATIONS_REFRESH_DELAY_MS = 150;
+const CONVERSATIONS_READ_TIMEOUT_MS = 30_000;
+const RENAME_REVISION_TIMEOUT_MS = 2_000;
 
 /** Read browser-local project expansion, tolerating missing or invalid storage. */
 function readExpandedProjects(): Set<string> | null {
@@ -51,8 +56,78 @@ type RecentConversationsApiPayload = {
     conversations?: RecentConversationListItem[];
     total?: number;
     hasMore?: boolean;
+    revision?: number;
   };
 };
+
+type RecentConversationRename = { title: string; revision?: number };
+
+type RecentConversationFeed = {
+  rows: RecentConversationListItem[];
+  total: number | null;
+  revision?: number;
+  titleRevision?: number;
+  // Read generation of the prefix, preserved when appending or pruning rows.
+  prefixReadSequence?: number;
+  localTitles: ReadonlyMap<string, RecentConversationRename>;
+};
+
+type PendingUnversionedRename = {
+  originalTitle: string | undefined;
+  title: string;
+  readsStartedAtConfirmation: number;
+};
+
+type RecentRenameAcknowledgement = {
+  sequence: number;
+  highestRevision?: number;
+  unversioned: boolean;
+};
+
+function feedIncludesRename(feedRevision?: number, renameRevision?: number): boolean {
+  return feedRevision !== undefined && renameRevision !== undefined && feedRevision >= renameRevision;
+}
+
+/** Read optional metadata after a successful rename without holding the editor open. */
+async function readRenameRevision(response: Response, controller: AbortController): Promise<number | undefined> {
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timedOut = new Promise<undefined>((resolve) => {
+      deadline = setTimeout(() => {
+        resolve(undefined);
+        controller.abort();
+      }, RENAME_REVISION_TIMEOUT_MS);
+    });
+    const payload = await Promise.race([
+      response.json() as Promise<{ data?: { revision?: number } }>,
+      timedOut,
+    ]);
+    const revision = payload?.data?.revision;
+    return Number.isSafeInteger(revision) ? revision : undefined;
+  } catch {
+    // A successful response can omit revision metadata or carry an unreadable body.
+    return undefined;
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
+function applyUnversionedRenames(
+  feed: RecentConversationFeed,
+  renames: ReadonlyMap<string, PendingUnversionedRename>,
+): RecentConversationFeed {
+  const localTitles = new Map(feed.localTitles);
+  for (const row of feed.rows) {
+    const rename = renames.get(row.sessionId);
+    // A read started after the success headers already observes the write or
+    // a later value, even when its title happens to match the original.
+    if (rename && row.sessionTitle === rename.originalTitle
+      && (feed.prefixReadSequence ?? 0) <= rename.readsStartedAtConfirmation) {
+      localTitles.set(row.sessionId, { title: rename.title });
+    }
+  }
+  return { ...feed, localTitles };
+}
 
 type UseSidebarControllerArgs = {
   projects: Project[];
@@ -75,6 +150,8 @@ type UseSidebarControllerArgs = {
   setSidebarVisible: (visible: boolean) => void;
   sidebarVisible: boolean;
   keepProjectsExpanded?: boolean;
+  subscribeToSessionEvents?: (listener: (event: ServerEvent) => void) => () => void;
+  subscribeToWorkspaceTitleRenames?: SubscribeToWorkspaceTitleRenames;
 };
 
 /** Used by Sidebar to coordinate project navigation, expansion and session actions. */
@@ -97,6 +174,8 @@ export function useSidebarController({
   setSidebarVisible,
   sidebarVisible,
   keepProjectsExpanded = false,
+  subscribeToSessionEvents,
+  subscribeToWorkspaceTitleRenames,
 }: UseSidebarControllerArgs) {
   const paletteOps = usePaletteOps();
   // Remember whether a saved set existed before the first persistence effect.
@@ -167,8 +246,12 @@ export function useSidebarController({
   const [archivedProjects, setArchivedProjects] = useState<ArchivedProjectListItem[]>([]);
   const [archivedSessions, setArchivedSessions] = useState<ArchivedSessionListItem[]>([]);
   const [isArchivedSessionsLoading, setIsArchivedSessionsLoading] = useState(false);
-  const [recentConversations, setRecentConversations] = useState<RecentConversationListItem[]>([]);
-  const [recentConversationsTotal, setRecentConversationsTotal] = useState(0);
+  // Retain the server's titles separately from local confirmations. A removal
+  // may invalidate offsets without invalidating the revision of those titles.
+  const [recentConversationFeed, setRecentConversationFeed] = useState<RecentConversationFeed>(
+    () => ({ rows: [], total: null, localTitles: new Map() }),
+  );
+  const { rows: recentConversations, total: recentConversationsTotal, revision: recentConversationsRevision } = recentConversationFeed;
   const [recentConversationsHasMore, setRecentConversationsHasMore] = useState(false);
   const [isRecentConversationsLoading, setIsRecentConversationsLoading] = useState(false);
   const [isLoadingMoreRecentConversations, setIsLoadingMoreRecentConversations] = useState(false);
@@ -182,7 +265,30 @@ export function useSidebarController({
   // not set yet when read back: React may hold the updater until the next render.
   const projectIdsLoadingMoreSessionsRef = useRef<Set<string>>(new Set());
   const searchSeqRef = useRef(0);
-  const recentConversationsSeqRef = useRef(0);
+  // Coordinate background refreshes with the page the user is already loading.
+  const recentConversationsRequestRef = useRef<AbortController | null>(null);
+  // Mutation acknowledgements must also reconcile reads that already finished.
+  const recentReadSequenceRef = useRef(0);
+  // Repeated clicks for one failed read share its recovery until completion.
+  const recentRetryRef = useRef<Promise<void> | null>(null);
+  // Deferred deletion refreshes belong to this mounted controller only.
+  const recentConversationsMountedRef = useRef(true);
+  // Confirmed mutations waiting on one read share its next reconciliation.
+  const recentReconciliationRef = useRef<Promise<void> | null>(null);
+  // Mutations during reconciliation share one further read.
+  const recentReconciliationPendingRef = useRef(false);
+  // Wake queued refreshes on replacement as well as completion of a read.
+  const recentRequestWaitersRef = useRef(new Set<() => void>());
+  // Only mutations confirmed during the current read override its snapshot.
+  const recentReadMutationsRef = useRef<{ removed: Set<string> } | null>(null);
+  // Request order breaks ties when an acknowledgement lacks a server revision.
+  const renameRequestSequenceRef = useRef(0);
+  // Keep the revision high-water mark per session separate from the ordered feed.
+  const latestRenameAcknowledgementRef = useRef(new Map<string, RecentRenameAcknowledgement>());
+  // Apply confirmed titles without revisions after the current read settles.
+  const pendingUnversionedRenamesRef = useRef(new Map<string, PendingUnversionedRename>());
+  // Preserve the loaded depth when the server reorders the list.
+  const recentConversationsDepthRef = useRef(CONVERSATIONS_PAGE_SIZE);
   const eventSourceRef = useRef<EventSource | null>(null);
   const starToggleSequenceByProjectRef = useRef<Map<string, number>>(new Map());
   const migrationStartedRef = useRef(false);
@@ -289,72 +395,330 @@ export function useSidebarController({
     }
   }, []);
 
-  const fetchRecentConversationsPage = useCallback(async (offset: number, append: boolean) => {
-    const requestSequence = ++recentConversationsSeqRef.current;
-    if (append) {
-      setIsLoadingMoreRecentConversations(true);
-    } else {
-      setIsRecentConversationsLoading(true);
+  const notifyRecentRequestChanged = useCallback(() => {
+    const waiters = [...recentRequestWaitersRef.current];
+    recentRequestWaitersRef.current.clear();
+    waiters.forEach((resolve) => resolve());
+  }, []);
+
+  const waitForRecentRequestChange = useCallback(() => new Promise<void>((resolve) => {
+    recentRequestWaitersRef.current.add(resolve);
+  }), []);
+
+  const fetchRecentConversationsPage = useCallback(function fetchPage(
+    offset: number,
+    mode: 'reload' | 'append' | 'refresh',
+    loadedPrefix?: { sessionIds: ReadonlySet<string>; total: number | null; revision?: number },
+    visibilitySignal?: AbortSignal,
+  ): Promise<void> {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const cancel = () => controller.abort();
+    visibilitySignal?.addEventListener('abort', cancel, { once: true });
+
+    // Bound ownership even if the transport or a response body never settles.
+    const timeoutError = new DOMException('Recent conversation read timed out', 'TimeoutError');
+    let chunkDeadline: ReturnType<typeof setTimeout> | undefined;
+    const aborted = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    recentConversationsRequestRef.current?.abort();
+    recentConversationsRequestRef.current = controller;
+    notifyRecentRequestChanged();
+
+    const append = mode === 'append';
+    if (mode === 'reload') {
+      // Retry must use page one even if this read fails before it can commit.
+      recentConversationsDepthRef.current = CONVERSATIONS_PAGE_SIZE;
     }
-    setRecentConversationsError(false);
+    const limit = mode === 'refresh' ? recentConversationsDepthRef.current : CONVERSATIONS_PAGE_SIZE;
+    // Bound the entire operation even if short pages keep making progress.
+    const maxChunks = Math.ceil(limit / CONVERSATIONS_API_LIMIT);
+    const scanBudget = maxChunks * CONVERSATIONS_READ_TIMEOUT_MS;
+    const startedAt = Date.now();
+    const timeOutRead = () => controller.abort(timeoutError);
+    let deadline = setTimeout(timeOutRead, scanBudget * 2);
+    if (append) {
+      // Retain the accepted target even if the page fails, so Retry reaches
+      // older rows instead of silently re-reading only the current prefix.
+      recentConversationsDepthRef.current = Math.max(recentConversationsDepthRef.current, offset + limit);
+    }
+    setIsLoadingMoreRecentConversations(append);
+    setIsRecentConversationsLoading(!append);
+    if (mode !== 'refresh') {
+      setRecentConversationsError(false);
+    }
 
-    try {
-      const response = await api.recentConversations({ limit: 40, offset });
-      if (!response.ok) {
-        throw new Error(`Failed to load recent conversations: ${response.status}`);
-      }
+    const readSequence = ++recentReadSequenceRef.current;
+    const mutations = { removed: new Set<string>() };
+    recentReadMutationsRef.current = mutations;
+    const read = Promise.resolve().then(async () => {
+      const conversations = new Map<string, RecentConversationListItem>();
+      let total = 0;
+      let hasMore = false;
+      let revision: number | undefined;
 
-      const payload = (await response.json()) as RecentConversationsApiPayload;
-      const conversations = Array.isArray(payload.data?.conversations)
-        ? payload.data.conversations
-        : [];
+      // Every versioned chunk must describe the same feed revision. Retry
+      // from page one without changing the displayed rows or cursor.
+      let attemptLimit = 2;
+      let previousLegacyPrefix: string | undefined;
+      for (let attempt = 0; attempt < attemptLimit; attempt += 1) {
+        conversations.clear();
+        let inconsistent = false;
+        let pageCount = 0;
+        let previousTotal: number | undefined;
+        revision = undefined;
+        for (let fetched = 0; fetched < limit;) {
+          if (signal.aborted) return;
+          chunkDeadline = setTimeout(() => controller.abort(timeoutError), CONVERSATIONS_READ_TIMEOUT_MS);
+          const response = await api.recentConversations({
+            limit: Math.min(CONVERSATIONS_API_LIMIT, limit - fetched),
+            offset: offset + fetched,
+          }, { signal });
+          if (signal.aborted) return;
+          if (!response.ok) {
+            throw new Error(`Failed to load recent conversations: ${response.status}`);
+          }
+          const payload = (await response.json()) as RecentConversationsApiPayload;
+          clearTimeout(chunkDeadline);
+          if (signal.aborted) return;
 
-      if (requestSequence !== recentConversationsSeqRef.current) {
-        return;
-      }
+          const pageRevision = Number.isSafeInteger(payload.data?.revision) ? payload.data?.revision : undefined;
+          pageCount += 1;
+          if (pageCount > 1 && pageRevision !== revision) {
+            inconsistent = true;
+            break;
+          }
+          revision = pageRevision;
 
-      setRecentConversations((previous) => {
-        if (!append) {
-          return conversations;
+          const page = Array.isArray(payload.data?.conversations) ? payload.data.conversations : [];
+          for (const conversation of page) {
+            if (conversations.has(conversation.sessionId)) {
+              inconsistent = true;
+            }
+            conversations.set(conversation.sessionId, conversation);
+          }
+          total = Number(payload.data?.total ?? conversations.size);
+          if (previousTotal !== undefined && previousTotal !== total) {
+            inconsistent = true;
+          }
+          previousTotal = total;
+          hasMore = Boolean(payload.data?.hasMore);
+          fetched += page.length;
+          if (mode !== 'refresh' || !hasMore || page.length === 0 || inconsistent) {
+            break;
+          }
+          if (fetched < limit && revision === undefined && attemptLimit === 2) {
+            // The updater can serve a new client before the old server restarts.
+            // Include the third scan in the bound, measured from the first chunk.
+            attemptLimit = 3;
+            clearTimeout(deadline);
+            deadline = setTimeout(timeOutRead, Math.max(0, scanBudget * attemptLimit - (Date.now() - startedAt)));
+          }
         }
+        if (inconsistent) {
+          previousLegacyPrefix = undefined;
+        } else {
+          if (revision !== undefined || pageCount === 1) break;
+          const legacyPrefix = JSON.stringify([total, hasMore, Array.from(conversations.values(), (row) => [
+            row.sessionId, row.sessionTitle, row.lastActivity, row.projectId, row.projectDisplayName, row.provider,
+          ])]);
+          if (legacyPrefix === previousLegacyPrefix) break;
+          previousLegacyPrefix = legacyPrefix;
+        }
+        if (attempt === attemptLimit - 1) {
+          throw new Error('Recent conversation order changed during pagination; retry the read');
+        }
+      }
 
-        const existingIds = new Set(previous.map((conversation) => conversation.sessionId));
-        return [
-          ...previous,
-          ...conversations.filter((conversation) => !existingIds.has(conversation.sessionId)),
-        ];
-      });
-      setRecentConversationsTotal(Number(payload.data?.total ?? conversations.length));
-      setRecentConversationsHasMore(Boolean(payload.data?.hasMore));
-    } catch (error) {
-      if (requestSequence !== recentConversationsSeqRef.current) {
+      if (append && mutations.removed.size > 0) {
+        // Deletion may have shifted the server offset before it was read.
+        // Keep the pruned prefix until reconciliation succeeds, carrying the
+        // accepted expanded depth even when this append cannot be committed.
+        recentConversationsDepthRef.current = Math.max(recentConversationsDepthRef.current, offset + limit);
         return;
       }
-      console.error('[Sidebar] Failed to load recent conversations:', error);
+
+      const receivedRows = [...conversations.values()];
+      if (loadedPrefix && (
+        revision === undefined
+        || loadedPrefix.revision !== revision
+        || loadedPrefix.total !== total
+        || receivedRows.some((row) => loadedPrefix.sessionIds.has(row.sessionId))
+      )) {
+        // A shifted feed invalidates the offset. Reconcile the whole accepted
+        // prefix, including the requested page, before advancing.
+        void fetchPage(0, 'refresh');
+        return;
+      }
+      const rows = receivedRows.filter((row) => !mutations.removed.has(row.sessionId));
+      recentConversationsDepthRef.current = Math.max(
+        CONVERSATIONS_PAGE_SIZE,
+        mode === 'refresh' ? limit : offset + receivedRows.length,
+      );
+      // A read overlapping deletion can describe either side of it.
+      // The next post-deletion read establishes the total for these rows.
+      const reconciledTotal = mutations.removed.size === 0 ? total : null;
+      setRecentConversationFeed((previous) => {
+        const existingIds = new Set(previous.rows.map((conversation) => conversation.sessionId));
+        const nextRows = append
+          ? [...previous.rows, ...rows.filter((conversation) => !existingIds.has(conversation.sessionId))]
+          : rows;
+        const localTitles = new Map<string, RecentConversationRename>();
+        for (const row of nextRows) {
+          const rename = previous.localTitles.get(row.sessionId);
+          // Appends keep the existing prefix. A replacement read supersedes
+          // unversioned patches and any versioned patch it can account for.
+          if (rename && ((append && existingIds.has(row.sessionId))
+            || (rename.revision !== undefined && !feedIncludesRename(revision, rename.revision)))) {
+            localTitles.set(row.sessionId, rename);
+          }
+        }
+        return {
+          rows: nextRows,
+          localTitles,
+          total: reconciledTotal,
+          revision: mutations.removed.size === 0 ? revision : undefined,
+          titleRevision: revision,
+          prefixReadSequence: append ? previous.prefixReadSequence : readSequence,
+        };
+      });
+      setRecentConversationsHasMore(hasMore);
+      if (mode !== 'refresh' || rows.length > 0 || !hasMore) {
+        setRecentConversationsError(false);
+      }
+    });
+
+    return Promise.race([read, aborted]).catch((error) => {
+      if (controller !== recentConversationsRequestRef.current || (signal.aborted && signal.reason !== timeoutError)) {
+        return;
+      }
+      console.error('[Sidebar] Failed to load recent conversations:', signal.aborted ? timeoutError : error);
       setRecentConversationsError(true);
-    } finally {
-      if (requestSequence === recentConversationsSeqRef.current) {
+    }).finally(() => {
+      clearTimeout(chunkDeadline);
+      clearTimeout(deadline);
+      visibilitySignal?.removeEventListener('abort', cancel);
+      if (controller === recentConversationsRequestRef.current) {
+        recentConversationsRequestRef.current = null;
+        recentReadMutationsRef.current = null;
+        notifyRecentRequestChanged();
         setIsRecentConversationsLoading(false);
         setIsLoadingMoreRecentConversations(false);
       }
+    });
+  }, [notifyRecentRequestChanged]);
+
+  useEffect(() => {
+    recentConversationsMountedRef.current = true;
+    return () => {
+      recentConversationsMountedRef.current = false;
+      recentConversationsRequestRef.current?.abort();
+      recentConversationsRequestRef.current = null;
+      recentReadMutationsRef.current = null;
+      pendingUnversionedRenamesRef.current.clear();
+      notifyRecentRequestChanged();
+    };
+  }, [notifyRecentRequestChanged]);
+
+  const refreshRecentConversationsAfterRequest = useCallback(async (visibilitySignal?: AbortSignal) => {
+    // A deletion must not discard an accepted load-more. Follow replacement
+    // requests too, and allow visibility-owned callers to cancel their wait.
+    while (recentConversationsMountedRef.current && !visibilitySignal?.aborted && recentConversationsRequestRef.current) {
+      await waitForRecentRequestChange();
     }
-  }, []);
+    if (!recentConversationsMountedRef.current || visibilitySignal?.aborted) {
+      return;
+    }
+    await fetchRecentConversationsPage(0, 'refresh', undefined, visibilitySignal);
+  }, [fetchRecentConversationsPage, waitForRecentRequestChange]);
+
+  const reconcileRecentConversationMutations = useCallback(function reconcileMutations() {
+    recentReconciliationPendingRef.current = true;
+    if (recentReconciliationRef.current) return;
+    const reconciliation = Promise.resolve().then(async () => {
+      while (recentConversationsMountedRef.current && recentReconciliationPendingRef.current) {
+        while (recentConversationsMountedRef.current && recentConversationsRequestRef.current) {
+          await waitForRecentRequestChange();
+        }
+        if (!recentConversationsMountedRef.current) return;
+        // Everything confirmed before this read shares it. A confirmation
+        // during the read sets the flag again for exactly one follow-up.
+        recentReconciliationPendingRef.current = false;
+        const confirmedRenames = pendingUnversionedRenamesRef.current;
+        if (confirmedRenames.size > 0) {
+          pendingUnversionedRenamesRef.current = new Map();
+          setRecentConversationFeed((previous) => applyUnversionedRenames(previous, confirmedRenames));
+        }
+        await fetchRecentConversationsPage(0, 'refresh');
+      }
+    }).finally(() => {
+      if (recentReconciliationRef.current === reconciliation) {
+        recentReconciliationRef.current = null;
+        if (recentConversationsMountedRef.current && recentReconciliationPendingRef.current) {
+          reconcileMutations();
+        }
+      }
+    });
+    recentReconciliationRef.current = reconciliation;
+  }, [fetchRecentConversationsPage, waitForRecentRequestChange]);
+
+  const removeRecentConversationRows = useCallback((deletedIds: ReadonlySet<string>, readOverlappedDeletion: boolean) => {
+    // An unmatched ID may have belonged to an older page. The endpoint can
+    // distinguish that case from an ID that was already outside the feed.
+    const needsReconciliation = readOverlappedDeletion || (
+      recentConversationsHasMore
+      && recentConversations.filter((row) => deletedIds.has(row.sessionId)).length < deletedIds.size
+    );
+    deletedIds.forEach((sessionId) => recentReadMutationsRef.current?.removed.add(sessionId));
+    deletedIds.forEach((sessionId) => onSessionDelete?.(sessionId));
+    setRecentConversationFeed((previous) => {
+      const rows = previous.rows.filter((row) => !deletedIds.has(row.sessionId));
+      const total = needsReconciliation || previous.total === null
+        ? null
+        : Math.max(0, previous.total - (previous.rows.length - rows.length));
+      // Optimistically pruned rows may no longer match the server revision.
+      const localTitles = new Map(previous.localTitles);
+      deletedIds.forEach((id) => localTitles.delete(id));
+      return {
+        rows,
+        total,
+        localTitles,
+        titleRevision: previous.titleRevision,
+        prefixReadSequence: previous.prefixReadSequence,
+      };
+    });
+    if (needsReconciliation) {
+      reconcileRecentConversationMutations();
+    }
+  }, [onSessionDelete, recentConversations, recentConversationsHasMore, reconcileRecentConversationMutations]);
+
+  const retryRecentConversations = useCallback(() => {
+    if (recentRetryRef.current) return;
+    const retry = refreshRecentConversationsAfterRequest().finally(() => {
+      if (recentRetryRef.current === retry) recentRetryRef.current = null;
+    });
+    recentRetryRef.current = retry;
+  }, [refreshRecentConversationsAfterRequest]);
 
   const reloadRecentConversations = useCallback(() => {
-    void fetchRecentConversationsPage(0, false);
+    void fetchRecentConversationsPage(0, 'reload');
   }, [fetchRecentConversationsPage]);
 
   const loadMoreRecentConversations = useCallback(() => {
-    if (isLoadingMoreRecentConversations || !recentConversationsHasMore) {
+    if (recentConversationsRequestRef.current || !recentConversationsHasMore) {
       return;
     }
-    void fetchRecentConversationsPage(recentConversations.length, true);
-  }, [
-    fetchRecentConversationsPage,
-    isLoadingMoreRecentConversations,
-    recentConversations.length,
-    recentConversationsHasMore,
-  ]);
+    if (recentConversationsError) {
+      retryRecentConversations();
+      return;
+    }
+    void fetchRecentConversationsPage(recentConversations.length, 'append', {
+      sessionIds: new Set(recentConversations.map((row) => row.sessionId)),
+      total: recentConversationsTotal,
+      revision: recentConversationsRevision,
+    });
+  }, [fetchRecentConversationsPage, recentConversations, recentConversationsRevision, recentConversationsTotal, recentConversationsHasMore, recentConversationsError, retryRecentConversations]);
 
   useEffect(() => {
     if (migrationStartedRef.current) {
@@ -386,48 +750,97 @@ export function useSidebarController({
     void fetchArchivedSessions();
   }, [fetchArchivedSessions]);
 
+  const isConversationsTab = searchMode === 'conversations';
+  const isRecentConversationsVisible = isConversationsTab && searchFilter.trim().length < 2 && !isSidebarCollapsed;
+  // Keep the loaded depth when returning from a search or reopening the sidebar.
+  // A new visit to the Conversations tab starts with the first page.
+  const hasShownRecentConversationsRef = useRef(false);
   useEffect(() => {
-    if (searchMode !== 'conversations' || debouncedSearchQuery.length >= 2) {
+    if (!isConversationsTab) {
+      hasShownRecentConversationsRef.current = false;
+    }
+    if (!isRecentConversationsVisible) return;
+
+    const visibility = new AbortController();
+    if (hasShownRecentConversationsRef.current) {
+      void refreshRecentConversationsAfterRequest(visibility.signal);
+    } else {
+      hasShownRecentConversationsRef.current = true;
+      void fetchRecentConversationsPage(0, 'reload', undefined, visibility.signal);
+    }
+    return () => {
+      visibility.abort();
+      notifyRecentRequestChanged();
+    };
+  }, [fetchRecentConversationsPage, isConversationsTab, isRecentConversationsVisible, refreshRecentConversationsAfterRequest, notifyRecentRequestChanged]);
+
+  useEffect(() => {
+    if (!isRecentConversationsVisible || !subscribeToSessionEvents) {
       return;
     }
 
-    reloadRecentConversations();
-  }, [debouncedSearchQuery, reloadRecentConversations, searchMode]);
+    const visibility = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let refreshing = false;
+    let invalidated = false;
 
-  // The Conversations list is only fetched when its tab opens, while `projects`
-  // is patched the moment a session is renamed from the workspace header. Fold
-  // those title changes into the rows already loaded, or a header rename would
-  // leave the highlighted conversation on its old name. The loaded rows are
-  // returned as-is when no session carries a different custom name, so
-  // unrelated `projects` updates do not re-render the list, and an empty
-  // summary never overwrites the id the server shows for an unnamed session.
-  const recentConversationsWithCurrentTitles = useMemo(() => {
-    if (recentConversations.length === 0) {
-      return recentConversations;
+    function scheduleRefresh() {
+      if (!invalidated || refreshing || timer !== undefined) {
+        return;
+      }
+      timer = setTimeout(() => {
+        timer = undefined;
+        void refresh();
+      }, CONVERSATIONS_REFRESH_DELAY_MS);
     }
 
-    // Trimmed, because that is how the server derives a row's `sessionTitle`.
-    const summaryBySessionId = new Map<string, string>();
-    for (const project of projects) {
-      for (const session of project.sessions ?? []) {
-        const summary = typeof session.summary === 'string' ? session.summary.trim() : '';
-        if (summary) {
-          summaryBySessionId.set(session.id, summary);
+    async function refresh() {
+      refreshing = true;
+      // Keep a load-more request in flight from being replaced by a refresh
+      // of the shorter list. One more refresh covers events received mid-read.
+      while (!visibility.signal.aborted && recentConversationsRequestRef.current) {
+        await waitForRecentRequestChange();
+      }
+      if (!visibility.signal.aborted) {
+        invalidated = false;
+        void fetchRecentConversationsPage(0, 'refresh', undefined, visibility.signal);
+        // A manual reload can replace our own refresh too. Follow current
+        // ownership rather than pinning the event pump to an obsolete read.
+        while (!visibility.signal.aborted && recentConversationsRequestRef.current) {
+          await waitForRecentRequestChange();
+        }
+        refreshing = false;
+        if (!visibility.signal.aborted) {
+          scheduleRefresh();
         }
       }
     }
 
-    let changed = false;
-    const next = recentConversations.map((conversation) => {
-      const summary = summaryBySessionId.get(conversation.sessionId);
-      if (summary === undefined || summary === conversation.sessionTitle) {
-        return conversation;
+    const unsubscribe = subscribeToSessionEvents((event) => {
+      if (event.kind === 'session_upserted' || event.kind === 'websocket_reconnected') {
+        invalidated = true;
+        scheduleRefresh();
       }
-      changed = true;
-      return { ...conversation, sessionTitle: summary };
     });
-    return changed ? next : recentConversations;
-  }, [projects, recentConversations]);
+
+    return () => {
+      visibility.abort();
+      clearTimeout(timer);
+      unsubscribe();
+      notifyRecentRequestChanged();
+    };
+  }, [fetchRecentConversationsPage, isRecentConversationsVisible, notifyRecentRequestChanged, subscribeToSessionEvents, waitForRecentRequestChange]);
+
+  // Only confirmed writes overlay feed titles. Project summaries can arrive
+  // independently and do not establish the freshness of a conversation title.
+  const recentConversationsWithCurrentTitles = useMemo(() => {
+    const localTitles = recentConversationFeed.localTitles;
+    if (localTitles.size === 0) return recentConversations;
+    return recentConversations.map((row) => {
+      const rename = localTitles.get(row.sessionId);
+      return rename && rename.title !== row.sessionTitle ? { ...row, sessionTitle: rename.title } : row;
+    });
+  }, [recentConversationFeed.localTitles, recentConversations]);
 
   useEffect(() => {
     if (searchMode !== 'archived') {
@@ -914,21 +1327,14 @@ export function useSidebarController({
   // Shared by archive and permanent delete: the server takes the same route for
   // both, and either way the session leaves the active lists.
   const removeSession = useCallback(async (sessionId: string, hardDelete: boolean) => {
+    const readSequence = recentReadSequenceRef.current;
+    const readWasActive = Boolean(recentConversationsRequestRef.current);
     try {
       const response = await api.deleteSession(sessionId, hardDelete);
 
       if (response.ok) {
-        onSessionDelete?.(sessionId);
-        // Same gap as rename: nothing refetched the recents feed, so the row the
-        // user just archived stayed in the list. Archiving keeps the session, so
-        // only the non-archived total moves.
-        setRecentConversations((previous) => {
-          const remaining = previous.filter((conversation) => conversation.sessionId !== sessionId);
-          if (remaining.length !== previous.length) {
-            setRecentConversationsTotal((total) => Math.max(0, total - 1));
-          }
-          return remaining;
-        });
+        const readOverlappedDeletion = readWasActive || recentReadSequenceRef.current !== readSequence;
+        removeRecentConversationRows(new Set([sessionId]), readOverlappedDeletion);
         await fetchArchivedSessions();
       } else {
         const errorText = await response.text();
@@ -946,7 +1352,7 @@ export function useSidebarController({
         ? t('messages.deleteSessionError')
         : t('messages.archiveSessionError', 'Error archiving session. Please try again.'));
     }
-  }, [fetchArchivedSessions, onSessionDelete, t]);
+  }, [fetchArchivedSessions, removeRecentConversationRows, t]);
 
   // Archiving is reversible from the archive list, so it skips the confirmation
   // that guards a permanent delete.
@@ -1027,6 +1433,8 @@ export function useSidebarController({
 
     // One request per id: the endpoint deletes a single session, and settling
     // them all means one failure does not hide the sessions that did go.
+    const readSequence = recentReadSequenceRef.current;
+    const readWasActive = Boolean(recentConversationsRequestRef.current);
     const outcomes = await Promise.allSettled(
       sessionIds.map(async (sessionId) => {
         const response = await api.deleteSession(sessionId, hardDelete);
@@ -1054,19 +1462,8 @@ export function useSidebarController({
     });
 
     if (deletedSessionIds.length > 0) {
-      const deletedIdSet = new Set(deletedSessionIds);
-      deletedSessionIds.forEach((sessionId) => onSessionDelete?.(sessionId));
-      // Same bookkeeping as the single delete, batched: the recents feed is not
-      // refetched here, so the rows that just went are pruned from it by hand.
-      // Counted outside the updater so both updaters stay pure: React may run an
-      // updater twice, which would take the rows off the total twice.
-      const removed = recentConversations.filter((conversation) => deletedIdSet.has(conversation.sessionId)).length;
-      setRecentConversations((previous) =>
-        previous.filter((conversation) => !deletedIdSet.has(conversation.sessionId)),
-      );
-      if (removed > 0) {
-        setRecentConversationsTotal((total) => Math.max(0, total - removed));
-      }
+      const readOverlappedDeletion = readWasActive || recentReadSequenceRef.current !== readSequence;
+      removeRecentConversationRows(new Set(deletedSessionIds), readOverlappedDeletion);
       await fetchArchivedSessions();
     }
 
@@ -1085,7 +1482,7 @@ export function useSidebarController({
         }),
       );
     }
-  }, [activeSessions, backgroundSessionIds, fetchArchivedSessions, onSessionDelete, pendingDeletion, recentConversations, sessionSelection, t]);
+  }, [activeSessions, backgroundSessionIds, fetchArchivedSessions, pendingDeletion, removeRecentConversationRows, sessionSelection, t]);
 
   const requestProjectDelete = useCallback(
     (project: Project) => {
@@ -1220,7 +1617,7 @@ export function useSidebarController({
         Promise.resolve(onRefresh()),
         fetchArchivedSessions(),
         searchMode === 'conversations'
-          ? fetchRecentConversationsPage(0, false)
+          ? fetchRecentConversationsPage(0, 'reload')
           : Promise.resolve(),
       ]);
     } finally {
@@ -1228,40 +1625,94 @@ export function useSidebarController({
     }
   }, [fetchArchivedSessions, fetchRecentConversationsPage, onRefresh, searchMode]);
 
+  const beginRecentTitleRename = useCallback((sessionId: string, title: string, fromWorkspace = false) => {
+    const readSequence = recentReadSequenceRef.current;
+    const readWasActive = Boolean(recentConversationsRequestRef.current);
+    const sequence = ++renameRequestSequenceRef.current;
+    const originalTitle = recentConversations.find((row) => row.sessionId === sessionId)?.sessionTitle;
+
+    return (revision?: number, readsStartedAtConfirmation = recentReadSequenceRef.current) => {
+      if (!recentConversationsMountedRef.current) return false;
+      const readOverlapped = readWasActive || recentReadSequenceRef.current !== readSequence;
+      const previous = latestRenameAcknowledgementRef.current.get(sessionId);
+      if (feedIncludesRename(previous?.highestRevision, revision)) return false;
+      if (previous && sequence < previous.sequence && (revision === undefined || previous.unversioned)) {
+        // Request order protects a later confirmation while the feed reconciles ambiguous replies.
+        reconcileRecentConversationMutations();
+        return false;
+      }
+
+      latestRenameAcknowledgementRef.current.set(sessionId, {
+        sequence: Math.max(sequence, previous?.sequence ?? 0),
+        highestRevision: revision ?? previous?.highestRevision,
+        unversioned: revision === undefined,
+      });
+      pendingUnversionedRenamesRef.current.delete(sessionId);
+      if (revision === undefined) {
+        const rename = { originalTitle, title, readsStartedAtConfirmation };
+        if (fromWorkspace && originalTitle !== undefined) {
+          const renames = new Map([[sessionId, rename]]);
+          setRecentConversationFeed((feed) => applyUnversionedRenames(feed, renames));
+        }
+        if (!fromWorkspace || readOverlapped) {
+          pendingUnversionedRenamesRef.current.set(sessionId, rename);
+          reconcileRecentConversationMutations();
+        }
+        return true;
+      }
+
+      setRecentConversationFeed((feed) => {
+        if (feedIncludesRename(feed.titleRevision, revision)) return feed;
+        const localTitles = new Map(feed.localTitles);
+        localTitles.set(sessionId, { title, revision });
+        return { ...feed, localTitles };
+      });
+      if (readOverlapped) {
+        reconcileRecentConversationMutations();
+      }
+      return true;
+    };
+  }, [recentConversations, reconcileRecentConversationMutations]);
+
+  useEffect(() => subscribeToWorkspaceTitleRenames?.((sessionId, title) => (
+    beginRecentTitleRename(sessionId, title, true)
+  )), [beginRecentTitleRename, subscribeToWorkspaceTitleRenames]);
+
   const updateSessionSummary = useCallback(
     // `_projectId` and `_provider` are preserved for compatibility with
     // existing sidebar callback signatures; backend rename only needs sessionId.
     async (_projectId: string, sessionId: string, summary: string, _provider: LLMProvider) => {
+      const closeEditor = () => setActiveRename((current) => current === activeRename ? null : current);
       const trimmed = summary.trim();
       if (!trimmed) {
-        setActiveRename(null);
+        closeEditor();
         return;
       }
+      const confirmTitle = beginRecentTitleRename(sessionId, trimmed);
+      const controller = new AbortController();
       try {
-        const response = await api.renameSession(sessionId, trimmed);
-        if (response.ok) {
-          // onRefresh reloads projects, not the recents feed, so a row renamed
-          // from the Conversations list kept its old title until the next fetch.
-          // Patching in place also preserves the pages already loaded past the
-          // first, which refetching page zero would discard.
-          setRecentConversations((previous) => previous.map((conversation) => (
-            conversation.sessionId === sessionId
-              ? { ...conversation, sessionTitle: trimmed }
-              : conversation
-          )));
-          await onRefresh();
-        } else {
+        const response = await api.renameSession(sessionId, trimmed, { signal: controller.signal }).finally(closeEditor);
+        if (!response.ok) {
           console.error('[Sidebar] Failed to rename session:', response.status);
           alert(t('messages.renameSessionFailed'));
+          return;
         }
+        const readsStartedAtConfirmation = recentReadSequenceRef.current;
+        if (!confirmTitle(await readRenameRevision(response, controller), readsStartedAtConfirmation)) return;
       } catch (error) {
         console.error('[Sidebar] Error renaming session:', error);
         alert(t('messages.renameSessionError'));
-      } finally {
-        setActiveRename(null);
+        return;
+      }
+      if (recentConversationsMountedRef.current) {
+        try {
+          await onRefresh();
+        } catch (error) {
+          console.error('[Sidebar] Failed to refresh projects after renaming session:', error);
+        }
       }
     },
-    [onRefresh, t],
+    [activeRename, beginRecentTitleRename, onRefresh, t],
   );
 
   /**
@@ -1335,6 +1786,7 @@ export function useSidebarController({
     isLoadingMoreRecentConversations,
     recentConversationsError,
     reloadRecentConversations,
+    retryRecentConversations,
     loadMoreRecentConversations,
     toggleProject,
     handleSessionClick,

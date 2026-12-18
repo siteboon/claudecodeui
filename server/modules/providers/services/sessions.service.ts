@@ -79,6 +79,7 @@ type RecentSessionsPage = {
   conversations: RecentSessionListItem[];
   total: number;
   hasMore: boolean;
+  revision: number;
 };
 
 type SessionDetails = {
@@ -380,6 +381,7 @@ export const sessionsService = {
       conversations,
       total: page.total,
       hasMore: offset + conversations.length < page.total,
+      revision: page.revision,
     };
   },
 
@@ -957,7 +959,7 @@ export const sessionsService = {
   /**
    * Renames one session by id without requiring the caller to pass provider.
    */
-  renameSessionById(sessionId: string, summary: string): { sessionId: string; summary: string } {
+  renameSessionById(sessionId: string, summary: string): { sessionId: string; summary: string; revision: number } {
     const session = sessionsDb.getSessionById(sessionId);
     if (!session) {
       throw new AppError(`Session "${sessionId}" was not found.`, {
@@ -966,7 +968,7 @@ export const sessionsService = {
       });
     }
 
-    sessionsDb.updateSessionCustomName(sessionId, summary);
-    return { sessionId, summary };
+    const revision = sessionsDb.updateSessionCustomName(sessionId, summary);
+    return { sessionId, summary, revision };
   },
 };
