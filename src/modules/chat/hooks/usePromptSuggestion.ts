@@ -73,7 +73,9 @@ export function usePromptSuggestion(sessionId: string | null, enabled: boolean) 
 
   useEffect(() => {
     if (!sessionId || !enabled) return undefined;
-    const startedAt = promptSuggestionStore.revision(sessionId);
+    // The revision this read chain last saw; it moves on only with the
+    // chain's own writes, so anything else that changes it wins.
+    let baseline = promptSuggestionStore.revision(sessionId);
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const read = async (attempt: number) => {
@@ -82,12 +84,21 @@ export function usePromptSuggestion(sessionId: string | null, enabled: boolean) 
         if (!response.ok) return;
         const body = await response.json();
         // Something newer (a live event, a send, a dismissal) wins over this read.
-        if (cancelled || promptSuggestionStore.revision(sessionId) !== startedAt) return;
+        // A dismissal that settled after this read began bumped the revision,
+        // so a read that saw the server's old value is dropped here too.
+        if (cancelled || promptSuggestionStore.revision(sessionId) !== baseline) return;
         if (pendingDismissals.has(sessionId)) return;
         const text = typeof body?.data?.suggestion === 'string' ? body.data.suggestion : null;
         if (text) {
           promptSuggestionStore.set(sessionId, text);
           return;
+        }
+        // The server has none (dismissed on another device while this page
+        // was offline, say): drop the local copy, and keep the chain's
+        // baseline in step with its own write.
+        if (promptSuggestionStore.get(sessionId) !== null) {
+          promptSuggestionStore.set(sessionId, null);
+          baseline = promptSuggestionStore.revision(sessionId);
         }
         // Opened between the turn's end and its suggestion: the live event
         // will not reach this page, so ask again until the wait is over.
@@ -111,7 +122,12 @@ export function usePromptSuggestion(sessionId: string | null, enabled: boolean) 
     pendingDismissals.add(sessionId);
     void api.providers.dismissSessionPromptSuggestion(sessionId)
       .catch(() => {})
-      .finally(() => { pendingDismissals.delete(sessionId); });
+      .finally(() => {
+        pendingDismissals.delete(sessionId);
+        // Reads that started while the DELETE was in flight may hold the
+        // server's old value; moving the revision on makes them stale.
+        bumpRevision(sessionId);
+      });
   }, [sessionId]);
 
   const clear = useCallback(() => {

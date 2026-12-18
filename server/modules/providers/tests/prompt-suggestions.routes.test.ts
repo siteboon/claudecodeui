@@ -38,10 +38,12 @@ test('a session\'s prompt suggestion can be read and dismissed', async () => {
     const url = `${baseUrl}/api/providers/sessions/${SESSION_ID}/prompt-suggestion`;
     assert.deepEqual(await dataOf(fetch(url)), { suggestion: null, pending: false });
 
-    promptSuggestionsService.markPending(SESSION_ID);
+    const wait = promptSuggestionsService.markPending(SESSION_ID);
     assert.deepEqual(await dataOf(fetch(url)), { suggestion: null, pending: true });
 
+    // What the runtime does when the suggestion arrives.
     promptSuggestionsService.set(SESSION_ID, 'Run the tests');
+    promptSuggestionsService.clearPending(SESSION_ID, wait);
     assert.deepEqual(await dataOf(fetch(url)), { suggestion: 'Run the tests', pending: false });
 
     assert.deepEqual(await dataOf(fetch(url, { method: 'DELETE' })), { cleared: true });

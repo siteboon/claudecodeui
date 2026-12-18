@@ -1238,6 +1238,18 @@ async function queryClaudeSDK(
   // `result` so the SDK can still deliver it; this timer ends that wait.
   const wantsPromptSuggestion = options.promptSuggestions === true;
   let promptSuggestionTimer: ReturnType<typeof setTimeout> | null = null;
+  // This run's wait in the suggestion store, ended by this run only.
+  let promptSuggestionWait: symbol | null = null;
+  const endPromptSuggestionWait = () => {
+    if (promptSuggestionTimer) {
+      clearTimeout(promptSuggestionTimer);
+      promptSuggestionTimer = null;
+    }
+    if (sessionId && promptSuggestionWait) {
+      promptSuggestionsService.clearPending(sessionId, promptSuggestionWait);
+    }
+    promptSuggestionWait = null;
+  };
   // Set once a turn publishes a budget read from an assistant message, so the
   // turn-ending `result` is only mined for usage when nothing better arrived.
   let assistantBudgetSent = false;
@@ -1634,11 +1646,11 @@ async function queryClaudeSDK(
           // The suggestion comes after `result`, from a process that is still
           // alive: wait for it (it releases stdin as soon as it arrives) or give
           // up after the grace period.
-          if (promptSuggestionTimer) clearTimeout(promptSuggestionTimer);
-          if (sessionId) promptSuggestionsService.markPending(sessionId);
+          endPromptSuggestionWait();
+          if (sessionId) promptSuggestionWait = promptSuggestionsService.markPending(sessionId);
           promptSuggestionTimer = setTimeout(() => {
             promptSuggestionTimer = null;
-            if (sessionId) promptSuggestionsService.clearPending(sessionId);
+            endPromptSuggestionWait();
             maybeReleasePromptStream();
           }, context.promptSuggestionGraceMs ?? PROMPT_SUGGESTION_GRACE_MS);
           promptSuggestionTimer.unref?.();
@@ -1702,11 +1714,10 @@ async function queryClaudeSDK(
           }
           ws.send(createNormalizedMessage({ kind: 'prompt_suggestion', content: suggestion, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
         }
-        if (promptSuggestionTimer) {
-          clearTimeout(promptSuggestionTimer);
-          promptSuggestionTimer = null;
-          maybeReleasePromptStream();
-        }
+        // Blank or not, this was the suggestion the run waited for.
+        const wasWaiting = promptSuggestionTimer !== null;
+        endPromptSuggestionWait();
+        if (wasWaiting) maybeReleasePromptStream();
         continue;
       }
 
@@ -1933,6 +1944,9 @@ async function queryClaudeSDK(
       clearTimeout(steerFollowUpTimer);
       steerFollowUpTimer = null;
     }
+    // A run that ends inside its grace period stops waiting now, so its
+    // timer cannot fire later into a newer turn of the same session.
+    endPromptSuggestionWait();
     releasePromptStream();
   }
 }

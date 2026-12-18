@@ -103,3 +103,50 @@ test('a read that overtakes a pending dismissal does not bring the suggestion ba
 
   await act(async () => { finishDelete(); await Promise.resolve(); });
 });
+
+test('a read that started during a dismissal and answers after it does not bring the suggestion back', async () => {
+  let finishDelete: () => void = () => {};
+  dismissSessionPromptSuggestion.mockReturnValue(new Promise((done) => { finishDelete = () => done({ ok: true }); }));
+  promptSuggestionStore.set(SESSION_ID, 'Dismiss me');
+  sessionPromptSuggestion.mockReturnValue(answer(null));
+  const first = renderHook(() => usePromptSuggestion(SESSION_ID, true));
+  await act(async () => { await Promise.resolve(); });
+  act(() => { first.result.current.dismiss(); });
+
+  // The reader reopens the session: the read sees the old value on the server,
+  // but its answer only arrives once the DELETE has settled.
+  const finishRead = deferredRead();
+  const reopened = renderHook(() => usePromptSuggestion(SESSION_ID, true));
+  await act(async () => { finishDelete(); await Promise.resolve(); await Promise.resolve(); });
+  await act(async () => { finishRead('Dismiss me'); await Promise.resolve(); await Promise.resolve(); });
+
+  assert.equal(reopened.result.current.suggestion, null);
+});
+
+test('the server\'s empty answer clears a suggestion dismissed elsewhere', async () => {
+  // Another device dismissed it while this page was offline.
+  promptSuggestionStore.set(SESSION_ID, 'Stale here');
+  sessionPromptSuggestion.mockReturnValue(answer(null));
+  const view = renderHook(() => usePromptSuggestion(SESSION_ID, true));
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+  assert.equal(view.result.current.suggestion, null);
+});
+
+test('an empty pending answer clears a stale suggestion and still asks again', async () => {
+  vi.useFakeTimers();
+  try {
+    promptSuggestionStore.set(SESSION_ID, 'Stale here');
+    sessionPromptSuggestion
+      .mockReturnValueOnce(answer(null, true))
+      .mockReturnValueOnce(answer('Fresh one'));
+    const view = renderHook(() => usePromptSuggestion(SESSION_ID, true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    assert.equal(view.result.current.suggestion, null);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    assert.equal(view.result.current.suggestion, 'Fresh one');
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -44,13 +44,16 @@ export function createPromptSuggestionsService(
 ) {
   const suggestions = new Map<string, StoredPromptSuggestion>();
   // Sessions whose finished turn is still waiting for its suggestion, so a
-  // reader who opens one in that window knows to ask again.
-  const pending = new Set<string>();
+  // reader who opens one in that window knows to ask again. The value names
+  // the run that waits: an older run ending late must not end a newer wait.
+  const pending = new Map<string, symbol>();
 
   return {
-    /** Remembers `text` as the session's suggestion; blank text is ignored. */
+    /**
+     * Remembers `text` as the session's suggestion; blank text is ignored.
+     * The run that waited for it ends its wait itself (`clearPending`).
+     */
     set(sessionId: string, text: string): void {
-      pending.delete(sessionId);
       const trimmed = text.trim();
       if (!sessionId || !trimmed) {
         return;
@@ -63,6 +66,9 @@ export function createPromptSuggestionsService(
         const oldest = suggestions.keys().next().value;
         if (oldest === undefined) break;
         suggestions.delete(oldest);
+        // A tab still offering it would otherwise keep it past the next turn,
+        // whose `clear` finds nothing to announce.
+        notify({ kind: 'prompt_suggestion', sessionId: oldest, content: null, provider: 'claude' });
       }
     },
 
@@ -71,14 +77,19 @@ export function createPromptSuggestionsService(
       return suggestions.get(sessionId)?.text ?? null;
     },
 
-    /** Marks the session as waiting for a suggestion (its turn just ended). */
-    markPending(sessionId: string): void {
-      if (sessionId) pending.add(sessionId);
+    /**
+     * Marks the session as waiting for a suggestion (its turn just ended);
+     * returns the wait, which only its own run passes to `clearPending`.
+     */
+    markPending(sessionId: string): symbol {
+      const wait = Symbol(sessionId);
+      if (sessionId) pending.set(sessionId, wait);
+      return wait;
     },
 
-    /** The wait ended without a suggestion. */
-    clearPending(sessionId: string): void {
-      pending.delete(sessionId);
+    /** The run's wait is over; a newer run's wait for the session stays. */
+    clearPending(sessionId: string, wait: symbol): void {
+      if (pending.get(sessionId) === wait) pending.delete(sessionId);
     },
 
     /** Whether a suggestion for the session may still arrive. */
