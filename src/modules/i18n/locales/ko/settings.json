@@ -479,6 +479,7 @@
       "updateAvailable": "업데이트 가능: v{{version}}",
       "upToDate": "최신 버전",
       "bundled": "CloudCLI에 포함되어 있으며 CloudCLI와 함께 업데이트됩니다.",
+      "selfUpdating": "직접 설치됨; 백그라운드에서 자동으로 업데이트됩니다.",
       "platform": "호스팅 플랫폼에서 관리합니다.",
       "updateTo": "v{{version}}(으)로 업데이트",
       "runUpdater": "업데이트 실행",

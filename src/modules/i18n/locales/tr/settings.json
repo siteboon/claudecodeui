@@ -476,6 +476,7 @@
       "updateAvailable": "Güncelleme var: v{{version}}",
       "upToDate": "Güncel",
       "bundled": "CloudCLI ile birlikte gelir ve onunla birlikte güncellenir.",
+      "selfUpdating": "Sizin tarafınızdan kuruldu; arka planda otomatik olarak güncellenir.",
       "platform": "Barındırma platformu tarafından yönetilir.",
       "updateTo": "v{{version}} sürümüne güncelle",
       "runUpdater": "Güncelleyiciyi çalıştır",

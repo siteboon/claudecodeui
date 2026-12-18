@@ -60,12 +60,23 @@ test('the model the backend reported survives the conversion into a rendered mes
   assert.equal(unlabelled?.model, undefined);
 });
 
-const renderMessage = (message: ChatMessage) =>
+const renderMessage = (message: ChatMessage, provider = 'claude') =>
   render(
     <UiPreferencesProvider>
-      <MessageComponent message={message} prevMessage={null} createDiff={() => []} provider="claude" />
+      <MessageComponent message={message} prevMessage={null} createDiff={() => []} provider={provider} />
     </UiPreferencesProvider>,
   );
+
+test('an Antigravity reply is labelled with its provider instead of Claude', () => {
+  const { getByText, queryByText } = renderMessage({
+    type: 'assistant',
+    content: 'Hydrogen response.',
+    timestamp: '2026-08-19T12:00:00.000Z',
+  }, 'antigravity');
+
+  assert.ok(getByText('Antigravity'));
+  assert.equal(queryByText('Claude'), null);
+});
 
 describe('the model label in the message footer', () => {
   it('names the model that answered, beside the copy control', () => {

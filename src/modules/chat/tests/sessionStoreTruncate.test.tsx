@@ -4,6 +4,7 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 
 import type { NormalizedMessage } from '@/shared/types';
+import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 
 /**
  * When an already-sent message is replaced, every client watching the session
@@ -222,5 +223,53 @@ describe('truncateAt', () => {
       result.current.getMessages('session-1').map((message) => message.content),
       ['first prompt', 'first answer'],
     );
+  });
+});
+
+describe('appendRealtime', () => {
+  it('merges an ACP input update into its existing tool card before attaching the result', async () => {
+    const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
+    const { result } = renderHook(() => useSessionStore());
+    const toolMessage = (overrides: Partial<NormalizedMessage>): NormalizedMessage => ({
+      id: 'tool-call',
+      kind: 'tool_use',
+      provider: 'antigravity',
+      sessionId: 'session-1',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      toolId: 'tool-1',
+      toolName: 'Read',
+      status: 'pending',
+      ...overrides,
+    } as NormalizedMessage);
+
+    act(() => {
+      result.current.appendRealtime('session-1', toolMessage({ toolInput: { path: 'draft.md' } }));
+      result.current.appendRealtime('session-1', toolMessage({
+        id: 'tool-update',
+        timestamp: '2026-01-01T00:00:01.000Z',
+        toolName: 'tool',
+        toolInput: { path: 'README.md' },
+        status: 'in_progress',
+      }));
+      result.current.appendRealtime('session-1', toolMessage({
+        id: 'tool-result',
+        kind: 'tool_result',
+        timestamp: '2026-01-01T00:00:02.000Z',
+        content: 'contents',
+        isError: false,
+        status: 'completed',
+      }));
+    });
+
+    const stored = result.current.getMessages('session-1');
+    assert.equal(stored.filter((message) => message.kind === 'tool_use').length, 1);
+    assert.equal(stored[0]?.id, 'tool-call');
+    assert.equal(stored[0]?.toolName, 'Read');
+    assert.deepEqual(stored[0]?.toolInput, { path: 'README.md' });
+    assert.equal(stored[0]?.status, 'in_progress');
+
+    const [card] = normalizedToChatMessages(stored);
+    assert.deepEqual(JSON.parse(String(card?.toolInput)), { path: 'README.md' });
+    assert.equal(card?.toolResult?.content, 'contents');
   });
 });

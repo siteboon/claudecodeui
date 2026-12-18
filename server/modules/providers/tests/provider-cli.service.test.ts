@@ -936,3 +936,15 @@ test('updateCli flags a failure that the updater only prints, as `opencode upgra
     assert.equal((await createService().updateCli('opencode')).failure, null);
   });
 });
+
+test('an update request for Antigravity says it updates itself, not that it ships with CloudCLI', async () => {
+  await withIsolatedCliEnv(async () => {
+    const service = createService();
+    await assert.rejects(service.updateCli('antigravity'), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /updates itself/);
+      assert.doesNotMatch(error.message, /ships with CloudCLI/);
+      return true;
+    });
+  });
+});

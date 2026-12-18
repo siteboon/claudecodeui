@@ -4,16 +4,17 @@ import type { FitAddon } from '@xterm/addon-fit';
 import type { Terminal } from '@xterm/xterm';
 
 import { useTheme } from '@/shared/context/ThemeContext';
-import type { Project, ProjectSession } from '@/shared/types';
+import type { LLMProvider, Project, ProjectSession } from '@/shared/types';
 import { useShellConnection } from '@/modules/shell/hooks/useShellConnection';
 import { useShellTerminal } from '@/modules/shell/hooks/useShellTerminal';
 
 type UseShellRuntimeOptions = {
   selectedProject: Project | null | undefined;
   selectedSession: ProjectSession | null | undefined;
+  provider?: LLMProvider | null;
   initialCommand: string | null | undefined;
   isPlainShell: boolean;
-  bypassPermissions: boolean;
+  getBypassPermissionsForProvider: (provider: string) => boolean;
   minimal: boolean;
   autoConnect: boolean;
   isRestarting: boolean;
@@ -38,9 +39,10 @@ type UseShellRuntimeResult = {
 export function useShellRuntime({
   selectedProject,
   selectedSession,
+  provider = null,
   initialCommand,
   isPlainShell,
-  bypassPermissions,
+  getBypassPermissionsForProvider,
   minimal,
   autoConnect,
   isRestarting,
@@ -55,9 +57,10 @@ export function useShellRuntime({
 
   const selectedProjectRef = useRef(selectedProject);
   const selectedSessionRef = useRef(selectedSession);
+  const providerRef = useRef(provider);
   const initialCommandRef = useRef(initialCommand);
   const isPlainShellRef = useRef(isPlainShell);
-  const bypassPermissionsRef = useRef(bypassPermissions);
+  const getBypassPermissionsForProviderRef = useRef(getBypassPermissionsForProvider);
   const isDarkModeRef = useRef(isDarkMode);
   const onProcessCompleteRef = useRef(onProcessComplete);
   const lastSessionIdRef = useRef<string | null>(selectedSession?.id ?? null);
@@ -66,12 +69,22 @@ export function useShellRuntime({
   useEffect(() => {
     selectedProjectRef.current = selectedProject;
     selectedSessionRef.current = selectedSession;
+    providerRef.current = provider;
     initialCommandRef.current = initialCommand;
     isPlainShellRef.current = isPlainShell;
-    bypassPermissionsRef.current = bypassPermissions;
+    getBypassPermissionsForProviderRef.current = getBypassPermissionsForProvider;
     isDarkModeRef.current = isDarkMode;
     onProcessCompleteRef.current = onProcessComplete;
-  }, [selectedProject, selectedSession, initialCommand, isPlainShell, bypassPermissions, isDarkMode, onProcessComplete]);
+  }, [
+    selectedProject,
+    selectedSession,
+    provider,
+    initialCommand,
+    isPlainShell,
+    getBypassPermissionsForProvider,
+    isDarkMode,
+    onProcessComplete,
+  ]);
 
   const closeSocket = useCallback(() => {
     const activeSocket = wsRef.current;
@@ -112,9 +125,10 @@ export function useShellRuntime({
     fitAddonRef,
     selectedProjectRef,
     selectedSessionRef,
+    providerRef,
     initialCommandRef,
     isPlainShellRef,
-    bypassPermissionsRef,
+    getBypassPermissionsForProviderRef,
     isDarkModeRef,
     onProcessCompleteRef,
     isInitialized,

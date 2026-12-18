@@ -1,0 +1,6 @@
+{"id":"legacy-use","sessionId":"provider-session","timestamp":"2026-12-01T00:00:00.000Z","provider":"antigravity","kind":"tool_use","toolId":"legacy-tool","toolName":"Shell","toolInput":{"command":"first"},"status":"pending"}
+{"id":"legacy-use-update-1","sessionId":"provider-session","timestamp":"2026-12-01T00:00:00.250Z","provider":"antigravity","kind":"tool_use","toolId":"legacy-tool","toolName":"Shell","status":"in_progress"}
+{"id":"legacy-use-update-2","sessionId":"provider-session","timestamp":"2026-12-01T00:00:00.500Z","provider":"antigravity","kind":"tool_use","toolId":"legacy-tool","toolName":"Shell","toolInput":{"command":"final"},"status":"in_progress"}
+{"id":"legacy-result","sessionId":"provider-session","timestamp":"2026-12-01T00:00:01.000Z","provider":"antigravity","kind":"tool_result","toolId":"legacy-tool","toolResult":{"content":"legacy output","isError":true,"toolUseResult":{"exitCode":1}}}
+{"id":"current-use","sessionId":"provider-session","timestamp":"2026-12-01T00:00:02.000Z","provider":"antigravity","kind":"tool_use","toolId":"current-tool","toolName":"Shell"}
+{"id":"current-result","sessionId":"provider-session","timestamp":"2026-12-01T00:00:03.000Z","provider":"antigravity","kind":"tool_result","toolId":"current-tool","content":"current output","isError":false,"toolUseResult":{"exitCode":0}}

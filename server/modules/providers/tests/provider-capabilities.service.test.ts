@@ -5,6 +5,7 @@ import { CLAUDE_PREDEFINED_MODELS } from '@/modules/providers/list/claude/claude
 import { CODEX_PREDEFINED_MODELS } from '@/modules/providers/list/codex/codex-models.provider.js';
 import { CURSOR_PREDEFINED_MODELS } from '@/modules/providers/list/cursor/cursor-models.provider.js';
 import { OPENCODE_PREDEFINED_MODELS } from '@/modules/providers/list/opencode/opencode-models.provider.js';
+import { antigravityModelCache } from '@/modules/providers/list/antigravity/antigravity-model-cache.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import type { LLMProvider, ProviderModelsDefinition } from '@/shared/types.js';
 
@@ -17,6 +18,7 @@ const CURATED_CATALOGS: Record<LLMProvider, ProviderModelsDefinition> = {
   codex: CODEX_PREDEFINED_MODELS,
   cursor: CURSOR_PREDEFINED_MODELS,
   opencode: OPENCODE_PREDEFINED_MODELS,
+  antigravity: antigravityModelCache.get(),
 };
 
 test('capability effort levels cover every level a curated model declares', () => {
@@ -45,6 +47,7 @@ test('side questions are supported by claude, codex and opencode, not by cursor'
     codex: true,
     cursor: false,
     opencode: true,
+    antigravity: false,
   };
   for (const [provider, supported] of Object.entries(expected) as Array<[LLMProvider, boolean]>) {
     const capabilities = providerCapabilitiesService.getProviderCapabilities(provider) as unknown as Record<string, unknown>;

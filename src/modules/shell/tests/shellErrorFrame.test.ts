@@ -58,7 +58,7 @@ function renderConnection() {
       selectedSessionRef: ref<ProjectSession | null | undefined>(null),
       initialCommandRef: ref<string | null | undefined>(null),
       isPlainShellRef: ref(false),
-      bypassPermissionsRef: ref(false),
+      getBypassPermissionsForProviderRef: ref(() => false),
       isDarkModeRef: ref(true),
       onProcessCompleteRef: ref<((exitCode: number) => void) | null | undefined>(null),
       isInitialized: true,

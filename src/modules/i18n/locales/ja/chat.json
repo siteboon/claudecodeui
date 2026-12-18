@@ -222,6 +222,7 @@
       "cursor": "{{model}}でCursorを使用する準備ができました。下にメッセージを入力してください。",
       "codex": "{{model}}でCodexを使用する準備ができました。下にメッセージを入力してください。",
       "opencode": "{{model}} で OpenCode を使う準備ができました。下にメッセージを入力してください。",
+      "antigravity": "{{model}}でAntigravityを使用する準備ができました。下にメッセージを入力してください。",
       "default": "上からプロバイダーを選択して開始してください"
     },
     "pressToSearch": "<kbd>{{shortcut}}</kbd> を押してセッション、ファイル、コミットを検索",
@@ -311,10 +312,10 @@
     },
     "loading": "ターミナルを読み込んでいます...",
     "connecting": "シェルに接続しています...",
-    "startSession": "新しいClaudeセッションを開始",
+    "startSession": "新しい{{provider}}セッションを開始",
     "resumeSession": "セッションを再開: {{displayName}}...",
     "runCommand": "{{projectName}}で{{command}}を実行",
-    "startCli": "{{projectName}}でClaude CLIを起動しています",
+    "startCli": "{{projectName}}で{{provider}} CLIを起動しています",
     "defaultCommand": "コマンド"
   },
   "claudeStatus": {

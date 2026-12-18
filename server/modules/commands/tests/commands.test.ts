@@ -84,6 +84,16 @@ test('models command falls back to claude for unsupported providers', async () =
   assert.equal(data.current.provider, 'claude');
 });
 
+test('models command keeps Antigravity as the active provider', async () => {
+  const result = await executeCommand('/models', { provider: 'antigravity' });
+  const data = result.data as { current: { provider: string; providerLabel: string } };
+  assert.deepEqual(data.current, {
+    provider: 'antigravity',
+    providerLabel: 'Antigravity',
+    model: 'default',
+  });
+});
+
 test('models command reports the model recorded for the session', async () => {
   const result = await executeCommand(
     '/models',

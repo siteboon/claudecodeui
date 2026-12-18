@@ -184,6 +184,7 @@
       "cursor": "{{model}} 모델로 Cursor를 사용할 준비가 되었습니다. 아래에 메시지를 입력하세요.",
       "codex": "{{model}} 모델로 Codex를 사용할 준비가 되었습니다. 아래에 메시지를 입력하세요.",
       "opencode": "{{model}} 모델로 OpenCode를 사용할 준비가 되었습니다. 아래에 메시지를 입력하세요.",
+      "antigravity": "{{model}} 모델로 Antigravity를 사용할 준비가 되었습니다. 아래에 메시지를 입력하세요.",
       "default": "시작하려면 위에서 제공자를 선택하세요"
     },
     "pressToSearch": "<kbd>{{shortcut}}</kbd>를 눌러 세션, 파일 및 커밋을 검색하세요",
@@ -241,10 +242,10 @@
     },
     "loading": "터미널 로딩 중...",
     "connecting": "Shell에 연결 중...",
-    "startSession": "새 Claude 세션 시작",
+    "startSession": "새 {{provider}} 세션 시작",
     "resumeSession": "세션 재개: {{displayName}}...",
     "runCommand": "{{projectName}}에서 {{command}} 실행",
-    "startCli": "{{projectName}}에서 Claude CLI 시작",
+    "startCli": "{{projectName}}에서 {{provider}} CLI 시작",
     "defaultCommand": "명령어"
   },
   "claudeStatus": {

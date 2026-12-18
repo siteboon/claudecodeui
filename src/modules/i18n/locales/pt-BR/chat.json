@@ -204,6 +204,7 @@
       "cursor": "Pronto para usar o Cursor com {{model}}. Comece a digitar sua mensagem abaixo.",
       "codex": "Pronto para usar o Codex com {{model}}. Comece a digitar sua mensagem abaixo.",
       "opencode": "Pronto para usar o OpenCode com {{model}}. Comece a digitar sua mensagem abaixo.",
+      "antigravity": "Pronto para usar o Antigravity com {{model}}. Comece a digitar sua mensagem abaixo.",
       "default": "Selecione um provedor acima para começar"
     },
     "pressToSearch": "Pressione <kbd>{{shortcut}}</kbd> para pesquisar sessões, arquivos e commits",
@@ -261,10 +262,10 @@
     },
     "loading": "Carregando terminal...",
     "connecting": "Conectando ao shell...",
-    "startSession": "Iniciar nova sessão do Claude",
+    "startSession": "Iniciar nova sessão do {{provider}}",
     "resumeSession": "Retomar sessão: {{displayName}}...",
     "runCommand": "Executar {{command}} em {{projectName}}",
-    "startCli": "Iniciando CLI do Claude em {{projectName}}",
+    "startCli": "Iniciando CLI do {{provider}} em {{projectName}}",
     "defaultCommand": "comando"
   },
   "claudeStatus": {

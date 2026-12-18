@@ -7,6 +7,30 @@ import { AppError } from '@/shared/utils.js';
 const resolveWorkspacePath = (workspacePath?: string): string =>
   path.resolve(workspacePath ?? process.cwd());
 
+// Per-config-target lock queue so concurrent read-modify-write mutations do
+// not clobber each other's MCP server entries.
+const configWriteLocks = new Map<string, Promise<void>>();
+
+async function withConfigLock<T>(lockKey: string, task: () => Promise<T>): Promise<T> {
+  const previous = configWriteLocks.get(lockKey) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => gate);
+  configWriteLocks.set(lockKey, tail);
+
+  await previous;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (configWriteLocks.get(lockKey) === tail) {
+      configWriteLocks.delete(lockKey);
+    }
+  }
+}
+
 const normalizeServerName = (name: string): string => {
   const normalized = name.trim();
   if (!normalized) {
@@ -72,9 +96,12 @@ export abstract class McpProvider implements IProviderMcp {
 
     const workspacePath = resolveWorkspacePath(input.workspacePath);
     const normalizedName = normalizeServerName(input.name);
-    const scopedServers = await this.readScopedServers(scope, workspacePath);
-    scopedServers[normalizedName] = this.buildServerConfig(input);
-    await this.writeScopedServers(scope, workspacePath, scopedServers);
+    const serverConfig = this.buildServerConfig(input);
+    await withConfigLock(this.getConfigLockKey(scope, workspacePath), async () => {
+      const scopedServers = await this.readScopedServers(scope, workspacePath);
+      scopedServers[normalizedName] = serverConfig;
+      await this.writeScopedServers(scope, workspacePath, scopedServers);
+    });
 
     return {
       provider: this.provider,
@@ -101,14 +128,21 @@ export abstract class McpProvider implements IProviderMcp {
 
     const workspacePath = resolveWorkspacePath(input.workspacePath);
     const normalizedName = normalizeServerName(input.name);
-    const scopedServers = await this.readScopedServers(scope, workspacePath);
-    const removed = Object.prototype.hasOwnProperty.call(scopedServers, normalizedName);
-    if (removed) {
-      delete scopedServers[normalizedName];
-      await this.writeScopedServers(scope, workspacePath, scopedServers);
-    }
+    const removed = await withConfigLock(this.getConfigLockKey(scope, workspacePath), async () => {
+      const scopedServers = await this.readScopedServers(scope, workspacePath);
+      const existed = Object.prototype.hasOwnProperty.call(scopedServers, normalizedName);
+      if (existed) {
+        delete scopedServers[normalizedName];
+        await this.writeScopedServers(scope, workspacePath, scopedServers);
+      }
+      return existed;
+    });
 
     return { removed, provider: this.provider, name: normalizedName, scope };
+  }
+
+  protected getConfigLockKey(scope: McpScope, workspacePath: string): string {
+    return scope === 'user' ? `${this.provider}:user` : `${this.provider}:${scope}:${workspacePath}`;
   }
 
   protected abstract readScopedServers(

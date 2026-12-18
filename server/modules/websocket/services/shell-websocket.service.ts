@@ -5,7 +5,7 @@ import path from 'node:path';
 import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
-import { resolveCodexCommandLine } from '@/modules/providers/index.js';
+import { resolveAntigravityBinary, resolveCodexCommandLine } from '@/modules/providers/index.js';
 import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
 
 type ShellIncomingMessage = {
@@ -128,6 +128,8 @@ type ShellWebSocketDependencies = {
   spawnPty?: typeof pty.spawn;
   /** Program and arguments that start Codex; tests replace the real resolver. */
   resolveCodexCommandLine?: () => string[] | null;
+  /** Path (or bare name) of the agy binary; tests replace the real resolver. */
+  resolveAntigravityBinary?: () => string;
 };
 
 /**
@@ -172,6 +174,15 @@ function parseShellMessage(rawMessage: RawData): ShellIncomingMessage | null {
   return payload as ShellIncomingMessage;
 }
 
+/** Providers the Shell tab starts a CLI for; any other provider gets a plain shell. */
+const SHELL_PROVIDER_NAMES = new Map<string, string>([
+  ['claude', 'Claude'],
+  ['cursor', 'Cursor'],
+  ['codex', 'Codex'],
+  ['opencode', 'OpenCode'],
+  ['antigravity', 'Antigravity'],
+]);
+
 const SAFE_SESSION_ID_PATTERN = /^[a-zA-Z0-9_.\-:]+$/;
 
 function resolveResumeSessionId(
@@ -211,6 +222,18 @@ type ShellLaunch = {
   claudeFollowsAppTheme: boolean;
 };
 
+function formatAntigravityBinary(dependencies: ShellWebSocketDependencies): string {
+  // The binary chats run: ~/.local/bin (the installer's target) is often
+  // missing from the PATH a systemd-started CloudCLI hands this shell.
+  const binary = (dependencies.resolveAntigravityBinary ?? resolveAntigravityBinary)() || 'agy';
+  let agy = binary === 'agy' ? binary : quoteShellArgument(binary);
+  if (os.platform() === 'win32' && agy !== binary) {
+    // PowerShell runs a quoted program only through the call operator.
+    agy = `& ${agy}`;
+  }
+  return agy;
+}
+
 /**
  * Resolves provider command line for plain shell and agent-backed shell modes.
  */
@@ -231,6 +254,11 @@ function buildShellCommand(
   const otherProgram = (command: string): ShellLaunch => ({ command, claudeFollowsAppTheme: false });
 
   if (isPlainShell) {
+    // Antigravity login launches a plain shell for `agy`, so resolve it through
+    // the same server-side binary resolver that ACP chats and agent shells use.
+    if (provider === 'antigravity' && initialCommand.trim() === 'agy') {
+      return otherProgram(formatAntigravityBinary(dependencies));
+    }
     return otherProgram(initialCommand);
   }
 
@@ -265,6 +293,29 @@ function buildShellCommand(
       return otherProgram(`opencode --session "${resumeSessionId}"`);
     }
     return otherProgram(initialCommand || 'opencode');
+  }
+
+  if (provider === 'antigravity') {
+    const agy = formatAntigravityBinary(dependencies);
+    const agyBypassFlag = readBoolean(message.bypassPermissions)
+      ? ' --dangerously-skip-permissions'
+      : '';
+    if (resumeSessionId) {
+      // resolveResumeSessionId only returns ids matching SAFE_SESSION_ID_PATTERN.
+      if (os.platform() === 'win32') {
+        return otherProgram(
+          `${agy} --conversation "${resumeSessionId}"${agyBypassFlag}; if ($LASTEXITCODE -ne 0) { ${agy}${agyBypassFlag} }`,
+        );
+      }
+      return otherProgram(`${agy} --conversation "${resumeSessionId}"${agyBypassFlag} || ${agy}${agyBypassFlag}`);
+    }
+    return otherProgram(initialCommand || `${agy}${agyBypassFlag}`);
+  }
+
+  if (provider !== 'claude') {
+    // A provider this Shell does not know how to start gets a plain shell
+    // rather than Claude Code, so a new provider never launches the wrong CLI.
+    return otherProgram(initialCommand);
   }
 
   // Launching with the flag is what unlocks "bypass permissions" in the CLI's
@@ -620,13 +671,17 @@ export function handleShellConnection(
           !!initialCommand &&
           (initialCommand.includes('setup-token') ||
             initialCommand.includes('cursor-agent login') ||
-            initialCommand.includes('auth login'));
+            initialCommand.includes('auth login') ||
+            (provider === 'antigravity' && initialCommand.trim() === 'agy'));
 
         const commandSuffix =
           isPlainShell && initialCommand
             ? `_cmd_${Buffer.from(initialCommand).toString('base64').slice(0, 16)}`
             : '';
-        ptySessionKey = `${projectPath}_${sessionId ?? 'default'}${commandSuffix}`;
+        // The provider (or plain-shell mode) is part of the key so a reconnect never
+        // reattaches, say, a detached Claude CLI when Antigravity was requested.
+        const shellMode = isPlainShell ? 'plain-shell' : provider;
+        ptySessionKey = `${projectPath}_${sessionId ?? 'default'}_${shellMode}${commandSuffix}`;
 
         if (isLoginCommand || forceRestart) {
           const oldSession = ptySessionsMap.get(ptySessionKey);
@@ -696,8 +751,9 @@ export function handleShellConnection(
         const resumeSessionId = resolveResumeSessionId(data, dependencies);
         const claudeColorScheme = claudeFollowsAppTheme ? colorScheme : null;
         const shell = os.platform() === 'win32' ? 'powershell.exe' : 'bash';
-        const shellArgs =
-          os.platform() === 'win32' ? ['-Command', shellCommand] : ['-c', shellCommand];
+        const shellArgs = shellCommand.trim()
+          ? (os.platform() === 'win32' ? ['-Command', shellCommand] : ['-c', shellCommand])
+          : [];
         const termCols = readNumber(data.cols, 80);
         const termRows = readNumber(data.rows, 24);
         const prioritizedPath = prioritizeUserNpmGlobalBin(process.env);
@@ -841,15 +897,8 @@ export function handleShellConnection(
         });
 
         let welcomeMsg = `\x1b[36mStarting terminal in: ${projectPath}\x1b[0m\r\n`;
-        if (!isPlainShell) {
-          const providerName =
-            provider === 'cursor'
-              ? 'Cursor'
-              : provider === 'codex'
-                ? 'Codex'
-                : provider === 'opencode'
-                    ? 'OpenCode'
-                  : 'Claude';
+        const providerName = SHELL_PROVIDER_NAMES.get(provider);
+        if (!isPlainShell && providerName) {
           welcomeMsg = hasSession && resumeSessionId
             ? `\x1b[36mResuming ${providerName} session ${resumeSessionId} in: ${projectPath}\x1b[0m\r\n`
             : `\x1b[36mStarting new ${providerName} session in: ${projectPath}\x1b[0m\r\n`;
