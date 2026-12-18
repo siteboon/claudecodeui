@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { render, waitFor } from '@testing-library/react';
+import { fireEvent, render, waitFor } from '@testing-library/react';
 import { beforeEach, test, vi } from 'vitest';
 
 import { Markdown } from '@/modules/chat/transcript/Markdown';
@@ -16,7 +16,8 @@ vi.mock('@/shared/api', () => ({
 /**
  * Chat markdown that references an image by workspace path has to be fetched
  * through the authenticated files route: a bare <img src="imagenes/x.png">
- * resolves against the web origin and 404s. Web URLs keep loading directly.
+ * resolves against the web origin and 404s. Web URLs never go through that
+ * route; they stay links until the reader asks for a preview.
  */
 
 const OBJECT_URL = 'blob:mock-image';
@@ -62,11 +63,11 @@ test('a leading ./ is dropped before asking the server', async () => {
   assert.equal(readFileBlob.mock.calls[0][1], 'out/captura.png');
 });
 
-test('web URLs are left to the browser', () => {
+test('web URLs never go through the files route and stay readable as links', () => {
   const { getByRole } = renderInProject('![logo](https://example.com/logo.png)');
 
-  const img = getByRole('img') as HTMLImageElement;
-  assert.equal(img.getAttribute('src'), 'https://example.com/logo.png');
+  const link = getByRole('link') as HTMLAnchorElement;
+  assert.equal(link.getAttribute('href'), 'https://example.com/logo.png');
   assert.equal(readFileBlob.mock.calls.length, 0);
 });
 
@@ -94,4 +95,47 @@ test('the image is revoked when the markdown unmounts', async () => {
   unmount();
 
   await waitFor(() => assert.equal(revokeObjectURL.mock.calls[0]?.[0], OBJECT_URL));
+});
+
+/**
+ * A resumed session mounts whole pages of history at once, and the browser
+ * starts a request for every <img> in that page. Remote images are therefore
+ * links until the reader asks for the preview, so replaying a conversation
+ * never fetches the images it mentions.
+ */
+const REMOTE_HISTORY = Array.from(
+  { length: 12 },
+  (_, index) =>
+    `Generated image ${index + 1}:\n\n![generated image ${index + 1}](https://images.example.com/generated-${index + 1}.png)`,
+).join('\n\n');
+
+test('a history of remote image links mounts no image until the reader asks', () => {
+  const { container, getAllByRole, getByText } = renderInProject(REMOTE_HISTORY);
+
+  // Any <img>, hidden or not, starts a request in a browser; assert the element
+  // is absent rather than merely out of the accessibility tree.
+  assert.equal(container.querySelectorAll('img').length, 0);
+  const links = getAllByRole('link');
+  assert.equal(links.length, 12);
+  assert.equal(links[0].getAttribute('href'), 'https://images.example.com/generated-1.png');
+  assert.equal(links[11].getAttribute('href'), 'https://images.example.com/generated-12.png');
+  assert.equal(readFileBlob.mock.calls.length, 0);
+  assert.ok(getByText('generated image 1'));
+});
+
+test('a remote image link shows the preview in place when the reader clicks it', async () => {
+  const { findByRole, getByRole, queryAllByRole } = renderInProject(
+    '![generated gato](https://images.example.com/gato.png)',
+  );
+
+  // fireEvent.click returns false only when the default was prevented, which is
+  // what keeps the click from opening the image in a new tab.
+  assert.equal(fireEvent.click(getByRole('link')), false);
+
+  const img = (await findByRole('img')) as HTMLImageElement;
+  assert.equal(img.getAttribute('src'), 'https://images.example.com/gato.png');
+  assert.equal(queryAllByRole('link').length, 0);
+  assert.equal(readFileBlob.mock.calls.length, 0);
+  // The link is gone, so focus has to land on the preview it opened.
+  assert.equal(document.activeElement, img.closest('button'));
 });
