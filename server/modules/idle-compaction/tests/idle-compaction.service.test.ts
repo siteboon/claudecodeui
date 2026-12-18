@@ -273,3 +273,15 @@ test('a failing database read in a fired timer is logged, not left unhandled', a
     process.off('unhandledRejection', onUnhandled);
   }
 });
+
+test('a turn that settled without a request does not make an old cache look fresh', async () => {
+  // The last real request was 30 minutes before this settle (a later turn
+  // failed before reaching Claude), so 54 minutes on, the cache is 84 old.
+  const { service, compactions, logs, advance } = harness({
+    getContextUsage: async () => ({ tokens: 300_000, promptCacheTtl: '1h', lastRequestAt: -30 * MINUTE }),
+  });
+  service.handleRunSettled('s1');
+  await advance(54 * MINUTE);
+  assert.deepEqual(compactions, []);
+  assert.match(logs.join('\n'), /already expired/);
+});

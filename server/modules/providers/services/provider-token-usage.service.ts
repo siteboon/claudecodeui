@@ -42,6 +42,8 @@ type TokenUsageResult = {
   cacheTokens?: number;
   /** Claude only: the prompt cache the newest request wrote, when it says. */
   promptCacheTtl?: '5m' | '1h';
+  /** Claude only: when the newest request was answered (ISO time), when known. */
+  lastRequestAt?: string;
   breakdown: {
     input: number;
     output: number;
@@ -260,6 +262,7 @@ export function summarizeClaudeTokenUsage(
   let cacheReadTokens = 0;
   let cacheCreationTokens = 0;
   let promptCacheTtl: '5m' | '1h' | undefined;
+  let lastRequestAt: string | undefined;
 
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index];
@@ -301,6 +304,7 @@ export function summarizeClaudeTokenUsage(
     outputTokens = rowOutputTokens;
     // The API splits the cache write by lifetime; Claude Code drops to the
     // five-minute cache past the plan limit, on usage credits, or by setting.
+    if (typeof entry.timestamp === 'string') lastRequestAt = entry.timestamp;
     const written = usage.cache_creation;
     if (written && typeof written === 'object') {
       if (readUsageNumber(written.ephemeral_1h_input_tokens) > 0) promptCacheTtl = '1h';
@@ -325,6 +329,7 @@ export function summarizeClaudeTokenUsage(
     cacheCreationTokens,
     cacheTokens,
     ...(promptCacheTtl ? { promptCacheTtl } : {}),
+    ...(lastRequestAt ? { lastRequestAt } : {}),
     breakdown: { input: inputTokens, output: outputTokens },
   };
 }

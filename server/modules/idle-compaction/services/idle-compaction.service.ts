@@ -108,7 +108,12 @@ type IdleCompactionDependencies = {
   isPastPlanLimit: () => boolean;
   readClaudeSettings: (projectPath: string | null) => ClaudeSettings;
   env: Record<string, string | undefined>;
-  getContextUsage: (sessionId: string) => Promise<{ tokens: number | null; promptCacheTtl: PromptCacheTtl | null }>;
+  getContextUsage: (sessionId: string) => Promise<{
+    tokens: number | null;
+    promptCacheTtl: PromptCacheTtl | null;
+    /** When the session's last request was answered (epoch ms), when known. */
+    lastRequestAt?: number | null;
+  }>;
   isBusy: (sessionId: string) => boolean;
   runCompaction: (sessionId: string, userId: number) => Promise<void>;
   log: (message: string) => void;
@@ -152,7 +157,9 @@ export function createIdleCompactionService(dependencies: IdleCompactionDependen
         contextTokens: usage.tokens,
         observedCacheTtl: usage.promptCacheTtl,
         busy: dependencies.isBusy(sessionId),
-        idleMs: dependencies.now() - settledAt,
+        // A settled run does not prove a request touched the cache (a turn
+        // can fail before reaching Claude), so the older of the two counts.
+        idleMs: dependencies.now() - Math.min(settledAt, usage.lastRequestAt ?? settledAt),
       });
     if (!decision.compact || userId === null) {
       dependencies.log(`[IdleCompaction] ${sessionId}: skipped, ${decision.compact ? 'no user' : decision.reason}`);
@@ -274,7 +281,11 @@ export function initializeIdleCompaction(runtime: ProviderRuntimeGateway): void 
         const usage = await providerTokenUsageService.getSessionTokenUsage(sessionId);
         return usage.unsupported
           ? { tokens: null, promptCacheTtl: null }
-          : { tokens: usage.used, promptCacheTtl: usage.promptCacheTtl ?? null };
+          : {
+            tokens: usage.used,
+            promptCacheTtl: usage.promptCacheTtl ?? null,
+            lastRequestAt: usage.lastRequestAt ? Date.parse(usage.lastRequestAt) || null : null,
+          };
       } catch {
         return { tokens: null, promptCacheTtl: null };
       }

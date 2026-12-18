@@ -389,3 +389,17 @@ test('the newest main-thread request tells which prompt cache it wrote', () => {
   // Nothing written (or no breakdown): unknown.
   assert.equal(summarizeClaudeTokenUsage([row({ ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 })], '200000').promptCacheTtl, undefined);
 });
+
+test('the newest main-thread request\'s time is reported', () => {
+  const row = (timestamp: string, extra: Record<string, unknown> = {}) => ({
+    type: 'assistant',
+    timestamp,
+    ...extra,
+    message: { usage: { input_tokens: 3, cache_read_input_tokens: 4000, cache_creation_input_tokens: 80, output_tokens: 10 } },
+  });
+  const usage = summarizeClaudeTokenUsage([
+    row('2026-12-18T10:00:00.000Z'),
+    row('2026-12-18T10:30:00.000Z', { isSidechain: true }),
+  ], '200000');
+  assert.equal(usage.lastRequestAt, '2026-12-18T10:00:00.000Z');
+});
