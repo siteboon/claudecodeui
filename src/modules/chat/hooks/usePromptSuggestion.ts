@@ -10,6 +10,14 @@ type Listener = () => void;
 const suggestions = new Map<string, string>();
 const revisions = new Map<string, number>();
 const listeners = new Set<Listener>();
+// Sessions whose dismissal has not reached the server yet. A read that
+// overtakes the DELETE would otherwise bring the dismissed suggestion back.
+const pendingDismissals = new Set<string>();
+
+// While the server says the suggestion may still come (the turn just ended),
+// ask again at this pace, a few times, covering the runtime's grace period.
+const PENDING_RETRY_MS = 1500;
+const PENDING_RETRY_LIMIT = 8;
 
 const bumpRevision = (sessionId: string) => {
   const next = (revisions.get(sessionId) ?? 0) + 1;
@@ -67,28 +75,43 @@ export function usePromptSuggestion(sessionId: string | null, enabled: boolean) 
     if (!sessionId || !enabled) return undefined;
     const startedAt = promptSuggestionStore.revision(sessionId);
     let cancelled = false;
-    void (async () => {
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const read = async (attempt: number) => {
       try {
         const response = await api.providers.sessionPromptSuggestion(sessionId);
         if (!response.ok) return;
         const body = await response.json();
         // Something newer (a live event, a send, a dismissal) wins over this read.
         if (cancelled || promptSuggestionStore.revision(sessionId) !== startedAt) return;
+        if (pendingDismissals.has(sessionId)) return;
         const text = typeof body?.data?.suggestion === 'string' ? body.data.suggestion : null;
-        promptSuggestionStore.set(sessionId, text);
+        if (text) {
+          promptSuggestionStore.set(sessionId, text);
+          return;
+        }
+        // Opened between the turn's end and its suggestion: the live event
+        // will not reach this page, so ask again until the wait is over.
+        if (body?.data?.pending === true && attempt < PENDING_RETRY_LIMIT) {
+          retryTimer = setTimeout(() => { void read(attempt + 1); }, PENDING_RETRY_MS);
+        }
       } catch {
         // A missing suggestion is not worth surfacing.
       }
-    })();
+    };
+    void read(0);
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, [sessionId, enabled]);
 
   const dismiss = useCallback(() => {
     if (!sessionId) return;
     promptSuggestionStore.set(sessionId, null);
-    void api.providers.dismissSessionPromptSuggestion(sessionId).catch(() => {});
+    pendingDismissals.add(sessionId);
+    void api.providers.dismissSessionPromptSuggestion(sessionId)
+      .catch(() => {})
+      .finally(() => { pendingDismissals.delete(sessionId); });
   }, [sessionId]);
 
   const clear = useCallback(() => {

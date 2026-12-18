@@ -12,15 +12,25 @@ import { promptSuggestionStore, usePromptSuggestion } from '@/modules/chat/hooks
  */
 
 const SESSION_ID = 'session-stale-read';
-const { sessionPromptSuggestion } = vi.hoisted(() => ({ sessionPromptSuggestion: vi.fn() }));
+const { sessionPromptSuggestion, dismissSessionPromptSuggestion } = vi.hoisted(() => ({
+  sessionPromptSuggestion: vi.fn(),
+  dismissSessionPromptSuggestion: vi.fn(async () => ({ ok: true })),
+}));
 
 vi.mock('@/shared/api', () => ({
-  api: { providers: { sessionPromptSuggestion, dismissSessionPromptSuggestion: vi.fn(async () => ({ ok: true })) } },
+  api: { providers: { sessionPromptSuggestion, dismissSessionPromptSuggestion } },
 }));
 
 beforeEach(() => {
   promptSuggestionStore.set(SESSION_ID, null);
   sessionPromptSuggestion.mockReset();
+  dismissSessionPromptSuggestion.mockReset();
+  dismissSessionPromptSuggestion.mockResolvedValue({ ok: true });
+});
+
+const answer = (suggestion: string | null, pending = false) => Promise.resolve({
+  ok: true,
+  json: async () => ({ success: true, data: { suggestion, pending } }),
 });
 
 const deferredRead = () => {
@@ -57,4 +67,39 @@ test('a disabled hook neither reads nor shows a suggestion', async () => {
   act(() => { promptSuggestionStore.set(SESSION_ID, 'Hidden'); });
   assert.equal(view.result.current.suggestion, null);
   assert.equal(sessionPromptSuggestion.mock.calls.length, 0);
+});
+
+test('a read that finds the suggestion still on its way asks again', async () => {
+  vi.useFakeTimers();
+  try {
+    sessionPromptSuggestion
+      .mockReturnValueOnce(answer(null, true))
+      .mockReturnValueOnce(answer('It arrived'));
+    const view = renderHook(() => usePromptSuggestion(SESSION_ID, true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    assert.equal(view.result.current.suggestion, null);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    assert.equal(view.result.current.suggestion, 'It arrived');
+    assert.equal(sessionPromptSuggestion.mock.calls.length, 2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('a read that overtakes a pending dismissal does not bring the suggestion back', async () => {
+  let finishDelete: () => void = () => {};
+  dismissSessionPromptSuggestion.mockReturnValue(new Promise((done) => { finishDelete = () => done({ ok: true }); }));
+  promptSuggestionStore.set(SESSION_ID, 'Dismiss me');
+  sessionPromptSuggestion.mockReturnValue(answer(null));
+  const first = renderHook(() => usePromptSuggestion(SESSION_ID, true));
+  act(() => { first.result.current.dismiss(); });
+
+  // The reader reopens the session while the DELETE is still in flight.
+  sessionPromptSuggestion.mockReturnValue(answer('Dismiss me'));
+  const reopened = renderHook(() => usePromptSuggestion(SESSION_ID, true));
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  assert.equal(reopened.result.current.suggestion, null);
+
+  await act(async () => { finishDelete(); await Promise.resolve(); });
 });

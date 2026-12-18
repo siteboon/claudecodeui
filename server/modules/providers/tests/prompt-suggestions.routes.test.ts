@@ -36,13 +36,16 @@ async function withProviderServer(run: (baseUrl: string) => Promise<void>): Prom
 test('a session\'s prompt suggestion can be read and dismissed', async () => {
   await withProviderServer(async (baseUrl) => {
     const url = `${baseUrl}/api/providers/sessions/${SESSION_ID}/prompt-suggestion`;
-    assert.deepEqual(await dataOf(fetch(url)), { suggestion: null });
+    assert.deepEqual(await dataOf(fetch(url)), { suggestion: null, pending: false });
+
+    promptSuggestionsService.markPending(SESSION_ID);
+    assert.deepEqual(await dataOf(fetch(url)), { suggestion: null, pending: true });
 
     promptSuggestionsService.set(SESSION_ID, 'Run the tests');
-    assert.deepEqual(await dataOf(fetch(url)), { suggestion: 'Run the tests' });
+    assert.deepEqual(await dataOf(fetch(url)), { suggestion: 'Run the tests', pending: false });
 
     assert.deepEqual(await dataOf(fetch(url, { method: 'DELETE' })), { cleared: true });
-    assert.deepEqual(await dataOf(fetch(url)), { suggestion: null });
+    assert.deepEqual(await dataOf(fetch(url)), { suggestion: null, pending: false });
     assert.deepEqual(await dataOf(fetch(url, { method: 'DELETE' })), { cleared: false });
   });
 });

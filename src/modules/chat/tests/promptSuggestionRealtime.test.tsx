@@ -107,4 +107,13 @@ describe('prompt suggestions on the live stream', () => {
     assert.equal(promptSuggestionStore.get('other-session'), 'For the other one');
     assert.equal(promptSuggestionStore.get(VIEWED), null);
   });
+
+  it('clears the suggestion when the server says it is stale', () => {
+    const { dispatch } = renderChat();
+    promptSuggestionStore.set(VIEWED, 'Old one');
+
+    dispatch(event({ kind: 'prompt_suggestion', content: null }));
+
+    assert.equal(promptSuggestionStore.get(VIEWED), null);
+  });
 });

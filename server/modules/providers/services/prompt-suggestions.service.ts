@@ -11,41 +11,101 @@
  */
 type StoredPromptSuggestion = { text: string; createdAt: string };
 
+/** What open clients are told when a session's suggestion stops being valid. */
+type PromptSuggestionInvalidation = {
+  kind: 'prompt_suggestion';
+  sessionId: string;
+  content: null;
+  provider: 'claude';
+};
+
 // Bounds the map for a long-running server; the oldest suggestions go first.
+
+// Loaded on first use, not at import: the Claude runtime imports this file,
+// and the websocket module's barrel loads the provider registry, so a static
+// import would close a cycle while the registry is still initializing.
+function broadcastInvalidation(event: PromptSuggestionInvalidation): void {
+  void import('@/modules/websocket/index.js')
+    .then(({ broadcastToConnectedClients }) => broadcastToConnectedClients(JSON.stringify(event)))
+    .catch((error: unknown) => {
+      console.warn('[PromptSuggestions] Could not notify clients:', error instanceof Error ? error.message : String(error));
+    });
+}
 const MAX_STORED_SUGGESTIONS = 500;
 
-const suggestions = new Map<string, StoredPromptSuggestion>();
+/**
+ * Builds the store. Used for the process-wide `promptSuggestionsService`
+ * below, and by the providers module's tests with their own `notify`.
+ */
+export function createPromptSuggestionsService(
+  // Every connected client, not only the ones watching a run: a tab that
+  // holds a suggestion may not be subscribed to the turn that makes it stale.
+  notify: (event: PromptSuggestionInvalidation) => void = broadcastInvalidation,
+) {
+  const suggestions = new Map<string, StoredPromptSuggestion>();
+  // Sessions whose finished turn is still waiting for its suggestion, so a
+  // reader who opens one in that window knows to ask again.
+  const pending = new Set<string>();
+
+  return {
+    /** Remembers `text` as the session's suggestion; blank text is ignored. */
+    set(sessionId: string, text: string): void {
+      pending.delete(sessionId);
+      const trimmed = text.trim();
+      if (!sessionId || !trimmed) {
+        return;
+      }
+      // Re-inserting moves the session to the end, so the eviction below drops
+      // the sessions that went longest without a suggestion.
+      suggestions.delete(sessionId);
+      suggestions.set(sessionId, { text: trimmed, createdAt: new Date().toISOString() });
+      while (suggestions.size > MAX_STORED_SUGGESTIONS) {
+        const oldest = suggestions.keys().next().value;
+        if (oldest === undefined) break;
+        suggestions.delete(oldest);
+      }
+    },
+
+    /** The session's current suggestion, or null when there is none. */
+    get(sessionId: string): string | null {
+      return suggestions.get(sessionId)?.text ?? null;
+    },
+
+    /** Marks the session as waiting for a suggestion (its turn just ended). */
+    markPending(sessionId: string): void {
+      if (sessionId) pending.add(sessionId);
+    },
+
+    /** The wait ended without a suggestion. */
+    clearPending(sessionId: string): void {
+      pending.delete(sessionId);
+    },
+
+    /** Whether a suggestion for the session may still arrive. */
+    isPending(sessionId: string): boolean {
+      return pending.has(sessionId);
+    },
+
+    /**
+     * Forgets the session's suggestion (a new turn started, or the reader
+     * dismissed it) and tells every open client so; returns whether there
+     * was one.
+     */
+    clear(sessionId: string): boolean {
+      pending.delete(sessionId);
+      const existed = suggestions.delete(sessionId);
+      if (existed) {
+        notify({ kind: 'prompt_suggestion', sessionId, content: null, provider: 'claude' });
+      }
+      return existed;
+    },
+  };
+}
 
 /**
- * Used by the Claude runtime (stores a suggestion when it arrives and clears
- * the session's last one when a new turn starts) and by `provider.routes.ts`
- * (reads it when a session opens and clears it when the reader dismisses it).
+ * Used by the Claude runtime (stores a suggestion when it arrives, marks the
+ * wait for one, and clears the session's last one when a new turn starts) and
+ * by `provider.routes.ts` (reads it when a session opens and clears it when the
+ * reader dismisses it).
  */
-export const promptSuggestionsService = {
-  /** Remembers `text` as the session's suggestion; blank text is ignored. */
-  set(sessionId: string, text: string): void {
-    const trimmed = text.trim();
-    if (!sessionId || !trimmed) {
-      return;
-    }
-    // Re-inserting moves the session to the end, so the eviction below drops
-    // the sessions that went longest without a suggestion.
-    suggestions.delete(sessionId);
-    suggestions.set(sessionId, { text: trimmed, createdAt: new Date().toISOString() });
-    while (suggestions.size > MAX_STORED_SUGGESTIONS) {
-      const oldest = suggestions.keys().next().value;
-      if (oldest === undefined) break;
-      suggestions.delete(oldest);
-    }
-  },
-
-  /** The session's current suggestion, or null when there is none. */
-  get(sessionId: string): string | null {
-    return suggestions.get(sessionId)?.text ?? null;
-  },
-
-  /** Forgets the session's suggestion; returns whether there was one. */
-  clear(sessionId: string): boolean {
-    return suggestions.delete(sessionId);
-  },
-};
+export const promptSuggestionsService = createPromptSuggestionsService();
