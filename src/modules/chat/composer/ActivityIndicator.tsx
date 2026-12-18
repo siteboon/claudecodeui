@@ -78,7 +78,16 @@ export default function ActivityIndicator({ activity, onAbort, isInputFocused = 
     return () => clearInterval(timer);
   }, [startedAt]);
 
-  if (!renderedActivity) return null;
+  // Mount an empty live region before the first retry. Clear it immediately
+  // when the turn ends, independently of the visible tab's exit animation.
+  const announcement = (
+    <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+      {!activity?.background && activity?.statusText
+        ? `${activity.statusText.replace(/\.+$/, '')}…${activity.statusDetail ? ` ${activity.statusDetail}` : ''}`
+        : ''}
+    </span>
+  );
+  if (!renderedActivity) return <>{announcement}</>;
 
   const isBackground = Boolean(renderedActivity.background);
   const actionWords = ACTION_KEYS.map((key, i) => t(key, { defaultValue: DEFAULT_ACTION_WORDS[i] }));
@@ -105,7 +114,7 @@ export default function ActivityIndicator({ activity, onAbort, isInputFocused = 
       : 'border-border/50 shadow-[0_-1px_1px_hsl(var(--foreground)/0.04),1px_0_1px_hsl(var(--foreground)/0.03),-1px_0_1px_hsl(var(--foreground)/0.03)]',
   ].join(' ');
 
-  return (
+  const tab = (
     <div
       className={`pointer-events-none bg-transparent ${
         isExiting ? 'chat-activity-exit' : 'chat-activity-enter'
@@ -119,9 +128,6 @@ export default function ActivityIndicator({ activity, onAbort, isInputFocused = 
             }`}
             aria-hidden
           />
-          <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-            {announceStatus && `${label}…${detail ? ` ${detail}` : ''}`}
-          </span>
           <span aria-hidden={announceStatus} className="shrink-0 font-medium">
             <Shimmer>{`${label}…`}</Shimmer>
           </span>
@@ -150,4 +156,6 @@ export default function ActivityIndicator({ activity, onAbort, isInputFocused = 
       </div>
     </div>
   );
+
+  return <>{announcement}{tab}</>;
 }

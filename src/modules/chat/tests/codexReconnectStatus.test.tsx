@@ -194,3 +194,41 @@ test('a persistent polite status announces changed causes without the elapsed co
   rerender(<ActivityIndicator activity={base} />);
   assert.equal(status.textContent, '');
 });
+
+test('resubscribing replaces a missed completion with the current Codex run status', () => {
+  const { dispatch, activity } = renderLiveActivity();
+  dispatch({ kind: 'status', text: 'Reconnecting 2/5', statusDetail: OVERLOADED, seq: 42, runStartedAt: 100 });
+  dispatch({ kind: 'chat_subscribed', isProcessing: true, lastSeq: 1, runStartedAt: 200, statusText: null });
+  assert.equal(activity()?.statusText, null);
+  assert.equal(activity()?.statusDetail, null);
+  assert.equal(activity()?.canInterrupt, true);
+  dispatch({ kind: 'chat_subscribed', isProcessing: true, runStartedAt: 200, statusText: 'Reconnecting 1/5', statusDetail: 'Network' });
+  assert.equal(activity()?.statusDetail, 'Network');
+  dispatch({ kind: 'chat_subscribed', isProcessing: true, runStartedAt: 200, statusText: null });
+  assert.equal(activity()?.statusText, null);
+});
+
+test('only a newer run in a poll retires a cached Codex retry', () => {
+  const { hook, dispatch, activity } = renderLiveActivity();
+  dispatch({ kind: 'status', text: 'Reconnecting 2/5', statusDetail: OVERLOADED, runStartedAt: 100 });
+  for (const startedAt of [100, 90]) {
+    act(() => hook.result.current.syncProcessingSessions([{ sessionId: SESSION, startedAt }]));
+    assert.equal(activity()?.statusDetail, OVERLOADED);
+  }
+  act(() => hook.result.current.syncProcessingSessions([{ sessionId: SESSION, startedAt: 200 }]));
+  assert.equal(activity()?.statusText, null);
+  assert.equal(activity()?.statusDetail, null);
+  assert.equal(activity()?.startedAt, 200);
+});
+
+test('the first retry updates the same polite region that was empty while idle', () => {
+  const { container, rerender } = render(<ActivityIndicator activity={null} />);
+  const region = container.querySelector('[role="status"]');
+  assert.ok(region);
+  assert.equal(region.textContent, '');
+  rerender(<ActivityIndicator activity={{ statusText: 'Reconnecting 1/5', canInterrupt: true, startedAt: Date.now() }} />);
+  assert.equal(container.querySelector('[role="status"]'), region);
+  assert.equal(region.textContent, 'Reconnecting 1/5…');
+  rerender(<ActivityIndicator activity={null} />);
+  assert.equal(region.textContent, '');
+});

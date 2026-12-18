@@ -659,6 +659,8 @@ export type NormalizedMessage = {
    * provider gave for reconnecting. Display-only; replaced by the next status.
    */
   statusDetail?: string;
+  /** Registry start time for a Codex status. Compare only with server running-session snapshots. */
+  runStartedAt?: number;
   /**
    * Set on a `status` frame that ends a transient activity line (a reconnect or
    * stream resume) once the run produces again. The run itself continues.

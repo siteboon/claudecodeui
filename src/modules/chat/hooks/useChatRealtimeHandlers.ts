@@ -167,6 +167,10 @@ export function useChatRealtimeHandlers({
       // fallback to the viewed session above would name the wrong one.
       const soundSessionId = (typeof msg.sessionId === 'string' && msg.sessionId) || undefined;
 
+      const statusRunStartedAt = typeof msg.runStartedAt === 'number' && Number.isFinite(msg.runStartedAt) && msg.runStartedAt > 0
+        ? msg.runStartedAt
+        : undefined;
+
       // Record replay progress for every sequenced live event.
       if (sid && typeof msg.seq === 'number') {
         const known = lastSeqRef.current.get(sid) ?? 0;
@@ -203,7 +207,15 @@ export function useChatRealtimeHandlers({
           if (!sid) return;
 
           if (msg.isProcessing) {
-            onSessionProcessing?.(sid);
+            if (statusRunStartedAt && (msg.statusText === null || typeof msg.statusText === 'string')) {
+              onSessionProcessing?.(sid, {
+                statusRunStartedAt,
+                statusText: msg.statusText,
+                statusDetail: msg.statusText && typeof msg.statusDetail === 'string' ? msg.statusDetail : null,
+              });
+            } else {
+              onSessionProcessing?.(sid);
+            }
           } else {
             // Idle ack: ignore it if a newer request started after the
             // subscribe was sent — the ack describes the older state.
@@ -484,6 +496,7 @@ export function useChatRealtimeHandlers({
             onSessionProcessing?.(sid, { clearStatus: true });
           } else if (msg.text && sid) {
             onSessionProcessing?.(sid, {
+              ...(statusRunStartedAt ? { statusRunStartedAt } : {}),
               statusText: msg.text as string,
               statusDetail: typeof msg.statusDetail === 'string' ? msg.statusDetail : null,
               canInterrupt: msg.canInterrupt !== false,
