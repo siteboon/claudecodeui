@@ -21,6 +21,20 @@ export type ApiSuccessShape<TData = unknown> = {
  */
 export type AnyRecord = Record<string, any>;
 
+//----------------- SESSION FORK REQUESTS ------------
+/** Shared by Providers routes and services. An omitted target retains the legacy native-fork behavior. */
+export type SessionForkOptions = {
+  upToAnchorId?: string;
+  title?: string;
+  targetProvider?: LLMProvider;
+  model?: string;
+  permissionMode?: string;
+  /** Reviewed draft text for a context fork; never executed by the fork request itself. */
+  contextText?: string;
+  /** Rejects a context fork if its reviewed source transcript has since changed. */
+  expectedHistoryDigest?: string;
+};
+
 // ---------------------------
 //----------------- WEBSOCKET TRANSPORT TYPES ------------
 /**

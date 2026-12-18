@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 
 import { api } from '@/shared/api';
+import { writeDraftText } from '@/shared/chatDrafts';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
 import { usePaletteOps } from '@/modules/command-palette';
-import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, SessionTitleSearchResult, SessionWithProvider, SidebarSearchMode, SidebarSessionSelection } from '@/shared/types';
+import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, SessionTitleSearchResult, SessionWithProvider, SidebarSearchMode, SidebarSessionSelection, SessionForkResult } from '@/shared/types';
 import {
   filterProjects,
   getAllSessions,
@@ -98,6 +99,8 @@ export function useSidebarController({
   sidebarVisible,
   keepProjectsExpanded = false,
 }: UseSidebarControllerArgs) {
+  // Holds the source while the user configures the fork, without starting an agent.
+  const [pendingFork, setPendingFork] = useState<SessionWithProvider | null>(null);
   const paletteOps = usePaletteOps();
   // Remember whether a saved set existed before the first persistence effect.
   const restoredExpandedProjects = useRef<Set<string> | null>(null);
@@ -1270,29 +1273,21 @@ export function useSidebarController({
    * The new row arrives over the websocket as a `session_upserted`, so nothing
    * is refetched here — the sidebar already has it by the time this navigates.
    */
-  const forkSession = useCallback(
-    async (session: SessionWithProvider) => {
-      try {
-        const response = await api.forkSession(session.id);
-        const payload = await response.json();
-        const forkedSessionId = payload?.data?.sessionId;
-        if (!response.ok || typeof forkedSessionId !== 'string') {
-          throw new Error(payload?.message || `HTTP ${response.status}`);
-        }
+  const forkSession = useCallback((session: SessionWithProvider) => setPendingFork(session), []);
 
-        onSessionSelect({
-          id: forkedSessionId,
-          summary: payload.data.sessionName,
-          __provider: session.__provider,
-          __projectId: session.__projectId,
-        } as ProjectSession);
-      } catch (error) {
-        console.error('[Sidebar] Error forking session:', error);
-        alert(t('messages.forkSessionError'));
-      }
-    },
-    [onSessionSelect, t],
-  );
+  const completeFork = useCallback((result: SessionForkResult) => {
+    if (!pendingFork) return;
+    // Warm the draft before the composer mounts, so it cannot save an empty
+    // local copy over the draft that was created atomically on the server.
+    if (result.draftText !== undefined) writeDraftText(result.sessionId, result.draftText);
+    onSessionSelect({
+      id: result.sessionId,
+      summary: result.sessionName,
+      __provider: result.provider,
+      __projectId: pendingFork.__projectId,
+    } as ProjectSession);
+    setPendingFork(null);
+  }, [onSessionSelect, pendingFork]);
 
   const collapseSidebar = useCallback(() => {
     setSidebarVisible(false);
@@ -1339,6 +1334,9 @@ export function useSidebarController({
     toggleProject,
     handleSessionClick,
     forkSession,
+    pendingFork,
+    setPendingFork,
+    completeFork,
     toggleStarProject,
     isProjectStarred,
     getProjectSessions,

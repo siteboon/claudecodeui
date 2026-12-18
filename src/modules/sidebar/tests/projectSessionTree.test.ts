@@ -31,7 +31,7 @@ test('off-page ancestors provide context without duplicating loaded rows or repl
   assert.deepEqual(child.forkAncestors?.map((ancestor) => ancestor.summary), ['parent', 'root']);
 });
 
-test('missing parents, self links, provider mismatches and cycles never hide or duplicate a session', () => {
+test('missing parents, self links and cross-provider cycles never hide or duplicate a session', () => {
   const rows = buildProjectSessionTree([
     session('orphan', 'missing', { forkAncestors: [session('disconnected')] }),
     session('self', 'self'), session('a', 'b'), session('b', 'a'),
@@ -40,7 +40,25 @@ test('missing parents, self links, provider mismatches and cycles never hide or 
   assert.deepEqual(rows.map((row) => row.session.id).sort(), ['a', 'b', 'codex', 'orphan', 'self']);
   assert.equal(rows.find((row) => row.session.id === 'orphan')?.depth, 0);
   assert.equal(rows.find((row) => row.session.id === 'self')?.depth, 0);
-  assert.equal(rows.find((row) => row.session.id === 'codex')?.depth, 0);
+  assert.equal(rows.find((row) => row.session.id === 'codex')?.parentId, 'a');
+});
+
+test('cross-agent ancestry connects loaded and off-page parents while preserving each agents identity', () => {
+  const rows = buildProjectSessionTree([
+    session('execution', 'planning', { __provider: 'codex', __projectId: 'project', forkAncestors: [session('planning', 'root'), session('root', null, { __provider: 'opencode' })] }),
+    session('planning', 'root', { __projectId: 'project' }),
+  ], 'project');
+  assert.deepEqual(rows.map(({ session: entry, parentId, depth }) => [entry.id, entry.__provider, parentId, depth]), [
+    ['root', 'opencode', null, 0], ['planning', 'claude', 'root', 1], ['execution', 'codex', 'planning', 2],
+  ]);
+});
+
+test('a loaded parent from another project cannot claim a cross-agent child', () => {
+  const rows = buildProjectSessionTree([
+    session('child', 'foreign', { __provider: 'codex', __projectId: 'project' }),
+    session('foreign', null, { __projectId: 'other-project' }),
+  ], 'project');
+  assert.equal(rows.find((row) => row.session.id === 'child')?.parentId, null);
 });
 
 test('unrelated sessions preserve flat order and object identities', () => {

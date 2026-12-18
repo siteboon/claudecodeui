@@ -42,6 +42,8 @@ type ProviderCapabilities = {
    * Whether a session's transcript can be branched into an independent one.
    */
   supportsSessionForking: boolean;
+  /** Whether readable history can be copied into a new session's reviewed draft. */
+  supportsContextForking: boolean;
   /**
    * Whether the provider can answer a question on the side without touching
    * the session's main turn. False only for Cursor, which has no headless
@@ -86,6 +88,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     // `forkSession` copies a transcript prefix into a new session file.
     supportsMessageEditing: true,
     supportsSessionForking: true,
+    supportsContextForking: true,
     supportsSideQuestions: true,
     // Streaming input stays open for the whole run, and a user message written
     // to it with priority `next` joins the running turn.
@@ -105,6 +108,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     effortLevels: [],
     supportsMessageEditing: false,
     supportsSessionForking: false,
+    supportsContextForking: true,
     supportsSideQuestions: false,
     supportsSteering: false,
     supportsContextClearing: false,
@@ -126,6 +130,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     // which is how Codex's own IDE clients do it.
     supportsMessageEditing: true,
     supportsSessionForking: true,
+    supportsContextForking: true,
     supportsSideQuestions: true,
     supportsSteering: false,
     supportsContextClearing: false,
@@ -150,6 +155,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     effortLevels: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'thinking'],
     supportsMessageEditing: false,
     supportsSessionForking: false,
+    supportsContextForking: true,
     supportsSideQuestions: true,
     supportsSteering: false,
     supportsContextClearing: false,

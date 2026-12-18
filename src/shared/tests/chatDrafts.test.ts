@@ -267,6 +267,49 @@ test('a hydrate already in flight when the queued message is cleared does not br
   assert.equal(store.readQueuedMessage('session-a'), null);
 });
 
+test('an older hydration cannot remove a fork draft after its debounced write has flushed', async () => {
+  const store = await loadStore();
+  let releaseDrafts!: () => void;
+  draftsResponseGate = new Promise((resolve) => { releaseDrafts = resolve; });
+  const hydrating = store.hydrateChatDrafts();
+  store.writeDraftText('fork-child', 'Approved planning context');
+  await vi.advanceTimersByTimeAsync(1_500);
+  assert.equal(savedDrafts.at(-1)?.scope, 'fork-child');
+  releaseDrafts();
+  await hydrating;
+  assert.equal(store.readDraftText('fork-child'), 'Approved planning context');
+  // A fresh remote deletion still applies when there are no newer local edits.
+  await store.hydrateChatDrafts();
+  assert.equal(store.readDraftText('fork-child'), '');
+});
+
+test('a hydration started during the text debounce keeps that draft after the save flushes', async () => {
+  const store = await loadStore();
+  store.writeDraftText('fork-child', 'Reviewed context');
+  let releaseDrafts!: () => void;
+  draftsResponseGate = new Promise((resolve) => { releaseDrafts = resolve; });
+  const hydrating = store.hydrateChatDrafts();
+  await vi.advanceTimersByTimeAsync(1_500);
+  releaseDrafts();
+  await hydrating;
+  assert.equal(store.readDraftText('fork-child'), 'Reviewed context');
+});
+
+test('a stale hydration cannot restore text cleared while the request was in flight', async () => {
+  const store = await loadStore();
+  store.writeDraftText('fork-child', 'Old context');
+  await vi.advanceTimersByTimeAsync(1_500);
+  serverDrafts = [{ scope: 'fork-child', text: 'Old context', queuedMessage: null }];
+  let releaseDrafts!: () => void;
+  draftsResponseGate = new Promise((resolve) => { releaseDrafts = resolve; });
+  const hydrating = store.hydrateChatDrafts();
+  store.writeDraftText('fork-child', '');
+  await vi.advanceTimersByTimeAsync(1_500);
+  releaseDrafts();
+  await hydrating;
+  assert.equal(store.readDraftText('fork-child'), '');
+});
+
 test('a hydrate takes the server\'s text for a scope whose queue changed but which nobody typed into', async () => {
   const store = await loadStore();
   store.writeDraftText('session-a', 'older text');

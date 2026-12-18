@@ -68,6 +68,8 @@ type StoredMessage = { info: Record<string, unknown>; parts: Array<Record<string
 type Scenario = {
   /** Id given to a session created through POST /session. */
   newSessionId?: string;
+  /** Delay its creation response so tests can stop a turn before the native id is captured. */
+  createSessionDelayMs?: number;
   /** Sessions GET /session/:id knows; any other id answers 404. */
   sessions?: Record<string, { permission?: PermissionRule[]; title?: string; history?: HistoryMessage[] }>;
   /** Id of the session POST /session/:id/fork creates; a later fork gets `<id>_<n>`. */
@@ -398,6 +400,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'POST' && path === '/session') {
+    if (scenario.createSessionDelayMs) await sleep(scenario.createSessionDelayMs);
     const id = scenario.newSessionId ?? 'ses_fake_new';
     sessions.set(id, { permission: (body as { permission?: PermissionRule[] } | undefined)?.permission });
     sendJson(res, 200, { id, title: 'New session', directory: url.searchParams.get('directory') });

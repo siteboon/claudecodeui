@@ -83,6 +83,7 @@ import type {
 } from '@/shared/types.js';
 
 import { opencodeSideQuestionForks } from './opencode-side-question-forks.js';
+import { beginOpenCodeSessionCreation } from './opencode-session-creation.provider.js';
 
 // The notifications module is still JavaScript, and its defaults (`dedupeKey = null`,
 // `sessionId = null`) infer as the only accepted types; these state the shapes
@@ -1286,11 +1287,20 @@ async function runOpenCodeTurn(
         }
       }
     } else {
-      const created = (await client.session.create({})).data;
-      if (!created?.id) {
-        throw new Error('OpenCode did not create a session.');
+      const finishCreation = appSessionId ? beginOpenCodeSessionCreation(workingDir) : () => {};
+      try {
+        const created = (await client.session.create({}, {
+          // A stalled local server must not hold the watcher's creation barrier forever.
+          signal: AbortSignal.any([turn.abortController.signal, AbortSignal.timeout(30_000)]),
+        })).data;
+        if (!created?.id) {
+          throw new Error('OpenCode did not create a session.');
+        }
+        registerProviderSession(created.id);
+      } finally {
+        // Release on success, rejection and cancellation, after native-id capture.
+        finishCreation();
       }
-      registerProviderSession(created.id);
     }
 
     if (turn.aborted) {

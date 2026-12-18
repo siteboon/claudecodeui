@@ -6,11 +6,15 @@ import type { TFunction } from 'i18next';
 import { Button } from '@/shared/ui';
 import { Settings } from '@/modules/settings';
 import { VersionUpgradeModal } from '@/modules/version-upgrade';
-import type { InstallMode, PendingSidebarDeletion, Project, ReleaseInfo, SettingsProject } from '@/shared/types';
+import type { InstallMode, PendingSidebarDeletion, Project, ReleaseInfo, SettingsProject, SessionForkResult, SessionWithProvider } from '@/shared/types';
 import { normalizeProjectForSettings } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import { ProjectCreationWizard } from '@/modules/project-creation-wizard';
+import ForkSessionModal from '@/modules/sidebar/modals/ForkSessionModal';
 
 type SidebarModalsProps = {
+  forkSource?: SessionWithProvider | null;
+  onCloseFork?: () => void;
+  onForkCreated?: (result: SessionForkResult) => void;
   projects: Project[];
   showSettings: boolean;
   settingsInitialTab: string;
@@ -49,6 +53,9 @@ function TypedSettings(props: TypedSettingsProps) {
 
 /** Rendered by Sidebar to host its settings, new-project, delete-confirmation and version modals in one place. */
 export default function SidebarModals({
+  forkSource,
+  onCloseFork,
+  onForkCreated,
   projects,
   showSettings,
   settingsInitialTab,
@@ -77,6 +84,9 @@ export default function SidebarModals({
 
   return (
     <>
+      {forkSource && onCloseFork && onForkCreated && (
+        <ForkSessionModal key={forkSource.id} source={forkSource} onClose={onCloseFork} onCreated={onForkCreated} />
+      )}
       {showNewProject &&
         ReactDOM.createPortal(
           <ProjectCreationWizard

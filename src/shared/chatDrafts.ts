@@ -59,6 +59,9 @@ const listeners = new Set<() => void>();
 
 let drafts = new Map<string, DraftRecord>();
 const pendingScopes = new Set<string>();
+// An older hydration must not erase text written while its request was in flight,
+// even when that text's debounced save has since left the browser.
+const textRevisions = new Map<string, number>();
 let serverWriteTimer: ReturnType<typeof setTimeout> | null = null;
 // Counts this page's changes to each scope's queued message, so a hydrate that
 // was already in flight when one happened does not put back the older copy.
@@ -238,6 +241,7 @@ export function readDraftText(scope: string): string {
 
 export function writeDraftText(scope: string, text: string): void {
   if (setLocalDraft(scope, { text })) {
+    textRevisions.set(scope, (textRevisions.get(scope) ?? 0) + 1);
     queueServerWrite(scope);
   }
 }
@@ -338,6 +342,8 @@ export function subscribeToChatDrafts(listener: () => void): () => void {
 export async function hydrateChatDrafts(): Promise<void> {
   let serverDrafts: Array<{ scope?: unknown; text?: unknown; queuedMessage?: unknown }> = [];
   const queueRevisionsAtRequest = new Map(queueRevisions);
+  const textRevisionsAtRequest = new Map(textRevisions);
+  const pendingTextAtRequest = new Set(pendingScopes);
 
   try {
     const response = await api.user.drafts();
@@ -372,23 +378,28 @@ export async function hydrateChatDrafts(): Promise<void> {
   }
 
   // Local changes the snapshot cannot contain yet win over it, field by field:
-  // text whose debounced write has not left the browser, and a queued message
-  // this page changed while the request was in flight. Otherwise the server's
+  // text pending at the start or changed during this request, and a queued
+  // message this page changed while the request was in flight. Otherwise the server's
   // queued message wins even for a scope being typed into, which is how this
   // page learns the dispatcher has sent it. Every other missing scope was
   // deleted remotely and must also disappear from the mirror.
   const queueChangedDuringRequest = (scope: string) => (
     (queueRevisions.get(scope) ?? 0) !== (queueRevisionsAtRequest.get(scope) ?? 0)
   );
+  const textChangedDuringRequest = (scope: string) => (
+    (textRevisions.get(scope) ?? 0) !== (textRevisionsAtRequest.get(scope) ?? 0)
+  );
   const locallyChangedScopes = new Set([
     ...pendingScopes,
+    ...pendingTextAtRequest,
+    ...[...textRevisions.keys()].filter(textChangedDuringRequest),
     ...[...queueRevisions.keys()].filter(queueChangedDuringRequest),
   ]);
   for (const scope of locallyChangedScopes) {
     const local = drafts.get(scope) ?? EMPTY_DRAFT;
     const server = merged.get(scope) ?? EMPTY_DRAFT;
     const next: DraftRecord = {
-      text: pendingScopes.has(scope) ? local.text : server.text,
+      text: pendingScopes.has(scope) || pendingTextAtRequest.has(scope) || textChangedDuringRequest(scope) ? local.text : server.text,
       queuedMessage: queueChangedDuringRequest(scope) ? local.queuedMessage : server.queuedMessage,
     };
     if (isEmptyDraft(next)) {
@@ -407,6 +418,7 @@ export async function hydrateChatDrafts(): Promise<void> {
 export function resetChatDrafts(): void {
   drafts = new Map();
   pendingScopes.clear();
+  textRevisions.clear();
   queueRevisions.clear();
   queueRequests.clear();
   queueClears.clear();

@@ -163,5 +163,28 @@
     "archiveSessions_other": "封存 {{count}} 個工作階段",
     "archiveSessionsNotice_one": "封存會將所選工作階段移出使用中清單，但保留其歷史記錄。",
     "archiveSessionsNotice_other": "封存會將所選工作階段移出使用中清單，但保留其歷史記錄。"
+  },
+  "forkDialog": {
+    "title": "衍生工作階段",
+    "description": "保留原對話，在同一專案中建立分支。傳送訊息後，新 Agent 才會開始執行。",
+    "name": "對話名稱",
+    "agent": "Agent",
+    "model": "模型",
+    "permissions": "權限模式",
+    "native": "此 Agent 支援複製原生對話歷史。",
+    "contextNotice": "將為新 Agent 儲存上下文草稿，傳送前可預覽和修改；不遷移隱藏推理、附件與既有授權。",
+    "truncated": "部分歷史已縮短以控制上下文長度，原對話仍可完整檢視。",
+    "context": "上下文預覽",
+    "loading": "正在讀取衍生選項…",
+    "create": "建立分支",
+    "refresh": "重新讀取預覽",
+    "sourceChanged": "來源對話已變更，請重新讀取預覽後再建立分支。",
+    "modes": {
+      "default": "預設權限",
+      "acceptEdits": "允許專案內編輯",
+      "plan": "僅規劃",
+      "auto": "由 Agent 管理審批",
+      "bypassPermissions": "完整存取"
+    }
   }
 }

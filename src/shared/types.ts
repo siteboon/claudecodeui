@@ -7,6 +7,46 @@ import type { NavigateFunction } from 'react-router-dom';
 /** Identifies which coding-agent CLI backs a session, project selection or model list. */
 export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'opencode';
 
+/** Fork dialog choices; an omitted target keeps the existing native-fork API behavior. */
+export type SessionForkOptions = {
+  upToAnchorId?: string;
+  title?: string;
+  targetProvider?: LLMProvider;
+  model?: string;
+  permissionMode?: string;
+  contextText?: string;
+  expectedHistoryDigest?: string;
+};
+
+/** Server-reviewed target selection and locally generated context for the sidebar's fork dialog. */
+export type SessionForkPreview = {
+  targetProvider: LLMProvider;
+  model: string;
+  permissionMode: string;
+  mode: 'native' | 'context';
+  contextText: string;
+  truncated: boolean;
+  messageCount: number;
+  historyDigest: string | null;
+};
+
+/** A created fork, optionally carrying its saved draft to warm the browser before navigation. */
+export type SessionForkResult = {
+  sessionId: string;
+  provider: LLMProvider;
+  projectPath: string;
+  sessionName: string;
+  draftText?: string;
+};
+
+/** Capability fields shared by sidebar fork availability and the target-selection dialog. */
+export type ProviderForkCapabilities = {
+  provider: LLMProvider;
+  supportsSessionForking?: boolean;
+  supportsContextForking?: boolean;
+  permissionModes?: string[];
+};
+
 /** One selectable model in a provider's model menu, including its optional reasoning-effort choices. */
 export type ProviderModelOption = {
   value: string;

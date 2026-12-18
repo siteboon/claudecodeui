@@ -644,16 +644,17 @@ function assertForksUnindexed(): void {
   }
 }
 
-test('synchronize skips side-question forks and still binds the parent to its pending app session', { concurrency: false }, async () => {
+test('synchronize skips side-question forks and indexes the app-mapped parent', { concurrency: false }, async () => {
   registry.add(REGISTERED_FORK);
   try {
-    // The forks are newer than the parent, so a fork would be bound first.
+    // Newer side-question forks must not be indexed beside the app-owned parent.
     await withSynchronizerFixture([
       { id: PARENT_SESSION, agent: 'build', updated: 1_700_000_001_000 },
       { id: AGENT_FORK, agent: 'sidequestion', updated: 1_700_000_002_000 },
       { id: REGISTERED_FORK, agent: null, updated: 1_700_000_003_000 },
     ], async ({ workspacePath }) => {
       sessionsDb.createAppSession('app-pending', 'opencode', workspacePath);
+      sessionsDb.assignProviderSessionId('app-pending', PARENT_SESSION);
       await new OpenCodeSessionSynchronizer().synchronize();
 
       assertForksUnindexed();
@@ -671,6 +672,7 @@ test('synchronizeFile skips an agent-marked fork that is the newest row and inde
     { id: AGENT_FORK, agent: 'sidequestion', updated: 1_700_000_002_000 },
   ], async ({ workspacePath, dbPath }) => {
     sessionsDb.createAppSession('app-pending', 'opencode', workspacePath);
+    sessionsDb.assignProviderSessionId('app-pending', PARENT_SESSION);
     const sessionId = await new OpenCodeSessionSynchronizer().synchronizeFile(dbPath);
 
     assert.equal(sessionId, 'app-pending', 'the parent\'s update is still reported');
@@ -688,6 +690,7 @@ test('synchronizeFile skips a registered fork that is the newest row and indexes
       { id: REGISTERED_FORK, agent: null, updated: 1_700_000_003_000 },
     ], async ({ workspacePath, dbPath }) => {
       sessionsDb.createAppSession('app-pending', 'opencode', workspacePath);
+      sessionsDb.assignProviderSessionId('app-pending', PARENT_SESSION);
       const sessionId = await new OpenCodeSessionSynchronizer().synchronizeFile(dbPath);
 
       assert.equal(sessionId, 'app-pending', 'the parent\'s update is still reported');
@@ -702,8 +705,7 @@ test('synchronizeFile skips a registered fork that is the newest row and indexes
 
 test('synchronize skips a fork whose agent is a per-question sidequestion-<uuid> name, and only such names', { concurrency: false }, async () => {
   const SUFFIX_FORK = 'open-fork-suffixed';
-  // Users' own agents that merely start with the word, older than the parent
-  // so the parent still takes the pending app session.
+  // Users' own agents that merely start with the word must remain indexed.
   const USER_AGENT_SESSION = 'open-user-agent';
   const USER_DASHED_AGENT_SESSION = 'open-user-dashed-agent';
   await withSynchronizerFixture([
@@ -713,6 +715,7 @@ test('synchronize skips a fork whose agent is a per-question sidequestion-<uuid>
     { id: SUFFIX_FORK, agent: 'sidequestion-3f2b8c1e-9a4d-4e7b-8c6f-1d2e3f4a5b6c', updated: 1_700_000_002_000 },
   ], async ({ workspacePath, dbPath }) => {
     sessionsDb.createAppSession('app-pending', 'opencode', workspacePath);
+    sessionsDb.assignProviderSessionId('app-pending', PARENT_SESSION);
     const sessionId = await new OpenCodeSessionSynchronizer().synchronizeFile(dbPath);
     await new OpenCodeSessionSynchronizer().synchronize();
 

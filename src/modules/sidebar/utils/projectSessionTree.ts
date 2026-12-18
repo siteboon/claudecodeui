@@ -49,7 +49,7 @@ export function buildProjectSessionTree(sessions: SessionWithProvider[], project
         __provider: hint.__provider ?? hint.provider ?? session.__provider,
         __projectId: projectId,
       } : null;
-      if (!parent || parent.__provider !== session.__provider) break;
+      if (!parent) break;
       nodes.set(parentId, { session: parent, parentId: null, children: [], rank: Infinity, pinRank: pinRanks.get(parentId) ?? Infinity });
       child = parent;
     }
@@ -57,7 +57,8 @@ export function buildProjectSessionTree(sessions: SessionWithProvider[], project
 
   for (const node of nodes.values()) {
     const parent = nodes.get(node.session.forkedFromSessionId ?? '');
-    if (parent && parent !== node && parent.session.__provider === node.session.__provider) {
+    if (parent && parent !== node
+      && (parent.session.__projectId ?? projectId) === (node.session.__projectId ?? projectId)) {
       node.parentId = parent.session.id;
     }
   }

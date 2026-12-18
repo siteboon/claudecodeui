@@ -65,7 +65,7 @@ async function buildSessionUpsertedEvent(
   };
 }
 
-/** Announces one session. Used by the chat run registry when a run reports its provider-native id. */
+/** Announces one session. Used by the run registry and provider indexers after native-id capture. */
 export async function broadcastSessionUpserted(sessionIdOrProviderSessionId: string): Promise<void> {
   const event = await buildSessionUpsertedEvent(sessionIdOrProviderSessionId);
   if (event) {
