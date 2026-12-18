@@ -282,6 +282,24 @@ export const codexAppServer = {
   },
 
   /**
+   * Reads the signed-in account's plan and ChatGPT rate-limit snapshot
+   * (`account/read` + `account/rateLimits/read`). The app-server rejects the
+   * rate-limit call for API-key logins; that rejection is the caller's to
+   * report, the account read still answers.
+   */
+  async readRateLimits(): Promise<{ account: unknown; rateLimits: unknown; rateLimitsError: string | null }> {
+    return withAppServer(async ({ call }) => {
+      const account = await call('account/read', {}).catch(() => null);
+      try {
+        const result = await call('account/rateLimits/read', undefined) as { rateLimits?: unknown } | undefined;
+        return { account, rateLimits: result?.rateLimits ?? null, rateLimitsError: null };
+      } catch (error) {
+        return { account, rateLimits: null, rateLimitsError: error instanceof Error ? error.message : String(error) };
+      }
+    });
+  },
+
+  /**
    * Copies a thread into a new one that ends at `lastTurnId`, or copies the
    * whole thread when it is omitted.
    *
