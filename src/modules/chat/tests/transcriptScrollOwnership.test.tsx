@@ -45,7 +45,8 @@ const buildMessage = (index: number, timestamp: string): NormalizedMessage => ({
  * jsdom has no layout, so scrollHeight/clientHeight are always 0 and assigning
  * scrollTop emits nothing. These are the exact reads the scroll code makes.
  */
-function createContainer(scrollHeight: number, clientHeight: number) {
+function createContainer(initialScrollHeight: number, clientHeight: number) {
+  let scrollHeight = initialScrollHeight;
   const element = document.createElement('div');
   const writes: number[] = [];
   let scrollTop = scrollHeight - clientHeight;
@@ -60,7 +61,33 @@ function createContainer(scrollHeight: number, clientHeight: number) {
     },
   });
 
-  return { element: element as HTMLDivElement, writes, scrollHeight };
+  /**
+   * Moves the view the way a wheel, a drag or the scrollbar does: the offset
+   * changes without going through the hook's own writes, then the browser
+   * reports it with a scroll event.
+   */
+  const userScrollTo = (next: number) => {
+    scrollTop = next;
+    element.dispatchEvent(new Event('scroll'));
+  };
+
+  /**
+   * Rows above the fold grow after they are on screen, and the browser's scroll
+   * anchoring moves the view by part of that growth, again with a scroll event.
+   */
+  const layoutShift = (grewBy: number, shiftedBy: number) => {
+    scrollHeight += grewBy;
+    scrollTop += shiftedBy;
+    element.dispatchEvent(new Event('scroll'));
+  };
+
+  return {
+    element: element as HTMLDivElement,
+    writes,
+    get scrollHeight() { return scrollHeight; },
+    userScrollTo,
+    layoutShift,
+  };
 }
 
 function createStore(messagesBySession: Map<string, NormalizedMessage[]>) {
@@ -198,6 +225,274 @@ describe('deferred scroll-to-bottom', () => {
     act(() => {
       vi.advanceTimersByTime(200);
     });
+
+    expect(container.writes).toContain(container.scrollHeight);
+  });
+});
+
+describe('a busy session that keeps adding messages', () => {
+  // Issue #1633: with tool output arriving every second or two, the first few
+  // pixels of a scroll up were still inside the 50px "near bottom" band, so
+  // the next message pulled the view back to the bottom.
+  it('leaves a reader who moved up a few pixels where they are when the next message lands', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([
+      [SESSION_A, [buildMessage(0, '2026-01-01T00:00:00.000Z')]],
+    ]);
+    const store = createStore(messages);
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+
+    const addMessage = (index: number) => {
+      messages.set(SESSION_A, [
+        ...messages.get(SESSION_A)!,
+        buildMessage(index, `2026-01-01T00:00:0${index}.000Z`),
+      ]);
+      act(() => {
+        rerender({ session: { id: SESSION_A } as ProjectSession });
+      });
+    };
+
+    // The session is followed at the bottom while its messages arrive.
+    addMessage(1);
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+
+    // The reader starts to scroll up: 20px, well inside the 50px band.
+    await act(async () => {
+      container.userScrollTo(5000 - 500 - 20);
+    });
+    container.writes.length = 0;
+
+    addMessage(2);
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+
+    assert.deepEqual(
+      container.writes,
+      [],
+      `the next message must not pull a reader who moved up back to the bottom; got ${JSON.stringify(container.writes)}`,
+    );
+  });
+});
+
+describe('following a row that grows in place', () => {
+  /** The row a streamed reply is rewritten into on every tick. */
+  const streamedRow = (content: string): NormalizedMessage => ({
+    id: `__streaming_${SESSION_A}`,
+    kind: 'stream_delta',
+    role: 'assistant',
+    provider: 'claude',
+    sessionId: SESSION_A,
+    content,
+    timestamp: '2026-01-01T00:00:01.000Z',
+  } as NormalizedMessage);
+
+  /**
+   * Opens session A on a prompt and the first words of its reply, with the
+   * view resting on the bottom edge and the scroll listener attached.
+   */
+  async function openStreamingSession() {
+    // An earlier reply first: the row the jumps below go to. It is a reply, and
+    // long enough to be quoted, because a quote is only looked for in replies.
+    const earlier = {
+      ...buildMessage(1, '2025-12-31T23:59:00.000Z'),
+      content: 'You can read the installation guide before running the setup script on the server.',
+    } as NormalizedMessage;
+    const prompt = buildMessage(0, '2026-01-01T00:00:00.000Z');
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, [earlier, prompt]]]);
+    const store = createStore(messages);
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+
+    const stream = (content: string) => {
+      messages.set(SESSION_A, [earlier, prompt, streamedRow(content)]);
+      act(() => {
+        rerender({ session: { id: SESSION_A } as ProjectSession });
+      });
+    };
+
+    // The reply's row arrives, and its deferred scroll runs out.
+    stream('The first');
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    container.writes.length = 0;
+
+    return { container, result, stream };
+  }
+
+  it('keeps the newest text in view while a reply streams in', async () => {
+    const { container, stream } = await openStreamingSession();
+
+    // Same row, more text: the row count the deferred scroll waits for is unchanged.
+    stream('The first words of a reply that keeps growing past the bottom of the view');
+
+    assert.deepEqual(
+      container.writes,
+      [container.scrollHeight],
+      'the view must be pinned to the bottom in the same commit the text grew in',
+    );
+  });
+
+  it('lets the reader move up a few pixels without being pulled back', async () => {
+    const { container, result, stream } = await openStreamingSession();
+
+    // 20px above the bottom edge: still inside the 50px "near bottom" band.
+    await act(async () => {
+      container.userScrollTo(5000 - 500 - 20);
+    });
+
+    assert.equal(
+      result.current.isUserScrolledUp,
+      true,
+      'moving up off the bottom edge must stop the following, however short the move',
+    );
+
+    stream('The first words of a reply that keeps growing past the bottom of the view');
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+
+    assert.deepEqual(
+      container.writes,
+      [],
+      `a reader who moved up must stay where they are; got ${JSON.stringify(container.writes)}`,
+    );
+  });
+
+  it('keeps following after late layout leaves a gap the reader did not make', async () => {
+    const { container, result, stream } = await openStreamingSession();
+
+    // Measured in Chromium on a freshly opened session: 93px taller, view moved by 43px.
+    await act(async () => {
+      container.userScrollTo(5000 - 500);
+      container.layoutShift(93, 43);
+      container.layoutShift(60, 0);
+    });
+    assert.equal(result.current.isUserScrolledUp, false, 'the reader has not moved');
+
+    stream('The first words of a reply that keeps growing past the bottom of the view');
+    expect(container.writes).toContain(container.scrollHeight);
+
+    // A real scroll up still stops it, also when rows grow in the same moment.
+    await act(async () => {
+      container.userScrollTo(container.scrollHeight - 500 - 20);
+      container.layoutShift(40, 10);
+    });
+    assert.equal(result.current.isUserScrolledUp, true);
+  });
+
+  it('takes a scroll for the reader\'s when no earlier position is known', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, [buildMessage(0, '2026-01-01T00:00:00.000Z')]]]);
+    const { result } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store: createStore(messages),
+    });
+    // Attached after the last render, so the hook has not recorded a position.
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    container.element.scrollTop = 1000;
+
+    await act(async () => {
+      await result.current.handleScroll();
+    });
+
+    assert.equal(result.current.isUserScrolledUp, true);
+  });
+
+  /**
+   * Puts a row into the pane, `fromBottom` px above the bottom edge of the
+   * content, and jumps to it: directly, or through a quote taken from it.
+   */
+  async function revealRowAbove(
+    session: Awaited<ReturnType<typeof openStreamingSession>>,
+    fromBottom: number,
+    through: 'message' | 'quote' = 'message',
+  ) {
+    const { container, result } = session;
+    const earlier = result.current.chatMessages[0];
+    const row = document.createElement('div');
+    row.setAttribute('data-message-timestamp', String(earlier.timestamp));
+    const scrollIntoView = vi.fn();
+    row.scrollIntoView = scrollIntoView;
+    row.getBoundingClientRect = () => (
+      { top: container.scrollHeight - fromBottom - container.element.scrollTop, height: 40 } as DOMRect
+    );
+    container.element.appendChild(row);
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      callback(0);
+      return 0;
+    });
+
+    await act(async () => {
+      if (through === 'message') {
+        result.current.revealMessage(earlier);
+      } else {
+        result.current.revealQuoteSource(String(earlier.content));
+      }
+    });
+    // The quote's way there goes through the search jump, which waits a little.
+    for (let waited = 0; waited < 2000 && scrollIntoView.mock.calls.length === 0; waited += 50) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+    }
+    assert.equal(scrollIntoView.mock.calls.length, 1);
+  }
+
+  it.each(['message', 'quote'] as const)('does not cancel a jump to an earlier row (%s) when text streams in before the jump moves', async (through) => {
+    const session = await openStreamingSession();
+    const { container, result, stream } = session;
+    await act(async () => {
+      container.userScrollTo(5000 - 500);
+    });
+
+    await revealRowAbove(session, 4000, through);
+    container.writes.length = 0;
+    stream('The first words, and more');
+    // The smooth scroll starts slowly: one pixel is still on the bottom edge.
+    await act(async () => {
+      container.userScrollTo(5000 - 500 - 1);
+    });
+    stream('The first words, and more, and more again');
+
+    assert.deepEqual(container.writes, [], 'the view must be left to the jump');
+    assert.equal(result.current.isUserScrolledUp, true);
+  });
+
+  it('keeps following after a jump to a row that is in view at the bottom', async () => {
+    const session = await openStreamingSession();
+
+    await revealRowAbove(session, 100);
+
+    assert.equal(session.result.current.isUserScrolledUp, false);
+  });
+
+  it('follows again once the reader scrolls back down to the bottom', async () => {
+    const { container, result, stream } = await openStreamingSession();
+
+    await act(async () => {
+      container.userScrollTo(5000 - 500 - 20);
+    });
+    await act(async () => {
+      container.userScrollTo(5000 - 500);
+    });
+    assert.equal(result.current.isUserScrolledUp, false);
+    container.writes.length = 0;
+
+    stream('The first words of a reply that keeps growing past the bottom of the view');
 
     expect(container.writes).toContain(container.scrollHeight);
   });
