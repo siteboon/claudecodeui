@@ -399,5 +399,22 @@
     "customModelsOnlyHint": "Sembunyikan model bawaan {{provider}} dari semua pemilih model dan jadikan model pertama Anda sebagai default. Model bawaan tetap ditampilkan sampai Anda menambahkan model.",
     "builtInModelsHidden": "Disembunyikan dari pemilih model selama “Gunakan hanya model saya” aktif.",
     "customModelsOnlyFailed": "Pengaturan ini tidak dapat diubah."
+  },
+  "subagentWindow": {
+    "title": "Subagen {{agent}}",
+    "open": "Buka agen di jendela",
+    "status": {
+      "running": "berjalan",
+      "completed": "selesai",
+      "failed": "gagal",
+      "stopped": "tanpa hasil"
+    },
+    "close": "Tutup",
+    "send": "Kirim pesan",
+    "placeholder": "Pesan untuk {{agent}}…",
+    "unavailable": "Mengirim pesan ke subagen memerlukan sesi Claude yang terbuka",
+    "hint": "Agen utama meneruskannya dengan SendMessage; {{agent}} membacanya pada langkah berikutnya. Shift+Enter menambah baris.",
+    "queued": "Dalam antrean: dikirim begitu bisa tanpa menghentikan pekerjaan yang berjalan.",
+    "refused": "Tidak terkirim: sudah ada pesan dalam antrean atau sesi belum siap."
   }
 }

@@ -515,5 +515,22 @@
     "bedrockRefresh": "Refresh",
     "bedrockRefreshFailed": "Unable to refresh the model list.",
     "bedrockModelsHint": "Listed from Amazon Bedrock and read-only"
+  },
+  "subagentWindow": {
+    "title": "Subagent {{agent}}",
+    "open": "Open agent in a window",
+    "status": {
+      "running": "running",
+      "completed": "done",
+      "failed": "failed",
+      "stopped": "no result"
+    },
+    "close": "Close",
+    "send": "Send message",
+    "placeholder": "Message to {{agent}}…",
+    "unavailable": "Messages to subagents need an open Claude session",
+    "hint": "The main agent passes it on with SendMessage; {{agent}} reads it at its next step. Shift+Enter adds a line.",
+    "queued": "Queued: goes out as soon as it can without stopping running work.",
+    "refused": "Not sent: another message is already queued or the session is not ready."
   }
 }

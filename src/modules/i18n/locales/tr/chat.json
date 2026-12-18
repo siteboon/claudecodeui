@@ -485,5 +485,22 @@
     "customModelsOnlyHint": "Yerleşik {{provider}} modellerini tüm model seçicilerde gizler ve ilk modelinizi varsayılan yapar. Bir model ekleyene kadar yerleşik modeller listede kalır.",
     "builtInModelsHidden": "“Yalnızca kendi modellerimi kullan” açıkken model seçicilerde gizlenir.",
     "customModelsOnlyFailed": "Bu ayar değiştirilemedi."
+  },
+  "subagentWindow": {
+    "title": "Alt ajan {{agent}}",
+    "open": "Ajanı pencerede aç",
+    "status": {
+      "running": "çalışıyor",
+      "completed": "tamamlandı",
+      "failed": "başarısız",
+      "stopped": "sonuç yok"
+    },
+    "close": "Kapat",
+    "send": "Mesaj gönder",
+    "placeholder": "{{agent}} için mesaj…",
+    "unavailable": "Alt ajanlara yazmak için açık bir Claude oturumu gerekir",
+    "hint": "Ana ajan bunu SendMessage ile iletir; {{agent}} bir sonraki adımda okur. Shift+Enter satır ekler.",
+    "queued": "Kuyrukta: çalışan işi durdurmadan gönderilebildiği anda gider.",
+    "refused": "Gönderilmedi: kuyrukta zaten bir mesaj var veya oturum hazır değil."
   }
 }

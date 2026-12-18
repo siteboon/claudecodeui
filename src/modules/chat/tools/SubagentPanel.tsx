@@ -1,9 +1,11 @@
-import { memo, useMemo, useState } from 'react';
-import { Bot, ChevronRight, CircleAlert, CircleCheck, CircleDashed } from 'lucide-react';
+import { memo, useCallback, useMemo, useState } from 'react';
+import { Bot, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Maximize2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import type { DiffLine, LiveTaskStatus, Project, SubagentActivity, SubagentInfo, ToolResult } from '@/shared/types';
 import { cn } from '@/shared/utils';
 import { SubagentTimeline } from '@/modules/chat/tools/SubagentTimeline';
+import { SubagentModal, type SubagentSentMessage } from '@/modules/chat/tools/SubagentModal';
 import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
 import { MarkdownContent } from '@/modules/chat/tools/ContentRenderers/MarkdownContent';
 import { resolveBackgroundTaskStatus } from '@/modules/chat/utils/backgroundTasks';
@@ -85,8 +87,11 @@ export const SubagentPanel = memo(({
 }: SubagentPanelProps) => {
   // Collapsed by default: an agent is a summary of work, and its detail is
   // only wanted on demand.
+  const { t } = useTranslation('chat');
   const isExporting = useIsExportingTranscript();
   const [isOpen, setIsOpen] = useState(false);
+  const [isWindowOpen, setIsWindowOpen] = useState(false);
+  const [sentMessages, setSentMessages] = useState<SubagentSentMessage[]>([]);
   const showTimeline = isOpen || isExporting;
 
   const parsedInput = useMemo(() => parseToolInput(toolInput), [toolInput]);
@@ -112,14 +117,46 @@ export const SubagentPanel = memo(({
   const nickname = subagent?.name && subagent.name !== subagent.type ? subagent.name : '';
   const description = subagent?.description ?? String(parsedInput.description ?? '');
   const prompt = String(parsedInput.prompt ?? '');
+  const addSentMessage = useCallback((message: SubagentSentMessage) => setSentMessages((previous) => [...previous, message]), []);
+
+  const renderDetails = (openFile: typeof onFileOpen) => (
+    <>
+      {subagent?.model && (
+        <div className="text-[10px] uppercase tracking-wide text-muted-foreground/50">{subagent.model}</div>
+      )}
+
+      {prompt && (
+        <div className="rounded border border-border/40 bg-muted/40 p-2 text-xs text-muted-foreground">
+          <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground/60">Task</div>
+          <div className="line-clamp-6 whitespace-pre-wrap break-words">{prompt}</div>
+        </div>
+      )}
+
+      <SubagentTimeline
+        activity={entries}
+        activityCount={subagent?.activityCount}
+        onFileOpen={openFile}
+        createDiff={createDiff}
+        selectedProject={selectedProject}
+      />
+
+      {resultText && (
+        <div className="rounded border border-border/40 bg-muted/30 p-2">
+          <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground/60">Result</div>
+          <MarkdownContent content={resultText} className="prose prose-sm max-w-none dark:prose-invert" />
+        </div>
+      )}
+    </>
+  );
 
   return (
     <div className="my-1 border-l-2 border-l-purple-500 py-0.5 pl-3 dark:border-l-purple-400">
+      <div className="flex items-center gap-1">
       <button
         type="button"
         aria-expanded={isOpen}
         onClick={() => setIsOpen((previous) => !previous)}
-        className="flex w-full select-none items-center gap-1.5 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
+        className="flex min-w-0 flex-1 select-none items-center gap-1.5 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
       >
         <ChevronRight className={cn('h-3 w-3 flex-shrink-0 transition-transform duration-150', isOpen && 'rotate-90')} />
         <Bot className="h-3.5 w-3.5 flex-shrink-0 text-purple-500 dark:text-purple-400" />
@@ -159,35 +196,37 @@ export const SubagentPanel = memo(({
           )}
         </span>
       </button>
+      {!isExporting && (
+        <button
+          type="button"
+          onClick={() => setIsWindowOpen(true)}
+          aria-label={t('subagentWindow.open')}
+          title={t('subagentWindow.open')}
+          className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <Maximize2 className="h-3.5 w-3.5" />
+        </button>
+      )}
+      </div>
 
-      {showTimeline && (
-        <div className="mt-1.5 space-y-2 pl-[18px]">
-          {subagent?.model && (
-            <div className="text-[10px] uppercase tracking-wide text-muted-foreground/50">{subagent.model}</div>
-          )}
+      {showTimeline && <div className="mt-1.5 space-y-2 pl-[18px]">{renderDetails(onFileOpen)}</div>}
 
-          {prompt && (
-            <div className="rounded border border-border/40 bg-muted/40 p-2 text-xs text-muted-foreground">
-              <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground/60">Task</div>
-              <div className="line-clamp-6 whitespace-pre-wrap break-words">{prompt}</div>
-            </div>
-          )}
-
-          <SubagentTimeline
-            activity={entries}
-            activityCount={subagent?.activityCount}
-            onFileOpen={onFileOpen}
-            createDiff={createDiff}
-            selectedProject={selectedProject}
-          />
-
-          {resultText && (
-            <div className="rounded border border-border/40 bg-muted/30 p-2">
-              <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground/60">Result</div>
-              <MarkdownContent content={resultText} className="prose prose-sm max-w-none dark:prose-invert" />
-            </div>
-          )}
-        </div>
+      {isWindowOpen && (
+        <SubagentModal
+          open
+          onClose={() => setIsWindowOpen(false)}
+          agentId={subagent?.id}
+          label={label || 'Agent'}
+          description={description}
+          status={status}
+          sent={sentMessages}
+          onSent={addSentMessage}
+        >
+          {renderDetails(onFileOpen && ((...args: Parameters<NonNullable<typeof onFileOpen>>) => {
+            setIsWindowOpen(false);
+            onFileOpen(...args);
+          }))}
+        </SubagentModal>
       )}
     </div>
   );
