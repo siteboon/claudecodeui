@@ -1,13 +1,21 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
-import { createIdleCompactionService, decideIdleCompaction } from '@/modules/idle-compaction/services/idle-compaction.service.js';
+import {
+  createIdleCompactionService,
+  decideIdleCompaction,
+  readClaudeSettingsForSession,
+} from '@/modules/idle-compaction/services/idle-compaction.service.js';
 
 const MINUTE = 60 * 1000;
 
 const base: Parameters<typeof decideIdleCompaction>[0] = {
   provider: 'claude',
   enabledByUser: true,
+  pastPlanLimit: false,
   claudeSettings: {},
   env: {},
   contextTokens: 250_000,
@@ -27,6 +35,7 @@ test('each switch and condition can stop it', () => {
     ['a five-minute cache (setting)', { claudeSettings: { promptCacheTtl: '5m' } }],
     ['a five-minute cache (env)', { env: { CLAUDE_CODE_PROMPT_CACHE_TTL: '5m' } }],
     ['a forced five-minute cache', { env: { FORCE_PROMPT_CACHING_5M: '1' } }],
+    ['an account past its plan limit', { pastPlanLimit: true }],
     ['a timer that fired late', { idleMs: 59.5 * MINUTE }],
     ['a busy session', { busy: true }],
     ['a small context', { contextTokens: 120_000 }],
@@ -60,9 +69,10 @@ function harness(overrides: Partial<Parameters<typeof createIdleCompactionServic
     now: () => now,
     setTimer: (run, delayMs) => { const id = nextId++; timers.set(id, { run, at: now + delayMs }); return id; },
     clearTimer: (timer) => { timers.delete(timer as number); },
-    getSessionProvider: () => 'claude',
+    getSession: () => ({ provider: 'claude', projectPath: '/tmp/project' }),
     getUserId: () => 1,
     isEnabledByUser: () => true,
+    isPastPlanLimit: () => false,
     readClaudeSettings: () => ({}),
     env: {},
     getContextTokens: async () => 300_000,
@@ -140,4 +150,85 @@ test('close drops every pending timer', () => {
   service.handleRunSettled('s2');
   service.close();
   assert.equal(timers.size, 0);
+});
+
+/** A token lookup the test answers by hand, to act while a fired timer waits on it. */
+const deferredTokens = () => {
+  let answer: (tokens: number) => void = () => {};
+  const lookup = () => new Promise<number | null>((resolve) => { answer = resolve; });
+  return { lookup, answer: (tokens: number) => answer(tokens) };
+};
+const flush = () => new Promise((resolve) => { setImmediate(resolve); });
+
+test('turning the switch off while the token lookup runs stops the compaction', async () => {
+  const tokens = deferredTokens();
+  let enabled = true;
+  const { service, compactions, advance } = harness({ getContextTokens: tokens.lookup, isEnabledByUser: () => enabled });
+  service.handleRunSettled('s1');
+  await advance(54 * MINUTE);
+
+  enabled = false;
+  tokens.answer(300_000);
+  await flush();
+  assert.deepEqual(compactions, []);
+});
+
+test('a turn that settles while a fired timer waits on the lookup wins', async () => {
+  const tokens = deferredTokens();
+  const { service, compactions, timers, advance } = harness({ getContextTokens: tokens.lookup });
+  service.handleRunSettled('s1');
+  await advance(54 * MINUTE);
+
+  service.handleRunSettled('s1'); // the user came back
+  tokens.answer(300_000);
+  await flush();
+  assert.deepEqual(compactions, [], 'the stale callback does not compact right after the new turn');
+  assert.equal(timers.size, 1, 'the new turn has its own timer');
+});
+
+test('closing stops a fired timer that is still waiting on the lookup', async () => {
+  const tokens = deferredTokens();
+  const { service, compactions, advance } = harness({ getContextTokens: tokens.lookup });
+  service.handleRunSettled('s1');
+  await advance(54 * MINUTE);
+
+  service.close();
+  tokens.answer(300_000);
+  await flush();
+  assert.deepEqual(compactions, []);
+});
+
+test('the decision gets the session\'s project and the plan-limit state', async () => {
+  const seen: Array<string | null> = [];
+  const { service, compactions, advance } = harness({
+    readClaudeSettings: (projectPath) => { seen.push(projectPath); return {}; },
+    isPastPlanLimit: () => true,
+  });
+  service.handleRunSettled('s1');
+  await advance(54 * MINUTE);
+  assert.deepEqual(seen, ['/tmp/project']);
+  assert.deepEqual(compactions, []);
+});
+
+test('project and local settings override the user\'s, env blocks merge', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'idle-compaction-settings-'));
+  try {
+    const userFile = path.join(root, 'user-settings.json');
+    const project = path.join(root, 'project');
+    await mkdir(path.join(project, '.claude'), { recursive: true });
+    await writeFile(userFile, JSON.stringify({ idleCompaction: true, env: { CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: '100000', A: 'user' } }));
+    await writeFile(path.join(project, '.claude', 'settings.json'), JSON.stringify({ promptCacheTtl: '1h', env: { A: 'project' } }));
+    await writeFile(path.join(project, '.claude', 'settings.local.json'), JSON.stringify({ idleCompaction: false }));
+
+    const merged = readClaudeSettingsForSession(project, userFile);
+    assert.equal(merged.idleCompaction, false, 'the local opt-out wins');
+    assert.equal(merged.promptCacheTtl, '1h');
+    assert.deepEqual(merged.env, { CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: '100000', A: 'project' });
+    assert.equal(decideIdleCompaction({ ...base, claudeSettings: merged }).compact, false);
+
+    assert.equal(readClaudeSettingsForSession(null, userFile).idleCompaction, true, 'no project: the user file alone');
+    assert.deepEqual(readClaudeSettingsForSession(path.join(root, 'missing'), path.join(root, 'none.json')), { env: {} });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

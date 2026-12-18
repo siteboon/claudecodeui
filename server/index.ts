@@ -429,9 +429,10 @@ async function startServer() {
 
         await closeSessionsWatcher();
         closeScheduledMessageDispatcher();
-        closeIdleCompaction();
         // Clean up plugin processes on shutdown
         const shutdownRuntimeServices = async () => {
+            // First, so no idle timer starts a /compact while the rest shuts down.
+            closeIdleCompaction();
             keepAwakeService.shutdown();
             try {
                 await browserUseService.stopAllSessions();

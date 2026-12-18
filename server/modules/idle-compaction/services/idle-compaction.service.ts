@@ -1,7 +1,8 @@
 import fs from 'node:fs';
+import path from 'node:path';
 
 import { sessionsDb, userDb, userPreferencesDb } from '@/modules/database/index.js';
-import { providerTokenUsageService } from '@/modules/providers/index.js';
+import { claudeUsageLimitService, providerTokenUsageService } from '@/modules/providers/index.js';
 import { chatRunRegistry, onRunSettled, runDetachedChatTurn } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import { resolveClaudeUserSettingsPath } from '@/shared/utils.js';
@@ -35,6 +36,8 @@ type ClaudeSettings = {
 type IdleCompactionInput = {
   provider: string | null;
   enabledByUser: boolean;
+  /** Past the plan's usage the account is on a five-minute cache too. */
+  pastPlanLimit: boolean;
   claudeSettings: ClaudeSettings;
   env: Record<string, string | undefined>;
   contextTokens: number | null;
@@ -63,6 +66,9 @@ export function decideIdleCompaction(input: IdleCompactionInput): IdleCompaction
     || env.CLAUDE_CODE_PROMPT_CACHE_TTL === '5m'
     || (input.claudeSettings.promptCacheTtl === '5m' && env.CLAUDE_CODE_PROMPT_CACHE_TTL !== '1h');
   if (fiveMinuteCache) return { compact: false, reason: 'the prompt cache lives five minutes' };
+  if (input.pastPlanLimit) {
+    return { compact: false, reason: 'the account is past its plan limit (five-minute cache)' };
+  }
   if (input.idleMs > PROMPT_CACHE_TTL_MS - LATE_MARGIN_MS) {
     return { compact: false, reason: 'the cache has already expired' };
   }
@@ -85,10 +91,11 @@ type IdleCompactionDependencies = {
   now: () => number;
   setTimer: (run: () => void, delayMs: number) => unknown;
   clearTimer: (timer: unknown) => void;
-  getSessionProvider: (sessionId: string) => string | null;
+  getSession: (sessionId: string) => { provider: string; projectPath: string | null } | null;
   getUserId: () => number | null;
   isEnabledByUser: (userId: number) => boolean;
-  readClaudeSettings: () => ClaudeSettings;
+  isPastPlanLimit: () => boolean;
+  readClaudeSettings: (projectPath: string | null) => ClaudeSettings;
   env: Record<string, string | undefined>;
   getContextTokens: (sessionId: string) => Promise<number | null>;
   isBusy: (sessionId: string) => boolean;
@@ -104,22 +111,34 @@ type IdleCompactionDependencies = {
  */
 export function createIdleCompactionService(dependencies: IdleCompactionDependencies) {
   const timers = new Map<string, unknown>();
+  // Bumped by every real turn and by `close`. A timer callback that was
+  // already waiting on the token lookup checks it before compacting: clearing
+  // a timer cannot stop a callback that has started.
+  const generations = new Map<string, number>();
+  let closed = false;
   // Sessions whose `/compact` turn is running. Its own settle must not arm a
   // new timer: the transcript can still report the pre-compaction size, which
   // would compact again an hour later, and again, while the chat stays idle.
   const compacting = new Set<string>();
 
-  async function fire(sessionId: string, settledAt: number): Promise<void> {
+  const generationOf = (sessionId: string) => generations.get(sessionId) ?? 0;
+
+  async function fire(sessionId: string, settledAt: number, generation: number): Promise<void> {
     timers.delete(sessionId);
+    // The slow part first, so the switches below are read after it.
+    const contextTokens = await dependencies.getContextTokens(sessionId);
+    if (closed || generationOf(sessionId) !== generation) return;
     const userId = dependencies.getUserId();
+    const session = dependencies.getSession(sessionId);
     const decision = userId === null
       ? { compact: false as const, reason: 'no user' }
       : decideIdleCompaction({
-        provider: dependencies.getSessionProvider(sessionId),
+        provider: session?.provider ?? null,
         enabledByUser: dependencies.isEnabledByUser(userId),
-        claudeSettings: dependencies.readClaudeSettings(),
+        pastPlanLimit: dependencies.isPastPlanLimit(),
+        claudeSettings: dependencies.readClaudeSettings(session?.projectPath ?? null),
         env: dependencies.env,
-        contextTokens: await dependencies.getContextTokens(sessionId),
+        contextTokens,
         busy: dependencies.isBusy(sessionId),
         idleMs: dependencies.now() - settledAt,
       });
@@ -140,6 +159,7 @@ export function createIdleCompactionService(dependencies: IdleCompactionDependen
   return {
     /** A run of the session ended: (re)arm its idle timer. */
     handleRunSettled(sessionId: string): void {
+      if (closed) return;
       const pending = timers.get(sessionId);
       if (pending !== undefined) {
         dependencies.clearTimer(pending);
@@ -148,26 +168,52 @@ export function createIdleCompactionService(dependencies: IdleCompactionDependen
       if (compacting.delete(sessionId)) {
         return;
       }
+      const generation = generationOf(sessionId) + 1;
+      generations.set(sessionId, generation);
       const settledAt = dependencies.now();
-      timers.set(sessionId, dependencies.setTimer(() => { void fire(sessionId, settledAt); }, IDLE_DELAY_MS));
+      timers.set(sessionId, dependencies.setTimer(() => { void fire(sessionId, settledAt, generation); }, IDLE_DELAY_MS));
     },
 
     /** Stops every pending timer (server shutdown). */
     close(): void {
+      closed = true;
       for (const timer of timers.values()) dependencies.clearTimer(timer);
       timers.clear();
+      generations.clear();
       compacting.clear();
     },
   };
 }
 
-function readClaudeSettingsFile(): ClaudeSettings {
+function readSettingsFile(filePath: string): ClaudeSettings {
   try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(resolveClaudeUserSettingsPath(), 'utf8'));
-    return parsed && typeof parsed === 'object' ? (parsed as ClaudeSettings) : {};
+    const parsed: unknown = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as ClaudeSettings) : {};
   } catch {
     return {};
   }
+}
+
+/**
+ * The Claude settings a session runs with, as far as idle compaction cares:
+ * the user file, then the project's `.claude/settings.json`, then its
+ * `.claude/settings.local.json`, each overriding the one before (the runtime
+ * loads the same three scopes), with their `env` blocks merged the same way.
+ * Managed settings and a `--settings` flag are not read here.
+ *
+ * Used by `initializeIdleCompaction` and by this module's tests.
+ */
+export function readClaudeSettingsForSession(projectPath: string | null, userSettingsPath: string): ClaudeSettings {
+  const layers = [readSettingsFile(userSettingsPath)];
+  if (projectPath) {
+    layers.push(readSettingsFile(path.join(projectPath, '.claude', 'settings.json')));
+    layers.push(readSettingsFile(path.join(projectPath, '.claude', 'settings.local.json')));
+  }
+  return layers.reduce<ClaudeSettings>((merged, layer) => ({
+    ...merged,
+    ...layer,
+    env: { ...stringEnv(merged.env), ...stringEnv(layer.env) },
+  }), {});
 }
 
 function isEnabledInUiPreferences(userId: number): boolean {
@@ -197,10 +243,14 @@ export function initializeIdleCompaction(runtime: ProviderRuntimeGateway): void 
       return timer;
     },
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
-    getSessionProvider: (sessionId) => sessionsDb.getSessionById(sessionId)?.provider ?? null,
+    getSession: (sessionId) => {
+      const row = sessionsDb.getSessionById(sessionId);
+      return row ? { provider: row.provider, projectPath: row.project_path } : null;
+    },
     getUserId: () => userDb.getFirstUser()?.id ?? null,
     isEnabledByUser: isEnabledInUiPreferences,
-    readClaudeSettings: readClaudeSettingsFile,
+    isPastPlanLimit: () => claudeUsageLimitService.isPastPlanLimit(),
+    readClaudeSettings: (projectPath) => readClaudeSettingsForSession(projectPath, resolveClaudeUserSettingsPath()),
     env: process.env,
     getContextTokens: async (sessionId) => {
       try {
