@@ -312,6 +312,22 @@ test('model routes expose immutable defaults and full custom model CRUD', async 
   });
 });
 
+test('the refresh route returns the catalog of a provider with nothing to list again', async () => {
+  await withProviderServer(async (baseUrl) => {
+    type CatalogPayload = { success: boolean; data: { provider: string; models: { OPTIONS: unknown[]; DEFAULT: string } } };
+    const read = await (await fetch(`${baseUrl}/api/providers/cursor/models`)).json() as CatalogPayload;
+
+    const response = await fetch(`${baseUrl}/api/providers/cursor/models/refresh`, { method: 'POST' });
+    const refreshed = await response.json() as CatalogPayload;
+
+    assert.equal(response.status, 200);
+    assert.equal(refreshed.success, true);
+    assert.equal(refreshed.data.provider, 'cursor');
+    assert.deepEqual(refreshed.data.models, read.data.models);
+    assert.equal('BEDROCK' in refreshed.data.models, false);
+  });
+});
+
 test('the custom-only route restricts a provider catalog to its custom models', async () => {
   await withProviderServer(async (baseUrl) => {
     type Catalog = {
@@ -666,5 +682,37 @@ test('the workflow agent route reads an agent\'s timeline and status from its ru
     const missing = await missingResponse.json() as { error: { code: string } };
     assert.equal(missingResponse.status, 404);
     assert.equal(missing.error.code, 'WORKFLOW_AGENT_NOT_FOUND');
+  });
+});
+
+test('a custom model id may contain spaces, but no other whitespace', async () => {
+  await withProviderServer(async (baseUrl) => {
+    const postModel = async (id: string) => {
+      const response = await fetch(`${baseUrl}/api/providers/claude/models`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'Gateway model', id }),
+      });
+      return {
+        status: response.status,
+        payload: await response.json() as { error?: { code: string } },
+      };
+    };
+
+    // The name an OpenAI-compatible gateway lists is the name it accepts.
+    const created = await postModel('Claude Sonnet 5.5');
+    assert.equal(created.status, 201);
+
+    const catalogResponse = await fetch(`${baseUrl}/api/providers/claude/models`);
+    const catalogPayload = await catalogResponse.json() as {
+      data: { models: { OPTIONS: Array<{ value: string }> } };
+    };
+    assert.ok(catalogPayload.data.models.OPTIONS.some((option) => option.value === 'Claude Sonnet 5.5'));
+
+    for (const brokenId of ['two\nlines', 'tab\tseparated', 'no\u00a0break']) {
+      const refused = await postModel(brokenId);
+      assert.equal(refused.status, 400, JSON.stringify(brokenId));
+      assert.equal(refused.payload.error?.code, 'INVALID_MODEL_ID');
+    }
   });
 });

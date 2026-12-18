@@ -5,6 +5,7 @@
 
 import type { ChatMessage, LiveTaskStatus, NormalizedMessage, SubagentActivity } from '@/shared/types';
 import { formatUsageLimitText } from '@/modules/chat/utils/chatFormatting';
+import { parseToolPayload } from '@/modules/chat/utils/messageTransforms';
 
 function formatToolResultContent(content: unknown): string {
   const text = typeof content === 'string' ? content : JSON.stringify(content);
@@ -19,6 +20,29 @@ type ParsedTaskNotification = {
 };
 
 type ToolResultSource = NormalizedMessage['toolResult'] | NormalizedMessage | null;
+
+function foldLiveQuestionAnswers(toolInput: unknown, result: ToolResultSource): unknown {
+  if (!result || result.isError) return toolInput;
+
+  const input = parseToolPayload(toolInput) as { questions?: Array<{ question?: unknown } | null> } | null;
+  if (!Array.isArray(input?.questions)) return toolInput;
+
+  let rawAnswers = (result.toolUseResult as { answers?: unknown } | undefined)?.answers;
+  const content = result.content;
+  if (rawAnswers == null && typeof content === 'string' && content.startsWith('Your questions have been answered:')) {
+    rawAnswers = Object.fromEntries(Array.from(
+      content.matchAll(/"([^"]+)"\s*=\s*"([^"]*)"/g),
+      ([, question, answer]) => [question, answer],
+    ));
+  }
+  if (!rawAnswers || typeof rawAnswers !== 'object' || Array.isArray(rawAnswers)) return toolInput;
+
+  const questionTexts = new Set(input.questions.map((entry) => entry?.question));
+  const answers = Object.fromEntries(Object.entries(rawAnswers).filter(
+    ([question, answer]) => questionTexts.has(question) && typeof answer === 'string' && answer.length > 0,
+  ));
+  return Object.keys(answers).length > 0 ? { ...input, answers } : toolInput;
+}
 
 type CachedMessageProjection = {
   /** A tool-use row also depends on a separately received tool-result row. */
@@ -475,6 +499,9 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
         const subagentActivity = liveActivity && liveActivity.length > (serverActivity?.length ?? 0)
           ? liveActivity
           : serverActivity;
+        const toolInput = msg.toolName === 'AskUserQuestion' && !msg.toolResult
+          ? foldLiveQuestionAnswers(msg.toolInput, tr)
+          : msg.toolInput;
 
         converted.push({
           type: 'assistant',
@@ -482,7 +509,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
           timestamp: msg.timestamp,
           isToolUse: true,
           toolName: msg.toolName,
-          toolInput: typeof msg.toolInput === 'string' ? msg.toolInput : JSON.stringify(msg.toolInput ?? '', null, 2),
+          toolInput: typeof toolInput === 'string' ? toolInput : JSON.stringify(toolInput ?? '', null, 2),
           toolId: msg.toolId,
           toolResult,
           toolStatus: typeof msg.status === 'string' ? msg.status : undefined,

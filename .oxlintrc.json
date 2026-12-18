@@ -94,13 +94,15 @@
           "src/shared/api.ts",
           "src/shared/uiPreferences.ts",
           "src/shared/selectedProvider.ts",
+          "src/shared/chatFont.ts",
           "src/shared/authToken.ts",
           "src/shared/voiceConfig.ts",
           "src/shared/codeEditorSettings.ts",
           "src/shared/userSettings.ts",
           "src/shared/chatDrafts.ts",
           "src/shared/syntaxHighlighter.ts",
-          "src/shared/spokenSessionNames.ts"
+          "src/shared/spokenSessionNames.ts",
+          "src/shared/serverClock.ts"
         ],
         "mode": "file"
       },

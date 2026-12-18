@@ -395,6 +395,14 @@
     "forkFromHere": "Fork from here",
     "answeredBy": "Answered by {{model}}"
   },
+  "quote": {
+    "reply": "Quote in reply",
+    "replyInNewSession": "Quote in new session",
+    "copy": "Copy",
+    "menuLabel": "Selected text actions",
+    "goToSource": "Go to the quoted message",
+    "untitledSource": "earlier session"
+  },
   "export": {
     "trigger": "Export conversation",
     "heading": "Export as",
@@ -500,6 +508,12 @@
     "customModelsOnly": "Use only my models",
     "customModelsOnlyHint": "Hide the built-in {{provider}} models from every model picker and make your first model the default. Built-in models stay listed until you add a model.",
     "builtInModelsHidden": "Hidden from model pickers while “Use only my models” is on.",
-    "customModelsOnlyFailed": "Unable to change this setting."
+    "customModelsOnlyFailed": "Unable to change this setting.",
+    "bedrockSource": "Amazon Bedrock, {{region}}",
+    "bedrockListedAt": "Listed {{time}}",
+    "bedrockNotListed": "Not listed yet",
+    "bedrockRefresh": "Refresh",
+    "bedrockRefreshFailed": "Unable to refresh the model list.",
+    "bedrockModelsHint": "Listed from Amazon Bedrock and read-only"
   }
 }

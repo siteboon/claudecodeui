@@ -331,6 +331,14 @@
     "forkFromHere": "Bifurcar desde aquí",
     "answeredBy": "Respondido por {{model}}"
   },
+  "quote": {
+    "reply": "Citar en la respuesta",
+    "replyInNewSession": "Citar en una nueva sesión",
+    "copy": "Copiar",
+    "menuLabel": "Acciones del texto seleccionado",
+    "goToSource": "Ir al mensaje citado",
+    "untitledSource": "sesión anterior"
+  },
   "export": {
     "trigger": "Exportar conversación",
     "heading": "Exportar como",
