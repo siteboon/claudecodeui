@@ -63,6 +63,90 @@ type AgentRouterDependencies = {
   GithubClient: typeof import('@octokit/rest').Octokit;
 };
 
+/** Matches strict Git-compatible SCP remotes (`user@host:path`, with no `@`, `:`, or `/` before the first `:` delimiter). Checked before `new URL` so valid SCP remotes are not treated as opaque URLs. */
+const SCP_REMOTE_RE = /^([^@:/\s]+)@([^@:/\s]+):(.+)$/;
+
+/** Placeholder returned instead of echoing a remote URL that cannot be safely parsed. */
+const UNPARSEABLE_REMOTE_URL = '<unparseable remote URL>';
+
+/**
+ * Strips credentials, query and fragment from a Git remote URL so it is safe to put in errors and logs.
+ * Unparseable input is never echoed back. Consumed by the agent route tests.
+ */
+export function redactRemoteUrl(raw: string): string {
+  const value = String(raw ?? '').trim();
+
+  const scp = value.match(SCP_REMOTE_RE);
+  if (scp) {
+    const redactedPath = scp[3].replace(/[?#].*$/, '');
+    // Fail closed if the SCP path contains `@` or `:` (ambiguous/nested authority or credential-like content).
+    if (/[@:]/.test(redactedPath)) {
+      return UNPARSEABLE_REMOTE_URL;
+    }
+    return `${scp[2]}:${redactedPath}`;
+  }
+
+  try {
+    const url = new URL(value);
+    // Opaque URLs and bare paths have no host and can hide credentials.
+    if (!url.host) {
+      return UNPARSEABLE_REMOTE_URL;
+    }
+    url.username = '';
+    url.password = '';
+    url.search = '';
+    url.hash = '';
+    return url.toString();
+  } catch {
+    return UNPARSEABLE_REMOTE_URL;
+  }
+}
+
+/**
+ * Normalizes an HTTPS, SSH, or SCP-style Git remote to `host/path` (lowercase, no credentials, no `.git`,
+ * no trailing slash) for equality checks. Returns null for anything else. Consumed by the agent route tests.
+ */
+export function normalizeGitHubUrl(raw: string): string | null {
+  const value = String(raw ?? '').trim();
+  let host: string;
+  let pathname: string;
+
+  const scp = value.match(SCP_REMOTE_RE);
+  if (scp) {
+    // Git treats ? and # as literal characters in SCP remote paths, not query or fragment delimiters.
+    if (/[?#]/.test(scp[3])) {
+      return null;
+    }
+    host = scp[2];
+    pathname = `/${scp[3].replace(/^\/+/, '')}`;
+  } else {
+    try {
+      const url = new URL(value);
+      if ((url.protocol !== 'https:' && url.protocol !== 'ssh:') || !url.hostname) {
+        return null;
+      }
+      if (url.protocol === 'ssh:') {
+        // Git treats ? and # as literal characters in ssh:// URLs rather than query or fragment delimiters.
+        if (/[?#]/.test(value)) {
+          return null;
+        }
+        host = url.port && url.port !== '22' ? url.host : url.hostname;
+      } else {
+        host = url.host;
+      }
+      pathname = url.pathname;
+    } catch {
+      return null;
+    }
+  }
+
+  const normalizedPath = pathname.replace(/\/+$/, '').replace(/\.git$/i, '');
+  if (!normalizedPath || normalizedPath === '/') {
+    return null;
+  }
+  return `${host}${normalizedPath}`.toLowerCase();
+}
+
 /**
  * Creates Agent routes around explicit authentication, repository, provider,
  * filesystem, subprocess, runtime, and GitHub dependencies.
@@ -167,21 +251,6 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
         reject(new Error(`Failed to execute git: ${error.message}`));
       });
     });
-  }
-
-  /**
-   * Normalize GitHub URLs for comparison
-   * @param {string} url - GitHub URL
-   * @returns {string} - Normalized URL
-   */
-  function normalizeGitHubUrl(url) {
-    // Remove .git suffix
-    let normalized = url.replace(/\.git$/, '');
-    // Convert SSH to HTTPS format for comparison
-    normalized = normalized.replace(/^git@github\.com:/, 'https://github.com/');
-    // Remove trailing slash
-    normalized = normalized.replace(/\/$/, '');
-    return normalized.toLowerCase();
   }
 
   /**
@@ -397,25 +466,35 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
         const cloneDir = path.resolve(projectPath);
 
         // Check if directory already exists
+        let directoryExists = false;
         try {
           await fs.access(cloneDir);
-          // Directory exists - check if it's a git repo with the same URL
-          try {
-            const existingUrl = await getGitRemoteUrl(cloneDir);
-            const normalizedExisting = normalizeGitHubUrl(existingUrl);
-            const normalizedRequested = normalizeGitHubUrl(cloneUrl);
+          directoryExists = true;
+        } catch (accessError) {
+          if (accessError?.code && accessError.code !== 'ENOENT') {
+            throw accessError;
+          }
+          // Directory doesn't exist - proceed with clone
+        }
 
-            if (normalizedExisting === normalizedRequested) {
-              console.log('✅ Repository already exists at path with correct URL');
-              return resolve({ path: cloneDir, created: false });
-            } else {
-              throw new Error(`Directory ${cloneDir} already exists with a different repository (${existingUrl}). Expected: ${githubUrl}`);
-            }
-          } catch (gitError) {
+        if (directoryExists) {
+          // Directory exists - check if it's a git repo with the same URL
+          let existingUrl;
+          try {
+            existingUrl = await getGitRemoteUrl(cloneDir);
+          } catch {
             throw new Error(`Directory ${cloneDir} already exists but is not a valid git repository or git command failed`);
           }
-        } catch (accessError) {
-          // Directory doesn't exist - proceed with clone
+
+          const normalizedExisting = normalizeGitHubUrl(existingUrl);
+          const normalizedRequested = normalizeGitHubUrl(cloneUrl);
+
+          if (normalizedExisting !== null && normalizedExisting === normalizedRequested) {
+            console.log('✅ Repository already exists at path with correct URL');
+            return resolve({ path: cloneDir, created: false });
+          }
+
+          throw new Error(`Directory ${cloneDir} already exists with a different repository (${redactRemoteUrl(existingUrl)}). Expected: ${redactRemoteUrl(cloneUrl)}`);
         }
 
         // Ensure parent directory exists
