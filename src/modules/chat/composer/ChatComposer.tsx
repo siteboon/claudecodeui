@@ -33,6 +33,7 @@ import AttachmentRejectionNotice from '@/modules/chat/composer/AttachmentRejecti
 import VoiceInputButton from '@/modules/chat/composer/VoiceInputButton';
 import PermissionRequestsBanner from '@/modules/chat/composer/PermissionRequestsBanner';
 import TokenUsageSummary from '@/modules/chat/composer/TokenUsageSummary';
+import PromptSuggestionChip from '@/modules/chat/composer/PromptSuggestionChip';
 import QueuedMessageCard from '@/modules/chat/composer/QueuedMessageCard';
 import SteeredMessageCard from '@/modules/chat/composer/SteeredMessageCard';
 import BackgroundSendDialog from '@/modules/chat/composer/BackgroundSendDialog';
@@ -130,6 +131,10 @@ type ChatComposerProps = {
   onInputChange: (event: ChangeEvent<HTMLTextAreaElement>) => void;
   onTextareaClick: (event: MouseEvent<HTMLTextAreaElement>) => void;
   onTextareaKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  /** Claude's predicted next prompt for the session, offered above an empty input; null when there is none. */
+  promptSuggestion: string | null;
+  onUsePromptSuggestion: () => void;
+  onDismissPromptSuggestion: () => void;
   onTextareaPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
   onTextareaScrollSync: (target: HTMLTextAreaElement) => void;
   onTextareaInput: (event: FormEvent<HTMLTextAreaElement>) => void;
@@ -212,6 +217,9 @@ export default function ChatComposer({
   onInputChange,
   onTextareaClick,
   onTextareaKeyDown,
+  promptSuggestion,
+  onUsePromptSuggestion,
+  onDismissPromptSuggestion,
   onTextareaPaste,
   onTextareaScrollSync,
   onTextareaInput,
@@ -376,6 +384,14 @@ export default function ChatComposer({
         <div className="mx-auto flex chat-content-width justify-end">
           <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />
         </div>
+      )}
+
+      {!hasQuestionPanel && promptSuggestion && !input.trim() && (
+        <PromptSuggestionChip
+          suggestion={promptSuggestion}
+          onUse={onUsePromptSuggestion}
+          onDismiss={onDismissPromptSuggestion}
+        />
       )}
 
       {!hasQuestionPanel && <div className="relative mx-auto chat-content-width">

@@ -7,6 +7,7 @@ import { providerCliService } from '@/modules/providers/services/provider-cli.se
 import { providerMcpService } from '@/modules/providers/services/mcp.service.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { providerTokenUsageService } from '@/modules/providers/services/provider-token-usage.service.js';
+import { promptSuggestionsService } from '@/modules/providers/services/prompt-suggestions.service.js';
 import { providerSkillsService } from '@/modules/providers/services/skills.service.js';
 import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
 import { sideQuestionsService } from '@/modules/providers/services/side-questions.service.js';
@@ -1044,6 +1045,27 @@ router.get(
     const sessionId = parseSessionId(req.params.sessionId);
     const result = await providerTokenUsageService.getSessionTokenUsage(sessionId);
     res.json(createApiSuccessResponse(result));
+  }),
+);
+
+// The last prompt suggestion of a session (see prompt-suggestions.service.ts).
+router.get(
+  '/sessions/:sessionId/prompt-suggestion',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    res.json(createApiSuccessResponse({
+      suggestion: promptSuggestionsService.get(sessionId),
+      // The turn just ended and its suggestion may still come: ask again shortly.
+      pending: promptSuggestionsService.isPending(sessionId),
+    }));
+  }),
+);
+
+router.delete(
+  '/sessions/:sessionId/prompt-suggestion',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    res.json(createApiSuccessResponse({ cleared: promptSuggestionsService.clear(sessionId) }));
   }),
 );
 

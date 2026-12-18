@@ -767,7 +767,10 @@ type MessageKind =
   | 'session_created'
   | 'history_truncated'
   | 'task_notification'
-  | 'task_status';
+  | 'task_status'
+  // Claude's predicted next prompt for the session; arrives after a turn's
+  // `complete` and is never a transcript row.
+  | 'prompt_suggestion';
 
 // ---------------------------
 

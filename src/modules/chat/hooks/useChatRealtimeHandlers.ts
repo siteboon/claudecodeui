@@ -7,6 +7,7 @@ import { playSessionNotification } from '@/shared/spokenSessionNames';
 import { noteServerTime, serverNowIso } from '@/shared/serverClock';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
+import { promptSuggestionStore } from '@/modules/chat/hooks/usePromptSuggestion';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
 import { collectRunningBackgroundTasks, listRunningBackgroundLaunches, readBackgroundTaskId, readBackgroundTaskStatus } from '@/modules/chat/utils/backgroundTasks';
 
@@ -362,7 +363,8 @@ export function useChatRealtimeHandlers({
         && msg.kind !== 'status'
         && msg.kind !== 'permission_request'
         && msg.kind !== 'permission_resolved'
-        && msg.kind !== 'permission_cancelled';
+        && msg.kind !== 'permission_cancelled'
+        && msg.kind !== 'prompt_suggestion';
 
       if (sid && shouldPersist) {
         sessionStore.appendRealtime(sid, msg as unknown as NormalizedMessage);
@@ -377,6 +379,14 @@ export function useChatRealtimeHandlers({
 
       // --- UI side effects for specific kinds ---
       switch (msg.kind) {
+        case 'prompt_suggestion': {
+          // Offered above the composer, never a transcript row.
+          if (sid) {
+            promptSuggestionStore.set(sid, typeof msg.content === 'string' ? msg.content : null);
+          }
+          break;
+        }
+
         case 'complete': {
           // Flush any remaining streaming state for the session that ended.
           if (sid) {
