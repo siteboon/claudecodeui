@@ -20,6 +20,7 @@ const backgroundTasksKey = (tasks: readonly BackgroundTaskSummary[] | undefined)
 
 const sessionActivitiesMatch = (left: SessionActivity, right: SessionActivity): boolean =>
   left.statusText === right.statusText
+  && (left.statusDetail ?? null) === (right.statusDetail ?? null)
   && left.canInterrupt === right.canInterrupt
   && left.startedAt === right.startedAt
   && Boolean(left.background) === Boolean(right.background)
@@ -70,13 +71,29 @@ export function useSessionProtection() {
 
     setProcessingSessions((prev) => {
       const existing = prev.get(sessionId);
+      // Replay can batch a retry or completion with its clear before React renders.
+      if (activity?.clearStatus) {
+        if (!existing || existing.background || existing.statusText === null) {
+          return prev;
+        }
+        const updated = new Map(prev);
+        updated.set(sessionId, { ...existing, statusText: null, statusDetail: null, statusRunStartedAt: undefined });
+        return updated;
+      }
+
       // A new turn on a session that was only doing background work starts
       // its own clock: the stale idle-ack guard compares against it, and the
       // tasks' start is not when this response began.
       const continuing = existing && !existing.background ? existing : undefined;
+      // The detail belongs to its status line: a new line replaces or clears it.
       const next: SessionActivity = {
         statusText:
           activity?.statusText !== undefined ? activity.statusText : continuing?.statusText ?? null,
+        statusDetail:
+          activity?.statusText !== undefined ? activity.statusDetail ?? null : continuing?.statusDetail ?? null,
+        statusRunStartedAt: activity?.statusText !== undefined
+          ? (activity.statusText ? activity.statusRunStartedAt : undefined)
+          : continuing?.statusRunStartedAt,
         canInterrupt: activity?.canInterrupt ?? continuing?.canInterrupt ?? true,
         startedAt: continuing?.startedAt ?? Date.now(),
         // The tasks keep running under the new turn; they are reported again
@@ -87,6 +104,8 @@ export function useSessionProtection() {
       if (
         continuing
         && continuing.statusText === next.statusText
+        && (continuing.statusDetail ?? null) === next.statusDetail
+        && continuing.statusRunStartedAt === next.statusRunStartedAt
         && continuing.canInterrupt === next.canInterrupt
       ) {
         return prev;
@@ -188,9 +207,15 @@ export function useSessionProtection() {
           continue;
         }
 
+        // Compare two server times, never the optimistic client send time.
+        // An older poll may still be in flight when the next retry arrives.
+        const newerRun = existing?.statusRunStartedAt !== undefined
+          && snapshotStartedAt !== undefined && snapshotStartedAt > existing.statusRunStartedAt;
+        const retained = snapshot.statusText === undefined && !newerRun ? existing : undefined;
         updated.set(sessionId, {
-          statusText:
-            snapshot.statusText !== undefined ? snapshot.statusText : existing?.statusText ?? null,
+          statusText: snapshot.statusText ?? retained?.statusText ?? null,
+          statusDetail: retained?.statusDetail ?? null,
+          statusRunStartedAt: retained?.statusRunStartedAt,
           canInterrupt: snapshot.canInterrupt ?? existing?.canInterrupt ?? true,
           startedAt: snapshotStartedAt ?? existing?.startedAt ?? now,
           ...(snapshot.background ? { background: true } : {}),

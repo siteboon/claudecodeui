@@ -208,6 +208,10 @@ export type BackgroundTaskSummary = {
 export type SessionActivity = {
   /** Provider-supplied status line; null renders the default activity label. */
   statusText: string | null;
+  /** Secondary line for `statusText`, such as why a provider is reconnecting; cleared with it. */
+  statusDetail?: string | null;
+  /** Server start time of the run owning this label, independent of the local elapsed clock. */
+  statusRunStartedAt?: number;
   canInterrupt: boolean;
   /**
    * When this request was first marked as processing (client clock). Drives
@@ -228,10 +232,13 @@ export type SessionActivity = {
 /** Every busy session, keyed by session id. Read it to tell whether a session is busy; check `background` to tell how. */
 export type SessionActivityMap = ReadonlyMap<string, SessionActivity>;
 
-/** Marks a session as producing a response; call it as soon as a send is dispatched so the UI reacts immediately. */
+/**
+ * Marks a response as processing on send or progress. A clearStatus update
+ * only resets the label of an existing response and never starts a turn.
+ */
 export type MarkSessionProcessing = (
   sessionId?: string | null,
-  activity?: { statusText?: string | null; canInterrupt?: boolean },
+  activity?: { clearStatus: true } | { clearStatus?: false; statusRunStartedAt?: number; statusText?: string | null; statusDetail?: string | null; canInterrupt?: boolean },
 ) => void;
 
 /** Marks a session's response as finished; `ifStartedBefore` lets a late acknowledgement clear only a stale run. Leaves background-only work alone, which it says nothing about. */
@@ -638,6 +645,10 @@ export type NormalizedMessage = {
   toolUseResult?: unknown;
   isError?: boolean;
   text?: string;
+  /** Secondary line for a `status` frame's text, such as the cause of a provider reconnect. */
+  statusDetail?: string;
+  /** Set on a `status` frame that ends a transient activity line while the run continues. */
+  clearStatus?: boolean;
   tokens?: number;
   canInterrupt?: boolean;
   tokenBudget?: unknown;

@@ -50,6 +50,37 @@ const CODEX_IMAGE_ONLY_PROMPT = 'Please analyze the attached image(s).';
  */
 const PROGRESSIVE_CODEX_ITEM_TYPES = new Set(['command_execution', 'mcp_tool_call', 'todo_list']);
 
+// Codex retries a dropped or overloaded response stream inside the same turn
+// and reports each attempt as a top-level `Reconnecting... N/M (reason)` error
+// event. The process and turn are still alive, so the attempt is run progress.
+const CODEX_RECONNECT_NOTICE = /^Reconnecting\.\.\.\s*(\d+)\/(\d+)\b([\s\S]*)$/i;
+// After its WebSocket attempts run out, Codex reports the switch as a completed
+// error item and starts a new round of attempts over HTTPS in the same turn.
+const CODEX_TRANSPORT_FALLBACK_NOTICE = /^Falling back from WebSockets to HTTPS transport\.([\s\S]*)$/i;
+const MAX_RECONNECT_REASON_LENGTH = 300;
+
+// The cause is Codex's own wrapped transport/provider message. Drop the
+// generic wrapper so the visible detail names the cause, e.g. an overload.
+function describeReconnectCause(text: string): string | null {
+  const cause = text.trim()
+    .replace(/^\(([\s\S]*)\)$/, '$1')
+    .replace(/^stream disconnected before completion:\s*/i, '')
+    .trim();
+  return cause ? cause.slice(0, MAX_RECONNECT_REASON_LENGTH) : null;
+}
+
+function describeCodexReconnect(event: { type: string; message?: unknown; item?: { type?: string; message?: unknown } }): { text: string; detail: string | null } | null {
+  if (event.type === 'error' && typeof event.message === 'string') {
+    const match = CODEX_RECONNECT_NOTICE.exec(event.message.trim());
+    return match ? { text: `Reconnecting ${match[1]}/${match[2]}`, detail: describeReconnectCause(match[3]) } : null;
+  }
+  if (event.type === 'item.completed' && event.item?.type === 'error' && typeof event.item.message === 'string') {
+    const match = CODEX_TRANSPORT_FALLBACK_NOTICE.exec(event.item.message.trim());
+    return match ? { text: 'Reconnecting over HTTPS', detail: describeReconnectCause(match[1]) } : null;
+  }
+  return null;
+}
+
 function readUsageNumber(value: unknown) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -319,6 +350,9 @@ async function queryCodex(
   // stderr dump of unrelated CLI log lines, so the thrown wrapper is dropped
   // when the stream already reported the failure.
   let errorSurfaced = false;
+  // A reconnect line replaces the default activity label until the stream
+  // produces anything else.
+  let reconnectStatusShown = false;
   const abortController = new AbortController();
   // Session-map key: the app session id when the caller supplied one, else
   // the provider-native thread id once captured (legacy/direct API callers).
@@ -406,6 +440,24 @@ async function queryCodex(
         if (session?.status === 'aborted') {
           break;
         }
+      }
+
+      // Show in-turn reconnects as activity, never as an error; any other
+      // event means the stream is producing again.
+      const reconnect = describeCodexReconnect(event);
+      if (reconnect) {
+        reconnectStatusShown = true;
+        sendMessage(ws, createNormalizedMessage({
+          kind: 'status', text: reconnect.text, ...(reconnect.detail ? { statusDetail: reconnect.detail } : {}),
+          sessionId: capturedSessionId || sessionId || null, provider: 'codex',
+        }));
+        continue;
+      }
+      if (reconnectStatusShown) {
+        reconnectStatusShown = false;
+        sendMessage(ws, createNormalizedMessage({
+          kind: 'status', clearStatus: true, sessionId: capturedSessionId || sessionId || null, provider: 'codex',
+        }));
       }
 
       // Progress events used to be dropped, so a long shell command or a

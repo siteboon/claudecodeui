@@ -37,6 +37,8 @@ type ChatRun = {
   status: ChatRunStatus;
   lastSeq: number;
   events: NormalizedMessage[];
+  // A subscriber can miss the clear or carry a cursor from another turn.
+  codexStatus?: Pick<NormalizedMessage, 'text' | 'statusDetail'>;
   writer: ChatSessionWriter;
   startedAt: number;
   completedAt: number | null;
@@ -123,6 +125,15 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
     sessionId: run.appSessionId,
     seq: run.lastSeq,
   };
+
+  if (run.provider === 'codex' && message.kind === 'status') {
+    outbound.runStartedAt = run.startedAt;
+    if (message.clearStatus) {
+      run.codexStatus = undefined;
+    } else if (message.text && message.text !== 'token_budget') {
+      run.codexStatus = { text: message.text, statusDetail: message.statusDetail };
+    }
+  }
 
   if (message.kind === 'complete') {
     // The provider may report its own id here; the frontend only ever knows

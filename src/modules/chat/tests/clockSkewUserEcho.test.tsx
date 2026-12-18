@@ -73,8 +73,8 @@ function renderChat() {
 
   const view = renderHook(() => {
     const sessionStore = useSessionStore();
-    const streamTimerRef = useRef<number | null>(null);
-    const accumulatedStreamRef = useRef('');
+    const streamTimersRef = useRef(new Map<string, number>());
+    const accumulatedStreamsRef = useRef(new Map<string, string>());
     const lastSeqRef = useRef(new Map<string, number>());
     const statusCheckSentAtRef = useRef(new Map<string, number>());
 
@@ -90,8 +90,8 @@ function renderChat() {
       setTokenBudget,
       pendingPermissionRequests: NO_PERMISSION_REQUESTS,
       setPendingPermissionRequests,
-      streamTimerRef,
-      accumulatedStreamRef,
+      streamTimersRef,
+      accumulatedStreamsRef,
       lastSeqRef,
       statusCheckSentAtRef,
       requestLatestMessages,

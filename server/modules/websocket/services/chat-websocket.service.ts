@@ -864,6 +864,12 @@ function handleChatSubscribe(
       sessionId,
       isProcessing,
       lastSeq: run?.lastSeq ?? 0,
+      // Explicit null retires a previous turn's label even when nothing replays.
+      ...(isProcessing && run?.provider === 'codex' ? {
+        runStartedAt: run.startedAt,
+        statusText: run.codexStatus?.text ?? null,
+        statusDetail: run.codexStatus?.statusDetail,
+      } : {}),
       pendingPermissions,
       timestamp: new Date().toISOString(),
     });
