@@ -25,7 +25,8 @@ const UNQUOTED_FONT_NAMES = new Set([
  * Turns what the user typed ("Microsoft YaHei, sans-serif") into a CSS
  * font-family list, or an empty string when nothing usable was typed.
  *
- * Used by applyChatFontFamily and by the chat font tests.
+ * Used by applyChatFontFamily and by the chat's HTML export, which writes it
+ * into the exported file.
  */
 export function toChatFontFamilyCss(typed: string): string {
   return typed
@@ -36,7 +37,7 @@ export function toChatFontFamilyCss(typed: string): string {
     .join(', ');
 }
 
-/** The stored chat font text; empty when the user never chose one. Used by the settings row and the chat. */
+/** The stored chat font text; empty when the user never chose one. Used by the settings row, the chat and its HTML export. */
 export function readChatFontFamily(): string {
   const stored = readUserPreference<unknown>('chatFontFamily', '');
   return typeof stored === 'string' ? stored.slice(0, MAX_CHAT_FONT_LENGTH) : '';

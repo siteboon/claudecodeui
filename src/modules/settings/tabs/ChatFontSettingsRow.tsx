@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import SettingsRow from '@/modules/settings/SettingsRow';
 import { readChatFontFamily, writeChatFontFamily } from '@/shared/chatFont';
+import { subscribeToUserPreferences } from '@/shared/userSettings';
 
 /**
  * Rendered by AppearanceSettingsTab: the font used for chat messages.
@@ -12,10 +13,11 @@ import { readChatFontFamily, writeChatFontFamily } from '@/shared/chatFont';
  */
 export default function ChatFontSettingsRow() {
   const { t } = useTranslation('settings');
-  // The text in the field, exactly as typed. It is stored on every edit, and
-  // the chat turns it into font names, so the field never rewrites itself
-  // under the cursor.
-  const [typedFont, setTypedFont] = useState(readChatFontFamily);
+  // The preference keeps the text exactly as typed, so the field can show it
+  // directly without rewriting itself under the cursor. Following the store
+  // also fills the field in when the account's preferences arrive after the
+  // dialog was opened.
+  const typedFont = useSyncExternalStore(subscribeToUserPreferences, readChatFontFamily);
 
   const label = t('appearanceSettings.chatFont.label', { defaultValue: 'Message font' });
 
@@ -29,10 +31,7 @@ export default function ChatFontSettingsRow() {
       <input
         type="text"
         value={typedFont}
-        onChange={(event) => {
-          setTypedFont(event.target.value);
-          writeChatFontFamily(event.target.value);
-        }}
+        onChange={(event) => writeChatFontFamily(event.target.value)}
         aria-label={label}
         placeholder={t('appearanceSettings.chatFont.placeholder', { defaultValue: 'Default' })}
         maxLength={200}
