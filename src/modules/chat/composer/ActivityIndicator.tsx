@@ -90,6 +90,9 @@ export default function ActivityIndicator({ activity, onAbort, isInputFocused = 
     ? describeBackgroundTasks(renderedActivity.tasks ?? [], t)
     : renderedActivity.statusDetail ?? '';
 
+  // Only explicit activity updates belong in the live region. The fallback
+  // action words rotate every four seconds even when nothing has changed.
+  const announceStatus = !isBackground && Boolean(renderedActivity.statusText);
   const minutes = Math.floor(elapsedSeconds / 60);
   const seconds = elapsedSeconds % 60;
   const elapsedLabel = minutes < 1
@@ -116,9 +119,14 @@ export default function ActivityIndicator({ activity, onAbort, isInputFocused = 
             }`}
             aria-hidden
           />
-          <Shimmer className="shrink-0 font-medium">{`${label}…`}</Shimmer>
+          <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+            {announceStatus && `${label}…${detail ? ` ${detail}` : ''}`}
+          </span>
+          <span aria-hidden={announceStatus} className="shrink-0 font-medium">
+            <Shimmer>{`${label}…`}</Shimmer>
+          </span>
           {detail && (
-            <span className="pointer-events-auto min-w-0 truncate text-muted-foreground" title={detail}>{detail}</span>
+            <span aria-hidden={announceStatus} className="pointer-events-auto min-w-0 truncate text-muted-foreground" title={detail}>{detail}</span>
           )}
           <span className="shrink-0 tabular-nums text-muted-foreground/60">{elapsedLabel}</span>
         </div>

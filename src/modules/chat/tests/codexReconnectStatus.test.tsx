@@ -24,6 +24,7 @@ const SESSION = 'viewed-session';
 const renderLiveActivity = () => {
   let listener: ((event: ServerEvent) => void) | null = null;
   const stored: NormalizedMessage[] = [];
+  const lastSeqRef = { current: new Map<string, number>() };
   const hook = renderHook(() => {
     const protection = useSessionProtection();
     useChatRealtimeHandlers({
@@ -40,7 +41,7 @@ const renderLiveActivity = () => {
       setPendingPermissionRequests: () => {},
       streamTimersRef: { current: new Map() },
       accumulatedStreamsRef: { current: new Map() },
-      lastSeqRef: { current: new Map() },
+      lastSeqRef,
       statusCheckSentAtRef: { current: new Map() },
       onSessionProcessing: protection.markSessionProcessing,
       onSessionIdle: protection.markSessionIdle,
@@ -68,7 +69,7 @@ const renderLiveActivity = () => {
     } as unknown as ServerEvent);
   });
   const activity = () => hook.result.current.processingSessions.get(SESSION);
-  return { hook, dispatch, activity };
+  return { hook, dispatch, activity, lastSeqRef };
 };
 
 const OVERLOADED = 'Our servers are currently overloaded. Please try again later.';
@@ -161,4 +162,35 @@ test('the indicator shows the attempt as its label and the cause beside it', () 
   assert.ok(detail.classList.contains('truncate'));
   assert.ok(detail.classList.contains('pointer-events-auto'), 'the detail accepts hover inside the noninteractive indicator');
   assert.ok(container.querySelector('button[aria-label="Stop"]'), 'the waiting turn can still be stopped');
+});
+
+test('a later turn can replay a missed clear after a higher sequence in the previous turn', () => {
+  const { dispatch, activity, lastSeqRef } = renderLiveActivity();
+  dispatch({ kind: 'complete', exitCode: 0, seq: 42 });
+  dispatch({ kind: 'status', text: 'Reconnecting 2/5', statusDetail: OVERLOADED, seq: 2 });
+  const cursor = lastSeqRef.current.get(SESSION);
+  assert.equal(cursor, 2);
+  // chat.subscribe only replays events strictly above the supplied cursor.
+  const clear = { kind: 'status', clearStatus: true, seq: 3 };
+  if (clear.seq > cursor) dispatch(clear);
+  assert.equal(activity()?.statusText, null);
+  assert.equal(activity()?.statusDetail, null);
+});
+
+test('a persistent polite status announces changed causes without the elapsed counter or rotating words', () => {
+  const base = { canInterrupt: true, startedAt: Date.now(), statusText: null };
+  const { container, rerender } = render(<ActivityIndicator activity={base} />);
+  const status = container.querySelector('[role="status"]');
+  assert.ok(status, 'the live region exists before a retry');
+  assert.equal(status.getAttribute('aria-live'), 'polite');
+  assert.equal(status.textContent, '');
+  for (const cause of [OVERLOADED, 'Connection lost']) {
+    rerender(<ActivityIndicator activity={{ ...base, statusText: 'Reconnecting 2/5', statusDetail: cause }} />);
+    assert.equal(container.querySelector('[role="status"]'), status);
+    assert.equal(status.textContent, `Reconnecting 2/5… ${cause}`);
+    const counter = container.querySelector('.tabular-nums');
+    assert.ok(counter && !status.contains(counter));
+  }
+  rerender(<ActivityIndicator activity={base} />);
+  assert.equal(status.textContent, '');
 });

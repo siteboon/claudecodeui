@@ -50,7 +50,7 @@ type UseChatRealtimeHandlersArgs = {
    */
   accumulatedStreamsRef: MutableRefObject<Map<string, string>>;
   /**
-   * Highest live `seq` observed per session. Essential for reconnect catch-up:
+   * Live `seq` for the current run per session. Essential for reconnect catch-up:
    * `chat.subscribe` sends this value as `lastSeq` so the server replays only
    * the events this client actually missed. Written here on every sequenced
    * frame; read wherever a `chat.subscribe` is sent (session open, reconnect).
@@ -170,7 +170,10 @@ export function useChatRealtimeHandlers({
       // Record replay progress for every sequenced live event.
       if (sid && typeof msg.seq === 'number') {
         const known = lastSeqRef.current.get(sid) ?? 0;
-        if (msg.seq > known) {
+        // The registry restarts numbering each turn. A Codex status can be
+        // the first frame we see in a new run. Its clear must be replayable
+        // even if the previous turn had a higher sequence number.
+        if (msg.seq > known || (msg.provider === 'codex' && msg.kind === 'status')) {
           lastSeqRef.current.set(sid, msg.seq);
         }
       }
