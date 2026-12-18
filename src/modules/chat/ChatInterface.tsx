@@ -298,6 +298,9 @@ function ChatInterface({
     handleVoiceTranscript,
     handleInputChange,
     handleKeyDown,
+    promptSuggestion,
+    applyPromptSuggestion,
+    dismissPromptSuggestion,
     handlePaste,
     handleTextareaClick,
     handleTextareaInput,
@@ -762,6 +765,9 @@ function ChatInterface({
           onInputChange={handleInputChange}
           onTextareaClick={handleTextareaClick}
           onTextareaKeyDown={handleKeyDown}
+          promptSuggestion={promptSuggestion}
+          onUsePromptSuggestion={applyPromptSuggestion}
+          onDismissPromptSuggestion={dismissPromptSuggestion}
           onTextareaPaste={handlePaste}
           onTextareaScrollSync={syncInputOverlayScroll}
           onTextareaInput={handleTextareaInput}

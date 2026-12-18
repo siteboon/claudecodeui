@@ -189,6 +189,10 @@
     "showAllCommands": "Show all commands",
     "clearInput": "Clear input",
     "scrollToBottom": "Scroll to bottom",
+    "promptSuggestion": {
+      "use": "Use suggested prompt (→)",
+      "dismiss": "Dismiss suggestion"
+    },
     "queue": {
       "sendNext": "Queue next message",
       "append": "Add to queued message",
