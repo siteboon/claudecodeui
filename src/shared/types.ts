@@ -1413,7 +1413,7 @@ export type GithubTokenCredential = {
 /** The full set of user-entered values carried across the project-creation wizard's steps, owned by ProjectCreationWizard and passed down to each step. */
 export type WizardFormState = {
   workspacePath: string;
-  githubUrl: string;
+  githubUrls: string[];
   tokenMode: TokenMode;
   selectedGithubToken: string;
   newGithubToken: string;
