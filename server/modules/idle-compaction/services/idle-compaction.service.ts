@@ -46,7 +46,8 @@ type IdleCompactionInput = {
   /** The prompt cache the session's last request wrote, from its transcript. */
   observedCacheTtl: PromptCacheTtl | null;
   busy: boolean;
-  idleMs: number;
+  /** Time since the session's last real request; null when unknown. */
+  idleMs: number | null;
 };
 
 type IdleCompactionDecision = { compact: true } | { compact: false; reason: string };
@@ -80,6 +81,9 @@ export function decideIdleCompaction(input: IdleCompactionInput): IdleCompaction
   if (input.pastPlanLimit) {
     return { compact: false, reason: 'the account is past its plan limit (five-minute cache)' };
   }
+  // Without the last request's time, the cache may already be cold, and a
+  // compaction then costs more than it saves.
+  if (input.idleMs === null) return { compact: false, reason: 'the cache\'s age is unknown' };
   if (input.idleMs > PROMPT_CACHE_TTL_MS - LATE_MARGIN_MS) {
     return { compact: false, reason: 'the cache has already expired' };
   }
@@ -158,8 +162,11 @@ export function createIdleCompactionService(dependencies: IdleCompactionDependen
         observedCacheTtl: usage.promptCacheTtl,
         busy: dependencies.isBusy(sessionId),
         // A settled run does not prove a request touched the cache (a turn
-        // can fail before reaching Claude), so the older of the two counts.
-        idleMs: dependencies.now() - Math.min(settledAt, usage.lastRequestAt ?? settledAt),
+        // can fail before reaching Claude), so the older of the two counts,
+        // and without the request's time the age is unknown.
+        idleMs: typeof usage.lastRequestAt === 'number'
+          ? dependencies.now() - Math.min(settledAt, usage.lastRequestAt)
+          : null,
       });
     if (!decision.compact || userId === null) {
       dependencies.log(`[IdleCompaction] ${sessionId}: skipped, ${decision.compact ? 'no user' : decision.reason}`);

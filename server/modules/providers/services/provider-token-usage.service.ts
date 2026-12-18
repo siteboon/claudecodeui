@@ -236,6 +236,15 @@ function emptyCodexTokenUsage(): TokenUsageResult {
   };
 }
 
+/** The lifetime of the prompt cache a request's usage block says it wrote. */
+function writtenCacheTtl(usage: AnyRecord | null | undefined): '5m' | '1h' | undefined {
+  const written = usage?.cache_creation;
+  if (!written || typeof written !== 'object') return undefined;
+  if (readUsageNumber(written.ephemeral_1h_input_tokens) > 0) return '1h';
+  if (readUsageNumber(written.ephemeral_5m_input_tokens) > 0) return '5m';
+  return undefined;
+}
+
 /**
  * Latest context-window usage from a Claude transcript's already-parsed rows.
  *
@@ -305,10 +314,14 @@ export function summarizeClaudeTokenUsage(
     // The API splits the cache write by lifetime; Claude Code drops to the
     // five-minute cache past the plan limit, on usage credits, or by setting.
     if (typeof entry.timestamp === 'string') lastRequestAt = entry.timestamp;
-    const written = usage.cache_creation;
-    if (written && typeof written === 'object') {
-      if (readUsageNumber(written.ephemeral_1h_input_tokens) > 0) promptCacheTtl = '1h';
-      else if (readUsageNumber(written.ephemeral_5m_input_tokens) > 0) promptCacheTtl = '5m';
+    // A request that only read the cache refreshed the entry an earlier one
+    // wrote, so the lifetime comes from the newest write, within the current
+    // conversation (a compaction starts a new cache).
+    for (let older = index; older >= 0 && !promptCacheTtl; older -= 1) {
+      const row = entries[older];
+      if (row?.type === 'system' && row.subtype === 'compact_boundary') break;
+      if (row?.isSidechain === true || row?.type !== 'assistant') continue;
+      promptCacheTtl = writtenCacheTtl(row.message?.usage);
     }
     break;
   }

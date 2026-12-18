@@ -403,3 +403,21 @@ test('the newest main-thread request\'s time is reported', () => {
   ], '200000');
   assert.equal(usage.lastRequestAt, '2026-12-18T10:00:00.000Z');
 });
+
+test('a newest request that only read the cache keeps the lifetime of the last write', () => {
+  const row = (cacheCreation: Record<string, number> | null, extra: Record<string, unknown> = {}) => ({
+    type: 'assistant',
+    ...extra,
+    message: { usage: {
+      input_tokens: 3, cache_read_input_tokens: 4000, cache_creation_input_tokens: cacheCreation ? 80 : 0, output_tokens: 10,
+      ...(cacheCreation ? { cache_creation: cacheCreation } : {}),
+    } },
+  });
+  const readOnly = row({ ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 });
+  const wrote5m = row({ ephemeral_5m_input_tokens: 80, ephemeral_1h_input_tokens: 0 });
+  const subagent1h = row({ ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 80 }, { isSidechain: true });
+  assert.equal(summarizeClaudeTokenUsage([wrote5m, subagent1h, readOnly], '200000').promptCacheTtl, '5m');
+  // Not across a compaction: the conversation after it has its own cache.
+  const boundary = { type: 'system', subtype: 'compact_boundary' };
+  assert.equal(summarizeClaudeTokenUsage([wrote5m, boundary, readOnly], '200000').promptCacheTtl, undefined);
+});

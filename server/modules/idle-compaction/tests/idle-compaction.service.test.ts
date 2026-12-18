@@ -40,6 +40,7 @@ test('each switch and condition can stop it', () => {
     ['a five-minute cache written by the last request', { observedCacheTtl: '5m' }],
     ['a forced five-minute cache in settings env over the host env', { claudeSettings: { env: { FORCE_PROMPT_CACHING_5M: '1' } }, env: { FORCE_PROMPT_CACHING_5M: '0' } }],
     ['a timer that fired late', { idleMs: 59.5 * MINUTE }],
+    ['an unknown cache age', { idleMs: null }],
     ['a busy session', { busy: true }],
     ['a small context', { contextTokens: 120_000 }],
     ['an unknown context size', { contextTokens: null }],
@@ -71,6 +72,7 @@ test('an explicit one-hour cache overrides a five-minute setting', () => {
 /** A service with a hand-driven clock and timers. */
 function harness(overrides: Partial<Parameters<typeof createIdleCompactionService>[0]> = {}) {
   let now = 0;
+  let lastRequestAt = 0;
   const timers = new Map<number, { run: () => void; at: number }>();
   let nextId = 1;
   const compactions: Array<[string, number]> = [];
@@ -85,7 +87,8 @@ function harness(overrides: Partial<Parameters<typeof createIdleCompactionServic
     isPastPlanLimit: () => false,
     readClaudeSettings: () => ({}),
     env: {},
-    getContextUsage: async () => ({ tokens: 300_000, promptCacheTtl: null }),
+    // By default the transcript's last request is the latest settled turn.
+    getContextUsage: async () => ({ tokens: 300_000, promptCacheTtl: null, lastRequestAt }),
     isBusy: () => false,
     runCompaction: async (sessionId, userId) => { compactions.push([sessionId, userId]); },
     log: (message) => { logs.push(message); },
@@ -98,6 +101,8 @@ function harness(overrides: Partial<Parameters<typeof createIdleCompactionServic
     }
     await new Promise((resolve) => { setImmediate(resolve); });
   };
+  const settle = service.handleRunSettled;
+  service.handleRunSettled = (sessionId: string) => { lastRequestAt = now; settle(sessionId); };
   return { service, timers, compactions, logs, advance };
 }
 
@@ -139,7 +144,7 @@ test('the compaction turn itself does not arm another timer; the next real turn 
 });
 
 test('a skipped session is not compacted and says why', async () => {
-  const { service, compactions, logs, advance } = harness({ getContextUsage: async () => ({ tokens: 50_000, promptCacheTtl: null }) });
+  const { service, compactions, logs, advance } = harness({ getContextUsage: async () => ({ tokens: 50_000, promptCacheTtl: null, lastRequestAt: 0 }) });
   service.handleRunSettled('s1');
   await advance(54 * MINUTE);
   assert.deepEqual(compactions, []);
@@ -284,4 +289,14 @@ test('a turn that settled without a request does not make an old cache look fres
   await advance(54 * MINUTE);
   assert.deepEqual(compactions, []);
   assert.match(logs.join('\n'), /already expired/);
+});
+
+test('a session whose last request time is unknown is not compacted', async () => {
+  const { service, compactions, logs, advance } = harness({
+    getContextUsage: async () => ({ tokens: 300_000, promptCacheTtl: '1h' }),
+  });
+  service.handleRunSettled('s1');
+  await advance(54 * MINUTE);
+  assert.deepEqual(compactions, []);
+  assert.match(logs.join('\n'), /age is unknown/);
 });
