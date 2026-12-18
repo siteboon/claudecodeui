@@ -477,9 +477,17 @@ export function useChatRealtimeHandlers({
             if (sid === activeViewSessionId) {
               setTokenBudget(msg.tokenBudget as Record<string, unknown>);
             }
+          } else if (msg.clearStatus === true && sid) {
+            // The run produces again: restore the default label, but never
+            // revive a session whose response has already ended.
+            const activity = getSessionActivity?.(sid);
+            if (activity && !activity.background && activity.statusText !== null) {
+              onSessionProcessing?.(sid, { statusText: null });
+            }
           } else if (msg.text && sid) {
             onSessionProcessing?.(sid, {
               statusText: msg.text as string,
+              statusDetail: typeof msg.statusDetail === 'string' ? msg.statusDetail : null,
               canInterrupt: msg.canInterrupt !== false,
             });
           }

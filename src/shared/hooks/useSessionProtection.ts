@@ -20,6 +20,7 @@ const backgroundTasksKey = (tasks: readonly BackgroundTaskSummary[] | undefined)
 
 const sessionActivitiesMatch = (left: SessionActivity, right: SessionActivity): boolean =>
   left.statusText === right.statusText
+  && (left.statusDetail ?? null) === (right.statusDetail ?? null)
   && left.canInterrupt === right.canInterrupt
   && left.startedAt === right.startedAt
   && Boolean(left.background) === Boolean(right.background)
@@ -74,9 +75,12 @@ export function useSessionProtection() {
       // its own clock: the stale idle-ack guard compares against it, and the
       // tasks' start is not when this response began.
       const continuing = existing && !existing.background ? existing : undefined;
+      // The detail belongs to its status line: a new line replaces or clears it.
       const next: SessionActivity = {
         statusText:
           activity?.statusText !== undefined ? activity.statusText : continuing?.statusText ?? null,
+        statusDetail:
+          activity?.statusText !== undefined ? activity.statusDetail ?? null : continuing?.statusDetail ?? null,
         canInterrupt: activity?.canInterrupt ?? continuing?.canInterrupt ?? true,
         startedAt: continuing?.startedAt ?? Date.now(),
         // The tasks keep running under the new turn; they are reported again
@@ -87,6 +91,7 @@ export function useSessionProtection() {
       if (
         continuing
         && continuing.statusText === next.statusText
+        && (continuing.statusDetail ?? null) === next.statusDetail
         && continuing.canInterrupt === next.canInterrupt
       ) {
         return prev;
@@ -191,6 +196,9 @@ export function useSessionProtection() {
         updated.set(sessionId, {
           statusText:
             snapshot.statusText !== undefined ? snapshot.statusText : existing?.statusText ?? null,
+          // Snapshots carry no detail; keep it only while the status line is kept.
+          statusDetail:
+            snapshot.statusText !== undefined ? null : existing?.statusDetail ?? null,
           canInterrupt: snapshot.canInterrupt ?? existing?.canInterrupt ?? true,
           startedAt: snapshotStartedAt ?? existing?.startedAt ?? now,
           ...(snapshot.background ? { background: true } : {}),

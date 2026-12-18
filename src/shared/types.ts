@@ -208,6 +208,8 @@ export type BackgroundTaskSummary = {
 export type SessionActivity = {
   /** Provider-supplied status line; null renders the default activity label. */
   statusText: string | null;
+  /** Secondary line for `statusText`, such as why a provider is reconnecting; cleared with it. */
+  statusDetail?: string | null;
   canInterrupt: boolean;
   /**
    * When this request was first marked as processing (client clock). Drives
@@ -231,7 +233,7 @@ export type SessionActivityMap = ReadonlyMap<string, SessionActivity>;
 /** Marks a session as producing a response; call it as soon as a send is dispatched so the UI reacts immediately. */
 export type MarkSessionProcessing = (
   sessionId?: string | null,
-  activity?: { statusText?: string | null; canInterrupt?: boolean },
+  activity?: { statusText?: string | null; statusDetail?: string | null; canInterrupt?: boolean },
 ) => void;
 
 /** Marks a session's response as finished; `ifStartedBefore` lets a late acknowledgement clear only a stale run. Leaves background-only work alone, which it says nothing about. */
@@ -638,6 +640,10 @@ export type NormalizedMessage = {
   toolUseResult?: unknown;
   isError?: boolean;
   text?: string;
+  /** Secondary line for a `status` frame's text, such as the cause of a provider reconnect. */
+  statusDetail?: string;
+  /** Set on a `status` frame that ends a transient activity line while the run continues. */
+  clearStatus?: boolean;
   tokens?: number;
   canInterrupt?: boolean;
   tokenBudget?: unknown;

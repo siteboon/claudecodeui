@@ -654,6 +654,16 @@ export type NormalizedMessage = {
   };
   isError?: boolean;
   text?: string;
+  /**
+   * Secondary line for a `status` frame's activity text, such as the cause a
+   * provider gave for reconnecting. Display-only; replaced by the next status.
+   */
+  statusDetail?: string;
+  /**
+   * Set on a `status` frame that ends a transient activity line (a reconnect or
+   * stream resume) once the run produces again. The run itself continues.
+   */
+  clearStatus?: boolean;
   tokens?: number;
   canInterrupt?: boolean;
   requestId?: string;
