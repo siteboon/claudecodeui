@@ -278,6 +278,12 @@
       "section": "Sidebar",
       "label": "Keep projects expanded",
       "description": "Open several projects together and remember them after reloading."
+    },
+    "chatFont": {
+      "section": "Chat",
+      "label": "Message font",
+      "description": "A font installed on this device, for example \"Microsoft YaHei\". Add fallbacks after commas. Leave empty for the default. Code keeps its monospace font.",
+      "placeholder": "Default"
     }
   },
   "mcpForm": {
