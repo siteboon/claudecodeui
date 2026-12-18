@@ -120,8 +120,8 @@ export function buildTranscriptMarkdown(input: BuildTranscriptMarkdownInput): st
       continue;
     }
 
-    if (message.type === 'error') {
-      sections.push('### Error', '', codeBlock(readString(message.content)));
+    if (message.type === 'error' || message.type === 'warning') {
+      sections.push(message.type === 'warning' ? '### Warning' : '### Error', '', codeBlock(readString(message.content)));
       continue;
     }
 
