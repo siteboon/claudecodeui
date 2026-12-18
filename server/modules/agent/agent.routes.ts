@@ -3,9 +3,10 @@ import path from 'path';
 
 import express from 'express';
 
+import { normalizeProjectPath } from '@/shared/index.js';
 import type { ProviderRunFunction } from '@/shared/types.js';
 
-import { normalizeProjectPath } from '../../shared/utils.js';
+import { filterSessionMessages } from './agent-messages.service.js';
 
 /** The providers an Agent API run can start: the ones with a runtime and a model catalog. */
 const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode'];
@@ -53,9 +54,20 @@ type AgentRouterDependencies = {
     getSessionById(sessionId: string): AgentSessionRow | null;
     getSessionByProviderSessionId(providerSessionId: string): AgentSessionRow | null;
     createAppSession(provider: string, projectPath: string, initialMessage: string): { sessionId: string };
+    fetchHistory?: (
+      sessionId: string,
+      options?: { limit?: number | null; offset?: number },
+    ) => Promise<{ messages: unknown[]; total: number; hasMore: boolean; offset: number; limit: number | null }>;
   };
   /** The live-run registry the chat socket uses; registering here is what puts an API run on the running-sessions list. */
-  runs: Pick<typeof import('../websocket/index.js').chatRunRegistry, 'startRun' | 'completeRunIfCurrent' | 'isProcessing'>;
+  runs: Pick<typeof import('../websocket/index.js').chatRunRegistry, 'startRun' | 'completeRunIfCurrent' | 'isProcessing'> & {
+    getRun?: typeof import('../websocket/index.js').chatRunRegistry.getRun;
+  };
+  /** Optional provider runtime controls for aborting active runs and inspecting pending interactive approvals. */
+  runtime?: {
+    abort(provider: string, sessionId: string): Promise<boolean>;
+    getPendingApprovalsForSession(sessionId: string): unknown[];
+  };
   queryClaude: ProviderRunFunction;
   queryCursor: ProviderRunFunction;
   queryCodex: ProviderRunFunction;
@@ -80,6 +92,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
   const providerModelsService = dependencies.models;
   const sessionGateway = dependencies.sessions;
   const runRegistry = dependencies.runs;
+  const runtimeGateway = dependencies.runtime;
   const queryClaudeSDK = dependencies.queryClaude;
   const spawnCursor = dependencies.queryCursor;
   const queryCodex = dependencies.queryCodex;
@@ -903,13 +916,20 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    * probing with failing requests. Same API-key authentication as POST /api/agent.
    */
   router.get('/capabilities', validateExternalApiKey, (_req, res) => {
-    res.json({ permissionModes: AGENT_PERMISSION_MODES, unattended: true, sessionStatus: true });
+    res.json({
+      permissionModes: AGENT_PERMISSION_MODES,
+      unattended: true,
+      sessionStatus: true,
+      sessionAbort: true,
+      sessionMessages: true,
+      needsInput: true,
+    });
   });
 
   /**
    * Whether a session has a run in progress, by app or provider-native id — what POST /api/agent answers
    * with 409, without starting anything. Lets a caller that lost track of a run (e.g. after a restart)
-   * tell a session that is still working from one that stopped.
+   * tell a session that is still working from one that stopped, and whether it is waiting on a user approval.
    */
   router.get('/sessions/:sessionId', validateExternalApiKey, (req, res) => {
     const id = String(req.params.sessionId);
@@ -917,12 +937,102 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
     if (!row) {
       return res.status(404).json({ error: `Session "${id}" was not found` });
     }
+    const pendingApprovals = runtimeGateway?.getPendingApprovalsForSession?.(row.session_id) ?? [];
     res.json({
       sessionId: row.session_id,
       providerSessionId: row.provider_session_id ?? null,
       provider: row.provider,
       processing: runRegistry.isProcessing(row.session_id),
+      needsInput: pendingApprovals.length > 0,
+      pendingApprovalCount: pendingApprovals.length,
     });
+  });
+
+  /**
+   * Aborts an active run for a session using the same cancellation path as WebSocket `chat.abort`.
+   * Idempotent when the session is already idle.
+   */
+  router.post('/sessions/:sessionId/abort', validateExternalApiKey, async (req, res) => {
+    const id = String(req.params.sessionId);
+    const row = sessionGateway.getSessionById(id) ?? sessionGateway.getSessionByProviderSessionId(id);
+    if (!row) {
+      return res.status(404).json({ error: `Session "${id}" was not found` });
+    }
+    const activeRun = runRegistry.getRun?.(row.session_id);
+    if (!activeRun || activeRun.status !== 'running') {
+      return res.json({ sessionId: row.session_id, aborted: false, wasProcessing: false });
+    }
+    if (!runtimeGateway?.abort) {
+      return res.status(501).json({ error: 'Session abort is not configured on this server' });
+    }
+    try {
+      const success = await runtimeGateway.abort(activeRun.provider, row.session_id);
+      // Only mark the run complete when cancellation succeeded; if the provider
+      // returns false (e.g. Claude's interrupt() failed), the run is still active.
+      if (success) {
+        runRegistry.completeRunIfCurrent(activeRun, {
+          exitCode: 0,
+          aborted: true,
+        });
+      }
+      return res.json({ sessionId: row.session_id, aborted: Boolean(success), wasProcessing: true });
+    } catch (error) {
+      return res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to abort session' });
+    }
+  });
+
+  /**
+   * Returns filtered visible text messages (and optional compact tool summaries) for a session.
+   * Tail-paginated: offset=0 returns the newest `limit` messages in chronological order.
+   */
+  router.get('/sessions/:sessionId/messages', validateExternalApiKey, async (req, res) => {
+    const id = String(req.params.sessionId);
+    const row = sessionGateway.getSessionById(id) ?? sessionGateway.getSessionByProviderSessionId(id);
+    if (!row) {
+      return res.status(404).json({ error: `Session "${id}" was not found` });
+    }
+    if (!sessionGateway.fetchHistory) {
+      return res.status(501).json({ error: 'Session history reading is not configured on this server' });
+    }
+    const rawLimit = req.query.limit;
+    const rawOffset = req.query.offset;
+    let limit = 50;
+    if (rawLimit !== undefined) {
+      const parsed = Number(rawLimit);
+      if (!Number.isInteger(parsed) || parsed < 1) {
+        return res.status(400).json({ error: 'limit must be a positive integer' });
+      }
+      limit = Math.min(200, parsed);
+    }
+    let offset = 0;
+    if (rawOffset !== undefined) {
+      const parsed = Number(rawOffset);
+      if (!Number.isInteger(parsed) || parsed < 0) {
+        return res.status(400).json({ error: 'offset must be a non-negative integer' });
+      }
+      offset = parsed;
+    }
+    const includeToolSummary = req.query.includeToolSummary === '1' || req.query.includeToolSummary === 'true';
+    try {
+      const history = await sessionGateway.fetchHistory(row.session_id, { limit: null, offset: 0 });
+      const filtered = filterSessionMessages(Array.isArray(history?.messages) ? history.messages : [], includeToolSummary);
+      const total = filtered.length;
+      const end = Math.max(0, total - offset);
+      const start = Math.max(0, end - limit);
+      const page = filtered.slice(start, end);
+      return res.json({
+        sessionId: row.session_id,
+        providerSessionId: row.provider_session_id ?? null,
+        provider: row.provider,
+        messages: page,
+        total,
+        offset,
+        limit,
+        hasMore: start > 0,
+      });
+    } catch (error) {
+      return res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load session messages' });
+    }
   });
 
   router.post('/', validateExternalApiKey, async (req, res) => {
