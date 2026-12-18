@@ -25,6 +25,7 @@ type ProjectMainState = Pick<
   | 'newSessionTrigger'
   | 'registerOptimisticSession'
   | 'handleProjectSelect'
+  | 'handleNewSession'
   | 'refreshProjectsSilently'
   | 'renameSession'
 > & {
@@ -100,6 +101,7 @@ export function ProjectsStateProvider({
       newSessionTrigger: state.newSessionTrigger,
       registerOptimisticSession: state.registerOptimisticSession,
       handleProjectSelect: state.handleProjectSelect,
+      handleNewSession: state.handleNewSession,
       refreshProjectsSilently: state.refreshProjectsSilently,
       renameSession: state.renameSession,
       routeSessionId: sessionId ?? null,
@@ -108,6 +110,7 @@ export function ProjectsStateProvider({
       sessionId,
       state.activeTab,
       state.externalMessageUpdate,
+      state.handleNewSession,
       state.handleProjectSelect,
       state.isLoadingProjects,
       state.newSessionTrigger,

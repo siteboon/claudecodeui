@@ -371,6 +371,14 @@
     "forkFromHere": "ここから分岐",
     "answeredBy": "{{model}} が回答"
   },
+  "quote": {
+    "reply": "返信で引用",
+    "replyInNewSession": "新しいセッションで引用",
+    "copy": "コピー",
+    "menuLabel": "選択テキストの操作",
+    "goToSource": "引用元のメッセージへ移動",
+    "untitledSource": "以前のセッション"
+  },
   "composer": {
     "reasoning": "推論",
     "model": "モデル",

@@ -196,6 +196,13 @@
       }
     }
   },
+  "keepAwake": {
+    "title": "Garder éveillé l'ordinateur exécutant CloudCLI pendant que les agents travaillent",
+    "description": "Empêche l'ordinateur qui exécute CloudCLI de se mettre en veille de lui-même pendant qu'un agent travaille, y compris lorsqu'il attend votre réponse ou l'approbation d'un outil, afin que les longues exécutions ne soient pas interrompues. Fermer le capot d'un ordinateur portable peut toujours le mettre en veille.",
+    "unsupported": "Non disponible sur l'ordinateur qui exécute CloudCLI. Sous Linux, systemd (systemd-inhibit) est nécessaire ; WSL n'est pas pris en charge.",
+    "loadFailed": "Impossible de charger ce paramètre.",
+    "saveFailed": "Impossible d'enregistrer ce paramètre. Veuillez réessayer."
+  },
   "appearanceSettings": {
     "darkMode": {
       "label": "Mode sombre",
