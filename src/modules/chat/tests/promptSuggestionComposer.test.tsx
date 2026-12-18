@@ -46,8 +46,9 @@ vi.mock('@/shared/api', () => {
   };
 });
 
-const renderComposer = (sendMessage: ReturnType<typeof vi.fn>, provider: LLMProvider = 'claude') => renderHook(
+const renderComposer = (sendMessage: ReturnType<typeof vi.fn>, provider: LLMProvider = 'claude', routeSessionId: string | null = null) => renderHook(
   () => useChatComposerState({
+    routeSessionId,
     selectedProject: PROJECT,
     selectedSession: SESSION,
     currentSessionId: SESSION.id,
@@ -174,4 +175,11 @@ test('other providers get no suggestion and do not ask for one', async () => {
   await act(async () => { view.result.current.handleKeyDown(keyEvent('Enter').event); });
   await waitFor(() => assert.equal(sendMessage.mock.calls.length, 1));
   assert.equal((sendMessage.mock.calls[0][0] as { options: { promptSuggestions?: boolean } }).options.promptSuggestions, false);
+});
+
+test('no suggestion while the route already names another session', async () => {
+  const view = renderComposer(vi.fn(), 'claude', 'session-being-opened');
+  await act(async () => { await Promise.resolve(); });
+  assert.equal(view.result.current.promptSuggestion, null);
+  assert.equal(sessionPromptSuggestion.mock.calls.length, 0);
 });

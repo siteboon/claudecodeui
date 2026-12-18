@@ -139,9 +139,11 @@ test('the process waits for the suggestion, forwards it, keeps it and is then le
     await waitFor(() => sent.some((message) => message.kind === 'complete'));
     await settle();
     assert.equal(script.released(), false, 'stdin stays open for the suggestion');
+    assert.equal(promptSuggestionsService.isPending(SESSION_ID), true, 'a reader opening now is told to ask again');
 
     script.emit(suggestion('  Now add tests  '));
     await waitFor(() => script.released());
+    assert.equal(promptSuggestionsService.isPending(SESSION_ID), false);
 
     const forwarded = sent.filter((message) => message.kind === 'prompt_suggestion');
     assert.equal(forwarded.length, 1);
@@ -159,6 +161,7 @@ test('without a suggestion the process is let go after the grace period', async 
     assert.equal(script.released(), false);
     await waitFor(() => script.released());
     assert.equal(sent.filter((message) => message.kind === 'prompt_suggestion').length, 0);
+    assert.equal(promptSuggestionsService.isPending(SESSION_ID), false, 'the wait is over');
   }, 150);
 });
 

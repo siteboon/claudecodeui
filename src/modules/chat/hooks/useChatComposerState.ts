@@ -421,7 +421,12 @@ export function useChatComposerState({
   const {
     suggestion: promptSuggestion,
     dismiss: dismissPromptSuggestion,
-  } = usePromptSuggestion(sessionKey, provider === 'claude');
+  } = usePromptSuggestion(
+    // While the route already names another session than the one the composer
+    // is bound to, the bound session's suggestion would land in the wrong draft.
+    routeSessionId && routeSessionId !== sessionKey ? null : sessionKey,
+    provider === 'claude',
+  );
   const applyPromptSuggestion = useCallback(() => {
     if (!promptSuggestion) return;
     setInputFromHistory(promptSuggestion);

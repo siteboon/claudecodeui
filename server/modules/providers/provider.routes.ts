@@ -1053,7 +1053,11 @@ router.get(
   '/sessions/:sessionId/prompt-suggestion',
   asyncHandler(async (req: Request, res: Response) => {
     const sessionId = parseSessionId(req.params.sessionId);
-    res.json(createApiSuccessResponse({ suggestion: promptSuggestionsService.get(sessionId) }));
+    res.json(createApiSuccessResponse({
+      suggestion: promptSuggestionsService.get(sessionId),
+      // The turn just ended and its suggestion may still come: ask again shortly.
+      pending: promptSuggestionsService.isPending(sessionId),
+    }));
   }),
 );
 

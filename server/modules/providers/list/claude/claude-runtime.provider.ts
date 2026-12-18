@@ -1635,8 +1635,10 @@ async function queryClaudeSDK(
           // alive: wait for it (it releases stdin as soon as it arrives) or give
           // up after the grace period.
           if (promptSuggestionTimer) clearTimeout(promptSuggestionTimer);
+          if (sessionId) promptSuggestionsService.markPending(sessionId);
           promptSuggestionTimer = setTimeout(() => {
             promptSuggestionTimer = null;
+            if (sessionId) promptSuggestionsService.clearPending(sessionId);
             maybeReleasePromptStream();
           }, context.promptSuggestionGraceMs ?? PROMPT_SUGGESTION_GRACE_MS);
           promptSuggestionTimer.unref?.();
