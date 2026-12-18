@@ -775,7 +775,7 @@ test('a custom model the CLI settings do not allow is neither listed nor added',
     resolveProvider: () => ({
       models: {
         getSupportedModels: async () => createModels('default'),
-        filterAllowedModels: async (options) => options.filter((option) => !(opusDenied && option.value.includes('opus'))),
+        readModelFilter: async () => (options) => options.filter((option) => !(opusDenied && option.value.includes('opus'))),
         getCurrentActiveModel: async () => buildDefaultProviderCurrentActiveModel(createModels('default')),
       },
     }),
@@ -806,4 +806,28 @@ test('a custom model the CLI settings do not allow is neither listed nor added',
   // The stored row was only left out, and returns with the restriction gone.
   opusDenied = false;
   assert.deepEqual(await listed(), [opus.value]);
+});
+
+test('two custom models deleted at the same moment do not become each other\'s fallback', async () => {
+  const catalog = createCatalogStore();
+  const service = createProviderModelsService({
+    catalog,
+    sessions: createSessionStore(),
+    settings: createSettingsStore(),
+    resolveProvider: () => ({
+      models: {
+        getSupportedModels: async () => createModels('default'),
+        readModelFilter: async () => (options) => options,
+        getCurrentActiveModel: async () => buildDefaultProviderCurrentActiveModel(createModels('default')),
+      },
+    }),
+  });
+  await service.setCustomModelsOnly('claude', true);
+  const { model: first } = await service.createCustomModel('claude', { model: 'First', id: 'first' });
+  const { model: second } = await service.createCustomModel('claude', { model: 'Second', id: 'second' });
+
+  await Promise.all([first, second].map((model) => service.deleteCustomModel('claude', model.recordId as number)));
+
+  // The second deletion sees the first one done: only the built-in is left.
+  assert.deepEqual(catalog.deleteFallbacks, ['second', 'default']);
 });

@@ -153,14 +153,17 @@ export interface IProviderModels {
   refreshSupportedModels?(): Promise<ProviderModelsDefinition>;
 
   /**
-   * Leaves out the models the provider's own settings do not allow.
+   * Reads the provider's own model restrictions and returns a filter that
+   * leaves out the models they do not allow.
    *
    * `getSupportedModels()` already has them left out. The Providers service
-   * calls this for the user's custom models, so one that names a restricted
-   * model is not offered either. A model the adapter cannot place must be kept.
+   * applies the filter to the user's custom models, so one that names a
+   * restricted model is not offered either. A model the adapter cannot place
+   * must be kept. The filter itself is synchronous, so the service can read
+   * rows, filter them and write in one step that no other request interrupts.
    * Only adapters whose CLI enforces such restrictions implement it: Claude.
    */
-  filterAllowedModels?(options: ProviderModelOption[]): Promise<ProviderModelOption[]>;
+  readModelFilter?(): Promise<(options: ProviderModelOption[]) => ProviderModelOption[]>;
 
   /**
    * Reads the model the provider itself believes one session is running with.

@@ -111,6 +111,17 @@ test('a family alias goes when the denied models leave none of its allowed versi
   assert.ok(values.includes('sonnet'));
 });
 
+test('a family alias stays when a denied ".0" version leaves later ones allowed', () => {
+  const restrictions = { available: ['claude-opus-5'], denied: ['claude-opus-5-0'] };
+
+  const values = allowedValues(restrictions);
+  assert.ok(values.includes('claude-opus-5-5'));
+  assert.ok(!values.includes('claude-opus-5'));
+  assert.ok(values.includes('opus'));
+  // With exact matching the entry allowed Opus 5 alone, so nothing is left.
+  assert.deepEqual(allowedValues({ ...restrictions, match: 'exact' }), ['default']);
+});
+
 test('a denied ".0" version blocks that version alone', () => {
   const values = allowedValues({ denied: ['claude-opus-5-0'] });
 

@@ -207,9 +207,12 @@ export const claudeModelRestrictionsService = {
       }
 
       // The alias resolves to the newest version that may run, so it needs one
-      // the denied models leave over.
+      // the denied models leave over. "claude-opus-5-0" takes only Opus 5 out
+      // of a "claude-opus-5" entry, which with "prefix" still allows Opus 5.5.
+      const leavesLaterVersions = (version: string) => restrictions.match === 'prefix'
+        && !familyEntries(denied).some((entry) => version === entry.version || version.startsWith(`${entry.version}-`));
       return model.version === ''
-        ? versionEntries.some((entry) => !isDenied(entry.version))
+        ? versionEntries.some((entry) => !isDenied(entry.version) || leavesLaterVersions(entry.version))
         : versionEntries.some((entry) => versionIsAllowed(model.version, entry.version, restrictions.match));
     };
 
