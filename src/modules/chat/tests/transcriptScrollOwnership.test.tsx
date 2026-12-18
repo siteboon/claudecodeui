@@ -299,8 +299,14 @@ describe('following a row that grows in place', () => {
    * view resting on the bottom edge and the scroll listener attached.
    */
   async function openStreamingSession() {
+    // An earlier reply first: the row the jumps below go to. It is a reply, and
+    // long enough to be quoted, because a quote is only looked for in replies.
+    const earlier = {
+      ...buildMessage(1, '2025-12-31T23:59:00.000Z'),
+      content: 'You can read the installation guide before running the setup script on the server.',
+    } as NormalizedMessage;
     const prompt = buildMessage(0, '2026-01-01T00:00:00.000Z');
-    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, [prompt]]]);
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, [earlier, prompt]]]);
     const store = createStore(messages);
     const { result, rerender } = await renderChatSessionState({
       session: { id: SESSION_A } as ProjectSession,
@@ -311,7 +317,7 @@ describe('following a row that grows in place', () => {
     (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
 
     const stream = (content: string) => {
-      messages.set(SESSION_A, [prompt, streamedRow(content)]);
+      messages.set(SESSION_A, [earlier, prompt, streamedRow(content)]);
       act(() => {
         rerender({ session: { id: SESSION_A } as ProjectSession });
       });
@@ -406,12 +412,19 @@ describe('following a row that grows in place', () => {
     assert.equal(result.current.isUserScrolledUp, true);
   });
 
-  /** Puts a row into the pane, `fromBottom` px above the bottom edge of the content, and jumps to it. */
-  async function revealRowAbove(session: Awaited<ReturnType<typeof openStreamingSession>>, fromBottom: number) {
+  /**
+   * Puts a row into the pane, `fromBottom` px above the bottom edge of the
+   * content, and jumps to it: directly, or through a quote taken from it.
+   */
+  async function revealRowAbove(
+    session: Awaited<ReturnType<typeof openStreamingSession>>,
+    fromBottom: number,
+    through: 'message' | 'quote' = 'message',
+  ) {
     const { container, result } = session;
-    const prompt = result.current.chatMessages[0];
+    const earlier = result.current.chatMessages[0];
     const row = document.createElement('div');
-    row.setAttribute('data-message-timestamp', String(prompt.timestamp));
+    row.setAttribute('data-message-timestamp', String(earlier.timestamp));
     const scrollIntoView = vi.fn();
     row.scrollIntoView = scrollIntoView;
     row.getBoundingClientRect = () => (
@@ -424,20 +437,30 @@ describe('following a row that grows in place', () => {
     });
 
     await act(async () => {
-      result.current.revealMessage(prompt);
+      if (through === 'message') {
+        result.current.revealMessage(earlier);
+      } else {
+        result.current.revealQuoteSource(String(earlier.content));
+      }
     });
+    // The quote's way there goes through the search jump, which waits a little.
+    for (let waited = 0; waited < 2000 && scrollIntoView.mock.calls.length === 0; waited += 50) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+    }
     assert.equal(scrollIntoView.mock.calls.length, 1);
   }
 
-  it('does not cancel a jump to an earlier row when text streams in before the jump moves', async () => {
+  it.each(['message', 'quote'] as const)('does not cancel a jump to an earlier row (%s) when text streams in before the jump moves', async (through) => {
     const session = await openStreamingSession();
     const { container, result, stream } = session;
     await act(async () => {
       container.userScrollTo(5000 - 500);
     });
-    container.writes.length = 0;
 
-    await revealRowAbove(session, 4000);
+    await revealRowAbove(session, 4000, through);
+    container.writes.length = 0;
     stream('The first words, and more');
     // The smooth scroll starts slowly: one pixel is still on the bottom edge.
     await act(async () => {

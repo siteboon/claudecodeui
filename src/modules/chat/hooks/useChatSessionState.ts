@@ -482,6 +482,20 @@ export function useChatSessionState({
     }
   }, [allMessagesLoaded, scrollToBottom]);
 
+  // Scrolls a row to the middle of the pane, for every jump to a message.
+  // Jumping to an earlier row leaves the bottom on purpose, so it stops the
+  // following at once: the smooth scroll reports its first movement only a
+  // frame or two later, and text streaming in before that would pin the view
+  // back and cancel it.
+  const jumpToRow = useCallback((container: HTMLDivElement, row: HTMLElement) => {
+    const paneTop = container.getBoundingClientRect().top;
+    const rowBox = row.getBoundingClientRect();
+    const rowOffset = rowBox.top + rowBox.height / 2 - paneTop - container.clientHeight / 2;
+    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    if (distanceFromBottom - rowOffset > BOTTOM_REST_TOLERANCE_PX) setIsUserScrolledUp(true);
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, []);
+
   const isNearBottom = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container) return false;
@@ -1018,7 +1032,7 @@ export function useChatSessionState({
         );
 
         if (targetElement) {
-          targetElement.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          jumpToRow(container, targetElement);
           targetElement.classList.add('search-highlight-flash');
           setTimeout(() => targetElement.classList.remove('search-highlight-flash'), 4000);
           searchScrollTimerRef.current = null;
@@ -1242,15 +1256,7 @@ export function useChatSessionState({
       // retries never run.
       const element = container ? findRenderedMessageElement(container, message.timestamp, remaining === 0) : null;
       if (container && element) {
-        // Jumping to an earlier row leaves the bottom on purpose. The smooth
-        // scroll reports its first movement only a frame or two later, and text
-        // streaming in before that would pin the view back and cancel it.
-        const paneTop = container.getBoundingClientRect().top;
-        const rowBox = element.getBoundingClientRect();
-        const rowOffset = rowBox.top + rowBox.height / 2 - paneTop - container.clientHeight / 2;
-        const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
-        if (distanceFromBottom - rowOffset > BOTTOM_REST_TOLERANCE_PX) setIsUserScrolledUp(true);
-        element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        jumpToRow(container, element);
         return;
       }
       if (remaining > 0) {
@@ -1258,7 +1264,7 @@ export function useChatSessionState({
       }
     };
     requestAnimationFrame(() => attempt(10));
-  }, [chatMessages]);
+  }, [chatMessages, jumpToRow]);
 
   // Scrolls to the reply a quote in a later turn was taken from, and flashes
   // it. Goes through the search jump because it needs the same things: the
