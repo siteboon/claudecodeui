@@ -226,6 +226,25 @@ test('migrations add effort columns to an existing provider model table and keep
     // Running the migrations again is a no-op.
     runMigrations(getConnection());
     assert.equal(providerModelsDb.listCustomProviderModels('codex')[0]?.effort, null);
+
+    // Legacy 4-provider CHECK constraint was rebuilt to allow 'antigravity' while preserving indexes and UNIQUE(provider, model_id).
+    const createdAntigravity = providerModelsDb.createCustomProviderModel('antigravity', {
+      id: 'gemini-4-hydrogen',
+      model: 'Gemini 4 Hydrogen',
+    });
+    assert.equal(createdAntigravity.modelId, 'gemini-4-hydrogen');
+
+    assert.throws(() => {
+      providerModelsDb.createCustomProviderModel('antigravity', {
+        id: 'gemini-4-hydrogen',
+        model: 'Duplicate Model',
+      });
+    });
+
+    const indexes = getConnection()
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'provider_models'")
+      .all() as Array<{ name: string }>;
+    assert.ok(indexes.some((idx) => idx.name === 'idx_provider_models_provider_order'));
   } finally {
     closeConnection();
     if (previousDatabasePath === undefined) {

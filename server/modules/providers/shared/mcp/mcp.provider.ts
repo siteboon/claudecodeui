@@ -4,10 +4,10 @@ import type { IProviderMcp } from '@/shared/interfaces.js';
 import type { LLMProvider, McpScope, McpTransport, ProviderMcpServer, UpsertProviderMcpServerInput } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
 
-const resolveWorkspacePath = (workspacePath?: string): string =>
+export const resolveWorkspacePath = (workspacePath?: string): string =>
   path.resolve(workspacePath ?? process.cwd());
 
-const normalizeServerName = (name: string): string => {
+export const normalizeServerName = (name: string): string => {
   const normalized = name.trim();
   if (!normalized) {
     throw new AppError('MCP server name is required.', {
@@ -26,6 +26,7 @@ export abstract class McpProvider implements IProviderMcp {
   protected readonly provider: LLMProvider;
   protected readonly supportedScopes: McpScope[];
   protected readonly supportedTransports: McpTransport[];
+  private readonly mutationQueues = new Map<string, Promise<void>>();
 
   protected constructor(
     provider: LLMProvider,
@@ -35,6 +36,28 @@ export abstract class McpProvider implements IProviderMcp {
     this.provider = provider;
     this.supportedScopes = supportedScopes;
     this.supportedTransports = supportedTransports;
+  }
+
+  protected async withMutationLock<T>(
+    scope: McpScope,
+    workspacePath: string,
+    task: () => Promise<T>,
+  ): Promise<T> {
+    const key = `${this.provider}:${scope}:${workspacePath}`;
+    const previous = this.mutationQueues.get(key) ?? Promise.resolve();
+    const run = previous.then(task, task);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.mutationQueues.set(key, tail);
+    try {
+      return await run;
+    } finally {
+      if (this.mutationQueues.get(key) === tail) {
+        this.mutationQueues.delete(key);
+      }
+    }
   }
 
   async listServers(options?: { workspacePath?: string }): Promise<Record<McpScope, ProviderMcpServer[]>> {
@@ -72,25 +95,27 @@ export abstract class McpProvider implements IProviderMcp {
 
     const workspacePath = resolveWorkspacePath(input.workspacePath);
     const normalizedName = normalizeServerName(input.name);
-    const scopedServers = await this.readScopedServers(scope, workspacePath);
-    scopedServers[normalizedName] = this.buildServerConfig(input);
-    await this.writeScopedServers(scope, workspacePath, scopedServers);
+    return this.withMutationLock(scope, workspacePath, async () => {
+      const scopedServers = await this.readScopedServers(scope, workspacePath);
+      scopedServers[normalizedName] = this.buildServerConfig(input);
+      await this.writeScopedServers(scope, workspacePath, scopedServers);
 
-    return {
-      provider: this.provider,
-      name: normalizedName,
-      scope,
-      transport: input.transport,
-      command: input.command,
-      args: input.args,
-      env: input.env,
-      cwd: input.cwd,
-      url: input.url,
-      headers: input.headers,
-      envVars: input.envVars,
-      bearerTokenEnvVar: input.bearerTokenEnvVar,
-      envHttpHeaders: input.envHttpHeaders,
-    };
+      return {
+        provider: this.provider,
+        name: normalizedName,
+        scope,
+        transport: input.transport,
+        command: input.command,
+        args: input.args,
+        env: input.env,
+        cwd: input.cwd,
+        url: input.url,
+        headers: input.headers,
+        envVars: input.envVars,
+        bearerTokenEnvVar: input.bearerTokenEnvVar,
+        envHttpHeaders: input.envHttpHeaders,
+      };
+    });
   }
 
   async removeServer(
@@ -101,14 +126,16 @@ export abstract class McpProvider implements IProviderMcp {
 
     const workspacePath = resolveWorkspacePath(input.workspacePath);
     const normalizedName = normalizeServerName(input.name);
-    const scopedServers = await this.readScopedServers(scope, workspacePath);
-    const removed = Object.prototype.hasOwnProperty.call(scopedServers, normalizedName);
-    if (removed) {
-      delete scopedServers[normalizedName];
-      await this.writeScopedServers(scope, workspacePath, scopedServers);
-    }
+    return this.withMutationLock(scope, workspacePath, async () => {
+      const scopedServers = await this.readScopedServers(scope, workspacePath);
+      const removed = Object.prototype.hasOwnProperty.call(scopedServers, normalizedName);
+      if (removed) {
+        delete scopedServers[normalizedName];
+        await this.writeScopedServers(scope, workspacePath, scopedServers);
+      }
 
-    return { removed, provider: this.provider, name: normalizedName, scope };
+      return { removed, provider: this.provider, name: normalizedName, scope };
+    });
   }
 
   protected abstract readScopedServers(
