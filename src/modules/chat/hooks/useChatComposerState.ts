@@ -37,6 +37,7 @@ import { escapeRegExp } from '@/modules/chat/utils/chatFormatting';
 import { describeBackgroundTask, ownBackgroundTasks } from '@/modules/chat/utils/backgroundTasks';
 import { useFileMentions } from '@/modules/chat/hooks/useFileMentions';
 import { useInputHistory } from '@/modules/chat/hooks/useInputHistory';
+import { promptSuggestionStore, usePromptSuggestion } from '@/modules/chat/hooks/usePromptSuggestion';
 import { useSlashCommands } from '@/modules/chat/hooks/useSlashCommands';
 import { useAskSideQuestion } from '@/modules/chat/hooks/useSideQuestions';
 
@@ -391,6 +392,22 @@ export function useChatComposerState({
     setInput(value);
     inputValueRef.current = value;
   }, [setInput]);
+  // Claude's predicted next prompt for the viewed session (other providers
+  // have none). Using it only fills the input; the user still sends it.
+  const {
+    suggestion: promptSuggestion,
+    dismiss: dismissPromptSuggestion,
+  } = usePromptSuggestion(sessionKey, provider === 'claude');
+  const applyPromptSuggestion = useCallback(() => {
+    if (!promptSuggestion) return;
+    setInputFromHistory(promptSuggestion);
+    const textarea = textareaRef.current;
+    if (textarea) {
+      textarea.focus();
+      textarea.setSelectionRange(promptSuggestion.length, promptSuggestion.length);
+    }
+  }, [promptSuggestion, setInputFromHistory]);
+
   const { recordSentMessage, handleHistoryKeyDown } = useInputHistory({
     setInput: setInputFromHistory,
     textareaRef,
@@ -810,6 +827,9 @@ export function useChatComposerState({
       toolsSettings,
       skipPermissions: toolsSettings?.skipPermissions || false,
       sessionSummary: getNotificationSessionSummary(selectedSession, currentInput),
+      // Asks the runtime to wait briefly after the turn for Claude's predicted
+      // next prompt, which the composer then offers above the input.
+      promptSuggestions: provider === 'claude',
     };
   }, [
     currentProviderEffort,
@@ -1505,6 +1525,9 @@ export function useChatComposerState({
           attachments: uploadedAttachments,
         },
       });
+      // The new turn makes the session's suggestion stale (the server drops
+      // its copy when the turn starts).
+      promptSuggestionStore.set(targetSessionId, null);
       // Only this send's edit: an edit begun in another chat during the upload stays.
       setEditingAnchorId((current) => (current === editingAnchorId ? null : current));
 
@@ -1795,6 +1818,19 @@ export function useChatComposerState({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      // → in an empty input takes the prompt suggestion (Tab already cycles
+      // the permission mode here, and → has nothing to move past).
+      if (
+        event.key === 'ArrowRight'
+        && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+        && promptSuggestion
+        && !inputValueRef.current
+      ) {
+        event.preventDefault();
+        applyPromptSuggestion();
+        return;
+      }
+
       if (event.key === 'Enter') {
         const endedJustNow =
           performance.now() - lastCompositionEndAtRef.current < SAFARI_IME_RACE_WINDOW_MS;
@@ -1854,6 +1890,8 @@ export function useChatComposerState({
       }
     },
     [
+      applyPromptSuggestion,
+      promptSuggestion,
       askSideQuestionAndClear,
       cyclePermissionMode,
       handleCommandMenuKeyDown,
@@ -2028,6 +2066,9 @@ export function useChatComposerState({
     handleVoiceTranscript,
     handleInputChange,
     handleKeyDown,
+    promptSuggestion,
+    applyPromptSuggestion,
+    dismissPromptSuggestion,
     handlePaste,
     handleTextareaClick,
     handleTextareaInput,
