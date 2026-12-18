@@ -27,7 +27,7 @@ type SessionOptionsProps = {
   onStartEditingSession: (projectId: string, sessionId: string, initialName: string) => void;
   onCancelEditingSession: () => void;
   onSaveEditingSession: (projectId: string, sessionId: string, summary: string, provider: LLMProvider) => void;
-  onArchiveSession: (sessionId: string) => void;
+  onArchiveSession: (sessionId: string, sessionTitle: string) => void;
   onDeleteSession: (sessionId: string, sessionTitle: string) => void;
   /** Bound by the caller, which owns the session object the fork needs. */
   onFork?: () => void;
@@ -196,7 +196,7 @@ export default function SessionOptions({
               label: 'Archive session',
               icon: Archive,
               showDividerBefore: true,
-              onSelect: () => onArchiveSession(sessionId),
+              onSelect: () => onArchiveSession(sessionId, sessionName),
             }, {
               key: 'delete',
               label: 'Delete session',

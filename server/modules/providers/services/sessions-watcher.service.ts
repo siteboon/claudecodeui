@@ -5,6 +5,7 @@ import { promises as fsPromises } from 'node:fs';
 import chokidar, { type FSWatcher } from 'chokidar';
 
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
+import { retryPendingTranscriptErasures } from '@/modules/providers/services/transcript-erasure.service.js';
 import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
 import type { LLMProvider } from '@/shared/types.js';
 
@@ -84,6 +85,16 @@ const PROJECTS_UPDATE_DEBOUNCE_MS = 500;
 const PROJECTS_UPDATE_MAX_WAIT_MS = 2_000;
 
 const watchers: FSWatcher[] = [];
+let erasureTimer: ReturnType<typeof setInterval> | undefined;
+let erasureRetry: Promise<void> | undefined;
+
+function scheduleTranscriptErasureRetry(): void {
+  if (erasureRetry) return;
+  erasureRetry = retryPendingTranscriptErasures().then(() => undefined).catch((error: unknown) => {
+    console.error('[Sessions] Could not load pending transcript erasures:', error);
+  }).finally(() => { erasureRetry = undefined; });
+}
+
 
 type PendingWatcherUpdate = {
   providers: Set<LLMProvider>;
@@ -242,6 +253,9 @@ export async function initializeSessionsWatcher(): Promise<void> {
     prunedOrphans: initialSync.prunedOrphans,
     failures: initialSync.failures,
   });
+  scheduleTranscriptErasureRetry();
+  erasureTimer ??= setInterval(scheduleTranscriptErasureRetry, 60_000);
+  erasureTimer.unref();
 
   for (const { provider, rootPath } of PROVIDER_WATCH_PATHS) {
     try {
@@ -290,6 +304,9 @@ export async function initializeSessionsWatcher(): Promise<void> {
  */
 export async function closeSessionsWatcher(): Promise<void> {
   clearPendingWatcherFlushTimer();
+  clearInterval(erasureTimer);
+  erasureTimer = undefined;
+  await erasureRetry;
 
   await Promise.all(
     watchers.map(async (watcher) => {

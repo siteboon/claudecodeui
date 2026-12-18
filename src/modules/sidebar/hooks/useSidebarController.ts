@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 
-import { api } from '@/shared/api';
+import { ApiRequestError, api, readApiJson } from '@/shared/api';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
 import { usePaletteOps } from '@/modules/command-palette';
-import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, SessionTitleSearchResult, SessionWithProvider, SidebarSearchMode, SidebarSessionSelection } from '@/shared/types';
+import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, PendingSessionRemoval, SessionRemovalPreview, SessionTitleSearchResult, SessionWithProvider, SidebarSearchMode, SidebarSessionSelection } from '@/shared/types';
 import {
   filterProjects,
   getAllSessions,
@@ -45,6 +45,12 @@ type ArchivedProjectsApiPayload = {
   };
 };
 
+type SessionRemovalResult = {
+  sessionIds: string[];
+  activeSessionIds: string[];
+  projectId: string | null;
+};
+
 type RecentConversationsApiPayload = {
   success?: boolean;
   data?: {
@@ -67,7 +73,7 @@ type UseSidebarControllerArgs = {
   onRefresh: () => Promise<void> | void;
   onProjectSelect: (project: Project) => void;
   onSessionSelect: (session: ProjectSession) => void;
-  onSessionDelete?: (sessionId: string) => void;
+  onSessionDelete?: (sessionId: string, activeProjectId?: string) => void;
   onLoadMoreSessions?: (projectId: string) => Promise<void> | void;
   // `projectId` is the DB-assigned identifier; callbacks use that post-migration.
   onProjectDelete?: (projectId: string) => void;
@@ -146,10 +152,13 @@ export function useSidebarController({
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [searchFilter, setSearchFilter] = useState('');
   const [deletingProjects, setDeletingProjects] = useState<Set<string>>(new Set());
-  // The one delete confirmation the sidebar has open. One value because the
+  // The one removal confirmation the sidebar has open. One value because the
   // project and session dialogs are portalled at the same z-index and would
   // otherwise stack. See PendingSidebarDeletion.
   const [pendingDeletion, setPendingDeletion] = useState<PendingSidebarDeletion | null>(null);
+  // Cancels an obsolete preview when the dialog closes or another action opens.
+  const removalPreviewRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => removalPreviewRequest.current?.abort(), []);
   // The one session list currently in bulk-selection mode, with the rows ticked
   // in it. It lives here rather than in the list component because the delete it
   // feeds runs from this hook, and because holding a single selection is what
@@ -904,65 +913,126 @@ export function useSidebarController({
     [paletteOps],
   );
 
-  const showDeleteSessionConfirmation = useCallback(
-    (sessionId: string, sessionTitle: string) => {
-      setPendingDeletion({ kind: 'session', sessionId, sessionTitle });
-    },
-    [],
-  );
+  const reconcileRecentRemoval = useCallback(async (sessionIds: readonly string[]) => {
+    const removed = new Set(sessionIds);
+    // Supersede outstanding pages before they can reinsert deleted rows. Let the
+    // post-removal response own the total instead of subtracting from a refreshed count.
+    setRecentConversations((items) => items.filter((item) => !removed.has(item.sessionId)));
+    await fetchRecentConversationsPage(0, false);
+  }, [fetchRecentConversationsPage]);
 
-  // Shared by archive and permanent delete: the server takes the same route for
-  // both, and either way the session leaves the active lists.
-  const removeSession = useCallback(async (sessionId: string, hardDelete: boolean) => {
+  const applySessionRemoval = useCallback(async ({ sessionIds, activeSessionIds, projectId }: SessionRemovalResult) => {
+    const active = new Set(activeSessionIds);
+    // Reconcile the project's count once for the entire branch, including off-page rows.
+    let projectRefreshRequested = false;
+    sessionIds.forEach((id) => {
+      const refreshProject = !projectRefreshRequested && active.has(id) && projectId;
+      onSessionDelete?.(id, refreshProject ? projectId : undefined);
+      if (refreshProject) projectRefreshRequested = true;
+    });
+    await Promise.all([reconcileRecentRemoval(sessionIds), fetchArchivedSessions()]);
+  }, [fetchArchivedSessions, onSessionDelete, reconcileRecentRemoval]);
+
+  const removeSession = useCallback(async (session: PendingSessionRemoval, includeDescendants = false) => {
+    const { sessionId, hardDelete, preview } = session;
     try {
-      const response = await api.deleteSession(sessionId, hardDelete);
+      const confirmation = preview ? { expectedScope: preview.scope, includeDescendants } : undefined;
+      const response = await api.deleteSession(sessionId, hardDelete, confirmation);
+      const { data } = await readApiJson<{ data: SessionRemovalResult }>(response);
+      await applySessionRemoval(data);
+    } catch (error) {
+      if (error instanceof ApiRequestError) {
+        if (error.code === 'SESSION_REMOVAL_SCOPE_CHANGED' || error.code === 'SESSION_HISTORY_IN_USE') {
+          return 'recheck';
+        }
+        if (error.code === 'SESSION_REMOVAL_CLEANUP_FAILED') {
+          await applySessionRemoval(error.details as SessionRemovalResult);
+          alert(t('deleteConfirmation.removalCleanupFailed'));
+          return;
+        }
+        if (error.code === 'SESSION_BUSY') {
+          alert(t('deleteConfirmation.removalBusy'));
+          return;
+        }
+      }
+      console.error('[Sidebar] Failed to remove session:', error);
+      alert(hardDelete ? t('messages.deleteSessionError') : t('messages.archiveSessionError'));
+    }
+  }, [applySessionRemoval, t]);
 
-      if (response.ok) {
-        onSessionDelete?.(sessionId);
-        // Same gap as rename: nothing refetched the recents feed, so the row the
-        // user just archived stayed in the list. Archiving keeps the session, so
-        // only the non-archived total moves.
-        setRecentConversations((previous) => {
-          const remaining = previous.filter((conversation) => conversation.sessionId !== sessionId);
-          if (remaining.length !== previous.length) {
-            setRecentConversationsTotal((total) => Math.max(0, total - 1));
-          }
-          return remaining;
-        });
-        await fetchArchivedSessions();
+  const requestSessionRemoval = useCallback(async (sessionId: string, sessionTitle: string, hardDelete: boolean) => {
+    removalPreviewRequest.current?.abort();
+    const request = new AbortController();
+    removalPreviewRequest.current = request;
+    const pending: PendingSessionRemoval = {
+      kind: 'session', sessionId, sessionTitle, hardDelete, preview: null, status: 'checking',
+    };
+    setPendingDeletion(pending);
+
+    try {
+      const response = await api.sessionRemovalPreview(sessionId, hardDelete, { signal: request.signal });
+      const { data: preview } = await readApiJson<{ data: SessionRemovalPreview }>(response);
+      if (request.signal.aborted) return;
+
+      const ready: PendingSessionRemoval = { ...pending, status: 'ready', preview };
+      // Keep the one-click archive for a leaf. Only a branch needs a choice.
+      if (!hardDelete && preview.sessionCount === 1 && !preview.singleBlockers.length) {
+        const submitting: PendingSessionRemoval = { ...ready, status: 'submitting' };
+        setPendingDeletion(submitting);
+        if (await removeSession(ready) === 'recheck') {
+          const refreshed = await api.sessionRemovalPreview(sessionId, hardDelete, { signal: request.signal });
+          const { data } = await readApiJson<{ data: SessionRemovalPreview }>(refreshed);
+          if (!request.signal.aborted) setPendingDeletion({ ...ready, preview: data });
+        } else {
+          setPendingDeletion((current) => current === submitting ? null : current);
+        }
       } else {
-        const errorText = await response.text();
-        console.error(`[Sidebar] Failed to ${hardDelete ? 'delete' : 'archive'} session:`, {
-          status: response.status,
-          error: errorText,
-        });
-        alert(hardDelete
-          ? t('messages.deleteSessionFailed')
-          : t('messages.archiveSessionFailed', 'Failed to archive session. Please try again.'));
+        setPendingDeletion(ready);
       }
     } catch (error) {
-      console.error(`[Sidebar] Error ${hardDelete ? 'deleting' : 'archiving'} session:`, error);
-      alert(hardDelete
-        ? t('messages.deleteSessionError')
-        : t('messages.archiveSessionError', 'Error archiving session. Please try again.'));
+      if (request.signal.aborted) return;
+      console.error('[Sidebar] Failed to load session removal preview:', error);
+      setPendingDeletion({ ...pending, status: 'failed' });
+    } finally {
+      if (removalPreviewRequest.current === request) removalPreviewRequest.current = null;
     }
-  }, [fetchArchivedSessions, onSessionDelete, t]);
-
-  // Archiving is reversible from the archive list, so it skips the confirmation
-  // that guards a permanent delete.
-  const archiveSession = useCallback((sessionId: string) => {
-    void removeSession(sessionId, false);
   }, [removeSession]);
 
-  const confirmDeleteSession = useCallback(async () => {
-    if (pendingDeletion?.kind !== 'session') {
-      return;
-    }
+  const showDeleteSessionConfirmation = useCallback((sessionId: string, sessionTitle: string) => {
+    void requestSessionRemoval(sessionId, sessionTitle, true);
+  }, [requestSessionRemoval]);
 
-    const { sessionId } = pendingDeletion;
+  const archiveSession = useCallback((sessionId: string, sessionTitle: string) => {
+    void requestSessionRemoval(sessionId, sessionTitle, false);
+  }, [requestSessionRemoval]);
+
+  const cancelDeletion = useCallback(() => {
+    removalPreviewRequest.current?.abort();
     setPendingDeletion(null);
-    await removeSession(sessionId, true);
-  }, [pendingDeletion, removeSession]);
+  }, []);
+
+  const retrySessionRemoval = useCallback(() => {
+    if (pendingDeletion?.kind === 'session' && pendingDeletion.status === 'failed') {
+      const { sessionId, sessionTitle, hardDelete } = pendingDeletion;
+      void requestSessionRemoval(sessionId, sessionTitle, hardDelete);
+    }
+  }, [pendingDeletion, requestSessionRemoval]);
+
+  const confirmSessionRemoval = useCallback(async (includeDescendants = false) => {
+    if (pendingDeletion?.kind !== 'session' || pendingDeletion.status !== 'ready' || !pendingDeletion.preview) return;
+    const { sessionId, sessionTitle, hardDelete, preview } = pendingDeletion;
+    const blockers = includeDescendants ? preview.branchBlockers : preview.singleBlockers;
+    if (blockers.length || (includeDescendants && preview.sessionCount < 2)) return;
+
+    const submitting: PendingSessionRemoval = { ...pendingDeletion, status: 'submitting' };
+    setPendingDeletion(submitting);
+    const result = await removeSession(pendingDeletion, includeDescendants);
+    if (result === 'recheck') {
+      await requestSessionRemoval(sessionId, sessionTitle, hardDelete);
+    } else {
+      setPendingDeletion((current) => current === submitting ? null : current);
+    }
+  }, [pendingDeletion, removeSession, requestSessionRemoval]);
 
   const setProjectSessionSelection = useCallback((selection: SidebarSessionSelection) => {
     setSessionSelection(selection);
@@ -1025,49 +1095,71 @@ export function useSidebarController({
     }
     sessionIds.forEach((sessionId) => deletingIds.add(sessionId));
 
-    // One request per id: the endpoint deletes a single session, and settling
-    // them all means one failure does not hide the sessions that did go.
-    const outcomes = await Promise.allSettled(
-      sessionIds.map(async (sessionId) => {
-        const response = await api.deleteSession(sessionId, hardDelete);
-        if (!response.ok) {
-          const errorText = await response.text();
-          throw new Error(`status ${response.status}: ${errorText}`);
+    const removeOne = async (sessionId: string) => {
+      const response = await api.deleteSession(sessionId, hardDelete);
+      if (response.ok) return { sessionIds: [sessionId], cleanupFailed: false };
+      try {
+        await readApiJson(response);
+      } catch (error) {
+        if (error instanceof ApiRequestError && error.code === 'SESSION_REMOVAL_CLEANUP_FAILED') {
+          const details = error.details as Partial<SessionRemovalResult> | undefined;
+          if (Array.isArray(details?.sessionIds) && details.sessionIds.includes(sessionId)) {
+            return { sessionIds: details.sessionIds, cleanupFailed: true };
+          }
         }
-        return sessionId;
-      }),
-    );
-    sessionIds.forEach((sessionId) => deletingIds.delete(sessionId));
-
-    const deletedSessionIds: string[] = [];
-    const failedSessionIds: string[] = [];
-    outcomes.forEach((outcome, index) => {
-      if (outcome.status === 'fulfilled') {
-        deletedSessionIds.push(outcome.value);
-      } else {
-        failedSessionIds.push(sessionIds[index]);
-        console.error('[Sidebar] Failed to delete session:', {
-          sessionId: sessionIds[index],
-          error: outcome.reason,
-        });
+        throw error;
       }
-    });
+      throw new Error(`Unexpected deletion response: ${response.status}`);
+    };
+
+    const deleted = new Set<string>();
+    const failed = new Map<string, unknown>();
+    let cleanupFailed = false;
+    let next = sessionIds;
+    try {
+      while (next.length) {
+        const outcomes = await Promise.allSettled(next.map(removeOne));
+        let committed = false;
+        outcomes.forEach((outcome, index) => {
+          const id = next[index];
+          if (outcome.status === 'rejected') {
+            failed.set(id, outcome.reason);
+            return;
+          }
+          committed = true;
+          failed.delete(id);
+          outcome.value.sessionIds.forEach((removedId) => deleted.add(removedId));
+          cleanupFailed ||= outcome.value.cleanupFailed;
+        });
+        // A selected Codex fork may have blocked removal of another selected
+        // session. Retry only once those reported blockers have actually committed.
+        next = committed ? [...failed].flatMap(([id, error]) => {
+          if (!(error instanceof ApiRequestError) || error.code !== 'SESSION_HISTORY_IN_USE') return [];
+          const details = error.details as { blockers?: Array<{ sessionId: string }> } | undefined;
+          const blockers = details?.blockers;
+          return Array.isArray(blockers) && blockers.length > 0 && blockers.every((item) => deleted.has(item.sessionId))
+            ? [id] : [];
+        }) : [];
+      }
+    } finally {
+      sessionIds.forEach((sessionId) => deletingIds.delete(sessionId));
+    }
+    const deletedSessionIds = [...deleted];
+    const failedSessionIds = [...failed.keys()];
+    for (const [sessionId, error] of failed) {
+      console.error('[Sidebar] Failed to delete session:', { sessionId, error });
+    }
 
     if (deletedSessionIds.length > 0) {
-      const deletedIdSet = new Set(deletedSessionIds);
-      deletedSessionIds.forEach((sessionId) => onSessionDelete?.(sessionId));
-      // Same bookkeeping as the single delete, batched: the recents feed is not
-      // refetched here, so the rows that just went are pruned from it by hand.
-      // Counted outside the updater so both updaters stay pure: React may run an
-      // updater twice, which would take the rows off the total twice.
-      const removed = recentConversations.filter((conversation) => deletedIdSet.has(conversation.sessionId)).length;
-      setRecentConversations((previous) =>
-        previous.filter((conversation) => !deletedIdSet.has(conversation.sessionId)),
-      );
-      if (removed > 0) {
-        setRecentConversationsTotal((total) => Math.max(0, total - removed));
-      }
-      await fetchArchivedSessions();
+      const [firstRemoved, ...remainingRemoved] = deletedSessionIds;
+      if (selectionProjectId) onSessionDelete?.(firstRemoved, selectionProjectId);
+      else onSessionDelete?.(firstRemoved);
+      remainingRemoved.forEach((sessionId) => onSessionDelete?.(sessionId));
+      await Promise.all([reconcileRecentRemoval(deletedSessionIds), fetchArchivedSessions()]);
+    }
+
+    if (cleanupFailed) {
+      alert(t('deleteConfirmation.removalCleanupFailed'));
     }
 
     if (failedSessionIds.length > 0) {
@@ -1085,7 +1177,7 @@ export function useSidebarController({
         }),
       );
     }
-  }, [activeSessions, backgroundSessionIds, fetchArchivedSessions, onSessionDelete, pendingDeletion, recentConversations, sessionSelection, t]);
+  }, [activeSessions, backgroundSessionIds, fetchArchivedSessions, onSessionDelete, pendingDeletion, reconcileRecentRemoval, sessionSelection, t]);
 
   const requestProjectDelete = useCallback(
     (project: Project) => {
@@ -1350,7 +1442,9 @@ export function useSidebarController({
     saveProjectName,
     showDeleteSessionConfirmation,
     archiveSession,
-    confirmDeleteSession,
+    cancelDeletion,
+    confirmSessionRemoval,
+    retrySessionRemoval,
     sessionSelection,
     setProjectSessionSelection,
     toggleSessionSelected,

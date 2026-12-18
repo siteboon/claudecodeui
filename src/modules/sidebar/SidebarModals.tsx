@@ -7,6 +7,7 @@ import { Button } from '@/shared/ui';
 import { Settings } from '@/modules/settings';
 import { VersionUpgradeModal } from '@/modules/version-upgrade';
 import type { InstallMode, PendingSidebarDeletion, Project, ReleaseInfo, SettingsProject } from '@/shared/types';
+import { SessionRemovalDialog } from '@/modules/sidebar/modals/SessionRemovalDialog';
 import { normalizeProjectForSettings } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import { ProjectCreationWizard } from '@/modules/project-creation-wizard';
 
@@ -21,8 +22,8 @@ type SidebarModalsProps = {
   pendingDeletion: PendingSidebarDeletion | null;
   onCancelDeletion: () => void;
   onConfirmDeleteProject: (deleteData?: boolean) => void;
-  /** Deletes the pending session permanently; archiving has its own menu item. */
-  onConfirmDeleteSession: () => void;
+  onConfirmSessionRemoval: (includeDescendants: boolean) => void;
+  onRetrySessionRemoval: () => void;
   /** Archives or permanently deletes every session of the pending bulk selection. */
   onConfirmDeleteSessions: (hardDelete?: boolean) => void;
   showVersionModal: boolean;
@@ -59,7 +60,8 @@ export default function SidebarModals({
   pendingDeletion,
   onCancelDeletion,
   onConfirmDeleteProject,
-  onConfirmDeleteSession,
+  onConfirmSessionRemoval,
+  onRetrySessionRemoval,
   onConfirmDeleteSessions,
   showVersionModal,
   onCloseVersionModal,
@@ -151,49 +153,15 @@ export default function SidebarModals({
           document.body,
         )}
 
-      {pendingDeletion?.kind === 'session' &&
-        ReactDOM.createPortal(
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-            <div className="w-full max-w-md overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
-              <div className="p-6">
-                <div className="flex items-start gap-4">
-                  <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-red-100 dark:bg-red-900/30">
-                    <AlertTriangle className="h-6 w-6 text-red-600 dark:text-red-400" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h3 className="mb-2 text-lg font-semibold text-foreground">
-                      {t('deleteConfirmation.deleteSession')}
-                    </h3>
-                    <p className="mb-1 text-sm text-muted-foreground">
-                      {t('deleteConfirmation.confirmDeleteSession', 'Permanently delete')}{' '}
-                      <span className="font-medium text-foreground">
-                        {pendingDeletion.sessionTitle || t('sessions.unnamed')}
-                      </span>
-                      ?
-                    </p>
-                    <p className="mt-3 text-xs text-muted-foreground">
-                      {t('deleteConfirmation.deleteSessionNotice', 'The session and its history will be removed. This cannot be undone.')}
-                    </p>
-                  </div>
-                </div>
-              </div>
-              <div className="flex flex-col gap-2 border-t border-border bg-muted/30 p-4">
-                <Button
-                  variant="destructive"
-                  className="w-full justify-start bg-red-600 text-white hover:bg-red-700"
-                  onClick={onConfirmDeleteSession}
-                >
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  {t('deleteConfirmation.deleteSessionPermanently', 'Delete permanently')}
-                </Button>
-                <Button variant="ghost" className="w-full" onClick={onCancelDeletion}>
-                  {t('actions.cancel')}
-                </Button>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+      {pendingDeletion?.kind === 'session' && (
+        <SessionRemovalDialog
+          removal={pendingDeletion}
+          onClose={onCancelDeletion}
+          onConfirm={onConfirmSessionRemoval}
+          onRetry={onRetrySessionRemoval}
+          t={t}
+        />
+      )}
 
       {pendingDeletion?.kind === 'sessions' &&
         ReactDOM.createPortal(
