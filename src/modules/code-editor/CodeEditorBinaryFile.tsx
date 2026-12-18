@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, Loader2 } from 'lucide-react';
+import { Download, FolderOpen, Loader2 } from 'lucide-react';
 
 import type { CodeEditorFile } from '@/shared/types';
 
@@ -9,11 +9,17 @@ type CodeEditorBinaryFileProps = {
   isFullscreen: boolean;
   onClose: () => void;
   onToggleFullscreen: () => void;
+  /** Selects the file in the CloudCLI host's file manager; rejects when it cannot open. */
+  onReveal: () => Promise<{ confirmed: boolean }>;
   /** Saves the file's original bytes; rejects when the download fails. */
   onDownload: () => Promise<void>;
   title: string;
   message: string;
   labels: {
+    reveal: string;
+    revealing: string;
+    revealFailed: string;
+    revealUnconfirmed: string;
     download: string;
     downloading: string;
     downloadFailed: string;
@@ -23,9 +29,9 @@ type CodeEditorBinaryFileProps = {
 
 /**
  * Rendered by CodeEditor inside the code-editor module when the opened file is
- * binary and cannot be edited as text. Offers the original file as a download,
- * since a file opened from a chat link would otherwise have to be found again
- * in the Files tab.
+ * binary and cannot be edited as text. Offers to select the file in the host's
+ * file manager — the machine running CloudCLI usually is the machine the file
+ * lives on — and keeps the original bytes available as a download.
  */
 export default function CodeEditorBinaryFile({
   file,
@@ -33,15 +39,39 @@ export default function CodeEditorBinaryFile({
   isFullscreen,
   onClose,
   onToggleFullscreen,
+  onReveal,
   onDownload,
   title,
   message,
   labels,
 }: CodeEditorBinaryFileProps) {
-  // CodeEditor keys this view by file, so a download still in flight when
-  // another file opens settles on an unmounted view, never on the new file.
+  // CodeEditor keys this view by file, so a download or reveal still in flight
+  // when another file opens settles on an unmounted view, never on the new file.
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadFailed, setDownloadFailed] = useState(false);
+  // The host may have no file manager (a headless or remote server), so a
+  // failed reveal is reported in place and the download stays available. A
+  // launcher that never reported back is reported as unconfirmed: the file
+  // manager may be open, but the viewer must not claim that it is.
+  const [isRevealing, setIsRevealing] = useState(false);
+  const [revealError, setRevealError] = useState<'failed' | 'unconfirmed' | null>(null);
+
+  const startReveal = async () => {
+    if (isRevealing) return;
+    setIsRevealing(true);
+    setRevealError(null);
+    try {
+      const { confirmed } = await onReveal();
+      if (!confirmed) {
+        setRevealError('unconfirmed');
+      }
+    } catch (error) {
+      console.error('Error revealing file:', error);
+      setRevealError('failed');
+    } finally {
+      setIsRevealing(false);
+    }
+  };
 
   const startDownload = async () => {
     if (isDownloading) return;
@@ -56,6 +86,19 @@ export default function CodeEditorBinaryFile({
       setIsDownloading(false);
     }
   };
+
+  const headerRevealButton = (
+    <button
+      type="button"
+      onClick={() => void startReveal()}
+      disabled={isRevealing}
+      className="flex items-center justify-center rounded-md p-1.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-white"
+      title={labels.reveal}
+      aria-label={labels.reveal}
+    >
+      <FolderOpen className="h-4 w-4" />
+    </button>
+  );
 
   const headerDownloadButton = (
     <button
@@ -85,9 +128,20 @@ export default function CodeEditorBinaryFile({
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           <button
             type="button"
+            onClick={() => void startReveal()}
+            disabled={isRevealing}
+            className="flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
+          >
+            {isRevealing
+              ? <Loader2 className="h-4 w-4 animate-spin" />
+              : <FolderOpen className="h-4 w-4" />}
+            {isRevealing ? labels.revealing : labels.reveal}
+          </button>
+          <button
+            type="button"
             onClick={() => void startDownload()}
             disabled={isDownloading}
-            className="flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
+            className="flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm text-foreground transition-colors hover:bg-muted disabled:opacity-60"
           >
             {isDownloading
               ? <Loader2 className="h-4 w-4 animate-spin" />
@@ -102,6 +156,11 @@ export default function CodeEditorBinaryFile({
             {labels.close}
           </button>
         </div>
+        {revealError && (
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+            {revealError === 'unconfirmed' ? labels.revealUnconfirmed : labels.revealFailed}
+          </p>
+        )}
         {downloadFailed && (
           <p role="alert" className="text-sm text-red-600 dark:text-red-400">
             {labels.downloadFailed}
@@ -119,6 +178,7 @@ export default function CodeEditorBinaryFile({
             <h3 className="truncate text-sm font-medium text-gray-900 dark:text-white">{file.name}</h3>
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
+            {headerRevealButton}
             {headerDownloadButton}
             <button
               type="button"
@@ -153,6 +213,7 @@ export default function CodeEditorBinaryFile({
             <h3 className="truncate text-sm font-medium text-gray-900 dark:text-white">{file.name}</h3>
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
+            {headerRevealButton}
             {headerDownloadButton}
             <button
               type="button"

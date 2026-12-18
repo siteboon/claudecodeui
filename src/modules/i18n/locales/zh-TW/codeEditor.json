@@ -31,7 +31,14 @@
   },
   "binaryFile": {
     "title": "二進位檔案",
-    "message": "檔案「{{fileName}}」無法在文字編輯器中顯示，因為它是二進位檔案。"
+    "message": "檔案「{{fileName}}」無法在文字編輯器中顯示，因為它是二進位檔案。",
+    "reveal": "在檔案總管中顯示",
+    "revealing": "正在開啟檔案位置…",
+    "revealFailed": "無法開啟檔案總管。僅在 CloudCLI 與瀏覽器執行於同一台電腦時可用。",
+    "revealUnconfirmed": "檔案總管沒有回報結果，可能已經開啟，請查看工作列，或改用下載。",
+    "download": "下載原始檔案",
+    "downloading": "正在下載…",
+    "downloadFailed": "無法下載檔案，請重試。"
   },
   "unsavedChanges": {
     "confirmClose": "您有未儲存的變更。關閉此檔案並放棄這些變更？",

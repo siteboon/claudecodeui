@@ -74,6 +74,7 @@ export default function CodeEditor({
     handleSave,
     handleDownload,
     handleDownloadOriginal,
+    handleRevealInFileManager,
   } = useCodeEditorDocument({
     file,
     projectPath,
@@ -273,9 +274,14 @@ export default function CodeEditor({
         onClose={requestClose}
         onToggleFullscreen={() => setIsFullscreen((previous) => !previous)}
         onDownload={handleDownloadOriginal}
+        onReveal={handleRevealInFileManager}
         title={t('binaryFile.title', 'Binary File')}
         message={t('binaryFile.message', 'The file "{{fileName}}" cannot be displayed in the text editor because it is a binary file.', { fileName: file.name })}
         labels={{
+          reveal: t('binaryFile.reveal', 'Show in file explorer'),
+          revealing: t('binaryFile.revealing', 'Opening file location…'),
+          revealFailed: t('binaryFile.revealFailed', 'Could not open the file manager. This works when CloudCLI runs on the same computer as your browser.'),
+          revealUnconfirmed: t('binaryFile.revealUnconfirmed', 'The file manager did not report back. It may have opened — check the taskbar, or download the file instead.'),
           download: t('binaryFile.download', 'Download original file'),
           downloading: t('binaryFile.downloading', 'Downloading…'),
           downloadFailed: t('binaryFile.downloadFailed', 'Could not download the file. Please try again.'),

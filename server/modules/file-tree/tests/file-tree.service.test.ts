@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createFileTreeService } from '@/modules/file-tree/file-tree.service.js';
 import type {
   FileTreeDirectoryEntry,
+  FileTreeFileManager,
   FileTreeFileSystem,
   FileTreeServiceDependencies,
   FileTreeServices,
@@ -78,6 +79,7 @@ function createFakeFileSystem(
 function createDependencies(
   fileSystem: FileTreeFileSystem,
   projectRoot: string,
+  fileManager: FileTreeFileManager = { reveal: async () => ({ confirmed: true }) },
 ): FileTreeServiceDependencies {
   return {
     fileSystem,
@@ -91,6 +93,7 @@ function createDependencies(
     },
     resolveMimeType: () => 'text/plain',
     fileSystemConcurrency: 4,
+    fileManager,
     logger: { error: () => undefined },
   };
 }
@@ -371,6 +374,99 @@ test('readTextFile reports a directory as a client error, not a 500', async () =
   );
 });
 
+test('revealFile hands the resolved path to the host file manager', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const targetPath = path.join(projectRoot, '报告 with spaces.docx');
+  const revealedPaths: string[] = [];
+  const service = createFileTreeService(createDependencies(
+    createFakeFileSystem({ access: async () => undefined }),
+    projectRoot,
+    { reveal: async (candidatePath) => { revealedPaths.push(candidatePath); return { confirmed: true }; } },
+  ));
+
+  // The transcript quotes a path relative to the project; the host shell must
+  // only ever see the absolute path the service resolved.
+  const result = await service.revealFile('project-1', '报告 with spaces.docx');
+
+  assert.deepEqual(revealedPaths, [targetPath]);
+  assert.deepEqual(result, { success: true, path: targetPath, confirmed: true });
+});
+
+test('revealFile keeps an unconfirmed launch distinct from success', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const targetPath = path.join(projectRoot, 'report.docx');
+  const service = createFileTreeService(createDependencies(
+    createFakeFileSystem({ access: async () => undefined }),
+    projectRoot,
+    // The launcher was still running at the deadline and never reported back.
+    { reveal: async () => ({ confirmed: false }) },
+  ));
+
+  const result = await service.revealFile('project-1', 'report.docx');
+
+  assert.deepEqual(result, { success: true, path: targetPath, confirmed: false });
+});
+
+test('revealFile reports a deleted file instead of launching the file manager', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const targetPath = path.join(projectRoot, 'report.docx');
+  const revealedPaths: string[] = [];
+  const fileSystem = createFakeFileSystem({
+    access: async (candidatePath) => {
+      if (candidatePath === targetPath) {
+        throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+      }
+    },
+  });
+  const service = createFileTreeService(createDependencies(
+    fileSystem,
+    projectRoot,
+    { reveal: async (candidatePath) => { revealedPaths.push(candidatePath); return { confirmed: true }; } },
+  ));
+
+  await assert.rejects(
+    service.revealFile('project-1', 'report.docx'),
+    (error: unknown) => error instanceof AppError
+      && error.code === 'FILE_NOT_FOUND'
+      && error.statusCode === 404,
+  );
+  assert.deepEqual(revealedPaths, []);
+});
+
+test('revealFile rejects traversal before invoking the file manager', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const revealedPaths: string[] = [];
+  const service = createFileTreeService(createDependencies(
+    createFakeFileSystem({ access: async () => undefined }),
+    projectRoot,
+    { reveal: async (candidatePath) => { revealedPaths.push(candidatePath); return { confirmed: true }; } },
+  ));
+
+  await assert.rejects(
+    service.revealFile('project-1', '../secret.docx'),
+    (error: unknown) => error instanceof AppError
+      && error.code === 'PATH_OUTSIDE_PROJECT'
+      && error.statusCode === 403,
+  );
+  assert.deepEqual(revealedPaths, []);
+});
+
+test('revealFile reports a file-manager failure instead of claiming success', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const service = createFileTreeService(createDependencies(
+    createFakeFileSystem({ access: async () => undefined }),
+    projectRoot,
+    { reveal: async () => { throw new Error('no desktop session'); } },
+  ));
+
+  await assert.rejects(
+    service.revealFile('project-1', 'report.docx'),
+    (error: unknown) => error instanceof AppError
+      && error.code === 'FILE_MANAGER_UNAVAILABLE'
+      && error.statusCode === 500,
+  );
+});
+
 test('createEntry performs filesystem mutation only through the injected adapter', async () => {
   const projectRoot = path.resolve('file-tree-test-project');
   const targetPath = path.join(projectRoot, 'notes.txt');
@@ -434,6 +530,7 @@ function createRealFileSystemService(projectRoot: string, workspaceRoot = projec
     },
     resolveMimeType: () => 'text/plain',
     fileSystemConcurrency: 4,
+    fileManager: { reveal: async () => ({ confirmed: true }) },
     logger: { error: () => undefined },
   });
 }
