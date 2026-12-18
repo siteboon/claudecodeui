@@ -2333,6 +2333,33 @@ test('a session started from CloudCLI takes the title Claude writes', { concurre
   });
 });
 
+test('a chat cleared while its transcript is being read does not come back as a second session', { concurrency: false }, async (t) => {
+  const title = JSON.stringify({ type: 'ai-title', aiTitle: 'Triage open GitHub issues', sessionId: 'test-session-1' });
+
+  for (const transcriptRows of [[title], []]) {
+    await withAppStartedSession(transcriptRows, async ({ transcriptPath, synchronizer }) => {
+      // The row is looked up after the first check for a cleared chat and
+      // before the title is read, so clearing here lands between the two.
+      const findSession = sessionsDb.getSessionByProviderSessionId;
+      const lookup = t.mock.method(sessionsDb, 'getSessionByProviderSessionId', (id: string) => {
+        const session = findSession(id);
+        sessionsDb.clearProviderSessionContext('app-session-1');
+        return session;
+      });
+      try {
+        assert.equal(await synchronizer.synchronizeFile(transcriptPath), null);
+      } finally {
+        lookup.mock.restore();
+      }
+
+      assert.equal(sessionsDb.getSessionById('test-session-1'), null);
+      assert.equal(sessionsDb.getSessionById('app-session-1')?.custom_name, 'Look into the most');
+      // The earlier part of the conversation can still be read back.
+      assert.equal(sessionsDb.getClearedContextSegments('app-session-1')[0]?.jsonlPath, transcriptPath);
+    });
+  }
+});
+
 test('a /rename in the transcript wins over the generated title', { concurrency: false }, async () => {
   await withAppStartedSession([
     JSON.stringify({ type: 'custom-title', customTitle: 'Issue sweep', sessionId: 'test-session-1' }),
