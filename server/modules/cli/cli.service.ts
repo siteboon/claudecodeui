@@ -114,6 +114,7 @@ function showStatus(dependencies: CliServiceDependencies): void {
   output.log(`       SERVER_PORT: ${terminalTextStyles.bright(environment.SERVER_PORT || environment.PORT || '3001')} ${terminalTextStyles.dim(environment.SERVER_PORT || environment.PORT ? '' : '(default)')}`);
   output.log(`       DATABASE_PATH: ${terminalTextStyles.dim(environment.DATABASE_PATH || '(using default location)')}`);
   output.log(`       CLAUDE_CLI_PATH: ${terminalTextStyles.dim(environment.CLAUDE_CLI_PATH || 'claude (default)')}`);
+  output.log(`       AGY_CLI_PATH: ${terminalTextStyles.dim(environment.AGY_CLI_PATH || 'agy (default)')}`);
   output.log(`       CONTEXT_WINDOW: ${terminalTextStyles.dim(environment.CONTEXT_WINDOW || '160000 (default)')}`);
   output.log(`       UPLOAD_MAX_FILE_SIZE_MB: ${terminalTextStyles.dim(formatUploadSizeLimitStatus(environment))}`);
   output.log(`\n${terminalTextStyles.info('[INFO]')} Claude Projects Folder:`);
@@ -170,6 +171,7 @@ Environment Variables:
   PORT                Set server port (default: 3001) (LEGACY)
   DATABASE_PATH       Set custom database location
   CLAUDE_CLI_PATH     Set custom Claude CLI path
+  AGY_CLI_PATH        Set custom Antigravity CLI path
   CONTEXT_WINDOW      Fallback context window size (default: 160000)
   UPLOAD_MAX_FILE_SIZE_MB
                       Largest file the Files panel uploads, in MB (default: 200)

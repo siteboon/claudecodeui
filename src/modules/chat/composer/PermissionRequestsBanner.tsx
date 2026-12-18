@@ -37,6 +37,11 @@ const readContextPatterns = (context: unknown, key: 'always' | 'patterns'): stri
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : null;
 };
 
+/** A provider can offer one-time decisions without creating a Claude rule. */
+const isOnceOnly = (context: unknown): boolean => (
+  context !== null && typeof context === 'object' && (context as Record<string, unknown>).onceOnly === true
+);
+
 const PatternList = ({ patterns }: { patterns: string[] }) => (
   <span className="ml-1 inline-flex flex-wrap gap-1 align-middle">
     {patterns.map((pattern) => (
@@ -64,7 +69,7 @@ export default function PermissionRequestsBanner({
   const { t } = useTranslation();
   // Filter out plan tool requests — they are handled inline by PlanDisplay
   const filteredRequests = pendingPermissionRequests.filter(
-    (r) => r.toolName !== 'ExitPlanMode' && r.toolName !== 'exit_plan_mode'
+    (r) => isOnceOnly(r.context) || (r.toolName !== 'ExitPlanMode' && r.toolName !== 'exit_plan_mode')
   );
 
   if (!filteredRequests.length) {
@@ -74,7 +79,8 @@ export default function PermissionRequestsBanner({
   return (
     <div className="mb-3 space-y-2">
       {filteredRequests.map((request) => {
-        const CustomPanel = getPermissionPanel(request.toolName);
+        const onceOnly = isOnceOnly(request.context);
+        const CustomPanel = onceOnly ? null : getPermissionPanel(request.toolName);
         if (CustomPanel) {
           return (
             <CustomPanel
@@ -87,17 +93,17 @@ export default function PermissionRequestsBanner({
         }
 
         const rawInput = formatToolInputForDisplay(request.input);
-        const alwaysPatterns = readContextPatterns(request.context, 'always');
+        const alwaysPatterns = onceOnly ? null : readContextPatterns(request.context, 'always');
         const requestedPatterns = readContextPatterns(request.context, 'patterns') ?? [];
-        const permissionEntry = alwaysPatterns ? null : buildClaudeToolPermissionEntry(request.toolName, rawInput);
-        const settings = getClaudeSettings();
-        const alreadyAllowed = permissionEntry ? settings.allowedTools.includes(permissionEntry) : false;
+        const permissionEntry = onceOnly || alwaysPatterns ? null : buildClaudeToolPermissionEntry(request.toolName, rawInput);
+        const alreadyAllowed = permissionEntry ? getClaudeSettings().allowedTools.includes(permissionEntry) : false;
         const rememberLabel = alreadyAllowed ? 'Allow (saved)' : 'Allow & remember';
         const matchingRequestIds = permissionEntry
           ? pendingPermissionRequests
               .filter(
                 (item) =>
-                  buildClaudeToolPermissionEntry(item.toolName, formatToolInputForDisplay(item.input)) === permissionEntry,
+                  !isOnceOnly(item.context)
+                  && buildClaudeToolPermissionEntry(item.toolName, formatToolInputForDisplay(item.input)) === permissionEntry,
               )
               .map((item) => item.requestId)
           : [request.requestId];
@@ -153,7 +159,7 @@ export default function PermissionRequestsBanner({
               >
                 Deny
               </ConfirmationAction>
-              {alwaysPatterns ? (
+              {onceOnly ? null : alwaysPatterns ? (
                 <ConfirmationAction
                   variant="outline"
                   onClick={() => handlePermissionDecision(request.requestId, { allow: true, rememberEntry: 'always' })}
