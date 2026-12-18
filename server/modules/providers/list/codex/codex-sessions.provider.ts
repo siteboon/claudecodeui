@@ -1982,7 +1982,7 @@ export class CodexSessionsProvider implements IProviderSessions {
    * thread. The pre-edit thread stays on disk in full and is recorded as
    * superseded so the session indexer does not hand it back later.
    */
-  async rewindSession(sessionId: string, keepThroughId: string | null): Promise<void> {
+  async rewindSession(sessionId: string, keepThroughId: string | null): Promise<string[]> {
     const session = sessionsDb.getSessionById(sessionId);
     const supersededThreadId = session?.provider_session_id;
     if (!session || !supersededThreadId) {
@@ -2003,7 +2003,7 @@ export class CodexSessionsProvider implements IProviderSessions {
         jsonlPath: session.jsonl_path ?? null,
       });
       sessionsDb.detachProviderSession(sessionId);
-      return;
+      return [];
     }
 
     const fork = await codexAppServer.forkThread({
@@ -2018,7 +2018,7 @@ export class CodexSessionsProvider implements IProviderSessions {
       sessionId,
       jsonlPath: session.jsonl_path ?? null,
     });
-    sessionsDb.repointSessionToProviderSession(sessionId, {
+    return sessionsDb.repointSessionToProviderSession(sessionId, {
       providerSessionId: fork.threadId,
       jsonlPath: fork.path,
     });

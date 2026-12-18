@@ -6,7 +6,7 @@ import chokidar, { type FSWatcher } from 'chokidar';
 
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
 import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
-import type { LLMProvider } from '@/shared/types.js';
+import type { LLMProvider } from '@/shared/index.js';
 
 type WatcherEventType = 'add' | 'change';
 
@@ -107,7 +107,7 @@ let watcherRescheduleAfterRefresh = false;
  */
 function isWatcherTargetFile(provider: LLMProvider, filePath: string): boolean {
   if (provider === 'opencode') {
-    return path.basename(filePath) === 'opencode.db';
+    return ['opencode.db', 'opencode.db-wal'].includes(path.basename(filePath));
   }
 
   return filePath.endsWith('.jsonl');
@@ -211,7 +211,7 @@ async function onUpdate(
 
   try {
     const result = await sessionSynchronizerService.synchronizeProviderFile(provider, filePath);
-    if (!result.indexed) {
+    if (!result.indexed && result.recoveredSessionIds.length === 0) {
       return;
     }
 
@@ -219,7 +219,9 @@ async function onUpdate(
       filePath,
       sessionId: result.sessionId,
     });
-    queuePendingWatcherUpdate(eventType, provider, result.sessionId);
+    for (const sessionId of [...result.updatedSessionIds, ...result.recoveredSessionIds, ...result.linkedForkIds]) {
+      queuePendingWatcherUpdate(eventType, provider, sessionId);
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`Session watcher sync failed for provider "${provider}"`, {
