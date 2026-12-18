@@ -163,3 +163,61 @@ test('invalidating a session re-parses its unchanged transcript on the next read
     assert.equal(second?.messages[0]?.content, 'load-2');
   });
 });
+
+test('a request for the session\'s new transcript does not join the old transcript\'s load', async () => {
+  // An edit of the first prompt moves the session row to a new transcript.
+  // A read that arrives while the old file is still being parsed must load
+  // the file the session points at now, not the one it left.
+  const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'session-history-cache-edit-'));
+  const oldPath = path.join(tempDirectory, 'old.jsonl');
+  const newPath = path.join(tempDirectory, 'new.jsonl');
+  await writeFile(oldPath, '{"type":"user"}\n', 'utf8');
+  await writeFile(newPath, '{"type":"assistant"}\n', 'utf8');
+  try {
+    const cache = createSessionHistoryCache();
+    let loads = 0;
+    // Each loader starts only once the cache has called it, and finishes only
+    // when released. Waiting for the start signal proves the old load is
+    // pending when the new request arrives, rather than racing the stat calls.
+    const started = new Map<string, Promise<void>>();
+    const releaseStarted = new Map<string, () => void>();
+    const releaseLoad = new Map<string, () => void>();
+    for (const marker of ['old', 'new']) {
+      started.set(marker, new Promise<void>((resolve) => { releaseStarted.set(marker, resolve); }));
+    }
+    const loaderFor = (marker: string) => async () => {
+      loads += 1;
+      releaseStarted.get(marker)!();
+      await new Promise<void>((resolve) => { releaseLoad.set(marker, resolve); });
+      return historyResult(marker);
+    };
+    const waitForLoadStart = async (marker: string): Promise<void> => {
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`the ${marker} transcript load never started`)), 2000);
+      });
+      try {
+        await Promise.race([started.get(marker)!, timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    const oldRequest = cache.getFullHistory({ sessionId: 's1', transcriptPath: oldPath, loadFull: loaderFor('old') });
+    await waitForLoadStart('old');
+    const newRequest = cache.getFullHistory({ sessionId: 's1', transcriptPath: newPath, loadFull: loaderFor('new') });
+    try {
+      await waitForLoadStart('new');
+    } finally {
+      releaseLoad.get('old')!();
+      releaseLoad.get('new')?.();
+    }
+    const [oldResult, newResult] = await Promise.all([oldRequest, newRequest]);
+
+    assert.equal(loads, 2);
+    assert.equal(oldResult?.messages[0]?.id, 'old');
+    assert.equal(newResult?.messages[0]?.id, 'new');
+  } finally {
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+});

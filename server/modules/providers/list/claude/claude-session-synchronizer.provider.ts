@@ -65,6 +65,9 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       }
 
       const timestamps = await readFileTimestamps(filePath);
+      if (this.skipSupersededTranscript(parsed.sessionId, filePath)) {
+        continue;
+      }
       sessionsDb.createSession(
         parsed.sessionId,
         this.provider,
@@ -98,6 +101,9 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     }
 
     const timestamps = await readFileTimestamps(filePath);
+    if (this.skipSupersededTranscript(parsed.sessionId, filePath)) {
+      return null;
+    }
     return sessionsDb.createSession(
       parsed.sessionId,
       this.provider,
@@ -107,6 +113,21 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       timestamps.updatedAt,
       filePath
     );
+  }
+
+  /**
+   * True when the transcript became superseded after `processSessionFile`
+   * read it — a first-prompt edit or a context clear that committed while the
+   * file's timestamps were being read. Writing the row now would hand the
+   * session back to the conversation the user left, so skip the write.
+   * Synchronous, so no new gap opens between this check and the write.
+   */
+  private skipSupersededTranscript(providerSessionId: string, filePath: string): boolean {
+    if (!sessionsDb.isProviderSessionSuperseded(providerSessionId, this.provider)) {
+      return false;
+    }
+    sessionsDb.recordSupersededTranscriptPath(providerSessionId, this.provider, filePath);
+    return true;
   }
 
   /**

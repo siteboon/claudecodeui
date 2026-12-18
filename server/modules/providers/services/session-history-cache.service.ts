@@ -39,6 +39,11 @@ type CacheEntry = {
   full: FetchHistoryResult;
 };
 
+type PendingLoad = {
+  transcriptPath: string;
+  load: Promise<FetchHistoryResult>;
+};
+
 type GetFullHistoryArgs = {
   sessionId: string;
   /** Path of the file the provider's history reader actually parses, or null to bypass. */
@@ -61,7 +66,7 @@ export function createSessionHistoryCache(
   maxEntries = MAX_CACHE_ENTRIES,
 ) {
   const entries = new Map<string, CacheEntry>();
-  const pendingLoads = new Map<string, Promise<FetchHistoryResult>>();
+  const pendingLoads = new Map<string, PendingLoad>();
 
   function evictOverBudget(): void {
     let totalBytes = 0;
@@ -113,30 +118,39 @@ export function createSessionHistoryCache(
         return cached.full;
       }
 
-      // Concurrent requests for the same session share one parse. The file may
-      // gain rows while the load runs; the pre-load stat is what the entry is
-      // keyed by, so the next request would see a changed stat and re-read.
+      // Concurrent requests for the same transcript share one parse. The file
+      // may gain rows while the load runs; the pre-load stat is what the entry
+      // is keyed by, so the next request would see a changed stat and re-read.
+      // A request for a different transcript of the same session — an edit
+      // moved the row to a new file — must not join the old file's load.
       const pending = pendingLoads.get(sessionId);
-      if (pending) {
-        return pending;
+      if (pending && pending.transcriptPath === transcriptPath) {
+        return pending.load;
       }
 
       const load = loadFull().then((full) => {
-        entries.delete(sessionId);
-        entries.set(sessionId, {
-          transcriptPath,
-          mtimeMs: stat.mtimeMs,
-          size: stat.size,
-          full,
-        });
-        evictOverBudget();
+        // A newer load for another transcript may have replaced this entry;
+        // the session now points at that one, so leave it in place.
+        if (pendingLoads.get(sessionId)?.load === load) {
+          entries.delete(sessionId);
+          entries.set(sessionId, {
+            transcriptPath,
+            mtimeMs: stat.mtimeMs,
+            size: stat.size,
+            full,
+          });
+          evictOverBudget();
+        }
         return full;
       });
-      pendingLoads.set(sessionId, load);
+      const pendingLoad = { transcriptPath, load };
+      pendingLoads.set(sessionId, pendingLoad);
       try {
         return await load;
       } finally {
-        pendingLoads.delete(sessionId);
+        if (pendingLoads.get(sessionId) === pendingLoad) {
+          pendingLoads.delete(sessionId);
+        }
       }
     },
 
