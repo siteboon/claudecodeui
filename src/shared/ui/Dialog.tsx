@@ -164,13 +164,16 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
 
     // Auto-focus first focusable element on open
     React.useEffect(() => {
-      if (open && contentRef.current) {
-        // Small delay to let the portal render
-        requestAnimationFrame(() => {
-          const first = contentRef.current?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-          first?.focus();
-        });
-      }
+      if (!open) return;
+
+      const frame = requestAnimationFrame(() => {
+        const content = contentRef.current;
+        // The user may have already focused a field before the first frame.
+        if (!content || content.contains(document.activeElement)) return;
+        const first = content.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+        first?.focus();
+      });
+      return () => cancelAnimationFrame(frame);
     }, [open]);
 
     if (!open) return null;

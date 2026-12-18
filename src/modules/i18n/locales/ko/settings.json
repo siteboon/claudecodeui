@@ -274,6 +274,10 @@
         "description": "에디터 글꼴 크기 (픽셀)"
       }
     },
+    "showBotProjects": {
+      "label": "봇 프로젝트 표시",
+      "description": "프로젝트 목록에도 봇 홈과 워커 작업 폴더를 표시합니다."
+    },
     "keepProjectsExpanded": {
       "section": "사이드바",
       "label": "프로젝트 펼침 상태 유지",

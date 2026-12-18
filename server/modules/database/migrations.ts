@@ -2,6 +2,7 @@ import type { Database } from 'better-sqlite3';
 
 import {
   APP_CONFIG_TABLE_SCHEMA_SQL,
+  BOTS_TABLE_SCHEMA_SQL,
   LAST_SCANNED_AT_SQL,
   NOTIFICATION_CHANNEL_ENDPOINTS_TABLE_SCHEMA_SQL,
   PROJECTS_TABLE_SCHEMA_SQL,
@@ -562,6 +563,9 @@ export const runMigrations = (db: Database) => {
     addForkedFromSessionIdColumn(db);
     // Create after legacy session-table repairs so the foreign key names the canonical app id.
     db.exec(SESSION_PINS_TABLE_SCHEMA_SQL);
+    db.exec(BOTS_TABLE_SCHEMA_SQL);
+    addColumnToTableIfNotExists(db, 'bot_notices', getTableInfo(db, 'bot_notices').map(row => row.name),
+      'worker_session', 'TEXT REFERENCES sessions(session_id) ON DELETE SET NULL ON UPDATE CASCADE');
     ensureProjectsForSessionPaths(db);
     db.exec(SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL);
 

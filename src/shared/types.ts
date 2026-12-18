@@ -1756,7 +1756,7 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 export type ProjectSortOrder = 'name' | 'date';
 
 /** Which list the sidebar is currently showing: projects, conversation search results, running sessions or archived items. */
-export type SidebarSearchMode = 'projects' | 'conversations' | 'running' | 'archived';
+export type SidebarSearchMode = 'bots' | 'projects' | 'conversations' | 'running' | 'archived';
 
 /** A Project narrowed to the archived state so archived entries can be listed and restored without being mistaken for active projects. */
 export type ArchivedProjectListItem = Project & { isArchived: true };
@@ -1787,7 +1787,10 @@ export type RecentConversationListItem = Pick<
 >;
 
 /** Pin summaries include canonical ancestry so Projects can attach forks outside the loaded page. */
-export type PinnedConversationListItem = RecentConversationListItem & Pick<ProjectSession, 'forkedFromSessionId' | 'forkAncestors'>;
+export type PinnedConversationListItem = RecentConversationListItem & Pick<ProjectSession, 'forkedFromSessionId' | 'forkAncestors'> & {
+  /** Reserved bot sessions remain pinned in Projects but never appear in Conversations. */
+  botSession?: boolean;
+};
 
 /**
  * The rename the sidebar currently has open, if any.
@@ -2045,3 +2048,57 @@ type TaskStatus =
 
 /** A TaskMaster task's priority; high, medium and low are the known values and the string fallback tolerates anything else TaskMaster emits. */
 type TaskPriority = 'high' | 'medium' | 'low' | string;
+
+//----------------- BOT WORKSPACES ------------
+/** Initial model and reasoning choice for a bot or one new conversation. Empty model follows the agent. */
+export type BotModelChoice = { model: string; effort: string };
+
+/** A registered bot and its current Home Chat, without the editable role or notes. */
+export type BotSummary = BotModelChoice & { id: string; name: string; provider: LLMProvider; sessionId: string | null; homePath: string };
+
+/** User-configured task or read-only check for a bot's current Home Chat. */
+export type BotTrigger = {
+  kind: 'once' | 'interval' | 'commit' | 'look' | 'calendar' | 'memory' | 'worker';
+  time?: string;
+  days?: number[];
+  zone?: string;
+  projectId?: string;
+  cadence?: string;
+  weekdaysOnly?: boolean;
+  sessions?: boolean;
+  github?: string;
+  slack?: boolean;
+  linear?: boolean;
+  prompt: string;
+  at?: number;
+  minutes: number;
+  proactive: boolean;
+};
+
+/** Scheduler status and the most recent messages visible to this bot's owner. */
+export type BotActivity = {
+  connections: { slack: boolean; linear: boolean };
+  sources: { sessions: boolean; github: string; slack: boolean; linear: boolean } | null;
+  suggestions: Array<{ id: string; title: string; why: string; ask: string; link: string | null; updatedAt: number }>;
+  projects: Array<{ id: string; name: string }>;
+  approvals: Array<{ sessionId: string; title: string }>;
+  rules: Array<Omit<BotTrigger, 'proactive'> & {
+    id: string; enabled: number; proactive: number; nextAt: number;
+    lastAt: number | null; state: string; detail: string | null;
+    workerSession: string | null; schedule: string | null;
+  }>;
+  notices: Array<{
+    id: string; kind: string; message: string; createdAt: number; dismissed: number; reviewable: number; applied: number;
+    workerSession: string | null; workerTitle: string | null;
+  }>;
+};
+
+/** Sidebar summary shared by the catalog and the open chat. */
+export type BotUnread = {
+  botId: string; unread: number; latest: number; suggestionId?: string; approvals: number; decisions?: number;
+  workers?: Array<{ sessionId: string; title: string; status?: 'running' | 'decision' | 'sent' | 'error' }>;
+};
+
+/** One session in a bot's folder. Side chats never replace the primary Home Chat. */
+export type BotChat = { sessionId: string; provider: LLMProvider; title: string; home: boolean };
+// ---------------------------

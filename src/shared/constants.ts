@@ -258,3 +258,10 @@ export const PLUGIN_TRANSLATION_KEYS = {
   'glm-usage': 'glmUsagePlugin',
   'agent-monitor': 'agentMonitorPlugin',
 } as const;
+
+//----------------- BOT WORKSPACES ------------
+/** Agent choices for bot profiles and independent side chats. */
+export const BOT_AGENTS = {
+  claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', opencode: 'OpenCode',
+} as const;
+// ---------------------------

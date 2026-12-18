@@ -2,6 +2,7 @@ import { type ReactNode, useId, useState } from 'react';
 import { Activity, Archive, ChevronDown, ChevronRight, Folder, MessageSquare, RotateCcw, Search, Trash2 } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
+import { BotList, useBotCatalog } from '@/modules/bots';
 import { LLMProviderLogo, ScrollArea } from '@/shared/ui';
 import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationSearchResults, Project, RecentConversationListItem, ReleaseInfo, SearchProgress, SidebarProjectListProps, SidebarSearchMode } from '@/shared/types';
 import { formatCompactAge, getAllSessions } from '@/modules/sidebar/utils/sidebarProjectFormatting';
@@ -88,6 +89,7 @@ type SidebarContentProps = {
   isMobile: boolean;
   isLoading: boolean;
   projects: Project[];
+  showBotProjects?: boolean;
   runningSessionsCount: number;
   archivedProjects: ArchivedProjectListItem[];
   archivedSessions: ArchivedSessionListItem[];
@@ -100,6 +102,7 @@ type SidebarContentProps = {
   isLoadingMoreRecentConversations: boolean;
   recentConversationsError: boolean;
   searchFilter: string;
+  onOpenBotChat?: (sessionId: string) => void;
   onSearchFilterChange: (value: string) => void;
   onClearSearchFilter: () => void;
   searchMode: SidebarSearchMode;
@@ -137,6 +140,7 @@ export default function SidebarContent({
   isMobile,
   isLoading,
   projects,
+  showBotProjects = false,
   runningSessionsCount,
   archivedProjects,
   archivedSessions,
@@ -149,6 +153,7 @@ export default function SidebarContent({
   isLoadingMoreRecentConversations,
   recentConversationsError,
   searchFilter,
+  onOpenBotChat,
   onSearchFilterChange,
   onClearSearchFilter,
   searchMode,
@@ -180,6 +185,13 @@ export default function SidebarContent({
   // Keep each project's disclosure choice while the archive is filtered or reloaded.
   const [collapsedArchiveProjects, setCollapsedArchiveProjects] = useState(() => new Set<string>());
   const archiveId = useId();
+  const { bots } = useBotCatalog();
+  const homes = new Set(bots?.map((bot) => bot.homePath));
+  // Reserved UUID directories cover startup, deleted bots and removed rules even before catalog hydration.
+  const ordinary = ({ fullPath }: Project) => !homes.has(fullPath)
+    && !/(?:\/\.cloudcli-bots\/|-worktrees\/bot-)[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\/?$/i.test(fullPath.replace(/\\/g, '/'));
+  const ordinaryProjects = projects.filter(ordinary);
+  const visibleProjects = showBotProjects ? projects : ordinaryProjects;
   const showConversationSearch = searchMode === 'conversations' && searchFilter.trim().length >= 2;
   const showPinsAboveLists = (searchMode === 'projects' || searchMode === 'conversations') && !searchFilter.trim();
   const hasSearchResults = Boolean(
@@ -233,10 +245,7 @@ export default function SidebarContent({
         isPWA={isPWA}
         isMobile={isMobile}
         isLoading={isLoading}
-        projectsCount={projects.length}
         runningSessionsCount={runningSessionsCount}
-        archivedSessionsCount={archivedSessionsCount}
-        isArchivedSessionsLoading={isArchivedSessionsLoading}
         searchFilter={searchFilter}
         onSearchFilterChange={onSearchFilterChange}
         onClearSearchFilter={onClearSearchFilter}
@@ -260,7 +269,10 @@ export default function SidebarContent({
             t={t}
           />
         )}
-        {showConversationSearch ? (
+        {searchMode === 'bots' ? (
+          onOpenBotChat && <BotList selectedPath={projectListProps.selectedProject?.fullPath}
+            search={searchFilter} projects={ordinaryProjects} onOpen={onOpenBotChat} />
+        ) : showConversationSearch ? (
           isSearching && !conversationResults ? (
             <div className="px-4 py-12 text-center md:py-8">
               <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-lg bg-muted md:mb-3">
@@ -755,7 +767,9 @@ export default function SidebarContent({
             </div>
           )
         ) : (
-          <SidebarProjectList {...projectListProps} includeOffPagePins />
+          <SidebarProjectList {...projectListProps} projects={visibleProjects}
+            filteredProjects={showBotProjects ? projectListProps.filteredProjects : projectListProps.filteredProjects.filter(ordinary)}
+            includeOffPagePins />
         )}
       </ScrollArea>
 

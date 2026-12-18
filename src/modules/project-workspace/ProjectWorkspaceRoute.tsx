@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
+import { BotCatalogProvider } from '@/modules/bots';
 import { PaletteOpsProvider } from '@/modules/command-palette';
 import { ProjectsStateProvider } from '@/modules/project-workspace/context/ProjectsStateContext';
 import {
@@ -19,7 +20,9 @@ export default function ProjectWorkspaceRoute() {
   return (
     <SessionProtectionProvider>
       <PaletteOpsProvider>
-        <MemoizedProjectWorkspaceRouteContent />
+        <BotCatalogProvider>
+          <MemoizedProjectWorkspaceRouteContent />
+        </BotCatalogProvider>
       </PaletteOpsProvider>
     </SessionProtectionProvider>
   );

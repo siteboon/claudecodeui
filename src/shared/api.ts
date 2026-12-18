@@ -1,3 +1,4 @@
+import type { BotTrigger } from '@/shared/types';
 import {
   expireAuthSession,
   getStoredAuthToken,
@@ -299,6 +300,30 @@ export const api = {
   // when its row in the workflow card is opened.
   workflowAgentActivity: (sessionId: string, runId: string, agentId: string) =>
     get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/workflows/${encodeURIComponent(runId)}/agents/${encodeURIComponent(agentId)}`),
+
+  bots: {
+    activity: () => get('/api/bots/activity'),
+    automations: (id: string) => get(`/api/bots/${encodeURIComponent(id)}/automations`),
+    automate: (id: string, body: BotTrigger) => post(`/api/bots/${encodeURIComponent(id)}/automations`, body),
+    control: (id: string, rule: string, action: string) =>
+      put(`/api/bots/${encodeURIComponent(id)}/automations/${encodeURIComponent(rule)}`, { action }),
+    decide: (id: string, suggestion: string, action: 'start' | 'dismiss') =>
+      post(`/api/bots/${encodeURIComponent(id)}/suggestions/${encodeURIComponent(suggestion)}`, { action }),
+    reviewMemory: (id: string, notice: string, action: 'apply' | 'undo') =>
+      post(`/api/bots/${encodeURIComponent(id)}/notices/${encodeURIComponent(notice)}/memory`, { action }),
+    dismiss: (id: string, notice: string, resolve = false) =>
+      post(`/api/bots/${encodeURIComponent(id)}/notices/${encodeURIComponent(notice)}/dismiss`, resolve ? { resolve } : {}),
+    list: () => get('/api/bots'),
+    details: (id: string) => get(`/api/bots/${encodeURIComponent(id)}`),
+    create: (body: { name: string; provider: string; role: string; memory: string; projectIds?: string[]; model?: string; effort?: string }) => post('/api/bots', body),
+    update: (id: string, body: { name: string; role: string; memory: string; revision: string; projectIds?: string[]; model?: string; effort?: string }) =>
+      put(`/api/bots/${encodeURIComponent(id)}`, body),
+    chats: (id: string) => get(`/api/bots/${encodeURIComponent(id)}/chats`),
+    startSideChat: (id: string, provider: string, title: string, selection?: { model: string; effort: string }) =>
+      post(`/api/bots/${encodeURIComponent(id)}/chats`, { provider, title, ...selection }),
+    chat: (id: string, fresh: boolean) => post(`/api/bots/${encodeURIComponent(id)}/chat`, { fresh }),
+    remove: (id: string) => del(`/api/bots/${encodeURIComponent(id)}`),
+  },
 
   // Scheduled messages: send a message to a session at a future time.
   scheduledMessages: {

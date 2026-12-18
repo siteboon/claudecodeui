@@ -97,6 +97,8 @@ export type ProviderRuntimeGateway = SideQuestionRuntime & {
 type ChatWebSocketDependencies = {
   /** Central dispatcher for every provider SDK/CLI runtime. */
   runtime: ProviderRuntimeGateway;
+  /** Only the bot worker poll can take over a failed dispatch's completion guard. */
+  deferRuntimeFailure?: (run: NonNullable<ReturnType<typeof chatRunRegistry.getRun>>) => boolean;
 };
 
 /**
@@ -375,6 +377,8 @@ async function dispatchRun(
     // be taken back. Inside the try so a rewind that throws still releases the
     // run instead of leaving the session processing forever.
     await beforeRun?.(run);
+    // A provider can send its final event before the runtime promise rejects.
+    if (!ws && dependencies.deferRuntimeFailure) run.awaitingProviderCompletion = true;
     await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
@@ -385,7 +389,9 @@ async function dispatchRun(
     // "processing" forever on every connected client. Scoped to THIS run —
     // a queued message can start the session's next run before this promise
     // settles, and the session-keyed completeRun would kill that new run.
-    chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+    const deferred = run.awaitingProviderCompletion && failure !== null &&
+      run.status === 'running' && chatRunRegistry.getRun(sessionId) === run && dependencies.deferRuntimeFailure?.(run);
+    if (!deferred) chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
   }
 
   return { started: true, error: failure };
@@ -918,7 +924,7 @@ function handlePermissionResponse(data: AnyRecord, dependencies: ChatWebSocketDe
 /**
  * Runs a turn for a session with no client attached.
  *
- * Used by scheduled messages, which fire from a timer: there is no socket to
+ * Used by bots and scheduled messages, which fire from a timer: there is no socket to
  * report errors to and no audience to stream to. The run is registered exactly
  * like an interactive one, so anyone who opens the session while it is going
  * subscribes and replays it from the start, and the session shows as busy
