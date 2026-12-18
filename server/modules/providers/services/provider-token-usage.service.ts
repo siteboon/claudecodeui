@@ -272,9 +272,17 @@ export function summarizeClaudeTokenUsage(
   let cacheCreationTokens = 0;
   let promptCacheTtl: '5m' | '1h' | undefined;
   let lastRequestAt: string | undefined;
+  // A compaction starts a new cache: a request from before the newest
+  // boundary still counts for the token counter, but says nothing about
+  // the cache's age or lifetime now.
+  let pastCompaction = false;
 
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index];
+    if (entry?.type === 'system' && entry.subtype === 'compact_boundary') {
+      pastCompaction = true;
+      continue;
+    }
     // A subagent's turns report the subagent's context window, not this
     // conversation's; reading one makes the counter drop to the subagent's
     // number and bounce back on the next main-thread turn.
@@ -311,9 +319,10 @@ export function summarizeClaudeTokenUsage(
     cacheCreationTokens = rowCacheCreationTokens;
     inputTokens = rowInputTokens;
     outputTokens = rowOutputTokens;
+    if (pastCompaction) break;
+    if (typeof entry.timestamp === 'string') lastRequestAt = entry.timestamp;
     // The API splits the cache write by lifetime; Claude Code drops to the
     // five-minute cache past the plan limit, on usage credits, or by setting.
-    if (typeof entry.timestamp === 'string') lastRequestAt = entry.timestamp;
     // A request that only read the cache refreshed the entry an earlier one
     // wrote, so the lifetime comes from the newest write, within the current
     // conversation (a compaction starts a new cache).
@@ -439,7 +448,12 @@ export function createProviderTokenUsageService(
      * Resolves all provider-specific storage details from one app-facing
      * session id, then returns the latest usage snapshot for that provider.
      */
-    async getSessionTokenUsage(sessionId: string): Promise<TokenUsageResult> {
+    async getSessionTokenUsage(
+      sessionId: string,
+      // Idle compaction needs the Claude cache's lifetime even when the last
+      // write sits before the read tail; the token counter does not.
+      options: { resolvePromptCache?: boolean } = {},
+    ): Promise<TokenUsageResult> {
       const session = dependencies.getSessionById(sessionId);
       if (!session) {
         throw new AppError(`Session "${sessionId}" was not found.`, {
@@ -565,11 +579,19 @@ export function createProviderTokenUsageService(
       if (!claudeEntriesHaveUsage(entries) && !tail.isComplete) {
         entries = parseClaudeUsageEntries(await dependencies.readTextFile(sessionFilePath));
       }
-      return summarizeClaudeTokenUsage(
+      const summarize = () => summarizeClaudeTokenUsage(
         entries,
         dependencies.getClaudeContextWindow(),
         dependencies.getReportedClaudeContextWindow(providerSessionId),
       );
+      const usage = summarize();
+      // The newest requests only read the cache and the write that set its
+      // lifetime is older than the tail: look through the whole file.
+      if (options.resolvePromptCache && !tail.isComplete && usage.lastRequestAt && !usage.promptCacheTtl) {
+        entries = parseClaudeUsageEntries(await dependencies.readTextFile(sessionFilePath));
+        return summarize();
+      }
+      return usage;
     },
   };
 }

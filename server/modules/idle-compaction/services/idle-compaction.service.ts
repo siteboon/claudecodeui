@@ -285,7 +285,7 @@ export function initializeIdleCompaction(runtime: ProviderRuntimeGateway): void 
     env: process.env,
     getContextUsage: async (sessionId) => {
       try {
-        const usage = await providerTokenUsageService.getSessionTokenUsage(sessionId);
+        const usage = await providerTokenUsageService.getSessionTokenUsage(sessionId, { resolvePromptCache: true });
         return usage.unsupported
           ? { tokens: null, promptCacheTtl: null }
           : {

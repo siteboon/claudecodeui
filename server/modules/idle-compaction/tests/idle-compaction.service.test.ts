@@ -170,12 +170,25 @@ test('close drops every pending timer', () => {
 /** A token lookup the test answers by hand, to act while a fired timer waits on it. */
 const deferredTokens = () => {
   let answer: (tokens: number) => void = () => {};
-  const lookup = () => new Promise<{ tokens: number | null; promptCacheTtl: null }>((resolve) => {
-    answer = (tokens) => resolve({ tokens, promptCacheTtl: null });
+  // The last request is the settle at time 0, so only the step under test
+  // can stop the compaction.
+  const lookup = () => new Promise<{ tokens: number | null; promptCacheTtl: null; lastRequestAt: number }>((resolve) => {
+    answer = (tokens) => resolve({ tokens, promptCacheTtl: null, lastRequestAt: 0 });
   });
   return { lookup, answer: (tokens: number) => answer(tokens) };
 };
 const flush = () => new Promise((resolve) => { setImmediate(resolve); });
+
+test('a fired timer whose lookup answers undisturbed compacts', async () => {
+  const tokens = deferredTokens();
+  const { service, compactions, advance } = harness({ getContextUsage: tokens.lookup });
+  service.handleRunSettled('s1');
+  await advance(54 * MINUTE);
+
+  tokens.answer(300_000);
+  await flush();
+  assert.deepEqual(compactions, [['s1', 1]]);
+});
 
 test('turning the switch off while the token lookup runs stops the compaction', async () => {
   const tokens = deferredTokens();
