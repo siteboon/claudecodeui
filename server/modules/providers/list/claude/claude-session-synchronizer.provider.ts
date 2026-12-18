@@ -163,7 +163,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       const providerTitle = await this.extractProviderTitle(filePath, parsed.sessionId);
       if (providerTitle) {
         const sessionName = normalizeSessionName(providerTitle, 'Untitled Claude Session');
-        sessionsDb.adoptProviderSessionTitle(existingSession.session_id, sessionName);
+        sessionsDb.adoptProviderSessionTitle(existingSession.session_id, parsed.sessionId, sessionName);
         return { ...parsed, sessionName };
       }
     }

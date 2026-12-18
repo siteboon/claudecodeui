@@ -623,16 +623,19 @@ export const sessionsDb = {
    * Replaces a placeholder name with the title the provider gave the session.
    *
    * Only a row whose name is still provisional changes, and only once, so a
-   * name the user typed is never overwritten. Returns whether it changed.
+   * name the user typed is never overwritten. The session must still belong
+   * to `providerSessionId`: the title is read from that transcript, and the
+   * chat may have been cleared while it was being read. Returns whether the
+   * name changed.
    * Used by the Claude session synchronizer.
    */
-  adoptProviderSessionTitle(sessionId: string, title: string): boolean {
+  adoptProviderSessionTitle(sessionId: string, providerSessionId: string, title: string): boolean {
     const db = getConnection();
     const result = db.prepare(
       `UPDATE sessions
        SET custom_name = ?, name_is_provisional = 0
-       WHERE session_id = ? AND name_is_provisional = 1`
-    ).run(title, sessionId);
+       WHERE session_id = ? AND provider_session_id = ? AND name_is_provisional = 1`
+    ).run(title, sessionId, providerSessionId);
 
     return result.changes > 0;
   },
