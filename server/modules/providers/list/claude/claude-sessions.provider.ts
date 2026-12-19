@@ -310,6 +310,53 @@ async function readWorkflowJournal(transcriptDir: string): Promise<WorkflowAgent
 }
 
 /**
+ * Fields of a tool's structured result (`toolUseResult`) that only repeat
+ * what the history row already carries: the tool result text, or the call's
+ * own input. Nothing in the client reads them, and on a long session they
+ * are most of a history page — a `Read` repeats the whole file it read, an
+ * `Edit` the whole file before the edit.
+ */
+const REDUNDANT_TOOL_USE_RESULT_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  // stdout/stderr are the tool result text.
+  Bash: ['stdout', 'stderr'],
+  // `content` and `originalFile` are the file after (= the call's input) and before.
+  Write: ['content', 'originalFile'],
+  // The strings are the call's input; `originalFile` is the whole file before the edit.
+  Edit: ['originalFile', 'oldString', 'newString'],
+  MultiEdit: ['originalFile'],
+};
+
+/**
+ * A history row's `toolUseResult` without the fields that repeat other data
+ * of the row. Everything else — ids, file lists, `bashEditDiff`, answers — is
+ * kept as is. Only the persisted history is trimmed; the live stream still
+ * carries the whole value.
+ */
+function compactToolUseResult(toolName: string | undefined, toolUseResult: unknown): unknown {
+  const result = readObjectRecord(toolUseResult);
+  if (!result || !toolName) {
+    return toolUseResult;
+  }
+
+  if (toolName === 'Read') {
+    // `file.content` (text) or `file.base64` (image) is what the tool result
+    // already returned; the file's path and line counts stay.
+    const file = readObjectRecord(result.file);
+    if (!file || (!('content' in file) && !('base64' in file))) {
+      return toolUseResult;
+    }
+    const { content: _content, base64: _base64, ...fileInfo } = file;
+    return { ...result, file: fileInfo };
+  }
+
+  const redundant = REDUNDANT_TOOL_USE_RESULT_FIELDS[toolName];
+  if (!redundant || !redundant.some((field) => field in result)) {
+    return toolUseResult;
+  }
+  return Object.fromEntries(Object.entries(result).filter(([field]) => !redundant.includes(field)));
+}
+
+/**
  * Which kind of background work a tool-result row launched, read off the
  * structured `toolUseResult` the CLI stores beside it.
  *
@@ -1854,7 +1901,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
             ? toolResult.content
             : JSON.stringify(toolResult.content),
           isError: toolResult.isError,
-          toolUseResult: toolResult.toolUseResult,
+          toolUseResult: compactToolUseResult(msg.toolName, toolResult.toolUseResult),
         };
         msg.subagentTools = toolResult.subagentTools;
         msg.subagent = toolResult.subagent;
