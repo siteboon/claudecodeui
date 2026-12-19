@@ -1,7 +1,5 @@
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import readline from 'node:readline';
 
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import type {
@@ -98,6 +96,48 @@ type ClaudeSubagentTranscript = {
 };
 
 /**
+ * Start of an `api-request-blob` row. Claude Code writes one per API request,
+ * holding a copy of what was sent, and every one carries a `message` under a
+ * non-turn type — so `isClaudeNonTurnMessageRow` drops it after parsing. They
+ * are a sizeable share of a long transcript (about 13% of one measured 97 MB
+ * file), and comparing raw bytes skips them without decoding or parsing.
+ */
+const REQUEST_BLOB_ROW_PREFIX = Buffer.from('{"type":"api-request-blob"');
+
+/**
+ * Yields each non-empty line of a JSONL transcript, decoded on its own.
+ *
+ * The file is read in one go and split on raw newline bytes. Decoding it as a
+ * single string sends V8 down its slow UTF-8 path for the whole file as soon
+ * as any row holds a non-ASCII character, while most of a long transcript is
+ * ASCII (base64 screenshots inside tool results); decoding line by line keeps
+ * those lines on the fast path. On a 97 MB transcript, reading and decoding
+ * went from ~1.0 s (readline) to ~0.35 s, with identical rows.
+ *
+ * Request blob rows are skipped before decoding (see
+ * `REQUEST_BLOB_ROW_PREFIX`). A trailing `\r` is left for `JSON.parse`, which
+ * treats it as whitespace, matching readline's CRLF handling for JSON rows.
+ */
+function* iterateTranscriptLines(content: Buffer): Generator<string> {
+  let start = 0;
+  while (start < content.length) {
+    let end = content.indexOf(10, start);
+    if (end === -1) {
+      end = content.length;
+    }
+    const isRequestBlob = end - start >= REQUEST_BLOB_ROW_PREFIX.length
+      && content.compare(REQUEST_BLOB_ROW_PREFIX, 0, REQUEST_BLOB_ROW_PREFIX.length, start, start + REQUEST_BLOB_ROW_PREFIX.length) === 0;
+    if (end > start && !isRequestBlob) {
+      const line = content.toString('utf8', start, end);
+      if (line.trim()) {
+        yield line;
+      }
+    }
+    start = end + 1;
+  }
+}
+
+/**
  * Flattens one subagent transcript into the shared activity timeline.
  *
  * Assistant prose and reasoning are kept alongside the tool calls so the
@@ -110,17 +150,7 @@ async function readClaudeSubagentTranscript(filePath: string): Promise<ClaudeSub
   const toolsById = new Map<string, SubagentActivity>();
 
   try {
-    const fileStream = fs.createReadStream(filePath);
-    const rl = readline.createInterface({
-      input: fileStream,
-      crlfDelay: Infinity,
-    });
-
-    for await (const line of rl) {
-      if (!line.trim()) {
-        continue;
-      }
-
+    for (const line of iterateTranscriptLines(await fsp.readFile(filePath))) {
       try {
         const entry = JSON.parse(line) as AnyRecord;
         if (isClaudeNonTurnMessageRow(entry)) {
@@ -478,13 +508,8 @@ function replaceLaunchToolResultContent(message: AnyRecord, replacement: string)
  */
 async function readTranscriptRows(jsonlPath: string, providerSessionId: string): Promise<AnyRecord[]> {
   const rows: AnyRecord[] = [];
-  const fileStream = fs.createReadStream(jsonlPath);
-  const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
 
-  for await (const line of rl) {
-    if (!line.trim()) {
-      continue;
-    }
+  for (const line of iterateTranscriptLines(await fsp.readFile(jsonlPath))) {
     try {
       const entry = JSON.parse(line) as AnyRecord;
       if (entry.sessionId === providerSessionId && !isClaudeNonTurnMessageRow(entry)) {
