@@ -1,11 +1,13 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { sessionSynchronizerService } from '@/modules/providers/index.js';
 import { WS_OPEN_STATE, connectedClients } from '@/modules/websocket/index.js';
 import type { RealtimeClientConnection, SessionForkAncestor } from '@/shared/types.js';
-import { AppError } from '@/shared/utils.js';
+import { AppError, readRegularFile } from '@/shared/utils.js';
+
+// The file belongs to the repository; real ones are well below this.
+const MAXIMUM_PACKAGE_JSON_BYTES = 1024 * 1024;
 
 type SessionSummary = {
   id: string;
@@ -89,7 +91,7 @@ export async function generateDisplayName(projectName: string, actualProjectDir:
   // Try to read package.json from the project path.
   try {
     const packageJsonPath = path.join(projectPath, 'package.json');
-    const packageData = await fs.readFile(packageJsonPath, 'utf8');
+    const packageData = (await readRegularFile(packageJsonPath, MAXIMUM_PACKAGE_JSON_BYTES)).toString('utf8');
     const packageJson = JSON.parse(packageData) as { name?: string };
 
     // Return the name from package.json if it exists.
