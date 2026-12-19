@@ -1,7 +1,11 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
 import { query } from '@anthropic-ai/claude-agent-sdk';
 
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
-import { errorMessage, SIDE_QUESTION_ANSWER_SEPARATOR } from '@/shared/utils.js';
+import { errorMessage, readClaudeSettingsEnv, SIDE_QUESTION_ANSWER_SEPARATOR } from '@/shared/utils.js';
 import type {
   AnyRecord,
   BackgroundTaskSummary,
@@ -64,6 +68,8 @@ type ForkExtraOptions = {
   resume?: string;
   forkSession?: true;
   model?: string;
+  /** Path of a settings file the CLI applies as flag settings. */
+  settings?: string;
 };
 
 /**
@@ -216,11 +222,34 @@ export async function askClaudeSideQuestion(
   const now = deps.now ?? Date.now;
   const promptText = buildForkPromptText(request.question, deps.liveTasks, now);
 
-  return runSideQuestionQuery(request, sink, promptText, {
-    resume: request.providerSessionId ?? undefined,
-    forkSession: true,
-    // Keeps the fork on the session's prompt cache; left unset lets the SDK
-    // pick its own default instead of sending another provider's model id.
-    model: request.model || undefined,
-  }, createQueryFn);
+  // `settingSources: []` also drops the settings `env` blocks, where a login
+  // can live. They go in as flag settings, which the CLI applies itself once
+  // it runs, as it applies settings files: the process still starts with the
+  // server's env, so a project's settings cannot pick the executable (`PATH`)
+  // or change how it starts. The SDK would put a settings object on the
+  // command line, which other local users can read, so they go in a file
+  // only this user can read, removed when the fork ends.
+  let settingsDir: string | undefined;
+  try {
+    settingsDir = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-side-question-'));
+    const settingsPath = path.join(settingsDir, 'settings.json');
+    await writeFile(settingsPath, JSON.stringify({ env: readClaudeSettingsEnv(request.projectPath) }), { mode: 0o600 });
+    return await runSideQuestionQuery(request, sink, promptText, {
+      resume: request.providerSessionId ?? undefined,
+      forkSession: true,
+      // Keeps the fork on the session's prompt cache; left unset lets the SDK
+      // pick its own default instead of sending another provider's model id.
+      model: request.model || undefined,
+      settings: settingsPath,
+    }, createQueryFn);
+  } catch (error) {
+    // Only the settings file can fail here: runSideQuestionQuery never rejects.
+    return { status: 'error', error: errorMessage(error), answer: '' };
+  } finally {
+    if (settingsDir) {
+      // Best effort, as for the OpenCode model listing: a file left behind
+      // stays in a folder only this user can read.
+      await rm(settingsDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
 }
