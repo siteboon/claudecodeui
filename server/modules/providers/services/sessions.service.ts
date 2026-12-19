@@ -214,6 +214,7 @@ async function readCurrentContextHistory(
   session: { session_id: string; provider: string; provider_session_id: string | null; project_path: string | null; jsonl_path: string | null },
   requestedLimit: number | null,
   requestedOffset: number,
+  allowEstimatedTotal = false,
 ): Promise<FetchHistoryResult> {
   const sessionId = session.session_id;
 
@@ -242,15 +243,46 @@ async function readCurrentContextHistory(
   const transcriptPath = provider === 'claude' || provider === 'codex'
     ? session.jsonl_path
     : null;
-  const fullHistory = await sessionHistoryCache.getFullHistory({
-    sessionId,
-    transcriptPath,
-    loadFull: () => providerSessions.fetchHistory(sessionId, {
-      limit: null,
+  const loadFull = () => providerSessions.fetchHistory(sessionId, {
+    limit: null,
+    offset: 0,
+    projectPath,
+    providerSessionId,
+  });
+
+  // Opening a session the server has not parsed yet: serve the newest page
+  // from the end of the transcript, and parse the whole file in the
+  // background so the next request (an older page, the exact total) is a
+  // cache hit. Only the client's first page of a session asks for this, since
+  // the total it returns is an estimate.
+  if (
+    allowEstimatedTotal
+    && requestedLimit !== null
+    && requestedOffset === 0
+    && providerSessions.fetchLatestPageFromTail
+    && !(await sessionHistoryCache.isWarm(sessionId, transcriptPath))
+  ) {
+    const tailPage = await providerSessions.fetchLatestPageFromTail(sessionId, {
+      limit: requestedLimit,
       offset: 0,
       projectPath,
       providerSessionId,
-    }),
+    });
+    if (tailPage) {
+      sessionHistoryCache.getFullHistory({ sessionId, transcriptPath, loadFull }).catch((error: unknown) => {
+        console.warn(`[SessionsService] Background history load failed for ${sessionId}:`, error);
+      });
+      return {
+        ...tailPage,
+        messages: tailPage.messages.map((message) => ({ ...message, sessionId })),
+      };
+    }
+  }
+
+  const fullHistory = await sessionHistoryCache.getFullHistory({
+    sessionId,
+    transcriptPath,
+    loadFull,
   });
 
   let result: FetchHistoryResult;
@@ -722,7 +754,7 @@ export const sessionsService = {
 
   async fetchHistory(
     sessionId: string,
-    options: Pick<FetchHistoryOptions, 'limit' | 'offset'> = {},
+    options: Pick<FetchHistoryOptions, 'limit' | 'offset'> & { allowEstimatedTotal?: boolean } = {},
   ): Promise<FetchHistoryResult> {
     const session = sessionsDb.getSessionById(sessionId);
     if (!session) {
@@ -767,7 +799,7 @@ export const sessionsService = {
       };
     }
 
-    return readCurrentContextHistory(session, requestedLimit, requestedOffset);
+    return readCurrentContextHistory(session, requestedLimit, requestedOffset, options.allowEstimatedTotal === true);
   },
 
   /**

@@ -196,6 +196,49 @@ test('history pages are sliced from the cached full transcript and see appended 
   }
 });
 
+test('a first page may come from the end of a large transcript, then the exact total', { concurrency: false }, async () => {
+  const transcriptDirectory = await mkdtemp(path.join(os.tmpdir(), 'sessions-service-tail-'));
+  const sessionId = 'claude-tail-first-page-session';
+  const transcriptPath = path.join(transcriptDirectory, `${sessionId}.jsonl`);
+
+  try {
+    await withIsolatedDatabase(async () => {
+      // ~10 KB per row: 1000 rows is past the size where the tail read applies.
+      const filler = 'x'.repeat(10_000);
+      const rows = Array.from({ length: 1000 }, (_, ordinal) =>
+        claudeTextRow(sessionId, ordinal % 2 === 0 ? 'user' : 'assistant', `${ordinal} ${filler}`, ordinal));
+      await writeFile(transcriptPath, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`, 'utf8');
+      sessionsDb.createSession(
+        sessionId,
+        'claude',
+        '/tmp/tail-first-page-project',
+        'Tail first page',
+        '2026-01-01T00:00:00.000Z',
+        '2026-01-01T00:00:10.000Z',
+        transcriptPath,
+      );
+
+      const first = await sessionsService.fetchHistory(sessionId, { limit: 5, offset: 0, allowEstimatedTotal: true });
+      assert.equal(first.totalIsEstimate, true);
+      assert.deepEqual(first.messages.map((message) => message.sessionId), Array(5).fill(sessionId));
+
+      // The same page without the flag is exact; the full read started in the
+      // background is what serves it.
+      const exact = await sessionsService.fetchHistory(sessionId, { limit: 5, offset: 0 });
+      assert.equal(exact.total, 1000);
+      assert.equal(exact.totalIsEstimate, undefined);
+      assert.deepEqual(first.messages, exact.messages);
+
+      // Once the server holds the full read, the flag no longer changes anything.
+      const warm = await sessionsService.fetchHistory(sessionId, { limit: 5, offset: 0, allowEstimatedTotal: true });
+      assert.equal(warm.total, 1000);
+      assert.equal(warm.totalIsEstimate, undefined);
+    });
+  } finally {
+    await rm(transcriptDirectory, { recursive: true, force: true });
+  }
+});
+
 /**
  * Stands in for the provider registry with one provider per id, each with the
  * runtime given — the seam through which a runtime's background work reaches

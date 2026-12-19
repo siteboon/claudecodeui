@@ -17,7 +17,7 @@ import type {
   WorkflowInfo,
 } from '@/shared/types.js';
 import { parseFilesInputTag } from '@/shared/image-attachments.js';
-import { prepareTranscriptMessages, truncateNestedOutput } from '@/shared/message-unification.js';
+import { prepareTranscriptMessages, TASK_TRACKER_TOOL_NAMES, truncateNestedOutput } from '@/shared/message-unification.js';
 import {
   createNormalizedMessage,
   generateMessageId,
@@ -507,11 +507,30 @@ function replaceLaunchToolResultContent(message: AnyRecord, replacement: string)
  * sent message makes a second path appear alongside the first.
  */
 async function readTranscriptRows(jsonlPath: string, providerSessionId: string): Promise<AnyRecord[]> {
-  const rows: AnyRecord[] = [];
+  return parseTranscriptRows(await fsp.readFile(jsonlPath), providerSessionId).rows;
+}
 
-  for (const line of iterateTranscriptLines(await fsp.readFile(jsonlPath))) {
+/**
+ * Parses transcript bytes into the session's conversation rows.
+ *
+ * `uuids` holds the uuid of every row parsed, the dropped non-turn rows
+ * included: a conversation row may name one of those as its parent, and the
+ * tail reader uses this set to tell a row whose parent lies before its window
+ * from one whose parent was merely filtered out.
+ */
+function parseTranscriptRows(
+  content: Buffer,
+  providerSessionId: string,
+): { rows: AnyRecord[]; uuids: Set<string> } {
+  const rows: AnyRecord[] = [];
+  const uuids = new Set<string>();
+
+  for (const line of iterateTranscriptLines(content)) {
     try {
       const entry = JSON.parse(line) as AnyRecord;
+      if (typeof entry.uuid === 'string') {
+        uuids.add(entry.uuid);
+      }
       if (entry.sessionId === providerSessionId && !isClaudeNonTurnMessageRow(entry)) {
         rows.push(entry);
       }
@@ -520,8 +539,85 @@ async function readTranscriptRows(jsonlPath: string, providerSessionId: string):
     }
   }
 
-  return rows;
+  return { rows, uuids };
 }
+
+//----------------- TAIL READ ------------
+
+/** Transcripts smaller than this are read whole; the tail read would not pay off. */
+const TAIL_READ_MIN_FILE_BYTES = 8 * 1024 * 1024;
+
+/** First window read from the end of a transcript; it grows x4 when too small. */
+const TAIL_READ_INITIAL_WINDOW_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Rows the window must hold beyond the requested page. The rows at the cut
+ * edge can be incomplete (a tool result whose call lies before the window, a
+ * parallel batch split in two); this keeps them out of the page.
+ */
+const TAIL_READ_MARGIN_ROWS = 40;
+
+/** The longest start every task-tracker tool name shares (`Task`). */
+const TASK_TRACKER_NAME_STEM = TASK_TRACKER_TOOL_NAMES.reduce((stem, name) => {
+  let length = 0;
+  while (length < stem.length && stem[length] === name[length]) length += 1;
+  return stem.slice(0, length);
+});
+
+/** How every task-tracker call starts in a row (`JSON.stringify` writes no spaces). */
+const TASK_TRACKER_CALL_PREFIX = Buffer.from(`"name":"${TASK_TRACKER_NAME_STEM}`);
+
+/** The rest of each task-tracker call after the prefix, closing quote included. */
+const TASK_TRACKER_CALL_SUFFIXES = TASK_TRACKER_TOOL_NAMES.map((name) => Buffer.from(`${name.slice(TASK_TRACKER_NAME_STEM.length)}"`));
+
+/**
+ * Byte offset of the first task-tracker call in a transcript, or -1. One
+ * pass over the bytes, without decoding; the rare other `"name":"Task…`
+ * strings are skipped by the suffix check.
+ */
+function findFirstTaskTrackerCall(content: Buffer): number {
+  for (let at = content.indexOf(TASK_TRACKER_CALL_PREFIX); at !== -1; at = content.indexOf(TASK_TRACKER_CALL_PREFIX, at + 1)) {
+    const rest = at + TASK_TRACKER_CALL_PREFIX.length;
+    if (TASK_TRACKER_CALL_SUFFIXES.some((suffix) => content.subarray(rest, rest + suffix.length).equals(suffix))) {
+      return at;
+    }
+  }
+  return -1;
+}
+
+/**
+ * True when two prompts share a parent, i.e. a message was edited (or two
+ * writers branched). Which branch is live is decided against the whole file,
+ * so the tail read gives up on such a window.
+ */
+function hasPromptFork(rows: AnyRecord[]): boolean {
+  const promptParents = new Set<string>();
+  for (const row of rows) {
+    if (typeof row.parentUuid !== 'string' || !isUserPromptRow(row)) {
+      continue;
+    }
+    if (promptParents.has(row.parentUuid)) {
+      return true;
+    }
+    promptParents.add(row.parentUuid);
+  }
+  return false;
+}
+
+/**
+ * True when a row written at or after `fromTime` names a parent that is not
+ * in the window. In a whole transcript every parent is present, so inside a
+ * window such a row marks the cut edge — which has to stay before the page.
+ */
+function hasCutRowFrom(rows: AnyRecord[], uuids: Set<string>, fromTime: number): boolean {
+  return rows.some((row) =>
+    typeof row.parentUuid === 'string'
+    && !uuids.has(row.parentUuid)
+    // A row without a readable timestamp cannot be placed: count it as inside.
+    && !(Date.parse(String(row.timestamp ?? '')) < fromTime));
+}
+
+// ---------------------------
 
 /** True for a row the user typed, as opposed to a tool result or an injected note. */
 function isUserPromptRow(row: AnyRecord): boolean {
@@ -720,6 +816,18 @@ function dropSupersededPromptBranches(rows: AnyRecord[]): AnyRecord[] {
 /** When the CLI run behind a session started (epoch ms), or null when none is up. */
 type LiveRunStartTimeProbe = (sessionId: string) => number | null;
 
+/**
+ * Rows already parsed by the caller, in place of reading the whole file, plus
+ * what the read could not resolve inside them. The tail reader passes the rows
+ * of the file's last bytes and checks `unfoldedNotifications` afterwards: a
+ * task notification whose launch row lies before those bytes would render as
+ * a stray user turn instead of being folded onto its tool call.
+ */
+type TranscriptRowsSource = {
+  rows: AnyRecord[];
+  unfoldedNotifications: number;
+};
+
 async function getSessionMessages(
   sessionId: string,
   providerSessionId: string,
@@ -727,6 +835,7 @@ async function getSessionMessages(
   offset: number,
   getLiveRunStartTime: LiveRunStartTimeProbe,
   transcriptPath?: string,
+  rowsSource?: TranscriptRowsSource,
 ): Promise<ClaudeHistoryMessagesResult> {
   try {
     // The DB row is keyed by the app-facing session id, while the JSONL rows
@@ -742,7 +851,7 @@ async function getSessionMessages(
     const projectDir = path.dirname(jsonLPath);
 
     const messages = dropSupersededPromptBranches(
-      await readTranscriptRows(jsonLPath, providerSessionId),
+      rowsSource?.rows ?? await readTranscriptRows(jsonLPath, providerSessionId),
     );
 
     const agentIds = new Set<string>();
@@ -813,6 +922,7 @@ async function getSessionMessages(
     // further down or, for a queue-operation record, nowhere at all.
     const notificationsByToolUseId = collectTaskNotifications(messages);
     const foldedNotificationUuids = new Set<string>();
+    const foldedToolUseIds = new Set<string>();
 
     // A background agent runs inside the CLI process that launched it, so once
     // that process is gone an agent that has not reported back never will. A
@@ -833,6 +943,9 @@ async function getSessionMessages(
 
       const toolUseId = readLaunchToolUseId(message);
       const notification = toolUseId ? notificationsByToolUseId.get(toolUseId) : undefined;
+      if (notification && toolUseId) {
+        foldedToolUseIds.add(toolUseId);
+      }
       // A workflow and a backgrounded shell command have no foreground form;
       // only an agent can hand its answer back inline.
       const isAsyncLaunch = launch !== 'agent' || message.toolUseResult?.isAsync === true;
@@ -934,6 +1047,12 @@ async function getSessionMessages(
         // the command's output until it reports, so it stays.
         replaceLaunchToolResultContent(message, '');
       }
+    }
+
+    if (rowsSource) {
+      rowsSource.unfoldedNotifications = [...notificationsByToolUseId.keys()]
+        .filter((toolUseId) => !foldedToolUseIds.has(toolUseId))
+        .length;
     }
 
     const sortedMessages = messages
@@ -1843,7 +1962,146 @@ export class ClaudeSessionsProvider implements IProviderSessions {
     }
 
     const rawMessages = Array.isArray(result) ? result : (result.messages || []);
+    const { transcript, tokenUsage } = this.buildTranscript(rawMessages, sessionId, providerSessionId);
+    const total = transcript.length;
+    const normalizedOffset = Math.max(0, offset);
+    const normalizedLimit = limit === null ? null : Math.max(0, limit);
+    const { page, hasMore } = sliceTailPage(transcript, normalizedLimit, normalizedOffset);
 
+    return {
+      messages: page,
+      total,
+      hasMore,
+      offset: normalizedOffset,
+      limit: normalizedLimit,
+      tokenUsage,
+    };
+  }
+
+  /**
+   * Serves the newest page of a large transcript from the file's last bytes.
+   *
+   * Opening a long session otherwise decodes and parses every row of a file
+   * that can be a hundred megabytes, to show its last twenty rows. This reads
+   * a window at the end of the file, runs the same pipeline as `fetchHistory`
+   * on it, and widens the window (x4) until the page provably matches what a
+   * full read would return. It answers `null` — read the whole file instead —
+   * for small files, for `offset > 0`, and whenever the window would have to
+   * reach the start of the file.
+   *
+   * Rows near the end can depend on rows far back. Each such link is checked:
+   * - the task-tracker checklist replays calls from the start of the file, so
+   *   the skipped bytes must not contain any of those calls;
+   * - a task notification folds onto a launch row that may lie before the
+   *   window, so every notification in it must have been folded;
+   * - an edited prompt leaves sibling branches, and which one is live depends
+   *   on the whole file, so a window holding a fork is not used;
+   * - a row whose parent lies before the window is a cut edge; it must fall
+   *   before the page, and the page must sit `TAIL_READ_MARGIN_ROWS` rows
+   *   inside the window.
+   *
+   * `total` is unknown without the full read, so it is estimated from the
+   * window and flagged `totalIsEstimate`. Callers must not compare it with an
+   * exact total, and should refresh once the full read is available.
+   */
+  async fetchLatestPageFromTail(
+    sessionId: string,
+    options: FetchHistoryOptions & { limit: number },
+  ): Promise<FetchHistoryResult | null> {
+    const offset = Math.max(0, options.offset ?? 0);
+    const limit = Math.max(0, options.limit);
+    if (offset > 0 || limit === 0) {
+      return null;
+    }
+
+    const providerSessionId = options.providerSessionId ?? sessionId;
+    const jsonlPath = options.transcriptPath ?? sessionsDb.getSessionById(sessionId)?.jsonl_path;
+    if (!jsonlPath) {
+      return null;
+    }
+
+    let content: Buffer;
+    try {
+      content = await fsp.readFile(jsonlPath);
+    } catch {
+      return null;
+    }
+    if (content.length < TAIL_READ_MIN_FILE_BYTES) {
+      return null;
+    }
+
+    // The checklist replays task-tracker calls from the start of the session,
+    // so the window must reach back to the first one.
+    const firstTaskTrackerCall = findFirstTaskTrackerCall(content);
+
+    for (let windowBytes = TAIL_READ_INITIAL_WINDOW_BYTES; ; windowBytes *= 4) {
+      if (windowBytes >= content.length) {
+        return null;
+      }
+
+      // Start at the first whole line inside the window.
+      const newlineBeforeWindow = content.indexOf(10, content.length - windowBytes - 1);
+      const windowStart = newlineBeforeWindow === -1 ? content.length : newlineBeforeWindow + 1;
+      if (firstTaskTrackerCall !== -1 && firstTaskTrackerCall < windowStart) {
+        continue;
+      }
+
+      const { rows, uuids } = parseTranscriptRows(content.subarray(windowStart), providerSessionId);
+      if (hasPromptFork(rows)) {
+        return null;
+      }
+
+      const rowsSource: TranscriptRowsSource = { rows, unfoldedNotifications: 0 };
+      const result = await getSessionMessages(
+        sessionId,
+        providerSessionId,
+        null,
+        0,
+        this.getLiveRunStartTime,
+        jsonlPath,
+        rowsSource,
+      );
+      if (rowsSource.unfoldedNotifications > 0) {
+        continue;
+      }
+
+      const rawMessages = Array.isArray(result) ? result : (result.messages || []);
+      const { transcript, tokenUsage } = this.buildTranscript(rawMessages, sessionId, providerSessionId);
+      if (transcript.length < limit + TAIL_READ_MARGIN_ROWS) {
+        continue;
+      }
+
+      const { page } = sliceTailPage(transcript, limit, 0);
+      const pageStart = Date.parse(page[0]?.timestamp ?? '');
+      if (!Number.isFinite(pageStart) || hasCutRowFrom(rows, uuids, pageStart)) {
+        continue;
+      }
+
+      const windowLength = content.length - windowStart;
+      return {
+        messages: page,
+        // Rows per byte in the window, applied to the whole file. Shown as
+        // "N messages" until the full read replaces it.
+        total: Math.max(transcript.length + 1, Math.round((transcript.length * content.length) / windowLength)),
+        totalIsEstimate: true,
+        hasMore: true,
+        offset: 0,
+        limit,
+        tokenUsage,
+      };
+    }
+  }
+
+  /**
+   * Turns history rows into the rows the transcript draws, and reads the
+   * context counter off them. Shared by the full read and the tail read so
+   * both produce identical rows.
+   */
+  private buildTranscript(
+    rawMessages: AnyRecord[],
+    sessionId: string,
+    providerSessionId: string,
+  ): { transcript: NormalizedMessage[]; tokenUsage: ReturnType<typeof summarizeClaudeTokenUsage> } {
     const toolResultMap = new Map<string, ClaudeToolResult>();
     for (const raw of rawMessages) {
       if (raw.message?.role === 'user' && Array.isArray(raw.message?.content)) {
@@ -1887,20 +2145,10 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       }
     }
 
-    // Everything the transcript draws, and nothing else — so a page of N rows
-    // is N rows the user sees, and `total` counts the same thing.
-    const transcript = prepareTranscriptMessages(normalized);
-    const total = transcript.length;
-    const normalizedOffset = Math.max(0, offset);
-    const normalizedLimit = limit === null ? null : Math.max(0, limit);
-    const { page, hasMore } = sliceTailPage(transcript, normalizedLimit, normalizedOffset);
-
     return {
-      messages: page,
-      total,
-      hasMore,
-      offset: normalizedOffset,
-      limit: normalizedLimit,
+      // Everything the transcript draws, and nothing else — so a page of N rows
+      // is N rows the user sees, and `total` counts the same thing.
+      transcript: prepareTranscriptMessages(normalized),
       // Carried on every page, like the Codex and OpenCode readers do, so the
       // composer's counter tracks the conversation instead of being frozen at
       // whatever it was when the session was opened.

@@ -163,3 +163,32 @@ test('invalidating a session re-parses its unchanged transcript on the next read
     assert.equal(second?.messages[0]?.content, 'load-2');
   });
 });
+
+test('isWarm reports a matching entry or a running load, not a changed file', async () => {
+  await withTranscriptFile(async (transcriptPath) => {
+    const cache = createSessionHistoryCache();
+    assert.equal(await cache.isWarm('s1', transcriptPath), false);
+    assert.equal(await cache.isWarm('s1', null), false);
+
+    let release: (value: FetchHistoryResult) => void = () => {};
+    let loadStarted: () => void = () => {};
+    const started = new Promise<void>((resolve) => { loadStarted = resolve; });
+    const pending = cache.getFullHistory({
+      sessionId: 's1',
+      transcriptPath,
+      loadFull: () => new Promise<FetchHistoryResult>((resolve) => {
+        release = resolve;
+        loadStarted();
+      }),
+    });
+    await started;
+    assert.equal(await cache.isWarm('s1', transcriptPath), true, 'a running load counts as warm');
+
+    release(historyResult('load-1'));
+    await pending;
+    assert.equal(await cache.isWarm('s1', transcriptPath), true);
+
+    await appendFile(transcriptPath, '{"type":"assistant"}\n', 'utf8');
+    assert.equal(await cache.isWarm('s1', transcriptPath), false, 'a grown file is cold again');
+  });
+});

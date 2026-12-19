@@ -244,6 +244,17 @@ export interface IProviderSessions {
   fetchHistory(sessionId: string, options?: FetchHistoryOptions): Promise<FetchHistoryResult>;
 
   /**
+   * Optional fast path for opening a session: the newest page read from the
+   * end of the transcript, with `totalIsEstimate` set. Returns null whenever
+   * that page could differ from the one `fetchHistory` returns; the caller
+   * then reads the whole history. Only for `offset: 0`.
+   */
+  fetchLatestPageFromTail?(
+    sessionId: string,
+    options: FetchHistoryOptions & { limit: number },
+  ): Promise<FetchHistoryResult | null>;
+
+  /**
    * Resolves where a conversation must resume from so that the turn identified
    * by `anchorId`, and everything after it, is replaced.
    *

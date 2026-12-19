@@ -1140,10 +1140,14 @@ router.get(
     const sessionId = parseSessionId(req.params.sessionId);
     const limit = parseBoundedIntegerQuery(req.query.limit, 'limit', null, 0);
     const offset = parseBoundedIntegerQuery(req.query.offset, 'offset', 0, 0);
+    // The client's first page of a session may come back with an estimated
+    // total (served from the end of the transcript); see `totalIsEstimate`.
+    const allowEstimatedTotal = parseOptionalBooleanQuery(req.query.allowEstimatedTotal, 'allowEstimatedTotal');
 
     const result = await sessionsService.fetchHistory(sessionId, {
       limit,
       offset,
+      allowEstimatedTotal,
     });
     // The session's whole side-question list, on every page: side questions
     // are not part of the paged transcript, and the client wants to draw
