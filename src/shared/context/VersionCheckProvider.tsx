@@ -26,13 +26,21 @@ export function VersionCheckProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
+    // A successful health check is sufficient for the session; retry failed
+    // or incomplete checks without overlapping a request already in flight.
+    let healthComplete = false;
+    let healthPending = false;
 
     const fetchHealth = async () => {
+      if (healthComplete || healthPending || signal.aborted) return;
+      healthPending = true;
       try {
         const response = await api.version.health(signal);
+        if (!response.ok) return;
         const data = await response.json();
         if (signal.aborted) return;
-        if (data.installMode === 'npm' || data.installMode === 'git') {
+        const hasInstallMode = data.installMode === 'npm' || data.installMode === 'git';
+        if (hasInstallMode) {
           setInstallMode(data.installMode);
         }
         // `data.version` is the version the server process is actually running.
@@ -40,16 +48,21 @@ export function VersionCheckProvider({ children }: { children: ReactNode }) {
         // time, so it reflects the installed (on-disk) package. If they differ,
         // the package was updated but the server process was not restarted, and
         // DB-backed actions may silently fail until it is.
-        if (typeof data.version === 'string' && data.version.length > 0) {
+        const hasRunningVersion = typeof data.version === 'string' && data.version.length > 0;
+        if (hasRunningVersion) {
           setRunningVersion(data.version);
         }
+        healthComplete = hasInstallMode && hasRunningVersion;
       } catch {
-        // Default to git / no restart hint on error
+        // Retry on the next scheduled poll.
+      } finally {
+        healthPending = false;
       }
     };
     const checkVersion = async () => {
       try {
         const response = await api.version.latestRelease(signal);
+        if (!response.ok) return;
         const data = await response.json();
         if (signal.aborted) return;
 
@@ -65,17 +78,17 @@ export function VersionCheckProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         if (signal.aborted) return;
         console.error('Version check failed:', error);
-        setRelease(null);
       }
     };
 
-    // Let StrictMode clean up its first effect before starting any requests.
-    queueMicrotask(() => {
+    const poll = () => {
       if (signal.aborted) return;
       void fetchHealth();
       void checkVersion();
-    });
-    const interval = setInterval(checkVersion, POLL_INTERVAL_MS);
+    };
+    // Let StrictMode clean up its first effect before starting any requests.
+    queueMicrotask(poll);
+    const interval = setInterval(poll, POLL_INTERVAL_MS);
     return () => {
       clearInterval(interval);
       controller.abort();

@@ -90,3 +90,92 @@ test('shares one version check while the About tab opens and closes', async () =
     vi.unstubAllGlobals();
   }
 });
+
+test('keeps the last successful release when subsequent checks fail', async () => {
+  vi.useFakeTimers();
+  const latestRelease = vi.fn()
+    .mockResolvedValueOnce(Response.json({ tag_name: 'v999.0.0' }))
+    .mockResolvedValueOnce(Response.json({ message: 'API rate limit exceeded' }, { status: 403 }))
+    .mockRejectedValueOnce(new Error('network unavailable'))
+    .mockResolvedValueOnce(Response.json({ tag_name: 'v999.1.0' }))
+    .mockResolvedValueOnce(Response.json({}));
+  const fetchMock = vi.fn(async (url: string) => url === '/health'
+    ? Response.json({ installMode: 'npm', version: APP_VERSION })
+    : latestRelease());
+  vi.stubGlobal('fetch', fetchMock);
+  const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const view = render(<VersionConsumers showAbout />);
+
+  const expectRelease = (version: string, updateAvailable: boolean) => {
+    for (const name of ['sidebar', 'about']) {
+      const consumer = screen.getByTestId(name);
+      expect(consumer.textContent).toBe(version);
+      expect(consumer.dataset.updateAvailable).toBe(String(updateAvailable));
+      expect(consumer.dataset.releaseTitle).toBe(version ? `v${version}` : undefined);
+    }
+  };
+
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expectRelease('999.0.0', true);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS); });
+    expectRelease('999.0.0', true);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS); });
+    expectRelease('999.0.0', true);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS); });
+    expectRelease('999.1.0', true);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS); });
+    expectRelease('', false);
+    expect(latestRelease).toHaveBeenCalledTimes(5);
+  } finally {
+    view.unmount();
+    consoleError.mockRestore();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+test('retries health on the existing poll until the server information is available', async () => {
+  vi.useFakeTimers();
+  const health = vi.fn()
+    .mockRejectedValueOnce(new Error('network unavailable'))
+    .mockResolvedValueOnce(Response.json({ message: 'unavailable' }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ installMode: 'npm' }))
+    .mockResolvedValueOnce(Response.json({ installMode: 'npm', version: '0.0.0' }));
+  const fetchMock = vi.fn(async (url: string) => url === '/health'
+    ? health()
+    : Response.json({ tag_name: 'v999.0.0' }));
+  vi.stubGlobal('fetch', fetchMock);
+  const view = render(<VersionConsumers showAbout />);
+
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(health).toHaveBeenCalledTimes(1);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS); });
+    expect(health).toHaveBeenCalledTimes(2);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS); });
+    expect(health).toHaveBeenCalledTimes(3);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS); });
+    expect(health).toHaveBeenCalledTimes(4);
+    for (const name of ['sidebar', 'about']) {
+      const consumer = screen.getByTestId(name);
+      expect(consumer.dataset.installMode).toBe('npm');
+      expect(consumer.dataset.restartRequired).toBe('true');
+    }
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS); });
+    expect(health).toHaveBeenCalledTimes(4);
+    expect(fetchMock.mock.calls.filter(([url]) => url === LATEST_RELEASE_URL)).toHaveLength(5);
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
