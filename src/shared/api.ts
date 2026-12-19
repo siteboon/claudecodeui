@@ -198,6 +198,12 @@ const pluginAssetPath = (pluginName: string, assetFile: string) =>
 // import a named method instead of assembling URLs of their own.
 
 export const api = {
+  version: {
+    health: (signal: AbortSignal) => fetch('/health', { signal }),
+    latestRelease: (signal: AbortSignal) =>
+      fetch('https://api.github.com/repos/siteboon/claudecodeui/releases/latest', { signal }),
+  },
+
   // Auth endpoints (no token required)
   auth: {
     status: () => fetch('/api/auth/status'),
