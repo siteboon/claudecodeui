@@ -219,5 +219,9 @@
     "restoreAction": "復元",
     "restore": "セッションを復元",
     "deletePermanently": "完全に削除"
+  },
+  "projectGroup": {
+    "locations_other": "{{count}} 件のパス",
+    "sessions_other": "{{count}} 件のセッション"
   }
 }
