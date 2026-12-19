@@ -64,15 +64,20 @@ const MessageCopyControl = ({
 
   // The dropdown is rendered in a portal so it escapes the chat message's
   // `contain: paint` box (which would otherwise clip it). Anchor it to the
-  // trigger, flipping above when there isn't room below.
+  // trigger, flipping above when there isn't room below. It grows away from
+  // the nearer screen edge: the assistant trigger sits at the left of the
+  // message, and a menu right-aligned to it ran off the left edge of a phone.
   const openDropdown = () => {
     const rect = triggerRef.current?.getBoundingClientRect();
     if (rect) {
       const ESTIMATED_MENU_HEIGHT = 84;
       const openUp = rect.bottom + ESTIMATED_MENU_HEIGHT + 8 > window.innerHeight;
+      const growRight = rect.left + rect.width / 2 < window.innerWidth / 2;
       setMenuStyle({
         position: 'fixed',
-        right: Math.max(8, window.innerWidth - rect.right),
+        ...(growRight
+          ? { left: Math.max(8, rect.left) }
+          : { right: Math.max(8, window.innerWidth - rect.right) }),
         zIndex: 1000,
         ...(openUp
           ? { bottom: window.innerHeight - rect.top + 4 }
