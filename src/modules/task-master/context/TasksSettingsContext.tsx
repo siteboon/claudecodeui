@@ -12,6 +12,9 @@ type TaskMasterInstallationStatus = {
   isReady?: boolean;
   installation?: {
     isInstalled?: boolean;
+    // Terminal command that initializes a project with the installed CLI,
+    // already quoted for the shell the server runs.
+    initCommand?: string | null;
     [key: string]: unknown;
   };
   [key: string]: unknown;

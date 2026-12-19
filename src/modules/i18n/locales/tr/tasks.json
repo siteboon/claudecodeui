@@ -43,7 +43,8 @@
     "willStart": "TaskMaster başlatma otomatik olarak başlayacak",
     "completed": "TaskMaster kurulumu tamamlandı! Bu pencereyi kapatabilirsin.",
     "closeButton": "Kapat",
-    "closeContinueButton": "Kapat ve Devam Et"
+    "closeContinueButton": "Kapat ve Devam Et",
+    "statusUnavailable": "TaskMaster kurulumu kontrol edilemedi. Tekrar denemek için sayfayı yenileyin."
   },
   "helpGuide": {
     "title": "TaskMaster'a Başlarken",
