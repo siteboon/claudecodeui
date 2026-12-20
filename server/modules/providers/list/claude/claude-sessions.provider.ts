@@ -547,8 +547,11 @@ function parseTranscriptRows(
 /** Transcripts smaller than this are read whole; the tail read would not pay off. */
 const TAIL_READ_MIN_FILE_BYTES = 8 * 1024 * 1024;
 
-/** First window read from the end of a transcript; it grows x4 when too small. */
+/** First window read from the end of a transcript; it grows when too small. */
 const TAIL_READ_INITIAL_WINDOW_BYTES = 2 * 1024 * 1024;
+
+/** Extra room when sizing a window from the previous one's row density. */
+const TAIL_READ_GROWTH_SLACK = 1.5;
 
 /**
  * Rows the window must hold beyond the requested page. The rows at the cut
@@ -1995,7 +1998,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
    * Opening a long session otherwise decodes and parses every row of a file
    * that can be a hundred megabytes, to show its last twenty rows. This reads
    * a window at the end of the file, runs the same pipeline as `fetchHistory`
-   * on it, and widens the window (x4) until the page provably matches what a
+   * on it, and widens the window until the page provably matches what a
    * full read would return. It answers `null` — read the whole file instead —
    * for small files, for `offset > 0`, and whenever the window would have to
    * reach the start of the file.
@@ -2045,7 +2048,8 @@ export class ClaudeSessionsProvider implements IProviderSessions {
     // so the window must reach back to the first one.
     const firstTaskTrackerCall = findFirstTaskTrackerCall(content);
 
-    for (let windowBytes = TAIL_READ_INITIAL_WINDOW_BYTES; ; windowBytes *= 4) {
+    let windowBytes = TAIL_READ_INITIAL_WINDOW_BYTES;
+    for (;;) {
       if (windowBytes >= content.length) {
         return null;
       }
@@ -2053,7 +2057,10 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       // Start at the first whole line inside the window.
       const newlineBeforeWindow = content.indexOf(10, content.length - windowBytes - 1);
       const windowStart = newlineBeforeWindow === -1 ? content.length : newlineBeforeWindow + 1;
+      const windowLength = content.length - windowStart;
       if (firstTaskTrackerCall !== -1 && firstTaskTrackerCall < windowStart) {
+        // Reach back to the start of the line holding the first call.
+        windowBytes = content.length - content.lastIndexOf(10, firstTaskTrackerCall);
         continue;
       }
 
@@ -2075,6 +2082,11 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       const rawMessages = Array.isArray(result) ? result : (result.messages || []);
       const { transcript, tokenUsage } = this.buildTranscript(rawMessages, sessionId, providerSessionId);
       if (transcript.length < limit + TAIL_READ_MARGIN_ROWS) {
+        // Rows vary from a few bytes to megabytes, so size the next window
+        // from this one's row density rather than a fixed factor: each extra
+        // attempt parses the window again.
+        const neededBytes = (windowLength * (limit + TAIL_READ_MARGIN_ROWS) * TAIL_READ_GROWTH_SLACK) / Math.max(1, transcript.length);
+        windowBytes = Math.max(windowBytes * 2, Math.ceil(neededBytes));
         continue;
       }
 
@@ -2085,10 +2097,10 @@ export class ClaudeSessionsProvider implements IProviderSessions {
         || hasCutRowFrom(rows, uuids, pageStart)
         || hasRowFrom(rows, rowsSource.unfoldedNotificationUuids, pageStart)
       ) {
+        windowBytes *= 2;
         continue;
       }
 
-      const windowLength = content.length - windowStart;
       return {
         messages: page,
         // Rows per byte in the window, applied to the whole file. Shown as

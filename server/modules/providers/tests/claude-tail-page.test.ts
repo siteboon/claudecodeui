@@ -136,13 +136,6 @@ test('tail read declines what only the full read can answer', { concurrency: fal
     });
   });
 
-  await t.test('a task-tracker call before the window', async () => {
-    // The checklist replays every TaskCreate from the start of the session.
-    await withTranscript(buildSession(TURNS, new Map([[3, { taskTool: true }]])), async (provider) => {
-      assert.equal(await provider.fetchLatestPageFromTail(SESSION_ID, { providerSessionId: SESSION_ID, limit: PAGE, offset: 0 }), null);
-    });
-  });
-
   await t.test('an edited prompt inside the window', async () => {
     // Turn TURNS-2 re-sends a prompt from the same parent as turn TURNS-3.
     const special = new Map<number, TurnOptions>([[TURNS - 2, { promptParent: `a${TURNS - 4}` }]]);
@@ -180,5 +173,16 @@ test('a background job launched before the window', { concurrency: false }, asyn
     await withTranscript(buildSession(TURNS, special), async (provider) => {
       assert.equal(await provider.fetchLatestPageFromTail(SESSION_ID, { providerSessionId: SESSION_ID, limit: PAGE, offset: 0 }), null);
     });
+  });
+});
+
+test('a task-tracker call far back widens the window to it', { concurrency: false }, async () => {
+  // The checklist replays every task call from the first one, so the window
+  // must start at that row; the page then equals the full read's.
+  await withTranscript(buildSession(TURNS, new Map([[30, { taskTool: true }]])), async (provider) => {
+    const full = await provider.fetchHistory(SESSION_ID, { providerSessionId: SESSION_ID, limit: PAGE, offset: 0 });
+    const tail = await provider.fetchLatestPageFromTail(SESSION_ID, { providerSessionId: SESSION_ID, limit: PAGE, offset: 0 });
+    assert.ok(tail);
+    assert.deepEqual(tail.messages, full.messages);
   });
 });
