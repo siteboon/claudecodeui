@@ -592,10 +592,11 @@ function ChatInterface({
     }
   }, [provider, selectProviderEffort]);
 
-  // Mirrors ChatComposer's own visibility check so the message pane can
-  // reserve enough bottom space to keep the floating status tab from
-  // overlapping the last message.
-  const hasActivityIndicator = Boolean(sessionActivity && pendingPermissionRequests.length === 0);
+  // The transcript reserves extra space only when the status tab floats above
+  // the composer. The suggestion chip puts the tab back in the composer's flow.
+  const hasFloatingActivityIndicator = Boolean(
+    sessionActivity && pendingPermissionRequests.length === 0 && (!promptSuggestion || input.trim()),
+  );
 
   // The star prompt takes its space from the transcript, so a transcript that
   // is following along has to follow that too.
@@ -646,7 +647,7 @@ function ChatInterface({
               onTouchMove={handleScroll}
               isLoadingSessionMessages={isLoadingSessionMessages}
               isProcessing={isProcessing}
-              hasActivityIndicator={hasActivityIndicator}
+              hasActivityIndicator={hasFloatingActivityIndicator}
               chatMessages={chatMessages}
               selectedSession={selectedSession}
               currentSessionId={currentSessionId}
