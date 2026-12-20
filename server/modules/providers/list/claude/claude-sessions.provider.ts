@@ -617,6 +617,14 @@ function hasCutRowFrom(rows: AnyRecord[], uuids: Set<string>, fromTime: number):
     && !(Date.parse(String(row.timestamp ?? '')) < fromTime));
 }
 
+/** True when one of the rows named by `rowUuids` was written at or after `fromTime`. */
+function hasRowFrom(rows: AnyRecord[], rowUuids: Set<string>, fromTime: number): boolean {
+  return rowUuids.size > 0 && rows.some((row) =>
+    rowUuids.has(String(row.uuid ?? ''))
+    // A row without a readable timestamp cannot be placed: count it as inside.
+    && !(Date.parse(String(row.timestamp ?? '')) < fromTime));
+}
+
 // ---------------------------
 
 /** True for a row the user typed, as opposed to a tool result or an injected note. */
@@ -819,13 +827,14 @@ type LiveRunStartTimeProbe = (sessionId: string) => number | null;
 /**
  * Rows already parsed by the caller, in place of reading the whole file, plus
  * what the read could not resolve inside them. The tail reader passes the rows
- * of the file's last bytes and checks `unfoldedNotifications` afterwards: a
- * task notification whose launch row lies before those bytes would render as
- * a stray user turn instead of being folded onto its tool call.
+ * of the file's last bytes and checks `unfoldedNotificationUuids` afterwards:
+ * a task notification whose launch row lies before those bytes stays a stray
+ * user row instead of being folded onto its tool call, so it must fall before
+ * the page.
  */
 type TranscriptRowsSource = {
   rows: AnyRecord[];
-  unfoldedNotifications: number;
+  unfoldedNotificationUuids: Set<string>;
 };
 
 async function getSessionMessages(
@@ -1050,9 +1059,11 @@ async function getSessionMessages(
     }
 
     if (rowsSource) {
-      rowsSource.unfoldedNotifications = [...notificationsByToolUseId.keys()]
-        .filter((toolUseId) => !foldedToolUseIds.has(toolUseId))
-        .length;
+      for (const [toolUseId, notification] of notificationsByToolUseId) {
+        if (!foldedToolUseIds.has(toolUseId)) {
+          notification.sourceUuids.forEach((uuid) => rowsSource.unfoldedNotificationUuids.add(uuid));
+        }
+      }
     }
 
     const sortedMessages = messages
@@ -1993,7 +2004,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
    * - the task-tracker checklist replays calls from the start of the file, so
    *   the skipped bytes must not contain any of those calls;
    * - a task notification folds onto a launch row that may lie before the
-   *   window, so every notification in it must have been folded;
+   *   window; one left unfolded must fall before the page;
    * - an edited prompt leaves sibling branches, and which one is live depends
    *   on the whole file, so a window holding a fork is not used;
    * - a row whose parent lies before the window is a cut edge; it must fall
@@ -2051,7 +2062,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
         return null;
       }
 
-      const rowsSource: TranscriptRowsSource = { rows, unfoldedNotifications: 0 };
+      const rowsSource: TranscriptRowsSource = { rows, unfoldedNotificationUuids: new Set() };
       const result = await getSessionMessages(
         sessionId,
         providerSessionId,
@@ -2061,10 +2072,6 @@ export class ClaudeSessionsProvider implements IProviderSessions {
         jsonlPath,
         rowsSource,
       );
-      if (rowsSource.unfoldedNotifications > 0) {
-        continue;
-      }
-
       const rawMessages = Array.isArray(result) ? result : (result.messages || []);
       const { transcript, tokenUsage } = this.buildTranscript(rawMessages, sessionId, providerSessionId);
       if (transcript.length < limit + TAIL_READ_MARGIN_ROWS) {
@@ -2073,7 +2080,11 @@ export class ClaudeSessionsProvider implements IProviderSessions {
 
       const { page } = sliceTailPage(transcript, limit, 0);
       const pageStart = Date.parse(page[0]?.timestamp ?? '');
-      if (!Number.isFinite(pageStart) || hasCutRowFrom(rows, uuids, pageStart)) {
+      if (
+        !Number.isFinite(pageStart)
+        || hasCutRowFrom(rows, uuids, pageStart)
+        || hasRowFrom(rows, rowsSource.unfoldedNotificationUuids, pageStart)
+      ) {
         continue;
       }
 

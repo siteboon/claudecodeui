@@ -43,6 +43,10 @@ type TurnOptions = {
   taskTool?: boolean;
   /** Parent of the prompt; defaults to the previous turn's last row. */
   promptParent?: string | null;
+  /** Runs this turn's Bash call in the background (the result is a launch acknowledgement). */
+  background?: boolean;
+  /** Before this turn's prompt, the task notification of that earlier turn's background call arrives. */
+  notifyFor?: number;
 };
 
 /**
@@ -59,6 +63,16 @@ function buildSession(turns: number, special: Map<number, TurnOptions> = new Map
 
   for (let turn = 0; turn < turns; turn += 1) {
     const options = special.get(turn) ?? {};
+    if (options.notifyFor !== undefined) {
+      rows.push(JSON.stringify({
+        type: 'user', uuid: `n${turn}`, parentUuid: parent, sessionId: SESSION_ID, timestamp: at(turn, 0),
+        message: {
+          role: 'user',
+          content: `<task-notification><tool-use-id>toolu_${options.notifyFor}</tool-use-id><status>completed</status><summary>job ${options.notifyFor} done</summary></task-notification>`,
+        },
+      }));
+      parent = `n${turn}`;
+    }
     const promptParent = options.promptParent === undefined ? parent : options.promptParent;
     const toolName = options.taskTool ? 'TaskCreate' : 'Bash';
     const toolInput = options.taskTool ? { subject: `task ${turn}`, description: 'synthetic' } : { command: `echo ${turn}` };
@@ -78,6 +92,7 @@ function buildSession(turns: number, special: Map<number, TurnOptions> = new Map
     rows.push(JSON.stringify({
       type: 'user', uuid: `r${turn}`, parentUuid: `c${turn}`, sessionId: SESSION_ID, timestamp: at(turn, 2),
       message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${turn}`, content: `${turn} ${filler}` }] },
+      ...(options.background ? { toolUseResult: { backgroundTaskId: `bg-${turn}` } } : {}),
     }));
     rows.push(JSON.stringify({
       type: 'assistant', uuid: `a${turn}`, parentUuid: `r${turn}`, sessionId: SESSION_ID, timestamp: at(turn, 3),
@@ -146,5 +161,24 @@ test('an edit before the window still gives the full-read page', { concurrency: 
     const tail = await provider.fetchLatestPageFromTail(SESSION_ID, { providerSessionId: SESSION_ID, limit: PAGE, offset: 0 });
     assert.ok(tail);
     assert.deepEqual(tail.messages, full.messages);
+  });
+});
+
+test('a background job launched before the window', { concurrency: false }, async (t) => {
+  await t.test('notifying before the page: the tail page is the full read\'s', async () => {
+    const special = new Map<number, TurnOptions>([[2, { background: true }], [TURNS - 60, { notifyFor: 2 }]]);
+    await withTranscript(buildSession(TURNS, special), async (provider) => {
+      const full = await provider.fetchHistory(SESSION_ID, { providerSessionId: SESSION_ID, limit: PAGE, offset: 0 });
+      const tail = await provider.fetchLatestPageFromTail(SESSION_ID, { providerSessionId: SESSION_ID, limit: PAGE, offset: 0 });
+      assert.ok(tail, 'the stray notification lies before the page');
+      assert.deepEqual(tail.messages, full.messages);
+    });
+  });
+
+  await t.test('notifying inside the page: only the full read can fold it', async () => {
+    const special = new Map<number, TurnOptions>([[2, { background: true }], [TURNS - 3, { notifyFor: 2 }]]);
+    await withTranscript(buildSession(TURNS, special), async (provider) => {
+      assert.equal(await provider.fetchLatestPageFromTail(SESSION_ID, { providerSessionId: SESSION_ID, limit: PAGE, offset: 0 }), null);
+    });
   });
 });
