@@ -477,12 +477,16 @@ test('Agent route passes an allowed permissionMode to the Claude runtime', async
 
 test('Agent route maps permissionMode per provider and rejects modes a provider cannot honour', async () => {
   const codexModes: (string | undefined)[] = [];
+  const opencodeModes: (string | undefined)[] = [];
   const dependencies = createDependencies({
     fileSystem: { access: async () => undefined } as unknown as AgentDependencies['fileSystem'],
     models: { getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'm' }) } as unknown as AgentDependencies['models'],
     queryCodex: (async (_prompt: string, options: { permissionMode?: string }) => {
       codexModes.push(options.permissionMode);
     }) as unknown as AgentDependencies['queryCodex'],
+    queryOpenCode: (async (_prompt: string, options: { permissionMode?: string }) => {
+      opencodeModes.push(options.permissionMode);
+    }) as unknown as AgentDependencies['queryOpenCode'],
   });
   await withAgentServer(dependencies, async (baseUrl) => {
     const post = (body: Record<string, unknown>) => fetch(`${baseUrl}/api/agent`, {
@@ -491,14 +495,18 @@ test('Agent route maps permissionMode per provider and rejects modes a provider 
       body: JSON.stringify({ projectPath: '/home/test/project', message: 'Run', stream: false, ...body }),
     });
     assert.equal((await post({ provider: 'codex', permissionMode: 'acceptEdits' })).status, 200);
+    // OpenCode's runtime implements both: `acceptEdits` answers file-edit requests, `plan` starts its plan agent.
+    assert.equal((await post({ provider: 'opencode', permissionMode: 'acceptEdits' })).status, 200);
+    assert.equal((await post({ provider: 'opencode', permissionMode: 'plan' })).status, 200);
     // Codex `default` is refused: the Codex runtime cannot surface approval requests, so none could be answered.
-    for (const [provider, permissionMode] of [['codex', 'default'], ['codex', 'plan'], ['cursor', 'default'], ['claude', 'yolo'], ['claude', 42]]) {
+    for (const [provider, permissionMode] of [['codex', 'default'], ['codex', 'plan'], ['cursor', 'default'], ['opencode', 'yolo'], ['claude', 'yolo'], ['claude', 42]]) {
       const response = await post({ provider, permissionMode });
       assert.equal(response.status, 400, `${provider}/${String(permissionMode)}`);
       assert.match(((await response.json()) as { error: string }).error, /permissionMode must be one of/);
     }
   });
   assert.deepEqual(codexModes, ['acceptEdits']);
+  assert.deepEqual(opencodeModes, ['acceptEdits', 'plan']);
 });
 
 test('Agent capabilities list the permission modes per provider behind the same API key check', async () => {
@@ -506,6 +514,7 @@ test('Agent capabilities list the permission modes per provider behind the same 
     const body = await (await fetch(`${baseUrl}/api/agent/capabilities`)).json() as { permissionModes: Record<string, string[]> };
     assert.deepEqual(body.permissionModes.cursor, ['bypassPermissions']);
     assert.deepEqual(body.permissionModes.codex, ['bypassPermissions', 'acceptEdits']);
+    assert.deepEqual(body.permissionModes.opencode, ['bypassPermissions', 'default', 'acceptEdits', 'plan']);
     assert.ok(body.permissionModes.claude.includes('acceptEdits'));
   });
   await withAgentServer(createDependencies({ platformMode: false }), async (baseUrl) => {
