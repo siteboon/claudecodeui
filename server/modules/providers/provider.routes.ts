@@ -2,6 +2,7 @@ import express, { type Request, type Response } from 'express';
 
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
 import { claudeSettingsPermissionsService } from '@/modules/providers/services/claude-settings-permissions.service.js';
+import { getCodexRateLimits } from '@/modules/providers/services/codex-rate-limits.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { providerCliService } from '@/modules/providers/services/provider-cli.service.js';
 import { providerMcpService } from '@/modules/providers/services/mcp.service.js';
@@ -651,6 +652,14 @@ router.get(
     const provider = parseProvider(req.params.provider);
     const status = await providerAuthService.getProviderAuthStatus(provider);
     res.json(createApiSuccessResponse(status));
+  }),
+);
+
+router.get(
+  '/codex/rate-limits',
+  asyncHandler(async (_req: Request, res: Response) => {
+    const windows = await getCodexRateLimits();
+    res.set('Cache-Control', 'no-store').json(createApiSuccessResponse({ windows }));
   }),
 );
 

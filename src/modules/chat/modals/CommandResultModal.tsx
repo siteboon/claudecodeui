@@ -26,6 +26,7 @@ import type {
   ProviderModelsDefinition,CommandModalPayload,CostCommandData,HelpCommandData,ModelCommandData,StatusCommandData
 } from '@/shared/types';
 import ModelLibraryPanel from '@/modules/chat/modals/ModelLibraryPanel';
+import CodexRateLimits from '@/modules/chat/modals/CodexRateLimits';
 
 type CommandResultModalProps = {
   payload: CommandModalPayload | null;
@@ -420,7 +421,7 @@ function ModelsContent({
   );
 }
 
-function CostContent({ data }: { data: CostCommandData }) {
+function CostContent({ data, activeProvider }: { data: CostCommandData; activeProvider: LLMProvider }) {
   const used = Number(data.tokenUsage?.used ?? 0);
   const total = Number(data.tokenUsage?.total ?? 0);
   const model = data.model || 'Unknown';
@@ -461,7 +462,9 @@ function CostContent({ data }: { data: CostCommandData }) {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="h-full space-y-4 overflow-y-auto">
+      {activeProvider === 'codex' && data.provider === 'codex' && <CodexRateLimits />}
+
       <div className="overflow-hidden rounded-2xl border border-border/70 bg-background/75">
         {usageRows.map((row) => {
           const Icon = row.icon;
@@ -642,7 +645,9 @@ function CommandResultModal({
               onSelectProviderModel={onSelectProviderModel}
             />
           )}
-          {payload?.kind === 'cost' && <CostContent data={payload.data as CostCommandData} />}
+          {payload?.kind === 'cost' && (
+            <CostContent data={payload.data as CostCommandData} activeProvider={activeProvider} />
+          )}
           {payload?.kind === 'status' && <StatusContent data={payload.data as StatusCommandData} />}
         </div>
 

@@ -9,10 +9,11 @@ import test from 'node:test';
 import express, { type NextFunction, type Request, type Response } from 'express';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import providerRouter from '@/modules/providers/provider.routes.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import type { IProvider } from '@/shared/interfaces.js';
-import type { BackgroundTaskSummary, WorkflowAgentActivity } from '@/shared/types.js';
+import type { ApiSuccessShape, BackgroundTaskSummary, WorkflowAgentActivity } from '@/shared/types.js';
 import { AppError, IS_PLATFORM } from '@/shared/utils.js';
 
 async function withProviderServer(
@@ -78,6 +79,37 @@ test('session creation route names a CloudCLI session from the initial message',
       sessionsDb.getSessionById(payload.data.sessionId)?.custom_name,
       'abcd efg hij klm',
     );
+  });
+});
+
+test('Codex rate limits use the account bucket and keep missing windows out of the response', async (t) => {
+  const readLimits = t.mock.method(codexAppServer, 'readRateLimits', async () => ({
+    rateLimits: { primary: { usedPercent: 99 } },
+    rateLimitsByLimitId: {
+      codex: {
+        primary: { usedPercent: 17.5, windowDurationMins: 300, resetsAt: 1_800_000_000 },
+        secondary: null,
+      },
+    },
+  }));
+  await withProviderServer(async (baseUrl) => {
+    const url = `${baseUrl}/api/providers/codex/rate-limits`;
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const payload = await response.json() as ApiSuccessShape<{ windows: unknown[] }>;
+    assert.deepEqual(payload.data.windows, [{
+      key: 'primary',
+      usedPercent: 17.5,
+      minutes: 300,
+      resetsAt: new Date(1_800_000_000_000).toISOString(),
+    }]);
+
+    readLimits.mock.mockImplementation(async () => { throw new Error('Subscription unavailable'); });
+    const unavailable = await fetch(url);
+    assert.equal(unavailable.status, 200);
+    const unavailablePayload = await unavailable.json() as ApiSuccessShape<{ windows: unknown[] }>;
+    assert.deepEqual(unavailablePayload.data.windows, []);
   });
 });
 

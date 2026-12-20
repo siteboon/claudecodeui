@@ -118,6 +118,26 @@
     "resetAt": "Достигнут лимит использования Claude. Ваш лимит будет сброшен в **{{time}} {{timezone}}** - {{date}}"
   },
   "codex": {
+    "rateLimits": {
+      "title": "Лимиты подписки Codex",
+      "loading": "Загрузка лимитов подписки…",
+      "unavailable": "Лимиты подписки недоступны.",
+      "primary": "Основной лимит",
+      "secondary": "Дополнительный лимит",
+      "days_one": "За {{count}} день",
+      "days_few": "За {{count}} дня",
+      "days_many": "За {{count}} дней",
+      "days_other": "За {{count}} дня",
+      "hours_one": "За {{count}} час",
+      "hours_few": "За {{count}} часа",
+      "hours_many": "За {{count}} часов",
+      "hours_other": "За {{count}} часа",
+      "minutes_one": "За {{count}} минуту",
+      "minutes_few": "За {{count}} минуты",
+      "minutes_many": "За {{count}} минут",
+      "minutes_other": "За {{count}} минуты",
+      "resetsAt": "Сброс {{date}}"
+    },
     "permissionMode": "Режим разрешений",
     "modes": {
       "default": "Режим по умолчанию",

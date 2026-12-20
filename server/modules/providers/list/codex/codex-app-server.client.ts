@@ -260,8 +260,13 @@ async function withAppServer<T>(
   }
 }
 
-/** Used by the Codex fork, sessions and runtime providers for forks, edits and side questions, which the SDK cannot express. */
+/** Used by the providers module for forks, edits, side questions and account limits the SDK does not expose. */
 export const codexAppServer = {
+  /** Reads the local Codex account's subscription limits through app-server. */
+  readRateLimits(signal: AbortSignal): Promise<unknown> {
+    return withAppServer(({ call }) => call('account/rateLimits/read', undefined), signal);
+  },
+
   /**
    * Resolves how to start the Codex that chats run, without its `app-server`
    * argument. That is never older than the bundled `@openai/codex`, the

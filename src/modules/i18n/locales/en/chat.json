@@ -139,6 +139,20 @@
     "resetAt": "Claude usage limit reached. Your limit will reset at **{{time}} {{timezone}}** - {{date}}"
   },
   "codex": {
+    "rateLimits": {
+      "title": "Codex subscription limits",
+      "loading": "Loading subscription limits…",
+      "unavailable": "Subscription limits are unavailable.",
+      "primary": "Primary limit",
+      "secondary": "Secondary limit",
+      "days_one": "{{count}}-day window",
+      "days_other": "{{count}}-day window",
+      "hours_one": "{{count}}-hour window",
+      "hours_other": "{{count}}-hour window",
+      "minutes_one": "{{count}}-minute window",
+      "minutes_other": "{{count}}-minute window",
+      "resetsAt": "Resets {{date}}"
+    },
     "permissionMode": "Permission Mode",
     "modes": {
       "default": "Default Mode",
