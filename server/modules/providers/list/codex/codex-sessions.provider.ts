@@ -1206,9 +1206,7 @@ function translateCodexToolCall(payload: AnyRecord, callId: string): SubagentAct
         });
       }
     }
-    if (rows.length > 0) {
-      return rows;
-    }
+    return rows;
   }
 
   if (name === 'shell_command' || name === 'exec_command') {
@@ -1676,17 +1674,9 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
         }
 
         if (operations.length === 0) {
-          // An unrecognized wrapper is shown as-is rather than mislabelled as a
-          // shell command, so a new Codex tool degrades to a readable code
-          // block instead of a wrong one.
-          const fallbackMessage: AnyRecord = {
-            type: 'tool_use',
-            timestamp,
-            toolName: 'exec',
-            toolInput: rawInput,
-            toolCallId: callId,
-          };
-          messages.push(fallbackMessage);
+          // A code-mode wrapper with no displayable operations has no tool row
+          // to receive its output.
+          ignoredToolCallIds.add(callId);
           continue;
         }
 
@@ -2172,6 +2162,10 @@ export class CodexSessionsProvider implements IProviderSessions {
       const itemId = readNonEmptyString(raw.itemId as string | undefined) ?? baseId;
 
       switch (raw.itemType) {
+        case 'tool_call':
+          // Code mode reports the wrapper separately from the tool operations
+          // it runs, which already have their own transcript rows.
+          return [];
         case 'agent_message': {
           const cited = readCodexMemoryCitations(String(raw.message?.content || ''));
           const text = cited.text;
