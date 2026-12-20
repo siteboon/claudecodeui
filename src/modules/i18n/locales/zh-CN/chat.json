@@ -135,7 +135,7 @@
     "loading": "加载中…"
   },
   "input": {
-    "placeholder": "输入 / 调用命令，@ 选择文件，或向 {{provider}} 提问...",
+    "placeholder": "向 {{provider}} 提问…（/ 命令，@ 文件）",
     "placeholderDefault": "输入您的消息...",
     "disabled": "输入已禁用",
     "attachFiles": "附加文件",

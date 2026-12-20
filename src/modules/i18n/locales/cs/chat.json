@@ -160,7 +160,7 @@
     "loading": "Načítání…"
   },
   "input": {
-    "placeholder": "Napište / pro příkazy, @ pro soubory nebo dotaz, na který odpoví {{provider}}...",
+    "placeholder": "Zeptejte se {{provider}}… (/ příkazy, @ soubory)",
     "placeholderDefault": "Napište zprávu...",
     "disabled": "Vstup je vypnutý",
     "attachFiles": "Přiložit soubory",

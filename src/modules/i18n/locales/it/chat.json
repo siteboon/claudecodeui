@@ -124,7 +124,7 @@
     "technicalDetails": "Dettagli tecnici"
   },
   "input": {
-    "placeholder": "Digita / per i comandi, @ per i file, o chiedi qualcosa a {{provider}}...",
+    "placeholder": "Chiedi a {{provider}}… (/ comandi, @ file)",
     "placeholderDefault": "Scrivi il tuo messaggio...",
     "disabled": "Input disabilitato",
     "attachFiles": "Allega file",

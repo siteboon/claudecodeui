@@ -118,7 +118,7 @@
     "technicalDetails": "技術細節"
   },
   "input": {
-    "placeholder": "輸入 / 叫用指令，@ 選取檔案，或向 {{provider}} 提問...",
+    "placeholder": "向 {{provider}} 提問…（/ 指令，@ 檔案）",
     "placeholderDefault": "輸入您的訊息...",
     "disabled": "輸入已停用",
     "attachFiles": "附加檔案",

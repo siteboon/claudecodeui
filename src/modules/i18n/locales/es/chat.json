@@ -151,7 +151,7 @@
     "loading": "Cargando…"
   },
   "input": {
-    "placeholder": "Escribe / para comandos, @ para archivos, o pregúntale lo que quieras a {{provider}}...",
+    "placeholder": "Pregúntale a {{provider}}… (/ comandos, @ archivos)",
     "placeholderDefault": "Escribe tu mensaje...",
     "disabled": "Entrada deshabilitada",
     "attachFiles": "Adjuntar archivos",

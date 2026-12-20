@@ -134,7 +134,7 @@
     "loading": "Memuat…"
   },
   "input": {
-    "placeholder": "Ketik / untuk perintah, @ untuk file, atau tanyakan apa saja kepada {{provider}}...",
+    "placeholder": "Tanya {{provider}}… (/ perintah, @ file)",
     "placeholderDefault": "Ketik pesan...",
     "disabled": "Input dinonaktifkan",
     "attachFiles": "Lampirkan file",

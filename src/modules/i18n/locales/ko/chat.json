@@ -127,7 +127,7 @@
     "loading": "로딩 중…"
   },
   "input": {
-    "placeholder": "/를 입력하여 명령어, @를 입력하여 파일, 또는 {{provider}}에게 무엇이든 물어보세요...",
+    "placeholder": "{{provider}}에게 물어보세요… (/ 명령어, @ 파일)",
     "placeholderDefault": "메시지를 입력하세요...",
     "disabled": "입력 비활성화",
     "attachFiles": "파일 첨부",
