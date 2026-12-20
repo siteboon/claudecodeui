@@ -287,7 +287,6 @@ export default function ChatComposer({
   const hasActivityIndicator = Boolean(activity && !hasPendingPermissions);
 
   const hasQueuedDraft = Boolean(queuedDraft);
-  const hasFollowUpCards = hasQueuedDraft || pendingSteers.length > 0;
   const hasAnyInput = Boolean(input.trim() || attachedFiles.length > 0);
   const canQueueDraft = isLoading && hasAnyInput;
   const submitHint = canQueueDraft
@@ -361,11 +360,8 @@ export default function ChatComposer({
       )}
 
       {!hasPendingPermissions && (
-        // Keep the tabs attached to the input, below any follow-up cards.
-        <div className={[
-          'pointer-events-none z-10 translate-y-px bg-transparent',
-          hasFollowUpCards ? 'relative' : 'absolute inset-x-2 bottom-full sm:inset-x-4',
-        ].join(' ')}>
+        // Keep the tabs below follow-up cards and outside the scrollable transcript.
+        <div className="pointer-events-none relative z-10 translate-y-px bg-transparent">
           <div className="chat-content-width mx-auto">
             <ActivityIndicator activity={activity} onAbort={onAbortSession} isInputFocused={isInputFocused} />
           </div>

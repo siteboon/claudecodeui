@@ -580,11 +580,6 @@ function ChatInterface({
     }
   }, [provider, selectProviderEffort]);
 
-  // The tabs only overlap the transcript when they float above the composer.
-  const hasFloatingActivityIndicator = Boolean(
-    sessionActivity && pendingPermissionRequests.length === 0 && !queuedDraft && pendingSteers.length === 0,
-  );
-
   const selectedProviderLabel =
     provider === 'cursor'
       ? t('messageTypes.cursor')
@@ -626,7 +621,6 @@ function ChatInterface({
               onTouchMove={handleScroll}
               isLoadingSessionMessages={isLoadingSessionMessages}
               isProcessing={isProcessing}
-              hasActivityIndicator={hasFloatingActivityIndicator}
               chatMessages={chatMessages}
               selectedSession={selectedSession}
               currentSessionId={currentSessionId}

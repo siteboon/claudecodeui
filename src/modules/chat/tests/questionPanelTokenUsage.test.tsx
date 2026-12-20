@@ -177,7 +177,8 @@ test.each(['Codex', 'Claude'])('%s keeps translated follow-up cards above the ac
     assert.equal(statusContainer.classList.contains('absolute'), false);
 
     view.rerender(<UiPreferencesProvider><ChatComposer {...composerProps} queuedDraft={null} pendingSteers={[]} /></UiPreferencesProvider>);
-    assert.equal(statusContainer.classList.contains('absolute'), true);
+    assert.equal(statusContainer.classList.contains('absolute'), false);
+    assert.ok(status.compareDocumentPosition(screen.getByPlaceholderText('Message')) & Node.DOCUMENT_POSITION_FOLLOWING);
   } finally {
     cleanup();
     await i18n.changeLanguage(previousLanguage);
