@@ -213,7 +213,8 @@ const SourceLinkedQuote = ({ children, onQuoteClick }: SourceLinkedQuoteProps) =
       title={t('quote.goToSource')}
       // Not `cursor-pointer`: on small screens the app makes everything with
       // that class unselectable, and the text of a quote is still text to copy.
-      className="my-3 border-l-2 border-primary/50 pl-4 italic text-muted-foreground transition-colors [cursor:pointer] hover:border-primary hover:text-foreground focus-visible:border-primary focus-visible:text-foreground focus-visible:outline-none"
+      dir="auto"
+      className="my-3 border-s-2 border-primary/50 ps-4 italic text-muted-foreground transition-colors [cursor:pointer] hover:border-primary hover:text-foreground focus-visible:border-primary focus-visible:text-foreground focus-visible:outline-none"
       onClick={openQuoteSource}
       onKeyDown={(event) => {
         // Only for the quote itself: a key pressed on a button or a link
@@ -271,7 +272,7 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
   }
 
   return (
-    <div className="group my-3 overflow-hidden rounded-xl border border-border bg-muted/50 shadow-sm dark:bg-zinc-900">
+    <div dir="ltr" className="group my-3 overflow-hidden rounded-xl border border-border bg-muted/50 shadow-sm dark:bg-zinc-900">
       {/* Label row shares the block's background — no divider, ChatGPT-style */}
       <div className="flex items-center justify-between px-4 pt-2">
         <span className="select-none text-xs text-muted-foreground">{languageLabel}</span>
@@ -368,8 +369,19 @@ type MarkdownTableCellProps = {
   style?: React.CSSProperties;
 };
 
+// Headings pick their own direction like paragraphs do: the message container's
+// dir="auto" resolves once from the first strong character of the whole reply.
+const directedHeading = (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6') =>
+  ({ children }: { children?: React.ReactNode }) => <Tag dir="auto">{children}</Tag>;
+
 const markdownComponents = {
   code: CodeBlock,
+  h1: directedHeading('h1'),
+  h2: directedHeading('h2'),
+  h3: directedHeading('h3'),
+  h4: directedHeading('h4'),
+  h5: directedHeading('h5'),
+  h6: directedHeading('h6'),
   // Workspace image paths are fetched through the authenticated files route;
   // a bare <img src> would resolve against the web origin and 404.
   img: MarkdownImage,
@@ -385,17 +397,17 @@ const markdownComponents = {
     return <>{children}</>;
   },
   blockquote: ({ children }: { children?: React.ReactNode }) => (
-    <blockquote className="my-3 border-l-2 border-primary/50 pl-4 italic text-muted-foreground">
+    <blockquote dir="auto" className="my-3 border-s-2 border-primary/50 ps-4 italic text-muted-foreground">
       {children}
     </blockquote>
   ),
   hr: () => <hr className="my-4 border-t border-border" />,
-  p: ({ children }: { children?: React.ReactNode }) => <div className="mb-2 last:mb-0">{children}</div>,
+  p: ({ children }: { children?: React.ReactNode }) => <div dir="auto" className="mb-2 last:mb-0">{children}</div>,
   ul: ({ children }: { children?: React.ReactNode }) => (
-    <ul className="mb-2 list-outside list-disc space-y-1 pl-5 marker:text-current last:mb-0">{children}</ul>
+    <ul dir="auto" className="mb-2 list-outside list-disc space-y-1 ps-5 marker:text-current last:mb-0">{children}</ul>
   ),
   ol: ({ children }: { children?: React.ReactNode }) => (
-    <ol className="mb-2 list-outside list-decimal space-y-1 pl-5 marker:text-current last:mb-0">{children}</ol>
+    <ol dir="auto" className="mb-2 list-outside list-decimal space-y-1 ps-5 marker:text-current last:mb-0">{children}</ol>
   ),
   li: ({ children }: { children?: React.ReactNode }) => <li className="[&>div:last-child]:mb-0 [&>div]:mb-1">{children}</li>,
   table: ({ children }: { children?: React.ReactNode }) => (
@@ -409,10 +421,10 @@ const markdownComponents = {
     <tr className="[&:last-child>td]:border-b-0">{children}</tr>
   ),
   th: ({ children, align, style }: MarkdownTableCellProps) => (
-    <th style={{ ...style, textAlign: align || style?.textAlign }} className="min-w-32 border-b border-border px-3 py-2 text-left font-semibold text-foreground [overflow-wrap:anywhere]">{children}</th>
+    <th style={{ ...style, textAlign: align || style?.textAlign }} dir="auto" className="min-w-32 border-b border-border px-3 py-2 text-start font-semibold text-foreground [overflow-wrap:anywhere]">{children}</th>
   ),
   td: ({ children, align, style }: MarkdownTableCellProps) => (
-    <td style={{ ...style, textAlign: align || style?.textAlign }} className="min-w-32 border-b border-border/60 px-3 py-2 align-top [overflow-wrap:anywhere]">{children}</td>
+    <td dir="auto" style={{ ...style, textAlign: align || style?.textAlign }} className="min-w-32 border-b border-border/60 px-3 py-2 align-top [overflow-wrap:anywhere]">{children}</td>
   ),
 };
 
