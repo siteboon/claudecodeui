@@ -161,8 +161,8 @@ test('Codex history translates wrapped exec scripts into the tools they ran', { 
   try {
     const providerSessionId = 'codex-exec-1';
     const transcriptPath = await writeCodexTranscript(tempRoot, providerSessionId, workspacePath);
-    // Every shape Codex's "code mode" emits. Only a wrapper nothing recognizes
-    // may stay labelled `exec`; the rest must name the work they performed.
+    // Code-mode operations with readable cards keep their output. An opaque
+    // wrapper and its output should disappear from the transcript together.
     const wrappedCalls = [
       {
         callId: 'shell-command-1',
@@ -188,12 +188,6 @@ test('Codex history translates wrapped exec scripts into the tools they ran', { 
         expectedToolName: 'WebSearch',
         expectedToolInput: JSON.stringify({ query: 'Codex | rollout format' }),
       },
-      {
-        callId: 'unknown-1',
-        input: 'await tools.unknown_wrapper({ value: true });',
-        expectedToolName: 'exec',
-        expectedToolInput: 'await tools.unknown_wrapper({ value: true });',
-      },
     ];
     const transcriptLines = [
       JSON.stringify({ type: 'session_meta', payload: { id: providerSessionId, cwd: workspacePath } }),
@@ -210,6 +204,16 @@ test('Codex history translates wrapped exec scripts into the tools they ran', { 
         }),
       );
     }
+    transcriptLines.push(
+      JSON.stringify({
+        type: 'response_item',
+        payload: { type: 'custom_tool_call', name: 'exec', call_id: 'opaque-exec', input: 'await tools.unknown_wrapper({ value: true });' },
+      }),
+      JSON.stringify({
+        type: 'response_item',
+        payload: { type: 'custom_tool_call_output', call_id: 'opaque-exec', output: 'opaque output' },
+      }),
+    );
     await writeFile(transcriptPath, `${transcriptLines.join('\n')}\n`, 'utf8');
 
     await withIsolatedDatabase(async () => {
@@ -222,6 +226,7 @@ test('Codex history translates wrapped exec scripts into the tools they ran', { 
       const toolUsesById = new Map(toolUses.map((message) => [message.toolId, message]));
 
       assert.equal(toolUses.length, wrappedCalls.length);
+      assert.ok(!history.messages.some((message) => 'toolId' in message && message.toolId === 'opaque-exec'));
       for (const call of wrappedCalls) {
         const toolUse = toolUsesById.get(call.callId);
         assert.ok(toolUse, `missing row for ${call.callId}`);
@@ -234,6 +239,37 @@ test('Codex history translates wrapped exec scripts into the tools they ran', { 
     restoreHomeDir();
     await rm(tempRoot, { recursive: true, force: true });
   }
+});
+
+test('live Codex hides the raw tool wrapper and keeps its Bash and Edit cards', () => {
+  const provider = new CodexSessionsProvider();
+  assert.deepEqual(provider.normalizeMessage({
+    type: 'item',
+    itemId: 'item_43',
+    itemType: 'tool_call',
+    item: { type: 'tool_call', name: 'exec', arguments: 'await tools.exec_command({ cmd: "pwd" });' },
+  }, 'session'), []);
+
+  const bash = provider.normalizeMessage({
+    type: 'item',
+    itemId: 'item_44',
+    itemType: 'command_execution',
+    command: 'pwd',
+    status: 'completed',
+    output: '/workspace',
+  }, 'session');
+  assert.equal(bash[0]?.kind, 'tool_use');
+  if (bash[0]?.kind === 'tool_use') assert.equal(bash[0].toolName, 'Bash');
+  assert.equal(bash[1]?.kind, 'tool_result');
+
+  const edit = provider.normalizeMessage({
+    type: 'item',
+    itemId: 'item_45',
+    itemType: 'file_change',
+    changes: [{ path: '/workspace/example.txt', kind: 'update' }],
+  }, 'session');
+  assert.equal(edit[0]?.kind, 'tool_use');
+  if (edit[0]?.kind === 'tool_use') assert.equal(edit[0].toolName, 'Edit');
 });
 
 test('Codex history strips the sandbox envelopes from shell output', { concurrency: false }, async () => {
