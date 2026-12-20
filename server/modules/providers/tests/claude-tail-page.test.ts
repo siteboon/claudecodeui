@@ -40,7 +40,7 @@ async function withTranscript(
 
 type TurnOptions = {
   /** Replaces the Bash call of this turn with a task-tracker call. */
-  taskTool?: boolean;
+  task?: { name: string; input: Record<string, unknown> };
   /** Parent of the prompt; defaults to the previous turn's last row. */
   promptParent?: string | null;
   /** Runs this turn's Bash call in the background (the result is a launch acknowledgement). */
@@ -74,8 +74,8 @@ function buildSession(turns: number, special: Map<number, TurnOptions> = new Map
       parent = `n${turn}`;
     }
     const promptParent = options.promptParent === undefined ? parent : options.promptParent;
-    const toolName = options.taskTool ? 'TaskCreate' : 'Bash';
-    const toolInput = options.taskTool ? { subject: `task ${turn}`, description: 'synthetic' } : { command: `echo ${turn}` };
+    const toolName = options.task?.name ?? 'Bash';
+    const toolInput = options.task?.input ?? { command: `echo ${turn}` };
 
     rows.push(JSON.stringify({
       type: 'user', uuid: `u${turn}`, parentUuid: promptParent, sessionId: SESSION_ID, timestamp: at(turn, 0),
@@ -109,6 +109,12 @@ function buildSession(turns: number, special: Map<number, TurnOptions> = new Map
 
 // ~21 KB per turn: 450 turns is ~9.5 MB, over the 8 MB tail-read threshold.
 const TURNS = 450;
+
+/** A task created at turn 30 and completed in the last turns: the page's checklist needs the create. */
+const taskSession = (turns = TURNS) => new Map<number, TurnOptions>([
+  [30, { task: { name: 'TaskCreate', input: { subject: 'Ship the tail read', activeForm: 'Shipping' } } }],
+  [turns - 2, { task: { name: 'TaskUpdate', input: { taskId: 'toolu_30', status: 'completed' } } }],
+]);
 
 test('tail page equals the full-read page and flags an estimated total', { concurrency: false }, async () => {
   await withTranscript(buildSession(TURNS), async (provider) => {
@@ -179,7 +185,24 @@ test('a background job launched before the window', { concurrency: false }, asyn
 test('a task-tracker call far back widens the window to it', { concurrency: false }, async () => {
   // The checklist replays every task call from the first one, so the window
   // must start at that row; the page then equals the full read's.
-  await withTranscript(buildSession(TURNS, new Map([[30, { taskTool: true }]])), async (provider) => {
+  await withTranscript(buildSession(TURNS, taskSession()), async (provider) => {
+    const full = await provider.fetchHistory(SESSION_ID, { providerSessionId: SESSION_ID, limit: PAGE, offset: 0 });
+    const tail = await provider.fetchLatestPageFromTail(SESSION_ID, { providerSessionId: SESSION_ID, limit: PAGE, offset: 0 });
+    assert.ok(tail);
+    assert.deepEqual(tail.messages, full.messages);
+  });
+});
+
+test('a transcript rewritten shorter is scanned for task calls again', { concurrency: false }, async () => {
+  await withTranscript(buildSession(TURNS), async (provider) => {
+    // First open: no task call anywhere; the scan result is kept for the file.
+    assert.ok(await provider.fetchLatestPageFromTail(SESSION_ID, { providerSessionId: SESSION_ID, limit: PAGE, offset: 0 }));
+
+    const session = sessionsDb.getSessionById(SESSION_ID);
+    assert.ok(session?.jsonl_path);
+    const rewritten = buildSession(TURNS - 10, taskSession(TURNS - 10));
+    await writeFile(session.jsonl_path, `${rewritten.join('\n')}\n`, 'utf8');
+
     const full = await provider.fetchHistory(SESSION_ID, { providerSessionId: SESSION_ID, limit: PAGE, offset: 0 });
     const tail = await provider.fetchLatestPageFromTail(SESSION_ID, { providerSessionId: SESSION_ID, limit: PAGE, offset: 0 });
     assert.ok(tail);

@@ -1,4 +1,4 @@
-import fsp from 'node:fs/promises';
+import fsp, { type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { IProviderSessions } from '@/shared/interfaces.js';
@@ -573,19 +573,76 @@ const TASK_TRACKER_CALL_PREFIX = Buffer.from(`"name":"${TASK_TRACKER_NAME_STEM}`
 /** The rest of each task-tracker call after the prefix, closing quote included. */
 const TASK_TRACKER_CALL_SUFFIXES = TASK_TRACKER_TOOL_NAMES.map((name) => Buffer.from(`${name.slice(TASK_TRACKER_NAME_STEM.length)}"`));
 
-/**
- * Byte offset of the first task-tracker call in a transcript, or -1. One
- * pass over the bytes, without decoding; the rare other `"name":"Task…`
- * strings are skipped by the suffix check.
- */
-function findFirstTaskTrackerCall(content: Buffer): number {
-  for (let at = content.indexOf(TASK_TRACKER_CALL_PREFIX); at !== -1; at = content.indexOf(TASK_TRACKER_CALL_PREFIX, at + 1)) {
+/** Bytes read per step when scanning a transcript for task-tracker calls. */
+const TASK_TRACKER_SCAN_CHUNK_BYTES = 8 * 1024 * 1024;
+
+/** Bytes re-read before each chunk, so a call split across two chunks is still found. */
+const TASK_TRACKER_SCAN_OVERLAP_BYTES = TASK_TRACKER_CALL_PREFIX.length
+  + Math.max(...TASK_TRACKER_CALL_SUFFIXES.map((suffix) => suffix.length));
+
+/** Offset of the first task-tracker call in `bytes`, or -1; the rare other `"name":"Task…` strings are skipped. */
+function indexOfTaskTrackerCall(bytes: Buffer): number {
+  for (let at = bytes.indexOf(TASK_TRACKER_CALL_PREFIX); at !== -1; at = bytes.indexOf(TASK_TRACKER_CALL_PREFIX, at + 1)) {
     const rest = at + TASK_TRACKER_CALL_PREFIX.length;
-    if (TASK_TRACKER_CALL_SUFFIXES.some((suffix) => content.subarray(rest, rest + suffix.length).equals(suffix))) {
+    if (TASK_TRACKER_CALL_SUFFIXES.some((suffix) => bytes.subarray(rest, rest + suffix.length).equals(suffix))) {
       return at;
     }
   }
   return -1;
+}
+
+/** Start of the line holding byte `position`, read backwards in small steps. */
+async function findLineStart(handle: FileHandle, position: number): Promise<number> {
+  const step = 64 * 1024;
+  for (let end = position; end > 0; end -= step) {
+    const start = Math.max(0, end - step);
+    const bytes = Buffer.allocUnsafe(end - start);
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, start);
+    const newline = bytes.subarray(0, bytesRead).lastIndexOf(10);
+    if (newline !== -1) {
+      return start + newline + 1;
+    }
+  }
+  return 0;
+}
+
+/**
+ * How far each transcript has been scanned for task-tracker calls, and the
+ * start of the line holding the first one (-1: none yet). The CLI only
+ * appends to a transcript, so a later scan resumes where the last stopped
+ * and reopening a session that is still being written does not re-read its
+ * whole file; a file that got shorter is scanned again from the start.
+ */
+const taskTrackerScans = new Map<string, { scannedBytes: number; firstCallLine: number }>();
+
+/**
+ * Start of the line holding a transcript's first task-tracker call, or -1.
+ * Reads the file in chunks, without decoding it.
+ */
+async function findFirstTaskTrackerCallLine(handle: FileHandle, transcriptPath: string, size: number): Promise<number> {
+  const known = taskTrackerScans.get(transcriptPath);
+  const resumable = known && known.scannedBytes <= size;
+  if (resumable && (known.firstCallLine !== -1 || known.scannedBytes === size)) {
+    return known.firstCallLine;
+  }
+
+  let firstCallLine = -1;
+  const chunk = Buffer.allocUnsafe(TASK_TRACKER_SCAN_CHUNK_BYTES + TASK_TRACKER_SCAN_OVERLAP_BYTES);
+  for (
+    let start = resumable ? Math.max(0, known.scannedBytes - TASK_TRACKER_SCAN_OVERLAP_BYTES) : 0;
+    start < size;
+    start += TASK_TRACKER_SCAN_CHUNK_BYTES
+  ) {
+    const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, size - start), start);
+    const at = indexOfTaskTrackerCall(chunk.subarray(0, bytesRead));
+    if (at !== -1) {
+      firstCallLine = await findLineStart(handle, start + at);
+      break;
+    }
+  }
+
+  taskTrackerScans.set(transcriptPath, { scannedBytes: size, firstCallLine });
+  return firstCallLine;
 }
 
 /**
@@ -2034,37 +2091,68 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       return null;
     }
 
-    let content: Buffer;
+    let handle: FileHandle;
     try {
-      content = await fsp.readFile(jsonlPath);
+      handle = await fsp.open(jsonlPath, 'r');
     } catch {
       return null;
     }
-    if (content.length < TAIL_READ_MIN_FILE_BYTES) {
+    try {
+      return await this.readLatestPageFromTail(handle, jsonlPath, sessionId, providerSessionId, limit);
+    } finally {
+      await handle.close();
+    }
+  }
+
+  /** The window loop of `fetchLatestPageFromTail`, over an open transcript. */
+  private async readLatestPageFromTail(
+    handle: FileHandle,
+    jsonlPath: string,
+    sessionId: string,
+    providerSessionId: string,
+    limit: number,
+  ): Promise<FetchHistoryResult | null> {
+    const { size } = await handle.stat();
+    if (size < TAIL_READ_MIN_FILE_BYTES) {
       return null;
     }
 
     // The checklist replays task-tracker calls from the start of the session,
     // so the window must reach back to the first one.
-    const firstTaskTrackerCall = findFirstTaskTrackerCall(content);
+    const firstTaskTrackerCallLine = await findFirstTaskTrackerCallLine(handle, jsonlPath, size);
 
+    // Rows of the bytes [windowStart, size), parsed once: a wider window
+    // parses only the lines it adds. Reusing them across attempts is safe
+    // because getSessionMessages only ever writes the same values onto them.
+    let rows: AnyRecord[] = [];
+    const uuids = new Set<string>();
+    let windowStart = size;
     let windowBytes = TAIL_READ_INITIAL_WINDOW_BYTES;
     for (;;) {
-      if (windowBytes >= content.length) {
+      if (firstTaskTrackerCallLine !== -1) {
+        windowBytes = Math.max(windowBytes, size - firstTaskTrackerCallLine + 1);
+      }
+      if (windowBytes >= size) {
         return null;
       }
 
-      // Start at the first whole line inside the window.
-      const newlineBeforeWindow = content.indexOf(10, content.length - windowBytes - 1);
-      const windowStart = newlineBeforeWindow === -1 ? content.length : newlineBeforeWindow + 1;
-      const windowLength = content.length - windowStart;
-      if (firstTaskTrackerCall !== -1 && firstTaskTrackerCall < windowStart) {
-        // Reach back to the start of the line holding the first call.
-        windowBytes = content.length - content.lastIndexOf(10, firstTaskTrackerCall);
+      // Read from the byte before the window up to the rows already parsed,
+      // and parse from the first whole line in it.
+      const readFrom = size - windowBytes - 1;
+      const bytes = Buffer.allocUnsafe(Math.max(0, windowStart - readFrom));
+      const { bytesRead } = await handle.read(bytes, 0, bytes.length, readFrom);
+      const newline = bytes.subarray(0, bytesRead).indexOf(10);
+      if (newline === -1 || newline + 1 >= bytesRead) {
+        // Still inside one long line: no new row to look at yet.
+        windowBytes *= 2;
         continue;
       }
+      const added = parseTranscriptRows(bytes.subarray(newline + 1, bytesRead), providerSessionId);
+      rows = added.rows.concat(rows);
+      added.uuids.forEach((uuid) => uuids.add(uuid));
+      windowStart = readFrom + newline + 1;
+      const windowLength = size - windowStart;
 
-      const { rows, uuids } = parseTranscriptRows(content.subarray(windowStart), providerSessionId);
       if (hasPromptFork(rows)) {
         return null;
       }
@@ -2083,8 +2171,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       const { transcript, tokenUsage } = this.buildTranscript(rawMessages, sessionId, providerSessionId);
       if (transcript.length < limit + TAIL_READ_MARGIN_ROWS) {
         // Rows vary from a few bytes to megabytes, so size the next window
-        // from this one's row density rather than a fixed factor: each extra
-        // attempt parses the window again.
+        // from this one's row density rather than a fixed factor.
         const neededBytes = (windowLength * (limit + TAIL_READ_MARGIN_ROWS) * TAIL_READ_GROWTH_SLACK) / Math.max(1, transcript.length);
         windowBytes = Math.max(windowBytes * 2, Math.ceil(neededBytes));
         continue;
@@ -2105,7 +2192,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
         messages: page,
         // Rows per byte in the window, applied to the whole file. Shown as
         // "N messages" until the full read replaces it.
-        total: Math.max(transcript.length + 1, Math.round((transcript.length * content.length) / windowLength)),
+        total: Math.max(transcript.length + 1, Math.round((transcript.length * size) / Math.max(1, windowLength))),
         totalIsEstimate: true,
         hasMore: true,
         offset: 0,
