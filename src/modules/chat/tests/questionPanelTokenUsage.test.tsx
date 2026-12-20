@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 
 import { createRef } from 'react';
 import type { ComponentProps } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
-import '@/modules/i18n';
+import { i18n } from '@/modules/i18n';
 import ChatComposer from '@/modules/chat/composer/ChatComposer';
 import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
 
@@ -141,4 +141,45 @@ test('question pending: the input is gone but the token usage stays and opens th
   fireEvent.click(buttons[0]);
 
   assert.equal(onShowTokenUsage.mock.calls.length, 1, 'clicking it opens the token breakdown');
+});
+
+test.each(['Codex', 'Claude'])('%s keeps translated follow-up cards above the activity tabs and input', async (providerLabel) => {
+  const previousLanguage = i18n.language;
+  await i18n.changeLanguage('ru');
+  try {
+    const composerProps = props({
+      providerLabel,
+      isLoading: true,
+      activity: { statusText: 'Думает', canInterrupt: true, startedAt: Date.now() },
+      queuedDraft: { content: 'Проверь тесты', attachments: [], uploadedAttachments: [{}, {}] },
+      pendingSteers: [{
+        messageId: 'steer-1',
+        sessionKey: 'session',
+        content: 'Добавь уточнение',
+        attachments: [],
+        uploadedAttachments: [],
+        status: 'accepted',
+      }],
+    });
+    const view = render(<UiPreferencesProvider><ChatComposer {...composerProps} /></UiPreferencesProvider>);
+    const status = screen.getByText('Думает…');
+    const input = screen.getByPlaceholderText('Message');
+    const statusContainer = status.closest<HTMLElement>('.pointer-events-none.z-10');
+    assert.ok(statusContainer);
+    assert.ok(screen.getByText('В очереди').compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING);
+    assert.ok(screen.getByText(`· ${providerLabel} прочитает при следующем вызове инструмента`).compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING);
+    assert.ok(status.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING);
+    assert.ok(screen.getByText('· Отправится после текущего ответа'));
+    assert.ok(screen.getByText('Прикреплено 2 файла'));
+    assert.ok(screen.getByRole('button', { name: 'Изменить сообщение в очереди' }));
+    assert.ok(screen.getByRole('button', { name: 'Удалить сообщение из очереди' }));
+    assert.ok(within(statusContainer).getByRole('button', { name: 'Остановить' }));
+    assert.equal(statusContainer.classList.contains('absolute'), false);
+
+    view.rerender(<UiPreferencesProvider><ChatComposer {...composerProps} queuedDraft={null} pendingSteers={[]} /></UiPreferencesProvider>);
+    assert.equal(statusContainer.classList.contains('absolute'), true);
+  } finally {
+    cleanup();
+    await i18n.changeLanguage(previousLanguage);
+  }
 });
