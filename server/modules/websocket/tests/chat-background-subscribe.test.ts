@@ -165,3 +165,72 @@ test('a retained run\'s eviction timer cannot evict the session\'s next run earl
     mock.timers.reset();
   }
 });
+
+/** Starts a run that is still in its turn and gives it three streamed events. */
+function startRunningRun(connection: ReturnType<typeof createFakeSocket>) {
+  const run = chatRunRegistry.startRun({
+    appSessionId: SESSION_ID,
+    provider: 'claude',
+    providerSessionId: 'native-1',
+    connection: connection as never,
+    userId: 1,
+  });
+  assert.ok(run);
+  for (const content of ['a', 'b', 'c']) {
+    run.writer.send({ kind: 'stream_delta', provider: 'claude', sessionId: 'native-1', content } as never);
+  }
+  return run;
+}
+
+/** A tab that subscribes with the given cursor; returns what it was sent. */
+async function subscribe(target: Record<string, unknown>) {
+  const tab = createFakeSocket();
+  handleChatConnection(
+    tab as never,
+    { user: { id: 1 } } as never,
+    { runtime: { hasBackgroundWork: () => false, getPendingApprovalsForSession: () => [] } as never },
+  );
+  tab.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: SESSION_ID, ...target }] }));
+  await settle();
+  return tab.frames;
+}
+
+test('live events and the subscribe ack name the run their seq counts within', async () => {
+  await withIsolatedDatabase(async () => {
+    const watching = createFakeSocket();
+    const run = startRunningRun(watching);
+
+    assert.ok(watching.frames.every((frame) => frame.runId === run.runId));
+    const [ack] = await subscribe({ lastSeq: 3, runId: run.runId });
+    assert.equal(ack?.kind, 'chat_subscribed');
+    assert.equal(ack?.runId, run.runId);
+  });
+});
+
+test('a cursor from an earlier run of the session gets the whole current run', async () => {
+  await withIsolatedDatabase(async () => {
+    startRunningRun(createFakeSocket());
+
+    // The tab last saw seq 55 of the previous run; this run is only at 3.
+    const frames = await subscribe({ lastSeq: 55, runId: 'the-previous-run' });
+    assert.deepEqual(frames.slice(1).map((frame) => frame.content), ['a', 'b', 'c']);
+  });
+});
+
+test('a cursor of the current run gets only the events after it', async () => {
+  await withIsolatedDatabase(async () => {
+    const run = startRunningRun(createFakeSocket());
+
+    const frames = await subscribe({ lastSeq: 1, runId: run.runId });
+    assert.deepEqual(frames.slice(1).map((frame) => frame.content), ['b', 'c']);
+  });
+});
+
+test('a cursor without a run id is taken as before', async () => {
+  await withIsolatedDatabase(async () => {
+    startRunningRun(createFakeSocket());
+
+    const frames = await subscribe({ lastSeq: 2 });
+    assert.deepEqual(frames.slice(1).map((frame) => frame.content), ['c']);
+  });
+});

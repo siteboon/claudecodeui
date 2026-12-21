@@ -56,6 +56,14 @@ type UseChatRealtimeHandlersArgs = {
    * frame; read wherever a `chat.subscribe` is sent (session open, reconnect).
    */
   lastSeqRef: MutableRefObject<Map<string, number>>;
+  /**
+   * The run each session's `lastSeqRef` entry counts within. `seq` starts over
+   * with every run, so without it a cursor from the last run (55) would skip
+   * the first 55 events of the next one on reconnect, and a replay of events
+   * this tab already has could not be told apart from new ones. Optional for
+   * callers that never reconnect (tests).
+   */
+  lastRunIdRef?: MutableRefObject<Map<string, string>>;
   /** When each session's `chat.subscribe` was last sent; guards stale idle acks. */
   statusCheckSentAtRef: MutableRefObject<Map<string, number>>;
   onSessionProcessing?: MarkSessionProcessing;
@@ -99,6 +107,7 @@ export function useChatRealtimeHandlers({
   streamTimersRef,
   accumulatedStreamsRef,
   lastSeqRef,
+  lastRunIdRef,
   statusCheckSentAtRef,
   onSessionProcessing,
   onSessionIdle,
@@ -169,9 +178,23 @@ export function useChatRealtimeHandlers({
 
       // Record replay progress for every sequenced live event.
       if (sid && typeof msg.seq === 'number') {
-        const known = lastSeqRef.current.get(sid) ?? 0;
-        if (msg.seq > known) {
+        const runId = typeof msg.runId === 'string' ? msg.runId : null;
+        const runs = lastRunIdRef?.current;
+        if (runs && runId && runs.get(sid) !== runId) {
+          // A new run: its seq starts over, so the cursor does too.
+          runs.set(sid, runId);
           lastSeqRef.current.set(sid, msg.seq);
+        } else {
+          const known = lastSeqRef.current.get(sid) ?? 0;
+          // The same run sent this one already: a second subscribe (a
+          // reconnect races the session effect) replays what this tab has.
+          // Without this every replayed row was added again.
+          if (runs && runId && msg.seq <= known) {
+            return;
+          }
+          if (msg.seq > known) {
+            lastSeqRef.current.set(sid, msg.seq);
+          }
         }
       }
 
@@ -527,6 +550,7 @@ export function useChatRealtimeHandlers({
     streamTimersRef,
     accumulatedStreamsRef,
     lastSeqRef,
+    lastRunIdRef,
     statusCheckSentAtRef,
     onSessionProcessing,
     onSessionIdle,

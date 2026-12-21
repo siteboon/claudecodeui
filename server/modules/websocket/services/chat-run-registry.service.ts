@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { sessionsDb } from '@/modules/database/index.js';
 import { ChatSessionWriter } from '@/modules/websocket/services/chat-session-writer.service.js';
 import { broadcastSessionUpserted } from '@/modules/websocket/services/session-upsert-broadcast.service.js';
@@ -35,6 +37,12 @@ type ChatRun = {
    */
   replacesProviderSession: boolean;
   status: ChatRunStatus;
+  /**
+   * Names this run. `seq` starts over at 1 with every run of a session, so a
+   * seq means nothing without the run it belongs to: events carry the id and
+   * a client hands it back with `chat.subscribe`.
+   */
+  runId: string;
   lastSeq: number;
   events: NormalizedMessage[];
   writer: ChatSessionWriter;
@@ -121,6 +129,7 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
   const outbound: NormalizedMessage = {
     ...message,
     sessionId: run.appSessionId,
+    runId: run.runId,
     seq: run.lastSeq,
   };
 
@@ -258,6 +267,7 @@ export const chatRunRegistry = {
       providerSessionId: input.providerSessionId,
       replacesProviderSession: false,
       status: 'running',
+      runId: randomUUID(),
       lastSeq: 0,
       events: [],
       writer: null as unknown as ChatSessionWriter,
