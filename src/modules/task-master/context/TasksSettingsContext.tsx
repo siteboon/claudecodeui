@@ -92,11 +92,23 @@ export const TasksSettingsProvider = ({ children }: { children: ReactNode }) => 
       return;
     }
 
+    // A quick sign-out and sign-in starts a new check while the previous one
+    // may still be in flight. Only the latest check may write state, or an
+    // older failure could leave TaskMaster marked not installed until reload.
+    let isStale = false;
+
     const checkInstallation = async () => {
+      setIsCheckingInstallation(true);
       try {
         const response = await api.taskmaster.installationStatus();
+        if (isStale) {
+          return;
+        }
         if (response.ok) {
           const data = (await response.json()) as TaskMasterInstallationStatus;
+          if (isStale) {
+            return;
+          }
           setInstallationStatus(data);
           setIsTaskMasterInstalled(data.installation?.isInstalled || false);
           setIsTaskMasterReady(data.isReady || false);
@@ -114,16 +126,25 @@ export const TasksSettingsProvider = ({ children }: { children: ReactNode }) => 
           setIsTaskMasterReady(false);
         }
       } catch (error) {
+        if (isStale) {
+          return;
+        }
         console.error('Error checking TaskMaster installation:', error);
         setIsTaskMasterInstalled(false);
         setIsTaskMasterReady(false);
       } finally {
-        setIsCheckingInstallation(false);
+        if (!isStale) {
+          setIsCheckingInstallation(false);
+        }
       }
     };
 
     // Run check asynchronously without blocking initial render
-    setTimeout(checkInstallation, 0);
+    const timer = setTimeout(checkInstallation, 0);
+    return () => {
+      isStale = true;
+      clearTimeout(timer);
+    };
   }, [isAuthLoading, userKey]);
 
   const toggleTasksEnabled = useCallback(() => {

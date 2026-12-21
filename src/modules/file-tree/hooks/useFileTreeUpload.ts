@@ -152,7 +152,6 @@ const uploadFormDataWithProgress = (
     if (!IS_PLATFORM && token) {
       xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     }
-    const carriesSession = IS_PLATFORM || Boolean(token);
 
     xhr.upload.onprogress = (event) => {
       if (!event.lengthComputable) {
@@ -169,8 +168,7 @@ const uploadFormDataWithProgress = (
       if (refreshedToken) {
         storeAuthToken(refreshedToken);
       }
-      // Same rule as authenticatedFetch: no session sent, none to expire.
-      if (carriesSession && xhr.getResponseHeader('X-Auth-Error')) {
+      if (xhr.getResponseHeader('X-Auth-Error')) {
         expireAuthSession();
       }
 
