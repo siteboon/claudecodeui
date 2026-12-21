@@ -150,3 +150,14 @@ test('an empty pending answer clears a stale suggestion and still asks again', a
     vi.useRealTimers();
   }
 });
+
+test('a dismissal names the suggestion it dismisses', async () => {
+  promptSuggestionStore.set(SESSION_ID, 'Run the tests');
+  sessionPromptSuggestion.mockReturnValue(answer('Run the tests'));
+  const view = renderHook(() => usePromptSuggestion(SESSION_ID, true));
+  act(() => { view.result.current.dismiss(); });
+  await act(async () => { await Promise.resolve(); });
+
+  // The server keeps a newer suggestion that arrived meanwhile.
+  assert.deepEqual(dismissSessionPromptSuggestion.mock.calls[0], [SESSION_ID, 'Run the tests']);
+});

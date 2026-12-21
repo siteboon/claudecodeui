@@ -468,8 +468,9 @@ export const api = {
     // The newest predicted next prompt Claude made for the session (null when none).
     sessionPromptSuggestion: (sessionId: string) =>
       get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/prompt-suggestion`),
-    dismissSessionPromptSuggestion: (sessionId: string) =>
-      del(`/api/providers/sessions/${encodeURIComponent(sessionId)}/prompt-suggestion`),
+    // `text` is the suggestion being dismissed, so a newer one is left alone.
+    dismissSessionPromptSuggestion: (sessionId: string, text?: string) =>
+      del(`/api/providers/sessions/${encodeURIComponent(sessionId)}/prompt-suggestion${text ? `?text=${encodeURIComponent(text)}` : ''}`),
     sessionActiveModel: (provider: string, sessionId: string, options: ApiRequestOptions = {}) =>
       get(`/api/providers/${provider}/sessions/${encodeURIComponent(sessionId)}/active-model`, options),
     setSessionActiveModel: (provider: string, sessionId: string, model: string) =>

@@ -1176,10 +1176,9 @@ async function queryClaudeSDK(
   context: ProviderRuntimeContext,
 ): Promise<void> {
   const { sessionId, sessionSummary } = options;
-  // A new turn makes the session's last prompt suggestion stale.
-  if (sessionId) {
-    promptSuggestionsService.clear(sessionId);
-  }
+  // A new turn makes the session's last prompt suggestion stale; a suggestion
+  // this run gets later counts only while it is still the newest turn.
+  const suggestionTurn = sessionId ? promptSuggestionsService.startTurn(sessionId) : null;
   // Callers pass the stable app session id; the SDK only understands the
   // provider-native id recorded on the session row.
   // An edit of the very first prompt has nothing to resume, so this run starts
@@ -1708,9 +1707,12 @@ async function queryClaudeSDK(
       // process held for it can go now.
       if (message.type === 'prompt_suggestion') {
         const suggestion = typeof message.suggestion === 'string' ? message.suggestion.trim() : '';
-        if (suggestion) {
-          if (sessionId) {
-            promptSuggestionsService.set(sessionId, suggestion);
+        // A newer turn of this session started while this run waited: its
+        // suggestion answers a conversation that has moved on.
+        const stale = Boolean(sessionId && suggestionTurn && !promptSuggestionsService.isCurrentTurn(sessionId, suggestionTurn));
+        if (suggestion && !stale) {
+          if (sessionId && suggestionTurn) {
+            promptSuggestionsService.set(sessionId, suggestion, suggestionTurn);
           }
           ws.send(createNormalizedMessage({ kind: 'prompt_suggestion', content: suggestion, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
         }

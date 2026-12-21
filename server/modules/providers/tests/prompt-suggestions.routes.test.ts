@@ -52,6 +52,20 @@ test('a session\'s prompt suggestion can be read and dismissed', async () => {
   });
 });
 
+test('a dismissal names its suggestion, so a newer one survives a late DELETE', async () => {
+  await withProviderServer(async (baseUrl) => {
+    const url = `${baseUrl}/api/providers/sessions/${SESSION_ID}/prompt-suggestion`;
+    promptSuggestionsService.set(SESSION_ID, 'Newer');
+
+    // Another device dismissed the suggestion it showed before this one came.
+    assert.deepEqual(await dataOf(fetch(`${url}?text=${encodeURIComponent('Older')}`, { method: 'DELETE' })), { cleared: false });
+    assert.deepEqual(await dataOf(fetch(url)), { suggestion: 'Newer', pending: false });
+
+    assert.deepEqual(await dataOf(fetch(`${url}?text=${encodeURIComponent('Newer')}`, { method: 'DELETE' })), { cleared: true });
+    assert.deepEqual(await dataOf(fetch(url)), { suggestion: null, pending: false });
+  });
+});
+
 test('a malformed session id is rejected', async () => {
   await withProviderServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/providers/sessions/${encodeURIComponent('../x')}/prompt-suggestion`);

@@ -230,3 +230,24 @@ test('an earlier run\'s grace timer does not end a later turn\'s wait', async ()
     promptSuggestionsService.clear(SESSION_ID);
   }
 });
+
+test('a late suggestion cannot replace the suggestion of a newer run', async () => {
+  await withRun({ promptSuggestions: true }, async ({ script: first, sent }) => {
+    first.emit(init());
+    first.emit(result());
+    await waitFor(() => sent.some((message) => message.kind === 'complete'));
+
+    await withRun({ promptSuggestions: true }, async ({ script: second, sent: next }) => {
+      second.emit(init());
+      second.emit(result());
+      second.emit(suggestion('new B'));
+      await waitFor(() => next.some((message) => message.kind === 'prompt_suggestion'));
+
+      first.emit(suggestion('late A'));
+      first.end();
+      await settle();
+      assert.equal(promptSuggestionsService.get(SESSION_ID), 'new B');
+      assert.equal(sent.some((message) => message.kind === 'prompt_suggestion'), false);
+    });
+  });
+});

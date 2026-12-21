@@ -47,16 +47,49 @@ export function createPromptSuggestionsService(
   // reader who opens one in that window knows to ask again. The value names
   // the run that waits: an older run ending late must not end a newer wait.
   const pending = new Map<string, symbol>();
+  // The newest turn of each session. A suggestion belongs to the turn that
+  // asked for it: an older run whose suggestion arrives after a newer turn
+  // started must not replace (or announce) anything.
+  const turns = new Map<string, symbol>();
 
-  return {
+  const service = {
     /**
-     * Remembers `text` as the session's suggestion; blank text is ignored.
-     * The run that waited for it ends its wait itself (`clearPending`).
+     * A new turn of the session starts: its last suggestion is stale and is
+     * cleared. Returns the turn, which its run passes to `set` and
+     * `isCurrentTurn`.
      */
-    set(sessionId: string, text: string): void {
+    startTurn(sessionId: string): symbol {
+      const turn = Symbol(sessionId);
+      if (!sessionId) return turn;
+      service.clear(sessionId);
+      turns.delete(sessionId);
+      turns.set(sessionId, turn);
+      while (turns.size > MAX_STORED_SUGGESTIONS) {
+        const oldest = turns.keys().next().value;
+        if (oldest === undefined) break;
+        turns.delete(oldest);
+      }
+      return turn;
+    },
+
+    /** Whether `turn` is still the session's newest turn. */
+    isCurrentTurn(sessionId: string, turn: symbol): boolean {
+      return turns.get(sessionId) === turn;
+    },
+
+    /**
+     * Remembers `text` as the session's suggestion; blank text is ignored, and
+     * so is a suggestion from a turn that is no longer the newest. Returns
+     * whether it was kept. The run that waited for it ends its wait itself
+     * (`clearPending`).
+     */
+    set(sessionId: string, text: string, turn?: symbol): boolean {
       const trimmed = text.trim();
       if (!sessionId || !trimmed) {
-        return;
+        return false;
+      }
+      if (turn && turns.get(sessionId) !== turn) {
+        return false;
       }
       // Re-inserting moves the session to the end, so the eviction below drops
       // the sessions that went longest without a suggestion.
@@ -70,6 +103,7 @@ export function createPromptSuggestionsService(
         // whose `clear` finds nothing to announce.
         notify({ kind: 'prompt_suggestion', sessionId: oldest, content: null, provider: 'claude' });
       }
+      return true;
     },
 
     /** The session's current suggestion, or null when there is none. */
@@ -100,9 +134,14 @@ export function createPromptSuggestionsService(
     /**
      * Forgets the session's suggestion (a new turn started, or the reader
      * dismissed it) and tells every open client so; returns whether there
-     * was one.
+     * was one. With `expected`, only that suggestion is dismissed: a dismissal
+     * that reaches the server after a newer suggestion arrived leaves the
+     * newer one.
      */
-    clear(sessionId: string): boolean {
+    clear(sessionId: string, expected?: string): boolean {
+      if (expected !== undefined && suggestions.get(sessionId)?.text !== expected.trim()) {
+        return false;
+      }
       pending.delete(sessionId);
       const existed = suggestions.delete(sessionId);
       if (existed) {
@@ -111,6 +150,7 @@ export function createPromptSuggestionsService(
       return existed;
     },
   };
+  return service;
 }
 
 /**

@@ -1065,7 +1065,10 @@ router.delete(
   '/sessions/:sessionId/prompt-suggestion',
   asyncHandler(async (req: Request, res: Response) => {
     const sessionId = parseSessionId(req.params.sessionId);
-    res.json(createApiSuccessResponse({ cleared: promptSuggestionsService.clear(sessionId) }));
+    // `?text=` names the suggestion the reader dismissed; a newer one that
+    // arrived meanwhile stays. Without it the current one is cleared.
+    const expected = typeof req.query.text === 'string' ? req.query.text : undefined;
+    res.json(createApiSuccessResponse({ cleared: promptSuggestionsService.clear(sessionId, expected) }));
   }),
 );
 

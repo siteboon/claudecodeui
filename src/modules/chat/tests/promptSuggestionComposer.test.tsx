@@ -41,7 +41,8 @@ vi.mock('@/shared/api', () => {
         dismissSessionPromptSuggestion,
       },
       files: { search: () => okJson({ success: true, files: [] }) },
-      getFiles: () => okJson({ success: true, data: [] }),
+      // useFileMentions reads a bare array of files.
+      getFiles: () => okJson([]),
     },
   };
 });
@@ -186,7 +187,7 @@ test('dismissing clears the suggestion here and on the server', async () => {
   await act(async () => { view.result.current.dismissPromptSuggestion(); });
 
   assert.equal(view.result.current.promptSuggestion, null);
-  assert.deepEqual(dismissSessionPromptSuggestion.mock.calls, [[SESSION.id]]);
+  assert.deepEqual(dismissSessionPromptSuggestion.mock.calls, [[SESSION.id, 'Run the tests']]);
 });
 
 test('other providers get no suggestion and do not ask for one', async () => {

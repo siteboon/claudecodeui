@@ -62,3 +62,34 @@ test('blank text is not stored', () => {
   service.set('s1', '   ');
   assert.equal(service.get('s1'), null);
 });
+
+test('a suggestion from a turn that is no longer the newest is not kept', () => {
+  const { service } = newService();
+  const first = service.startTurn('s1');
+  const second = service.startTurn('s1');
+
+  assert.equal(service.set('s1', 'new B', second), true);
+  assert.equal(service.set('s1', 'late A', first), false);
+  assert.equal(service.get('s1'), 'new B');
+  assert.equal(service.isCurrentTurn('s1', first), false);
+  assert.equal(service.isCurrentTurn('s1', second), true);
+});
+
+test('a new turn clears the last suggestion and tells open clients', () => {
+  const { service, notified } = newService();
+  service.set('s1', 'old');
+  service.startTurn('s1');
+
+  assert.equal(service.get('s1'), null);
+  assert.deepEqual(notified, [{ kind: 'prompt_suggestion', sessionId: 's1', content: null, provider: 'claude' }]);
+});
+
+test('dismissing a suggestion that was already replaced leaves the newer one', () => {
+  const { service } = newService();
+  service.set('s1', 'newer');
+
+  assert.equal(service.clear('s1', 'older'), false);
+  assert.equal(service.get('s1'), 'newer');
+  assert.equal(service.clear('s1', ' newer '), true);
+  assert.equal(service.get('s1'), null);
+});
