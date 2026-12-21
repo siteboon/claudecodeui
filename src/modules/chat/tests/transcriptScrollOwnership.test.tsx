@@ -350,18 +350,18 @@ describe('the transcript pane shrinking under the reader', () => {
   /** A container whose visible height the test can change, as the composer growing does. */
   function createResizableContainer(scrollHeight: number, clientHeight: number) {
     const element = document.createElement('div');
-    const size = { clientHeight };
+    const size = { clientHeight, scrollHeight };
     let scrollTop = scrollHeight - clientHeight;
-    Object.defineProperty(element, 'scrollHeight', { get: () => scrollHeight });
+    Object.defineProperty(element, 'scrollHeight', { get: () => size.scrollHeight });
     Object.defineProperty(element, 'clientHeight', { get: () => size.clientHeight });
     // Like a browser: a write is clamped to the current maximum, and the
     // position does not move by itself when the visible height changes.
-    const clamp = (next: number) => Math.max(0, Math.min(next, scrollHeight - size.clientHeight));
+    const clamp = (next: number) => Math.max(0, Math.min(next, size.scrollHeight - size.clientHeight));
     Object.defineProperty(element, 'scrollTop', { get: () => scrollTop, set: (next: number) => { scrollTop = clamp(next); } });
     return { element: element as HTMLDivElement, size, scrollTop: () => scrollTop, setScrollTop: (next: number) => { scrollTop = clamp(next); } };
   }
 
-  async function renderAttached(container: HTMLDivElement) {
+  async function renderAttached(container: HTMLDivElement, options: { mountWithProject?: boolean } = {}) {
     const observers: Array<() => void> = [];
     vi.stubGlobal('ResizeObserver', class {
       private readonly callback: () => void;
@@ -373,9 +373,9 @@ describe('the transcript pane shrinking under the reader', () => {
     const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
     const store = createStore(new Map([[SESSION_A, [buildMessage(0, '2026-01-01T00:00:00.000Z')]]]));
     const view = renderHook(
-      ({ active }: { active: boolean }) => useChatSessionState({
+      ({ active, withProject }: { active: boolean; withProject: boolean }) => useChatSessionState({
         isActive: active,
-        selectedProject: project,
+        selectedProject: withProject ? project : null,
         selectedSession: { id: SESSION_A } as ProjectSession,
         ws: null,
         sendMessage: vi.fn(),
@@ -384,11 +384,12 @@ describe('the transcript pane shrinking under the reader', () => {
         lastSeqRef: { current: new Map() },
         sessionStore: store as never,
       }),
-      { initialProps: { active: false } },
+      { initialProps: { active: !options.mountWithProject ? false : true, withProject: !options.mountWithProject } },
     );
-    // The pane is on screen before the transcript becomes active, as in the app.
+    // The pane is on screen before the transcript becomes active, as in the app,
+    // or (no project yet) it mounts with the project's selection.
     (view.result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container;
-    act(() => { view.rerender({ active: true }); });
+    act(() => { view.rerender({ active: true, withProject: true }); });
     const resize = () => act(() => { for (const callback of observers) callback(); });
     return { view, resize };
   }
@@ -402,6 +403,28 @@ describe('the transcript pane shrinking under the reader', () => {
     resize();
 
     assert.equal(container.scrollTop(), 5000 - 460, 'the last line stays visible');
+  });
+
+  it('keeps a reader at the bottom when wrapping text grows the transcript as the pane shrinks', async () => {
+    const container = createResizableContainer(5000, 500);
+    const { resize } = await renderAttached(container.element);
+
+    // A narrower workspace: the composer wraps taller and so does the text.
+    container.size.clientHeight = 460;
+    container.size.scrollHeight = 5100;
+    resize();
+
+    assert.equal(container.scrollTop(), 5100 - 460);
+  });
+
+  it('watches the pane that mounts when a project is selected', async () => {
+    const container = createResizableContainer(5000, 500);
+    const { resize } = await renderAttached(container.element, { mountWithProject: true });
+
+    container.size.clientHeight = 460;
+    resize();
+
+    assert.equal(container.scrollTop(), 5000 - 460);
   });
 
   it('leaves a reader who scrolled up where they are', async () => {

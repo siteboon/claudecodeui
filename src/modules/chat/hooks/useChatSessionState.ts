@@ -503,18 +503,32 @@ export function useChatSessionState({
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!isActive || !container || typeof ResizeObserver === 'undefined') return undefined;
+    // Whether the reader was at the bottom, taken before the layout changes:
+    // after a resize the content may have grown too (text wrapping in a
+    // narrower pane), so the new measurements cannot tell.
     let lastHeight = container.clientHeight;
+    let wasAtBottom = true;
+    const record = () => {
+      lastHeight = container.clientHeight;
+      wasAtBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 50;
+    };
+    record();
     const observer = new ResizeObserver(() => {
-      const height = container.clientHeight;
-      const shrunkBy = lastHeight - height;
-      lastHeight = height;
-      if (shrunkBy <= 0 || isUserScrolledUpRef.current) return;
-      const gapBefore = container.scrollHeight - container.scrollTop - (height + shrunkBy);
-      if (gapBefore < 50) container.scrollTop = container.scrollHeight;
+      const shrunk = container.clientHeight < lastHeight;
+      if (shrunk && wasAtBottom && !isUserScrolledUpRef.current) {
+        container.scrollTop = container.scrollHeight;
+      }
+      record();
     });
     observer.observe(container);
-    return () => observer.disconnect();
-  }, [isActive, selectedSession?.id]);
+    container.addEventListener('scroll', record, { passive: true });
+    return () => {
+      observer.disconnect();
+      container.removeEventListener('scroll', record);
+    };
+    // The project joins the session id: selecting one mounts the pane while no
+    // session is chosen yet.
+  }, [isActive, selectedProject?.projectId, selectedSession?.id]);
 
   const isNearBottom = useCallback(() => {
     const container = scrollContainerRef.current;
