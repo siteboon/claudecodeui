@@ -345,3 +345,74 @@ describe('older-history restore', () => {
     pane.remove();
   });
 });
+
+describe('the transcript pane shrinking under the reader', () => {
+  /** A container whose visible height the test can change, as the composer growing does. */
+  function createResizableContainer(scrollHeight: number, clientHeight: number) {
+    const element = document.createElement('div');
+    const size = { clientHeight };
+    let scrollTop = scrollHeight - clientHeight;
+    Object.defineProperty(element, 'scrollHeight', { get: () => scrollHeight });
+    Object.defineProperty(element, 'clientHeight', { get: () => size.clientHeight });
+    // Like a browser: a write is clamped to the current maximum, and the
+    // position does not move by itself when the visible height changes.
+    const clamp = (next: number) => Math.max(0, Math.min(next, scrollHeight - size.clientHeight));
+    Object.defineProperty(element, 'scrollTop', { get: () => scrollTop, set: (next: number) => { scrollTop = clamp(next); } });
+    return { element: element as HTMLDivElement, size, scrollTop: () => scrollTop, setScrollTop: (next: number) => { scrollTop = clamp(next); } };
+  }
+
+  async function renderAttached(container: HTMLDivElement) {
+    const observers: Array<() => void> = [];
+    vi.stubGlobal('ResizeObserver', class {
+      private readonly callback: () => void;
+      constructor(callback: () => void) { this.callback = callback; }
+      observe() { observers.push(this.callback); }
+      unobserve() {}
+      disconnect() {}
+    });
+    const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
+    const store = createStore(new Map([[SESSION_A, [buildMessage(0, '2026-01-01T00:00:00.000Z')]]]));
+    const view = renderHook(
+      ({ active }: { active: boolean }) => useChatSessionState({
+        isActive: active,
+        selectedProject: project,
+        selectedSession: { id: SESSION_A } as ProjectSession,
+        ws: null,
+        sendMessage: vi.fn(),
+        resetStreamingState: vi.fn(),
+        statusCheckSentAtRef: { current: new Map() },
+        lastSeqRef: { current: new Map() },
+        sessionStore: store as never,
+      }),
+      { initialProps: { active: false } },
+    );
+    // The pane is on screen before the transcript becomes active, as in the app.
+    (view.result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container;
+    act(() => { view.rerender({ active: true }); });
+    const resize = () => act(() => { for (const callback of observers) callback(); });
+    return { view, resize };
+  }
+
+  it('keeps a reader at the bottom there when the composer grows', async () => {
+    const container = createResizableContainer(5000, 500);
+    const { resize } = await renderAttached(container.element);
+
+    // The activity indicator appears in the composer: the pane loses 40px.
+    container.size.clientHeight = 460;
+    resize();
+
+    assert.equal(container.scrollTop(), 5000 - 460, 'the last line stays visible');
+  });
+
+  it('leaves a reader who scrolled up where they are', async () => {
+    const container = createResizableContainer(5000, 500);
+    const { view, resize } = await renderAttached(container.element);
+    container.setScrollTop(2000);
+    act(() => { view.result.current.setIsUserScrolledUp(true); });
+
+    container.size.clientHeight = 460;
+    resize();
+
+    assert.equal(container.scrollTop(), 2000);
+  });
+});

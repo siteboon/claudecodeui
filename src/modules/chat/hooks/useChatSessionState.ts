@@ -495,6 +495,27 @@ export function useChatSessionState({
     }
   }, [allMessagesLoaded, scrollToBottom]);
 
+  // The pane shrinks when the composer grows (the activity indicator or a
+  // queued card appearing, the phone keyboard opening) while its scrollTop
+  // stays put, so the last lines would slide under the composer. A reader who
+  // was at the bottom before the shrink is kept there; one who scrolled up is
+  // left alone.
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!isActive || !container || typeof ResizeObserver === 'undefined') return undefined;
+    let lastHeight = container.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const height = container.clientHeight;
+      const shrunkBy = lastHeight - height;
+      lastHeight = height;
+      if (shrunkBy <= 0 || isUserScrolledUpRef.current) return;
+      const gapBefore = container.scrollHeight - container.scrollTop - (height + shrunkBy);
+      if (gapBefore < 50) container.scrollTop = container.scrollHeight;
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [isActive, selectedSession?.id]);
+
   const isNearBottom = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container) return false;
