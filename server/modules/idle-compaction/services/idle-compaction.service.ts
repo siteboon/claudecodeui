@@ -106,7 +106,8 @@ type IdleCompactionDependencies = {
   now: () => number;
   setTimer: (run: () => void, delayMs: number) => unknown;
   clearTimer: (timer: unknown) => void;
-  getSession: (sessionId: string) => { provider: string; projectPath: string | null } | null;
+  /** `model` is the session's current selection (the composer writes it as soon as the user picks one). */
+  getSession: (sessionId: string) => { provider: string; projectPath: string | null; model?: string | null } | null;
   getUserId: () => number | null;
   isEnabledByUser: (userId: number) => boolean;
   isPastPlanLimit: () => boolean;
@@ -131,28 +132,64 @@ type IdleCompactionDependencies = {
  */
 export function createIdleCompactionService(dependencies: IdleCompactionDependencies) {
   const timers = new Map<string, unknown>();
-  // Bumped by every real turn and by `close`. A timer callback that was
-  // already waiting on the token lookup checks it before compacting: clearing
-  // a timer cannot stop a callback that has started.
-  const generations = new Map<string, number>();
+  // One object per armed timer, replaced by every real turn and dropped by
+  // `close`. A timer callback that was already waiting on the token lookup
+  // checks it before compacting: clearing a timer cannot stop a callback that
+  // has started. An object rather than a counter, so the entry can be removed
+  // once its timer is done without a later number reviving an old callback.
+  const arms = new Map<string, { settledAt: number; model: string | null }>();
   let closed = false;
   // Sessions whose `/compact` turn is running. Its own settle must not arm a
   // new timer: the transcript can still report the pre-compaction size, which
   // would compact again an hour later, and again, while the chat stays idle.
   const compacting = new Set<string>();
 
-  const generationOf = (sessionId: string) => generations.get(sessionId) ?? 0;
+  const normalizeModel = (model: string | null | undefined) => model?.trim().toLowerCase() || null;
 
-  async function fire(sessionId: string, settledAt: number, generation: number): Promise<void> {
+  function decideWithoutUsage(sessionId: string, userId: number | null) {
+    const session = dependencies.getSession(sessionId);
+    if (userId === null) return { compact: false as const, reason: 'no user' };
+    // Everything that needs no transcript read, with the read's answers set
+    // to values that pass: a session this would skip anyway never reads its
+    // history (other providers, the switch off, a five-minute cache, busy).
+    return decideIdleCompaction({
+      provider: session?.provider ?? null,
+      enabledByUser: dependencies.isEnabledByUser(userId),
+      pastPlanLimit: dependencies.isPastPlanLimit(),
+      claudeSettings: dependencies.readClaudeSettings(session?.projectPath ?? null),
+      env: dependencies.env,
+      contextTokens: Number.POSITIVE_INFINITY,
+      observedCacheTtl: null,
+      busy: dependencies.isBusy(sessionId),
+      idleMs: 0,
+    });
+  }
+
+  async function fire(sessionId: string, arm: { settledAt: number; model: string | null }): Promise<void> {
     timers.delete(sessionId);
-    // The slow part first, so the switches below are read after it.
+    const done = () => { if (arms.get(sessionId) === arm) arms.delete(sessionId); };
+    const early = decideWithoutUsage(sessionId, dependencies.getUserId());
+    if (!early.compact) {
+      done();
+      dependencies.log(`[IdleCompaction] ${sessionId}: skipped, ${early.reason}`);
+      return;
+    }
     const usage = await dependencies.getContextUsage(sessionId);
-    if (closed || generationOf(sessionId) !== generation) return;
+    if (closed || arms.get(sessionId) !== arm) return;
+    done();
+    const { settledAt } = arm;
     const userId = dependencies.getUserId();
     const session = dependencies.getSession(sessionId);
+    // The cache belongs to the model the last turn ran with. A model picked
+    // since (without sending) is on the session row already, and the
+    // compaction would run with it: it would miss the cache, so skip.
+    const chosenModel = normalizeModel(session?.model);
+    const modelChanged = arm.model !== null && chosenModel !== null && chosenModel !== arm.model;
     const decision = userId === null
       ? { compact: false as const, reason: 'no user' }
-      : decideIdleCompaction({
+      : modelChanged
+        ? { compact: false as const, reason: 'the model was changed after the last turn' }
+        : decideIdleCompaction({
         provider: session?.provider ?? null,
         enabledByUser: dependencies.isEnabledByUser(userId),
         pastPlanLimit: dependencies.isPastPlanLimit(),
@@ -194,12 +231,11 @@ export function createIdleCompactionService(dependencies: IdleCompactionDependen
       if (compacting.delete(sessionId)) {
         return;
       }
-      const generation = generationOf(sessionId) + 1;
-      generations.set(sessionId, generation);
-      const settledAt = dependencies.now();
+      const arm = { settledAt: dependencies.now(), model: normalizeModel(dependencies.getSession(sessionId)?.model) };
+      arms.set(sessionId, arm);
       timers.set(sessionId, dependencies.setTimer(() => {
         // A database read in `fire` can throw; a timer has no caller to see it.
-        fire(sessionId, settledAt, generation).catch((error: unknown) => {
+        fire(sessionId, arm).catch((error: unknown) => {
           dependencies.log(`[IdleCompaction] ${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
         });
       }, IDLE_DELAY_MS));
@@ -210,7 +246,7 @@ export function createIdleCompactionService(dependencies: IdleCompactionDependen
       closed = true;
       for (const timer of timers.values()) dependencies.clearTimer(timer);
       timers.clear();
-      generations.clear();
+      arms.clear();
       compacting.clear();
     },
   };
@@ -276,7 +312,7 @@ export function initializeIdleCompaction(runtime: ProviderRuntimeGateway): void 
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
     getSession: (sessionId) => {
       const row = sessionsDb.getSessionById(sessionId);
-      return row ? { provider: row.provider, projectPath: row.project_path } : null;
+      return row ? { provider: row.provider, projectPath: row.project_path, model: row.model ?? null } : null;
     },
     getUserId: () => userDb.getFirstUser()?.id ?? null,
     isEnabledByUser: isEnabledInUiPreferences,

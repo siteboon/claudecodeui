@@ -313,3 +313,59 @@ test('a session whose last request time is unknown is not compacted', async () =
   assert.deepEqual(compactions, []);
   assert.match(logs.join('\n'), /age is unknown/);
 });
+
+test('skip expensive usage reads for other providers and disabled compaction', async () => {
+  const reads: string[] = [];
+  for (const provider of ['codex', 'claude']) {
+    const { service, advance } = harness({
+      getSession: () => ({ provider, projectPath: null }),
+      isEnabledByUser: () => provider === 'codex',
+      getContextUsage: async (id) => {
+        reads.push(id);
+        return { tokens: null, promptCacheTtl: null };
+      },
+    });
+    service.handleRunSettled(provider);
+    await advance(54 * MINUTE);
+    service.close();
+  }
+  assert.deepEqual(reads, []);
+});
+
+test('a model picked after the last turn is not used to compact that turn\'s cache', async () => {
+  let model = 'claude-opus-4';
+  const { service, compactions, logs, advance } = harness({
+    getSession: () => ({ provider: 'claude', projectPath: null, model }),
+  });
+  service.handleRunSettled('s1');
+  // The user picks another model in the composer but sends nothing.
+  model = 'claude-sonnet-4';
+  await advance(54 * MINUTE);
+
+  assert.deepEqual(compactions, []);
+  assert.match(logs.join('\n'), /model was changed/);
+});
+
+test('the same model, however it is written, still compacts', async () => {
+  let model = 'Opus';
+  const { service, compactions, advance } = harness({
+    getSession: () => ({ provider: 'claude', projectPath: null, model }),
+  });
+  service.handleRunSettled('s1');
+  model = ' opus ';
+  await advance(54 * MINUTE);
+
+  assert.deepEqual(compactions, [['s1', 1]]);
+});
+
+test('a busy session is skipped before its transcript is read', async () => {
+  const reads: string[] = [];
+  const { service, advance } = harness({
+    isBusy: () => true,
+    getContextUsage: async (id) => { reads.push(id); return { tokens: 300_000, promptCacheTtl: null, lastRequestAt: 0 }; },
+  });
+  service.handleRunSettled('s1');
+  await advance(54 * MINUTE);
+
+  assert.deepEqual(reads, []);
+});
