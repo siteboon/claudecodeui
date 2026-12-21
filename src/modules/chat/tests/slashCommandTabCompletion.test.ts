@@ -162,4 +162,40 @@ describe('slash command menu keyboard selection', () => {
     );
     assert.deepEqual(setInputCalls, []);
   });
+
+  // "/host" is not a command; the menu lists /firewall-reload only because its
+  // description mentions a host, the way "/usage" lists /cost.
+  it('sends a command the menu only matched by description on Enter', async () => {
+    const { result, setInputCalls, executedCommands } = await setUp('/host');
+
+    const enter = keyEvent('Enter');
+    let handled = true;
+    act(() => {
+      handled = result.current.handleCommandMenuKeyDown(enter.event);
+    });
+
+    assert.equal(handled, false);
+    assert.equal(enter.wasPrevented(), false);
+    assert.deepEqual(executedCommands, []);
+    assert.deepEqual(setInputCalls, []);
+  });
+
+  it('runs a description match the user picked with the arrow keys', async () => {
+    const { result, executedCommands } = await setUp('/host');
+
+    act(() => {
+      result.current.handleCommandMenuKeyDown(keyEvent('ArrowDown').event);
+    });
+    const enter = keyEvent('Enter');
+    let handled = false;
+    act(() => {
+      handled = result.current.handleCommandMenuKeyDown(enter.event);
+    });
+
+    assert.equal(handled, true);
+    assert.deepEqual(
+      executedCommands.map((command) => command.name),
+      [FIREWALL_COMMAND],
+    );
+  });
 });

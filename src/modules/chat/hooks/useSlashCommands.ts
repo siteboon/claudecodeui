@@ -329,10 +329,22 @@ export function useSlashCommands({
       }
 
       if (event.key === 'Tab' || event.key === 'Enter') {
-        event.preventDefault();
         // Until the user arrows through the menu nothing is highlighted, so both
         // keys act on the first match — the entry the menu renders at the top.
         const targetCommand = filteredCommands[selectedCommandIndex >= 0 ? selectedCommandIndex : 0];
+
+        // A command the menu does not know, such as Claude Code's /usage, only
+        // finds entries through their descriptions: "/usage" lists /cost because
+        // its description says "token usage". Enter then sends what was typed,
+        // unless the user picked that entry with the arrow keys.
+        if (event.key === 'Enter' && selectedCommandIndex < 0 && targetCommand) {
+          const typedName = input.slice(Math.max(slashPosition, 0)).split(/\s/)[0].slice(1).toLowerCase();
+          if (!targetCommand.name.toLowerCase().includes(typedName)) {
+            return false;
+          }
+        }
+
+        event.preventDefault();
         if (!targetCommand) {
           return true;
         }
@@ -359,10 +371,12 @@ export function useSlashCommands({
     [
       showCommandMenu,
       filteredCommands,
+      input,
       insertCommandIntoInput,
       resetCommandMenuState,
       selectCommandFromKeyboard,
       selectedCommandIndex,
+      slashPosition,
     ],
   );
 
