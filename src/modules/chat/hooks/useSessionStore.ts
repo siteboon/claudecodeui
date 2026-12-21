@@ -283,7 +283,10 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
       }
     }
     const prev = out[out.length - 1];
-    if (prev) {
+    // Only rows of one thread are echoes of each other: a subagent can say the
+    // same words as the main agent, and folding across the two would drop the
+    // main reply (or draw it inside the subagent's card).
+    if (prev && (prev.parentToolUseId ?? null) === (m.parentToolUseId ?? null)) {
       if (prev.kind === 'stream_delta' && m.kind === 'text' && m.role === 'assistant') {
         const ps = (prev.content || '').trim();
         const ms = (m.content || '').trim();

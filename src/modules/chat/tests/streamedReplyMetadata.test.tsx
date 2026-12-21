@@ -6,7 +6,25 @@ import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 
 import { useChatRealtimeHandlers } from '@/modules/chat/hooks/useChatRealtimeHandlers';
 import { useSessionStore } from '@/modules/chat/hooks/useSessionStore';
+import type * as SharedApiModule from '@/shared/api';
 import type { NormalizedMessage, ProjectSession, ServerEvent } from '@/shared/types';
+
+// Only the history test answers this; the others never fetch.
+const sessionMessages = vi.fn();
+
+vi.mock('@/shared/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof SharedApiModule>();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      providers: {
+        ...actual.api.providers,
+        sessionMessages: (...args: unknown[]) => sessionMessages(...args),
+      },
+    },
+  };
+});
 
 /**
  * (Harness shared with streamingMessageBoundary.test.tsx.)
@@ -60,11 +78,11 @@ const renderChat = () => {
       sessionStore,
     });
 
-    return sessionStore;
+    return { sessionStore };
   });
 
   act(() => {
-    view.result.current.setActiveSession(VIEWED);
+    view.result.current.sessionStore.setActiveSession(VIEWED);
   });
 
   const dispatch = (...events: ServerEvent[]) => {
@@ -74,12 +92,23 @@ const renderChat = () => {
     });
   };
 
-  const rows = (sessionId = VIEWED) => view.result.current
+  const rows = (sessionId = VIEWED) => view.result.current.sessionStore
     .getMessages(sessionId)
     .map((message: NormalizedMessage) => `${message.kind}:${message.content ?? message.toolName ?? ''}`);
 
-  const all = () => view.result.current.getMessages(VIEWED);
-  return { dispatch, rows, all };
+  const all = () => view.result.current.sessionStore.getMessages(VIEWED);
+  /** Loads earlier turns as the transcript the server returned. */
+  const seedHistory = async (history: NormalizedMessage[]) => {
+    sessionMessages.mockReset();
+    sessionMessages.mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: { messages: history, total: history.length, hasMore: false } }),
+    });
+    await act(async () => {
+      await view.result.current.sessionStore.fetchFromServer(VIEWED, { limit: 20, offset: 0 });
+    });
+  };
+  return { dispatch, rows, all, seedHistory };
 };
 
 describe('a streamed Claude reply keeps the complete row', () => {
@@ -145,5 +174,39 @@ describe('a streamed Claude reply keeps the complete row', () => {
     const mainReplies = all().filter((message) => message.kind === 'text' && message.role === 'assistant' && !message.parentToolUseId);
     assert.equal(mainReplies.length, 1, 'the main reply stays visible');
     assert.equal(mainReplies[0].id, 'msg-stable');
+  });
+});
+
+describe('a subagent saying the same words as the main reply', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('keeps the main reply if a subagent emits the same text before the first flush', () => {
+    const { dispatch, all } = renderChat();
+    dispatch(
+      event({ kind: 'stream_delta', content: 'OK' }),
+      event({ kind: 'text', role: 'assistant', content: 'OK', parentToolUseId: 'sub' }),
+      event({ kind: 'stream_end' }),
+      event({ kind: 'text', id: 'main', role: 'assistant', content: 'OK' }),
+    );
+    assert.deepEqual(all().filter((m) => !m.parentToolUseId).map((m) => m.id), ['main']);
+  });
+
+  it('keeps the main reply and the subagent row apart after earlier turns too', async () => {
+    const { dispatch, all, seedHistory } = renderChat();
+    await seedHistory([
+      { id: 'u1', sessionId: VIEWED, provider: 'claude', kind: 'text', role: 'user', content: 'first', timestamp: '2026-08-21T10:30:00.000Z' },
+      { id: 'a1', sessionId: VIEWED, provider: 'claude', kind: 'text', role: 'assistant', content: 'OK', timestamp: '2026-08-21T10:30:05.000Z' },
+      { id: 'u2', sessionId: VIEWED, provider: 'claude', kind: 'text', role: 'user', content: 'again', timestamp: '2026-08-21T10:32:00.000Z' },
+    ] as NormalizedMessage[]);
+    dispatch(
+      event({ kind: 'stream_delta', content: 'OK' }),
+      event({ kind: 'text', id: 'sub-row', role: 'assistant', content: 'OK', parentToolUseId: 'sub' }),
+      event({ kind: 'stream_end' }),
+      event({ kind: 'text', id: 'main', role: 'assistant', content: 'OK' }),
+    );
+    const ids = all().map((m) => m.id);
+    assert.deepEqual(ids.filter((id) => ['a1', 'main', 'sub-row'].includes(id)).sort(), ['a1', 'main', 'sub-row']);
+    assert.equal(all().filter((m) => m.kind === 'text' && m.role === 'assistant' && !m.parentToolUseId).length, 2);
   });
 });
