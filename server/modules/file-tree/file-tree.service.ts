@@ -4,6 +4,7 @@ import ignore from 'ignore';
 
 import type {
   FileTreeDirectoryEntry,
+  FileTreeFileManager,
   FileTreeNode,
   FileTreeServiceDependencies,
   FileTreeServices,
@@ -490,6 +491,54 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
         contentType: dependencies.resolveMimeType(resolvedPath),
         stream: fileSystem.createReadStream(resolvedPath),
       };
+    },
+
+    // Opens the project root itself, not a file inside it, in the host file
+    // manager. `resolveReadablePath` only accepts paths strictly inside the
+    // project, so the root is resolved here instead: it must exist and still be
+    // a directory before a shell is spawned, otherwise Windows reports a
+    // successful spawn and Linux opens the parent folder for a deleted project.
+    async openProjectDirectory(projectId) {
+      const projectRoot = await resolveProjectRoot(projectId);
+      let resolvedPath: string;
+      try {
+        resolvedPath = await fileSystem.realpath(projectRoot);
+      } catch (error) {
+        mapFileSystemError(error, {
+          ENOENT: { message: 'Project folder not found', statusCode: 404 },
+          ENOTDIR: { message: 'Project folder not found', statusCode: 404 },
+          EACCES: { message: 'Permission denied', statusCode: 403 },
+        });
+      }
+
+      let stats;
+      try {
+        stats = await fileSystem.stat(resolvedPath);
+      } catch (error) {
+        mapFileSystemError(error, {
+          ENOENT: { message: 'Project folder not found', statusCode: 404 },
+          ENOTDIR: { message: 'Project folder not found', statusCode: 404 },
+          EACCES: { message: 'Permission denied', statusCode: 403 },
+        });
+      }
+
+      if (!stats.isDirectory()) {
+        throw createFileTreeError('Project path is not a directory', 400, 'NOT_A_DIRECTORY');
+      }
+
+      let launch: Awaited<ReturnType<FileTreeFileManager['openDirectory']>>;
+      try {
+        launch = await dependencies.fileManager.openDirectory(resolvedPath);
+      } catch (error) {
+        dependencies.logger.error(`Error opening "${resolvedPath}" in the file manager`, error);
+        throw createFileTreeError(
+          'Could not open the file manager on the CloudCLI host',
+          500,
+          'FILE_MANAGER_UNAVAILABLE',
+        );
+      }
+
+      return { success: true, path: resolvedPath, confirmed: launch.confirmed };
     },
 
     async saveTextFile(projectId, filePath, content) {

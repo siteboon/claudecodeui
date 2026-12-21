@@ -318,6 +318,9 @@ export const api = {
     get(fileContentPath(projectId, filePath), options),
   saveFile: (projectId: string, filePath: string, content: string) =>
     put(`/api/file-tree/projects/${projectId}/file`, { filePath, content }),
+  // Asks the server host's file manager to open the project's root folder.
+  openProjectDirectory: (projectId: string) =>
+    post(`/api/file-tree/projects/${projectId}/open-directory`),
   getFiles: (projectId: string, options: ApiRequestOptions = {}) =>
     get(`/api/file-tree/projects/${projectId}/files${query({ respectGitignore: true })}`, options),
 

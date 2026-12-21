@@ -7,6 +7,7 @@ import express, { type RequestHandler } from 'express';
 
 import { createFileTreeRouter } from '@/modules/file-tree/file-tree.routes.js';
 import type { FileTreeServices } from '@/shared/types.js';
+import { AppError } from '@/shared/utils.js';
 
 function createFakeServices(overrides: Partial<FileTreeServices> = {}): FileTreeServices {
   const unexpectedOperation = async (): Promise<never> => {
@@ -18,6 +19,7 @@ function createFakeServices(overrides: Partial<FileTreeServices> = {}): FileTree
     createWorkspaceFolder: unexpectedOperation,
     readTextFile: unexpectedOperation,
     openFile: unexpectedOperation,
+    openProjectDirectory: unexpectedOperation,
     saveTextFile: unexpectedOperation,
     listProjectFiles: unexpectedOperation,
     createEntry: unexpectedOperation,
@@ -93,6 +95,51 @@ test('project files route requests gitignore filtering when explicitly enabled',
   });
 
   assert.deepEqual(inputs, [['project-1', { respectGitignore: true }]]);
+});
+
+test('open-directory route forwards the project id to the service', async () => {
+  const inputs: Parameters<FileTreeServices['openProjectDirectory']>[] = [];
+  const services = createFakeServices({
+    openProjectDirectory: async (...input) => {
+      inputs.push(input);
+      return { success: true, path: 'F:\\Projects\\vibe-learning', confirmed: true };
+    },
+  });
+
+  await withFileTreeServer(services, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/file-tree/projects/project-1/open-directory`, {
+      method: 'POST',
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      success: true,
+      path: 'F:\\Projects\\vibe-learning',
+      confirmed: true,
+    });
+  });
+
+  assert.deepEqual(inputs, [['project-1']]);
+});
+
+test('open-directory route reports a file-manager failure as an error response', async () => {
+  const services = createFakeServices({
+    openProjectDirectory: async () => {
+      throw new AppError('Could not open the file manager on the CloudCLI host', {
+        code: 'FILE_MANAGER_UNAVAILABLE',
+        statusCode: 500,
+      });
+    },
+  });
+
+  await withFileTreeServer(services, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/file-tree/projects/project-1/open-directory`, {
+      method: 'POST',
+    });
+
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), { error: 'Could not open the file manager on the CloudCLI host' });
+  });
 });
 
 test('create route parses the transport payload before invoking the service', async () => {

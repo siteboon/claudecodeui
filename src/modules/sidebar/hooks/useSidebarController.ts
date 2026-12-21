@@ -904,6 +904,38 @@ export function useSidebarController({
     [paletteOps],
   );
 
+  // Opens the project root in the CloudCLI host's file manager. The page
+  // hostname cannot prove the server is on this machine (an SSH tunnel can
+  // expose a remote server at localhost), so every click confirms where the
+  // folder will open, then proceeds. A failure is surfaced and an unconfirmed
+  // launch is reported rather than silently dropped.
+  const openProjectDirectory = useCallback(async (projectId: string) => {
+    const proceed = window.confirm(t(
+      'messages.openProjectDirectoryConfirm',
+      'The project folder opens in the file manager on the computer running CloudCLI. Continue?',
+    ));
+    if (!proceed) {
+      return;
+    }
+
+    try {
+      const response = await api.openProjectDirectory(projectId);
+      if (!response.ok) {
+        throw new Error(`Failed to open project directory: ${response.status}`);
+      }
+      const result = (await response.json()) as { confirmed?: boolean };
+      if (result.confirmed === false) {
+        alert(t(
+          'messages.openProjectDirectoryUnconfirmed',
+          'The file manager did not report back. It may have opened — check the taskbar.',
+        ));
+      }
+    } catch (error) {
+      console.error('[Sidebar] Error opening project directory:', error);
+      alert(t('messages.openProjectDirectoryFailed', 'Could not open the project folder in the file manager.'));
+    }
+  }, [t]);
+
   const showDeleteSessionConfirmation = useCallback(
     (sessionId: string, sessionTitle: string) => {
       setPendingDeletion({ kind: 'session', sessionId, sessionTitle });
@@ -1348,6 +1380,7 @@ export function useSidebarController({
     updateRenameDraft,
     cancelRename,
     saveProjectName,
+    openProjectDirectory,
     showDeleteSessionConfirmation,
     archiveSession,
     confirmDeleteSession,
