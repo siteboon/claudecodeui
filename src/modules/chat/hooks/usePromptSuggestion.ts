@@ -118,9 +118,10 @@ export function usePromptSuggestion(sessionId: string | null, enabled: boolean) 
 
   const dismiss = useCallback(() => {
     if (!sessionId) return;
+    const dismissed = promptSuggestionStore.get(sessionId) ?? undefined;
     promptSuggestionStore.set(sessionId, null);
     pendingDismissals.add(sessionId);
-    void api.providers.dismissSessionPromptSuggestion(sessionId)
+    void api.providers.dismissSessionPromptSuggestion(sessionId, dismissed)
       .catch(() => {})
       .finally(() => {
         pendingDismissals.delete(sessionId);
