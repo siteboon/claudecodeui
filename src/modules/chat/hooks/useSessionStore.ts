@@ -282,6 +282,22 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
         continue;
       }
     }
+    // The reverse order: the row `stream_end` closed is stamped when the
+    // client received the deltas, the complete reply when the server wrote
+    // it, so after sorting the closed row can follow the complete reply, with
+    // subagent rows in between. It holds nothing the complete reply lacks.
+    if (m.kind === 'text' && m.role === 'assistant' && !m.parentToolUseId && m.streamFinalized) {
+      let mainIndex = out.length - 1;
+      while (mainIndex >= 0 && out[mainIndex].parentToolUseId) mainIndex -= 1;
+      const complete = mainIndex >= 0 ? out[mainIndex] : null;
+      const ms = (m.content || '').trim();
+      if (
+        complete?.kind === 'text' && complete.role === 'assistant' && !complete.streamFinalized
+        && ms.length > 0 && ms === (complete.content || '').trim()
+      ) {
+        continue;
+      }
+    }
     const prev = out[out.length - 1];
     // Only rows of one thread are echoes of each other: a subagent can say the
     // same words as the main agent, and folding across the two would drop the

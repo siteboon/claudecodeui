@@ -209,4 +209,24 @@ describe('a subagent saying the same words as the main reply', () => {
     assert.deepEqual(ids.filter((id) => ['a1', 'main', 'sub-row'].includes(id)).sort(), ['a1', 'main', 'sub-row']);
     assert.equal(all().filter((m) => m.kind === 'text' && m.role === 'assistant' && !m.parentToolUseId).length, 2);
   });
+
+  it('folds a streamed row that sorts after its complete reply, past a subagent row', async () => {
+    // The streamed row is stamped when the client receives the deltas, the
+    // complete reply when the server normalizes it; receipt can lag, so with
+    // history to sort among, a subagent row can land between the two.
+    vi.setSystemTime(new Date('2026-08-21T10:32:20.000Z'));
+    const { dispatch, all, seedHistory } = renderChat();
+    await seedHistory([
+      { id: 'u1', sessionId: VIEWED, provider: 'claude', kind: 'text', role: 'user', content: 'go', timestamp: '2026-08-21T10:32:00.000Z' },
+    ] as NormalizedMessage[]);
+    dispatch(
+      event({ kind: 'stream_delta', content: 'Done.' }),
+      event({ kind: 'stream_end' }),
+      event({ id: 'main', kind: 'text', role: 'assistant', content: 'Done.', timestamp: '2026-08-21T10:32:12.000Z' }),
+      event({ id: 'sub-row', kind: 'tool_use', toolName: 'Bash', toolId: 'toolu_sub', toolInput: {}, parentToolUseId: 'toolu_agent', timestamp: '2026-08-21T10:32:15.000Z' }),
+    );
+    const mainReplies = all().filter((m) => m.kind === 'text' && m.role === 'assistant' && !m.parentToolUseId);
+    assert.deepEqual(mainReplies.map((m) => m.id), ['main']);
+    assert.equal(all().filter((m) => m.id === 'sub-row').length, 1, 'the subagent row stays');
+  });
 });
