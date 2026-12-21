@@ -783,6 +783,15 @@ export type AttachmentRejection = {
   reason: 'too-large' | 'too-many';
 };
 
+/**
+ * How far a send has got uploading its attachments, in bytes. The composer hook keeps it
+ * while the upload runs and the composer draws it as a bar over the attached files.
+ */
+export type AttachmentUploadProgress = {
+  sent: number;
+  total: number;
+};
+
 /** Result payload of the chat `/model` slash command, describing the session's current provider and model plus the model catalog it may switch to, used to populate the command modal's model picker. */
 export type ModelCommandData = {
   current?: {

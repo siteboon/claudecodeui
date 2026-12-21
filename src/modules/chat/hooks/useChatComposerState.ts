@@ -19,7 +19,7 @@ import {
   PROVIDER_PERMISSION_PREFERENCE_KEYS,
 } from '@/shared/constants';
 import { readUserPreference } from '@/shared/userSettings';
-import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
+import type { AttachmentRejection, AttachmentUploadProgress, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
 import { uploadAttachmentFiles } from '@/modules/chat/utils/uploadAttachmentFiles';
 import {
@@ -139,6 +139,9 @@ type SubmitOptions = {
 const createFakeSubmitEvent = () => {
   return { preventDefault: () => undefined } as unknown as FormEvent<HTMLFormElement>;
 };
+
+// Attachments this large get an upload progress bar while a send uploads them.
+const UPLOAD_PROGRESS_MIN_BYTES = 256 * 1024;
 
 /**
  * A v4 UUID for a steered message or attachment upload request. The id becomes the message's transcript
@@ -312,6 +315,19 @@ export function useChatComposerState({
   // the composer lists them in their own notice; without it a refused file just
   // vanishes from a multi-file pick.
   const [attachmentRejections, setAttachmentRejections] = useState<AttachmentRejection[]>([]);
+  // Bytes of the attachments sent so far while a send uploads them; null when
+  // nothing is uploading. Without it a large file looked like a frozen page.
+  const [attachmentUpload, setAttachmentUpload] = useState<AttachmentUploadProgress | null>(null);
+  const uploadAttachments = useCallback((files: File[]) => {
+    const total = files.reduce((sum, file) => sum + file.size, 0);
+    // A small upload is over before a bar could be read; it would only flash.
+    if (total < UPLOAD_PROGRESS_MIN_BYTES) {
+      return uploadAttachmentFiles(files, createSteerMessageId());
+    }
+    setAttachmentUpload({ sent: 0, total });
+    return uploadAttachmentFiles(files, createSteerMessageId(), (sent, all) => setAttachmentUpload({ sent, total: all }))
+      .finally(() => setAttachmentUpload(null));
+  }, []);
   const [isTextareaExpanded, setIsTextareaExpanded] = useState(false);
   const [commandModalPayload, setCommandModalPayload] = useState<CommandModalPayload | null>(null);
 
@@ -1294,7 +1310,7 @@ export function useChatComposerState({
         const queuedSessionKey = sessionKey;
         let uploadedAttachments: unknown[] = [];
         try {
-          uploadedAttachments = await uploadAttachmentFiles(currentAttachments, createSteerMessageId());
+          uploadedAttachments = await uploadAttachments(currentAttachments);
         } catch (error) {
           const message = error instanceof Error ? error.message : 'Unknown error';
           console.error('Queued file upload failed:', error);
@@ -1366,7 +1382,7 @@ export function useChatComposerState({
       let uploadedAttachments = previouslyUploadedAttachments;
       if (uploadedAttachments.length === 0 && currentAttachments.length > 0) {
         try {
-          uploadedAttachments = await uploadAttachmentFiles(currentAttachments, createSteerMessageId());
+          uploadedAttachments = await uploadAttachments(currentAttachments);
         } catch (error) {
           const message = error instanceof Error ? error.message : 'Unknown error';
           console.error('File upload failed:', error);
@@ -1558,6 +1574,7 @@ export function useChatComposerState({
       askBeforeSendingOverBackgroundWork,
       askSideQuestionAndClear,
       attachedFiles,
+      uploadAttachments,
       buildSendOptions,
       currentSessionId,
       editingAnchorId,
@@ -2027,6 +2044,7 @@ export function useChatComposerState({
     setAttachedFiles,
     attachmentRejections,
     dismissAttachmentRejections,
+    attachmentUpload,
     getRootProps,
     getInputProps,
     isDragActive,
