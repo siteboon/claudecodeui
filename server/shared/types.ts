@@ -938,6 +938,7 @@ export type ProviderRuntimeContext = {
     interrupt(): Promise<unknown>;
     stopTask?(taskId: string): Promise<void>;
     backgroundTasks?(toolUseId?: string): Promise<boolean>;
+    setPermissionMode?(mode: string): Promise<void>;
   };
 };
 

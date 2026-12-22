@@ -7,6 +7,7 @@ import test from 'node:test';
 import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-sessions.provider.js';
 import { CLAUDE_PREDEFINED_MODELS } from '@/modules/providers/list/claude/claude-models.provider.js';
 import {
+  abortClaudeSDKSession,
   canTakeOverClaudeSDKSession,
   queryClaudeSDK,
   resolveToolApproval,
@@ -33,6 +34,9 @@ type Process = {
   /** stdin length at each `backgroundTasks()` call. */
   backgrounded: number[];
   backgroundFails: boolean;
+  /** Every mode asked of the running process, and how it answers. */
+  modes: string[];
+  setMode: () => Promise<void>;
   /** The options the process was started with; `canUseTool` is the live permission check. */
   options: AnyRecord;
 };
@@ -51,6 +55,8 @@ function createProcesses() {
       stopped: [],
       backgrounded: [],
       backgroundFails: false,
+      modes: [],
+      setMode: async () => {},
       options,
     };
     processes.push(proc);
@@ -78,18 +84,22 @@ function createProcesses() {
         if (proc.backgroundFails) throw new Error('background tasks are disabled');
         return true;
       },
+      setPermissionMode: async (mode: string) => {
+        proc.modes.push(mode);
+        await proc.setMode();
+      },
     });
   };
   return { createQuery, processes };
 }
 
 const settle = () => new Promise((resolve) => { setTimeout(resolve, 25); });
-async function waitFor(condition: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 200 && !condition(); attempt += 1) await settle();
+async function waitFor(condition: () => boolean, attempts = 200): Promise<void> {
+  for (let attempt = 0; attempt < attempts && !condition(); attempt += 1) await settle();
   assert.ok(condition(), 'condition never became true');
 }
 
-type Send = (command: string, options?: AnyRecord) => { sent: NormalizedMessage[]; done: Promise<unknown>; resolved: () => boolean };
+type Send = (command: string, options?: AnyRecord) => { sent: NormalizedMessage[]; done: Promise<unknown>; resolved: () => boolean; failed: () => boolean };
 
 async function withSession(
   runTest: (session: { sessionId: string; processes: Process[]; send: Send }) => Promise<void>,
@@ -108,25 +118,29 @@ async function withSession(
     createQuery,
   };
   const runs: Promise<unknown>[] = [];
+  // Turns that failed without the test asking whether they did.
+  const unexpected = new Set<unknown>();
   const send: Send = (command, options = {}) => {
     const sent: NormalizedMessage[] = [];
     let resolved = false;
+    let failure: unknown = null;
     const writer = { send: (message: NormalizedMessage) => { sent.push(message); }, userId: null };
     const done = queryClaudeSDK(command, { sessionId, cwd, ...options }, writer as never, context)
-      .then(() => { resolved = true; });
+      .then(() => { resolved = true; }, (error) => { failure = error; unexpected.add(error); });
     runs.push(done);
-    return { sent, done, resolved: () => resolved };
+    return { sent, done, resolved: () => resolved, failed: () => { unexpected.delete(failure); return failure !== null; } };
   };
   try {
     await runTest({ sessionId, processes, send });
     processes.forEach((proc) => proc.end());
     await Promise.all(runs);
+    assert.deepEqual([...unexpected], []);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
 }
 
-const init = () => ({ type: 'system', subtype: 'init', session_id: NATIVE_ID });
+const init = (permissionMode = 'default') => ({ type: 'system', subtype: 'init', session_id: NATIVE_ID, permissionMode });
 const agentCall = () => ({
   type: 'assistant', session_id: NATIVE_ID, parent_tool_use_id: null,
   message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_a', name: 'Agent', input: { prompt: 'dig' } }] },
@@ -150,11 +164,11 @@ const completes = (sent: NormalizedMessage[]) => sent.filter((message) => messag
 const says = (sent: NormalizedMessage[], value: string) => sent.some((message) => message.content === value);
 
 /** Starts a turn that leaves one background agent running and its process held. */
-async function holdWithAgent(send: Send, processes: Process[], options: AnyRecord = {}) {
+async function holdWithAgent(send: Send, processes: Process[], options: AnyRecord = {}, mode?: string) {
   const first = send('launch an agent', options);
   await waitFor(() => processes[0]?.stdin.length === 1);
   const proc = processes[0];
-  proc.emit(init());
+  proc.emit(init(mode));
   proc.emit(agentCall());
   proc.emit(taskStarted());
   proc.emit(result());
@@ -420,5 +434,104 @@ test('a permission remembered from a prompt stays while the settings list it', a
     send('next', { ...BASE_OPTIONS, toolsSettings: { allowedTools: ['Read', 'Bash(rm:*)'] } });
     await waitFor(() => proc.stdin.length === 2);
     assert.equal(await permissionFor(proc, 'Bash', { command: 'rm c' }), 'allow');
+  });
+});
+
+const PLAN_OPTIONS = { ...BASE_OPTIONS, permissionMode: 'plan' };
+/** What the CLI reports when its permission mode changes. */
+const modeChanged = (permissionMode: string) => ({
+  type: 'system', subtype: 'status', status: null, permissionMode, session_id: NATIVE_ID,
+});
+
+/** A held process launched in plan mode that left it because the user approved the plan. */
+async function holdAfterApprovedPlan(send: Send, processes: Process[]) {
+  const { proc } = await holdWithAgent(send, processes, PLAN_OPTIONS, 'plan');
+  proc.emit(modeChanged('default'));
+  await settle();
+  return proc;
+}
+
+test('a plan turn taken over after an approved plan puts the process back into plan mode first', async () => {
+  await withSession(async ({ processes, send }) => {
+    // The composer is still on plan mode.
+    const proc = await holdAfterApprovedPlan(send, processes);
+    let modesWhenRead: string[] | null = null;
+    const push = proc.stdin.push.bind(proc.stdin);
+    proc.stdin.push = (...messages) => { modesWhenRead ??= [...proc.modes]; return push(...messages); };
+
+    send('plan the next part', PLAN_OPTIONS);
+    await waitFor(() => proc.stdin.length === 2);
+    assert.equal(processes.length, 1);
+    assert.deepEqual(modesWhenRead, ['plan'], 'the mode is set before the message is read');
+  });
+});
+
+test('a turn is put back into the mode the settings gave the process at launch', async () => {
+  await withSession(async ({ processes, send }) => {
+    const { proc } = await holdWithAgent(send, processes, BASE_OPTIONS, 'acceptEdits');
+    // Claude entered plan mode on its own.
+    proc.emit(modeChanged('plan'));
+    await settle();
+
+    send('go on', BASE_OPTIONS);
+    await waitFor(() => proc.stdin.length === 2);
+    assert.deepEqual(proc.modes, ['acceptEdits']);
+  });
+});
+
+test('a process still in its launch mode is not asked to change it', async () => {
+  await withSession(async ({ processes, send }) => {
+    const { proc } = await holdWithAgent(send, processes, PLAN_OPTIONS, 'plan');
+    proc.setMode = async () => { throw new Error('not needed'); };
+
+    send('plan the next part', PLAN_OPTIONS);
+    await waitFor(() => proc.stdin.length === 2);
+    assert.deepEqual(proc.modes, []);
+  });
+});
+
+test('a turn stopped while the permission mode is being restored does not start a process of its own', async () => {
+  await withSession(async ({ sessionId, processes, send }) => {
+    const proc = await holdAfterApprovedPlan(send, processes);
+    let answer: () => void = () => {};
+    proc.setMode = () => new Promise<void>((resolve) => { answer = resolve; });
+
+    const second = send('plan the next part', PLAN_OPTIONS);
+    await waitFor(() => proc.modes.length === 1);
+    assert.equal(await abortClaudeSDKSession(sessionId), true);
+    answer();
+    await waitFor(() => second.resolved());
+    assert.equal(processes.length, 1);
+    assert.equal(proc.stdin.length, 1, 'the stopped message is not written either');
+  });
+});
+
+/** The turn is given up with a message, and the process keeps its agent. */
+async function assertNotSent(turn: ReturnType<Send>, proc: Process, processes: Process[], attempts?: number) {
+  await waitFor(() => turn.failed(), attempts);
+  assert.ok(turn.sent.some((message) => message.kind === 'error' && /not sent/i.test(String(message.content))));
+  assert.equal(processes.length, 1);
+  assert.equal(proc.stdin.length, 1);
+  assert.equal(proc.released(), false, 'the agent keeps its process');
+}
+
+test('a process that refuses the permission mode costs neither the agent nor the next try', async () => {
+  await withSession(async ({ processes, send }) => {
+    const proc = await holdAfterApprovedPlan(send, processes);
+    proc.setMode = async () => { throw new Error('mode refused'); };
+    await assertNotSent(send('plan the next part', PLAN_OPTIONS), proc, processes);
+
+    proc.setMode = async () => {};
+    send('plan the next part', PLAN_OPTIONS);
+    await waitFor(() => proc.stdin.length === 2);
+    assert.equal(processes.length, 1);
+  });
+});
+
+test('a process that never answers the permission mode does not keep the turn waiting', async () => {
+  await withSession(async ({ processes, send }) => {
+    const proc = await holdAfterApprovedPlan(send, processes);
+    proc.setMode = () => new Promise<void>(() => {});
+    await assertNotSent(send('plan the next part', PLAN_OPTIONS), proc, processes, 400);
   });
 });
