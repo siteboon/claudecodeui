@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import type { DiffLine, LiveTaskStatus, Project, SubagentActivity, SubagentInfo, ToolResult } from '@/shared/types';
 import { cn } from '@/shared/utils';
 import { SubagentTimeline } from '@/modules/chat/tools/SubagentTimeline';
+import { useKeepRowMounted } from '@/modules/chat/context/KeepRowMountedContext';
 import { useSubagentChat } from '@/modules/chat/context/SubagentChatContext';
 import type { SubagentSendResult } from '@/modules/chat/utils/subagentRelay';
 import { SubagentModal, type SubagentSentMessage } from '@/modules/chat/tools/SubagentModal';
@@ -99,6 +100,9 @@ export const SubagentPanel = memo(({
   // The window's unsent text; kept here so closing the window does not lose it.
   const [windowDraft, setWindowDraft] = useState('');
   const windowButtonRef = useRef<HTMLButtonElement>(null);
+  // Scrolled far away, the card would be unmounted, and the window, the unsent
+  // text and a message that may still come back would go with it.
+  useKeepRowMounted(isWindowOpen || Boolean(windowDraft.trim()) || sentMessages.length > 0);
   const showTimeline = isOpen || isExporting;
 
   const parsedInput = useMemo(() => parseToolInput(toolInput), [toolInput]);

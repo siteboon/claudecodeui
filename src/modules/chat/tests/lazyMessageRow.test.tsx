@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import React, { useRef } from 'react';
 import type { ReactNode } from 'react';
-import { act, render } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { useLazyRowObserver } from '@/modules/chat/hooks/useLazyRowObserver';
 import LazyMessageRow from '@/modules/chat/transcript/LazyMessageRow';
+import '@/modules/i18n';
+import { SubagentChatContext } from '@/modules/chat/context/SubagentChatContext';
+import { SubagentPanel } from '@/modules/chat/tools/SubagentPanel';
 
 /**
  * Drivable IntersectionObserver stand-in: jsdom has none, so these tests
@@ -227,5 +230,63 @@ describe('LazyMessageRow', () => {
 
     expect(queryByTestId('row-content')).not.toBeNull();
     expect(StubIntersectionObserver.instances).toHaveLength(0);
+  });
+});
+
+describe('a row whose content is in use', () => {
+  const openAgent = (props: Partial<React.ComponentProps<typeof SubagentPanel>> = {}) => (
+    <SubagentPanel
+      toolInput="{}"
+      subagent={{ id: 'a1b2c3', type: 'Explore', status: 'running' }}
+      createDiff={() => []}
+      {...props}
+    />
+  );
+
+  const renderRow = () => {
+    vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
+    const view = render(
+      <SubagentChatContext.Provider value={{ sendToSubagent: () => {} }}>
+        <Harness initiallyNearViewport content={<>{openAgent()}{openAgent({ subagent: { id: 'other', type: 'Plan', status: 'running' } })}</>} />
+      </SubagentChatContext.Provider>,
+    );
+    const observer = StubIntersectionObserver.instances.at(-1)!;
+    const row = view.container.querySelector('[data-message-timestamp]')!;
+    return { ...view, scrollTo: (near: boolean) => fireIntersection(observer, row, near) };
+  };
+  const box = () => screen.getByPlaceholderText('Message to Explore…') as HTMLTextAreaElement;
+
+  it('keeps an open subagent window while the transcript scrolls away behind it', () => {
+    const { scrollTo } = renderRow();
+    fireEvent.click(screen.getAllByLabelText('Open agent in a window')[0]);
+    fireEvent.change(box(), { target: { value: 'half a thought' } });
+
+    scrollTo(false);
+    expect(box().value).toBe('half a thought');
+  });
+
+  it('keeps the unsent text of a closed window', () => {
+    const { scrollTo } = renderRow();
+    fireEvent.click(screen.getAllByLabelText('Open agent in a window')[0]);
+    fireEvent.change(box(), { target: { value: 'half a thought' } });
+    fireEvent.click(screen.getByLabelText('Close'));
+
+    scrollTo(false);
+    scrollTo(true);
+    fireEvent.click(screen.getAllByLabelText('Open agent in a window')[0]);
+    expect(box().value).toBe('half a thought');
+  });
+
+  it('unmounts far from the viewport again once nothing in it is in use', () => {
+    const { scrollTo } = renderRow();
+    const [explore, plan] = screen.getAllByLabelText('Open agent in a window');
+    fireEvent.click(explore);
+    fireEvent.click(plan);
+    scrollTo(false);
+
+    fireEvent.click(screen.getAllByLabelText('Close')[1]);
+    expect(screen.queryAllByText('Explore')).not.toHaveLength(0);
+    fireEvent.click(screen.getByLabelText('Close'));
+    expect(screen.queryAllByText('Explore')).toHaveLength(0);
   });
 });
