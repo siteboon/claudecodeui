@@ -78,6 +78,8 @@ test.each([
   ['Arabic loose list', '- البند الأول\n\n- البند الثاني', 'ul', 'rtl'],
   ['Latin loose list', '- first\n\n- second', 'ul', 'ltr'],
   ['list opening with a number', '- 2024: סעיף ראשון\n\n- סעיף שני', 'ul', 'rtl'],
+  ['list opening with an Arabic letter mark', '- \u061c-\u0661\u0662\u0663 USD\n\n- \u061c-\u0664\u0665 USD', 'ul', 'rtl'],
+  ['quote opening with an Arabic letter mark', '> \u061c-\u0661\u0662\u0663 USD', 'blockquote', 'rtl'],
   ['quote with two paragraphs', '> פסקה ראשונה\n>\n> פסקה שנייה', 'blockquote', 'rtl'],
   ['quote holding only a list', '> - סעיף ראשון\n> - סעיף שני', 'blockquote', 'rtl'],
   ['quote opening with fenced code', '> ```\n> npm test\n> ```\n>\n> הסבר', 'blockquote', 'rtl'],

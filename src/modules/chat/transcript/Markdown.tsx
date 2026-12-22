@@ -178,7 +178,7 @@ const remarkTableBreaks = () => (tree: Root) => {
 type TextDirection = 'ltr' | 'rtl';
 
 // Letters and direction marks settle a direction; digits and punctuation do not.
-const STRONG_CHARACTER = /[\p{L}\u200e\u200f]/u;
+const STRONG_CHARACTER = /[\p{L}\u061c\u200e\u200f]/u;
 // Unicode's right-to-left blocks: Hebrew, Arabic and their neighbours, the
 // presentation forms, and the two supplementary-plane ranges.
 const RTL_CHARACTER = /[\u0590-\u08ff\u200f\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
