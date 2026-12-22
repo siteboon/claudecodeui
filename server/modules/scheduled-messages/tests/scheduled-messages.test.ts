@@ -14,6 +14,7 @@ import {
 } from '@/modules/scheduled-messages/services/scheduled-message-dispatcher.service.js';
 import { scheduledMessagesService } from '@/modules/scheduled-messages/services/scheduled-messages.service.js';
 import { chatRunRegistry, connectedClients } from '@/modules/websocket/index.js';
+import { TurnNotSentError } from '@/shared/utils.js';
 
 const SESSION_ID = 'scheduled-session';
 
@@ -850,5 +851,143 @@ test('a session\'s next due message stays pending while its earlier send is goin
     // The earlier pass sends it right after the first, not a poll later.
     assert.deepEqual(started, ['first', 'second']);
     assert.equal(await dispatchDueScheduledMessages(runtime), 0);
+  });
+});
+
+test('a queued steer goes over background work only when that stops none of it', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    // What the composer queues when a steer arrived after its turn had ended.
+    sessionDraftsDb.saveDraft(userId, SESSION_ID, {
+      text: '',
+      queuedMessage: { content: 'steered too late', options: { model: 'model-1', joinHeldWork: true } },
+    });
+    let takesOver = false;
+    const asked: Array<Record<string, unknown>> = [];
+    const runs: RunCall[] = [];
+    const runtime = Object.assign(createRuntime(runs, 'ok', [], () => true) as object, {
+      canTakeOver: (_provider: string, _sessionId: string, options: Record<string, unknown>) => {
+        asked.push(options);
+        return takesOver;
+      },
+    }) as never;
+
+    // Another model, say: starting a turn would replace the process.
+    assert.equal(await dispatchQueuedMessages(runtime), 0);
+    assert.equal(runs.length, 0);
+
+    takesOver = true;
+    assert.equal(await dispatchQueuedMessages(runtime), 1);
+    assert.equal(runs[0].command, 'steered too late');
+    assert.equal(asked.at(-1)?.model, 'model-1', 'judged with the options it would run with');
+  });
+});
+
+test('a refused steer joined to a waiting message does not send it past background work', async () => {
+  const marked = { model: 'model-1', joinHeldWork: true };
+  const unmarked = { model: 'model-1' };
+  for (const [earlier, later] of [[unmarked, marked], [marked, unmarked], [unmarked, undefined], [marked, undefined]]) {
+    await withIsolatedDatabase(async (userId) => {
+      sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, { content: 'first', options: earlier, attachments: [] });
+      sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, { content: 'second', options: later, attachments: [] });
+
+      const runs: RunCall[] = [];
+      const runtime = Object.assign(createRuntime(runs, 'ok', [], () => true) as object, {
+        canTakeOver: () => true,
+      }) as never;
+
+      assert.equal(await dispatchQueuedMessages(runtime), 0);
+      assert.equal(runs.length, 0);
+    });
+  }
+});
+
+test('refused steers joined together still go over background work', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    for (const content of ['first', 'second']) {
+      sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, { content, options: { joinHeldWork: true }, attachments: [] });
+    }
+
+    const runs: RunCall[] = [];
+    const runtime = Object.assign(createRuntime(runs, 'ok', [], () => true) as object, {
+      canTakeOver: () => true,
+    }) as never;
+
+    assert.equal(await dispatchQueuedMessages(runtime), 1);
+    assert.equal(runs[0].command, 'first\n\nsecond');
+  });
+});
+
+test('a queued turn the provider never got stays queued and is not tried again until it can go', async () => {
+  // Without the mark, too: work that reports no task does not make the session look busy.
+  for (const joinHeldWork of [true, undefined]) {
+    await withIsolatedDatabase(async (userId) => {
+      const message = { content: 'keep me', options: { model: 'model-1', joinHeldWork }, attachments: [] };
+      sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, message);
+
+      let refuses = true;
+      const attempts: string[] = [];
+      const runtime = Object.assign(createRuntime([]) as object, {
+        // The held process takes no turn once it has refused one.
+        canTakeOver: () => attempts.length === 0 || !refuses,
+        run: async (_provider: string, command: string) => {
+          attempts.push(command);
+          if (refuses) throw new TurnNotSentError('mode refused');
+        },
+      }) as never;
+
+      initializeScheduledMessageDispatcher(runtime);
+      try {
+        await new Promise((resolve) => { setTimeout(resolve, 50); });
+        assert.deepEqual(attempts, ['keep me'], 'the end of the failed run does not send it again');
+        assert.equal(sessionDraftsDb.listQueuedMessages(SESSION_ID).length, 1);
+        assert.equal(await dispatchQueuedMessages(runtime), 0, 'nor does the next poll');
+
+        refuses = false;
+        assert.equal(await dispatchQueuedMessages(runtime), 1);
+        assert.deepEqual(attempts, ['keep me', 'keep me']);
+        assert.equal(sessionDraftsDb.listQueuedMessages(SESSION_ID).length, 0);
+      } finally {
+        closeScheduledMessageDispatcher();
+      }
+    });
+  }
+});
+
+test('a turn the provider never got stays ahead of one queued while it was tried', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const queue = (content: string) => sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, { content, attachments: [] });
+    queue('first');
+
+    let refuses = true;
+    const attempts: string[] = [];
+    const runtime = Object.assign(createRuntime([]) as object, {
+      canTakeOver: () => !refuses,
+      run: async (_provider: string, command: string) => {
+        attempts.push(command);
+        if (attempts.length === 1) queue('second');
+        if (refuses) throw new TurnNotSentError('mode refused');
+      },
+    }) as never;
+
+    initializeScheduledMessageDispatcher(runtime);
+    try {
+      await new Promise((resolve) => { setTimeout(resolve, 50); });
+      assert.deepEqual(attempts, ['first'], 'the end of the failed run does not send the second one');
+
+      refuses = false;
+      await dispatchQueuedMessages(runtime);
+      assert.deepEqual(attempts, ['first', 'first\n\nsecond']);
+    } finally {
+      closeScheduledMessageDispatcher();
+    }
+  });
+});
+
+test('a queued turn that failed after the provider had it is not sent a second time', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, { content: 'once', attachments: [] });
+
+    assert.equal(await dispatchQueuedMessages(createRuntime([], 'throw')), 1);
+    assert.equal(sessionDraftsDb.listQueuedMessages(SESSION_ID).length, 0);
   });
 });
