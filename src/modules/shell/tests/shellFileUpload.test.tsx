@@ -94,6 +94,17 @@ describe('ShellFileUploadButton', () => {
     expect(terminal.paste).not.toHaveBeenCalled();
   });
 
+  it('shows a path with a line break instead of typing it', async () => {
+    // Outside bracketed paste the break would act as Enter.
+    vi.spyOn(api.assets, 'uploadFilesWithProgress').mockResolvedValue(json({ attachments: [{ path: '/a\nb/1.pdf' }] }));
+    const { terminal, pick } = setup();
+
+    pick();
+
+    expect((await screen.findByRole('alert')).textContent).toContain('terminalShortcuts.uploadFileNotInserted');
+    expect(terminal.paste).not.toHaveBeenCalled();
+  });
+
   it('refuses files over the limits without uploading them', async () => {
     const upload = vi.spyOn(api.assets, 'uploadFilesWithProgress');
     const { pick } = setup();

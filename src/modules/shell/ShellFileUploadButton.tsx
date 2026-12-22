@@ -130,8 +130,8 @@ export default function ShellFileUploadButton({
 
       const paths = body.attachments.map((attachment) => escapePath(attachment.path));
       // Pasting without a connection would lose the path, and after a session switch it would land
-      // in the other session.
-      if (!(await waitForShell())) {
+      // in the other session. A line break in the path would act as Enter, and no escape prevents that.
+      if (paths.some((path) => /\p{Cc}/u.test(path)) || !(await waitForShell())) {
         setToast({ status: 'error', message: t('terminalShortcuts.uploadFileNotInserted'), paths });
         return;
       }
