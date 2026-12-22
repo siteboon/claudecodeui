@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { TaskBoardSortField, TaskBoardSortOrder } from '@/shared/types';
@@ -35,6 +36,7 @@ export default function TaskFiltersPanel({
   onClearFilters,
 }: TaskFiltersPanelProps) {
   const { t } = useTranslation('tasks');
+  const idPrefix = useId();
 
   if (!showFilters) {
     return null;
@@ -44,8 +46,9 @@ export default function TaskFiltersPanel({
     <div className="space-y-4 rounded-lg bg-gray-50 p-4 dark:bg-gray-800">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <div>
-          <label className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('filters.status')}</label>
+          <label htmlFor={`${idPrefix}-status`} className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('filters.status')}</label>
           <select
+            id={`${idPrefix}-status`}
             value={statusFilter}
             onChange={(event) => onStatusFilterChange(event.target.value)}
             className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 dark:border-gray-600 dark:bg-gray-800"
@@ -60,8 +63,9 @@ export default function TaskFiltersPanel({
         </div>
 
         <div>
-          <label className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('filters.priority')}</label>
+          <label htmlFor={`${idPrefix}-priority`} className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('filters.priority')}</label>
           <select
+            id={`${idPrefix}-priority`}
             value={priorityFilter}
             onChange={(event) => onPriorityFilterChange(event.target.value)}
             className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 dark:border-gray-600 dark:bg-gray-800"
@@ -76,8 +80,9 @@ export default function TaskFiltersPanel({
         </div>
 
         <div>
-          <label className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('filters.sortBy')}</label>
+          <label htmlFor={`${idPrefix}-sort`} className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('filters.sortBy')}</label>
           <select
+            id={`${idPrefix}-sort`}
             value={`${sortField}-${sortOrder}`}
             onChange={(event) => {
               const [field, order] = event.target.value.split('-') as [TaskBoardSortField, TaskBoardSortOrder];
