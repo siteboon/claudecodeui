@@ -530,6 +530,21 @@ test('a process that refuses the permission mode costs neither the agent nor the
   });
 });
 
+test('after a refused permission mode the background work reports to the refused turn\'s writer', async () => {
+  await withSession(async ({ processes, send }) => {
+    const proc = await holdAfterApprovedPlan(send, processes);
+    proc.setMode = async () => { throw new Error('mode refused'); };
+    const turn = send('plan the next part', PLAN_OPTIONS);
+    await assertNotSent(turn, proc, processes);
+
+    // A tab that subscribes now is attached to the session's newest run, the refused one.
+    proc.emit(text('the agent is back'));
+    await waitFor(() => JSON.stringify(turn.sent).includes('the agent is back'));
+    assert.equal(await answerPrompt(proc, turn.sent, 'Bash', { command: 'make' }, { allow: false }), 'deny');
+    assert.equal(turn.sent.some((message) => message.kind === 'complete'), false, 'its run ends it, once');
+  });
+});
+
 test('a hold that ends while the permission mode is refused leaves nothing to stop: a new process takes the turn', async () => {
   await withSession(async ({ processes, send }) => {
     const proc = await holdAfterApprovedPlan(send, processes);
