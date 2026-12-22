@@ -64,7 +64,7 @@
 - **Plugin System** - Extend CloudCLI with custom plugins — add new tabs, backend services, and integrations. [Build your own →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)
 - **TaskMaster AI Integration** *(Optional)* - Advanced project management with AI-powered task planning, PRD parsing, and workflow automation
 - **Model Compatibility** - Works with Claude and GPT model families (the full list of supported models is available at runtime via `GET /api/providers/:provider/models`)
-- **Dynamic Claude and Codex Models** - Chat reads visible models, defaults, and reasoning efforts from the CLI's `app-server model/list`. A 60-second memory cache coalesces requests; visible Claude and Codex Chat checks every minute and on returning to the window/tab. Failed discovery retains the last successful list, or bundled defaults before the first success. Custom models remain available. See [feature details](features.md) and the [feature changelog](docs/changelog.md). Source deployments apply this change with `npm run build` and a restart of their existing CloudCLI service.
+- **Dynamic Claude and Codex Models** - Chat reads model IDs, names and supported reasoning efforts from Codex's `app-server model/list` and Claude Agent SDK's `supportedModels()`. Claude discovery submits no prompt and saves no session transcript. The model list refreshes every minute while visible and on return to the window/tab, preserves custom rows, and retains the last successful catalog on failure. See [feature details](features.md) and the [feature changelog](docs/changelog.md). Source deployments rebuild and restart the existing CloudCLI service.
 
 
 ## Quick Start
