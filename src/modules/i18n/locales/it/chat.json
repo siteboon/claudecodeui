@@ -318,7 +318,8 @@
     "send": "Invia messaggio",
     "placeholder": "Messaggio per {{agent}}…",
     "unavailable": "Per scrivere ai subagenti serve una sessione Claude aperta",
-    "hint": "L’agente principale lo inoltra con SendMessage; {{agent}} lo legge al passo successivo. Maiusc+Invio aggiunge una riga.",
+    "hint": "L’agente principale lo inoltra con SendMessage; {{agent}} lo legge al passo successivo.",
+    "newlineHint": "Maiusc+Invio aggiunge una riga.",
     "queued": "In coda: partirà appena possibile senza interrompere il lavoro in corso.",
     "refused": "Non inviato: c’è già un messaggio in coda o la sessione non è pronta."
   }

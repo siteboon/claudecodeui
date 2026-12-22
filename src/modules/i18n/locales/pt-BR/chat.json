@@ -428,7 +428,8 @@
     "send": "Enviar mensagem",
     "placeholder": "Mensagem para {{agent}}…",
     "unavailable": "Para escrever a subagentes é preciso uma sessão do Claude aberta",
-    "hint": "O agente principal repassa com SendMessage; {{agent}} lê no próximo passo. Shift+Enter adiciona uma linha.",
+    "hint": "O agente principal repassa com SendMessage; {{agent}} lê no próximo passo.",
+    "newlineHint": "Shift+Enter adiciona uma linha.",
     "queued": "Na fila: será enviada assim que puder sem interromper o trabalho em andamento.",
     "refused": "Não enviada: já há uma mensagem na fila ou a sessão não está pronta."
   }

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
-import '@/modules/i18n';
+import { i18n } from '@/modules/i18n';
 import type { SubagentSendResult } from '@/modules/chat/utils/subagentRelay';
 import { SubagentPanel } from '@/modules/chat/tools/SubagentPanel';
 import { SubagentChatContext } from '@/modules/chat/context/SubagentChatContext';
@@ -92,5 +92,76 @@ describe('the subagent window', () => {
     fireEvent.click(screen.getByLabelText('Open agent in a window'));
     const box = screen.getByPlaceholderText('Messages to subagents need an open Claude session') as HTMLTextAreaElement;
     expect(box.disabled).toBe(true);
+  });
+
+  const nextFrame = () => act(async () => { await new Promise<void>((resolve) => { requestAnimationFrame(() => requestAnimationFrame(() => resolve())); }); });
+  const openWindow = () => {
+    const button = screen.getByLabelText('Open agent in a window');
+    button.focus();
+    fireEvent.click(button);
+    return button;
+  };
+  const onTouch = () => vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    matches: query === '(pointer: coarse)', media: query, addEventListener: () => {}, removeEventListener: () => {},
+  }) as unknown as MediaQueryList);
+
+  it('leaves the cursor in the message box once the dialog has set its own focus', async () => {
+    renderPanel(() => 'sent');
+    openWindow();
+    await nextFrame();
+    expect(document.activeElement).toBe(screen.getByPlaceholderText('Message to Explore…'));
+  });
+
+  it('does not raise the keyboard on a touch device, nor name keys it lacks', async () => {
+    const media = onTouch();
+    renderPanel(() => 'sent');
+    openWindow();
+    await nextFrame();
+    expect(document.activeElement).not.toBe(screen.getByPlaceholderText('Message to Explore…'));
+    expect(screen.getByText(/The main agent passes it on/)).toBeTruthy();
+    expect(screen.queryByText(/Shift\+Enter/)).toBeNull();
+    media.mockRestore();
+  });
+
+  it('names the dialog after the agent', () => {
+    renderPanel(() => 'sent');
+    openWindow();
+    expect(screen.getByRole('dialog', { name: 'Subagent Explore' })).toBeTruthy();
+    expect(screen.getByText(/Shift\+Enter/)).toBeTruthy();
+  });
+
+  it('returns the focus to its button when closed', async () => {
+    renderPanel(() => 'sent');
+    const button = openWindow();
+    await nextFrame();
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('keeps an unsent text when it is closed by accident', () => {
+    renderPanel(() => 'sent');
+    openWindow();
+    fireEvent.change(screen.getByPlaceholderText('Message to Explore…'), { target: { value: 'half a thought' } });
+    fireEvent.click(document.querySelector('[aria-hidden].fixed')!);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    openWindow();
+    expect((screen.getByPlaceholderText('Message to Explore…') as HTMLTextAreaElement).value).toBe('half a thought');
+  });
+
+  it('says the same about the agent on the card and in the window', async () => {
+    await i18n.changeLanguage('de');
+    try {
+      render(
+        <SubagentPanel
+          toolInput="{}"
+          subagent={{ id: 'a1b2c3', type: 'Explore', status: 'stopped' }}
+          createDiff={createDiff}
+        />,
+      );
+      expect(screen.getByText('kein Ergebnis')).toBeTruthy();
+    } finally {
+      await i18n.changeLanguage('en');
+    }
   });
 });

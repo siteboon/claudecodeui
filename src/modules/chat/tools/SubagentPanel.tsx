@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { Bot, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Maximize2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -90,8 +90,13 @@ export const SubagentPanel = memo(({
   const { t } = useTranslation('chat');
   const isExporting = useIsExportingTranscript();
   const [isOpen, setIsOpen] = useState(false);
+  // Whether the agent is shown in a window of its own.
   const [isWindowOpen, setIsWindowOpen] = useState(false);
+  // What was written to the agent from the window; kept here so reopening it still shows that.
   const [sentMessages, setSentMessages] = useState<SubagentSentMessage[]>([]);
+  // The window's unsent text; kept here so closing the window does not lose it.
+  const [windowDraft, setWindowDraft] = useState('');
+  const windowButtonRef = useRef<HTMLButtonElement>(null);
   const showTimeline = isOpen || isExporting;
 
   const parsedInput = useMemo(() => parseToolInput(toolInput), [toolInput]);
@@ -118,6 +123,12 @@ export const SubagentPanel = memo(({
   const description = subagent?.description ?? String(parsedInput.description ?? '');
   const prompt = String(parsedInput.prompt ?? '');
   const addSentMessage = useCallback((message: SubagentSentMessage) => setSentMessages((previous) => [...previous, message]), []);
+
+  const closeWindow = useCallback(() => {
+    setIsWindowOpen(false);
+    // The dialog goes away with its element, so it cannot hand the focus back itself.
+    windowButtonRef.current?.focus({ preventScroll: true });
+  }, []);
 
   const renderDetails = (openFile: typeof onFileOpen) => (
     <>
@@ -160,7 +171,7 @@ export const SubagentPanel = memo(({
       >
         <ChevronRight className={cn('h-3 w-3 flex-shrink-0 transition-transform duration-150', isOpen && 'rotate-90')} />
         <Bot className="h-3.5 w-3.5 flex-shrink-0 text-purple-500 dark:text-purple-400" />
-        <span className="flex-shrink-0 font-medium text-foreground">{label || 'Agent'}</span>
+        <span className="min-w-0 truncate font-medium text-foreground">{label || 'Agent'}</span>
         {description && (
           <>
             <span className="flex-shrink-0 text-[10px] text-muted-foreground/40">/</span>
@@ -174,19 +185,19 @@ export const SubagentPanel = memo(({
           {status === 'running' ? (
             <>
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-purple-500 dark:bg-purple-400" />
-              running
+              {t('subagentWindow.status.running')}
             </>
           ) : status === 'failed' ? (
             <>
               <CircleAlert className="h-3 w-3" />
-              failed
+              {t('subagentWindow.status.failed')}
             </>
           ) : status === 'stopped' ? (
             // Neither a spinner nor a check mark: the agent never reported and
             // the process it ran in is gone, so there is no outcome to draw.
             <span title="The run ended before this agent reported back" className="flex items-center gap-1">
               <CircleDashed className="h-3 w-3" />
-              no result
+              {t('subagentWindow.status.stopped')}
             </span>
           ) : (
             <>
@@ -198,6 +209,7 @@ export const SubagentPanel = memo(({
       </button>
       {!isExporting && (
         <button
+          ref={windowButtonRef}
           type="button"
           onClick={() => setIsWindowOpen(true)}
           aria-label={t('subagentWindow.open')}
@@ -214,13 +226,15 @@ export const SubagentPanel = memo(({
       {isWindowOpen && (
         <SubagentModal
           open
-          onClose={() => setIsWindowOpen(false)}
+          onClose={closeWindow}
           agentId={subagent?.id}
           label={label || 'Agent'}
           description={description}
           status={status}
           sent={sentMessages}
           onSent={addSentMessage}
+          draft={windowDraft}
+          onDraftChange={setWindowDraft}
         >
           {renderDetails(onFileOpen && ((...args: Parameters<NonNullable<typeof onFileOpen>>) => {
             setIsWindowOpen(false);

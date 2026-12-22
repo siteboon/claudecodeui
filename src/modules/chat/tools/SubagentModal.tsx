@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bot, CircleAlert, CircleCheck, CircleDashed, SendHorizontal, X } from 'lucide-react';
 
@@ -22,6 +22,9 @@ type SubagentModalProps = {
   /** Messages sent from this window; kept by the caller so they outlive it. */
   sent: SubagentSentMessage[];
   onSent: (message: SubagentSentMessage) => void;
+  /** The text not sent yet; kept by the caller so closing the window does not lose it. */
+  draft: string;
+  onDraftChange: (draft: string) => void;
 };
 
 const STATUS_KEY: Record<BackgroundTaskStatus, string> = {
@@ -38,10 +41,9 @@ const enterSends = () => typeof window === 'undefined' || !window.matchMedia?.('
  * A subagent in a window of its own: the live run on top, a composer below
  * that writes to the agent the way the terminal does once an agent is opened.
  */
-export function SubagentModal({ open, onClose, agentId, label, description, status, children, sent, onSent }: SubagentModalProps) {
+export function SubagentModal({ open, onClose, agentId, label, description, status, children, sent, onSent, draft, onDraftChange }: SubagentModalProps) {
   const { t } = useTranslation('chat');
   const { sendToSubagent } = useSubagentChat();
-  const [draft, setDraft] = useState('');
   const bodyRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pinnedRef = useRef(true);
@@ -64,13 +66,19 @@ export function SubagentModal({ open, onClose, agentId, label, description, stat
     }
   });
 
+  // The dialog focuses its first element, the close button, in an animation
+  // frame it asked for just before; this one runs after it. Not on a touch
+  // device, where the focus would raise the keyboard over the run.
   useEffect(() => {
-    if (open) {
-      pinnedRef.current = true;
-      if (canSend) {
-        textareaRef.current?.focus();
-      }
+    if (!open) {
+      return;
     }
+    pinnedRef.current = true;
+    if (!canSend || !enterSends()) {
+      return;
+    }
+    const frame = requestAnimationFrame(() => textareaRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
   }, [open, canSend]);
 
   const submit = useCallback(() => {
@@ -82,10 +90,10 @@ export function SubagentModal({ open, onClose, agentId, label, description, stat
     nextIdRef.current += 1;
     onSent({ id: nextIdRef.current, text, result });
     if (result !== 'refused') {
-      setDraft('');
+      onDraftChange('');
     }
     pinnedRef.current = true;
-  }, [agentId, draft, label, onSent, sendToSubagent]);
+  }, [agentId, draft, label, onDraftChange, onSent, sendToSubagent]);
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -102,7 +110,10 @@ export function SubagentModal({ open, onClose, agentId, label, description, stat
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="flex h-[min(92dvh,46rem)] w-[calc(100vw-1rem)] max-w-3xl flex-col overflow-hidden rounded-2xl border-border/80 bg-popover p-0 shadow-2xl sm:w-[min(94vw,52rem)]">
+      <DialogContent
+        aria-label={t('subagentWindow.title', { agent: label })}
+        className="flex h-[min(92dvh,46rem)] w-[calc(100vw-1rem)] max-w-3xl flex-col overflow-hidden rounded-2xl border-border/80 bg-popover p-0 shadow-2xl sm:w-[min(94vw,52rem)]"
+      >
         <DialogTitle>{t('subagentWindow.title', { agent: label })}</DialogTitle>
 
         <header className="flex flex-shrink-0 items-center gap-2 border-b border-border/60 px-4 py-3">
@@ -155,7 +166,7 @@ export function SubagentModal({ open, onClose, agentId, label, description, stat
             <textarea
               ref={textareaRef}
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => onDraftChange(event.target.value)}
               onKeyDown={handleKeyDown}
               disabled={!canSend}
               rows={2}
@@ -171,8 +182,9 @@ export function SubagentModal({ open, onClose, agentId, label, description, stat
               <SendHorizontal className="h-4 w-4" />
             </button>
           </div>
-          <p className="mt-1.5 text-[11px] text-muted-foreground/70">
+          <p className="mt-1.5 text-[11px] text-muted-foreground">
             {t('subagentWindow.hint', { agent: label })}
+            {enterSends() && ` ${t('subagentWindow.newlineHint')}`}
           </p>
         </form>
       </DialogContent>
