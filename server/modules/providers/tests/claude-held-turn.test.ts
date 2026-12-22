@@ -9,6 +9,7 @@ import { CLAUDE_PREDEFINED_MODELS } from '@/modules/providers/list/claude/claude
 import {
   canTakeOverClaudeSDKSession,
   queryClaudeSDK,
+  resolveToolApproval,
   steerClaudeSDKSession,
 } from '@/modules/providers/list/claude/claude-runtime.provider.js';
 import type { AnyRecord, NormalizedMessage, ProviderRuntimeContext } from '@/shared/types.js';
@@ -380,5 +381,44 @@ test('a hold inherited from work without task events survives a taken-over turn 
     await waitFor(() => second.resolved());
 
     assert.equal(proc.released(), false, 'the monitor still needs the process');
+  });
+});
+
+/** Answers the prompt a tool call of the running process raises. */
+async function answerPrompt(
+  proc: Process, sent: NormalizedMessage[], toolName: string, input: AnyRecord, decision: AnyRecord,
+): Promise<string> {
+  const outcome = (proc.options.canUseTool as (name: string, input: AnyRecord, ctx: AnyRecord) => Promise<AnyRecord>)(
+    toolName, input, { signal: new AbortController().signal },
+  );
+  await waitFor(() => sent.some((message) => message.kind === 'permission_request'));
+  const request = sent.filter((message) => message.kind === 'permission_request').at(-1);
+  resolveToolApproval(String(request?.requestId), decision as never);
+  return String((await outcome).behavior);
+}
+
+test('a permission remembered from a prompt and withdrawn later is revoked on the running process', async () => {
+  await withSession(async ({ processes, send }) => {
+    const { first, proc } = await holdWithAgent(send, processes, BASE_OPTIONS);
+    const remember = { allow: true, rememberEntry: 'Bash(rm:*)' };
+    assert.equal(await answerPrompt(proc, first.sent, 'Bash', { command: 'rm a' }, remember), 'allow');
+    assert.equal(await permissionFor(proc, 'Bash', { command: 'rm b' }), 'allow', 'remembered');
+
+    // The settings this turn is sent with no longer list the entry.
+    send('next', BASE_OPTIONS);
+    await waitFor(() => proc.stdin.length === 2);
+    assert.equal(processes.length, 1);
+    assert.equal(await permissionFor(proc, 'Bash', { command: 'rm c' }), 'ask');
+  });
+});
+
+test('a permission remembered from a prompt stays while the settings list it', async () => {
+  await withSession(async ({ processes, send }) => {
+    const { first, proc } = await holdWithAgent(send, processes, BASE_OPTIONS);
+    await answerPrompt(proc, first.sent, 'Bash', { command: 'rm a' }, { allow: true, rememberEntry: 'Bash(rm:*)' });
+
+    send('next', { ...BASE_OPTIONS, toolsSettings: { allowedTools: ['Read', 'Bash(rm:*)'] } });
+    await waitFor(() => proc.stdin.length === 2);
+    assert.equal(await permissionFor(proc, 'Bash', { command: 'rm c' }), 'allow');
   });
 });
