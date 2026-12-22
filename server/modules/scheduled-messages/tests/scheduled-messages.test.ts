@@ -953,6 +953,36 @@ test('a queued turn the provider never got stays queued and is not tried again u
   }
 });
 
+test('a turn the provider never got stays ahead of one queued while it was tried', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const queue = (content: string) => sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, { content, attachments: [] });
+    queue('first');
+
+    let refuses = true;
+    const attempts: string[] = [];
+    const runtime = Object.assign(createRuntime([]) as object, {
+      canTakeOver: () => !refuses,
+      run: async (_provider: string, command: string) => {
+        attempts.push(command);
+        if (attempts.length === 1) queue('second');
+        if (refuses) throw new TurnNotSentError('mode refused');
+      },
+    }) as never;
+
+    initializeScheduledMessageDispatcher(runtime);
+    try {
+      await new Promise((resolve) => { setTimeout(resolve, 50); });
+      assert.deepEqual(attempts, ['first'], 'the end of the failed run does not send the second one');
+
+      refuses = false;
+      await dispatchQueuedMessages(runtime);
+      assert.deepEqual(attempts, ['first', 'first\n\nsecond']);
+    } finally {
+      closeScheduledMessageDispatcher();
+    }
+  });
+});
+
 test('a queued turn that failed after the provider had it is not sent a second time', async () => {
   await withIsolatedDatabase(async (userId) => {
     sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, { content: 'once', attachments: [] });

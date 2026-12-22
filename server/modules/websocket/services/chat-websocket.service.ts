@@ -346,7 +346,8 @@ async function dispatchRun(
   dependencies: ChatWebSocketDependencies,
   extraRuntimeOptions: AnyRecord = {},
   beforeRun?: (run: NonNullable<ReturnType<typeof chatRunRegistry.startRun>>) => void | Promise<void>,
-): Promise<{ started: boolean; error: string | null; notSent?: boolean }> {
+  onNotSent?: () => void,
+): Promise<{ started: boolean; error: string | null }> {
   const provider = session.provider as LLMProvider;
 
   const run = chatRunRegistry.startRun({
@@ -375,7 +376,6 @@ async function dispatchRun(
   const runtimeOptions = buildRuntimeOptions(sessionId, session, clientOptions, extraRuntimeOptions);
 
   let failure: string | null = null;
-  let notSent = false;
   try {
     // Checked before `beforeRun` so an edit does not truncate or rewind a
     // conversation whose turn cannot start. Reported the way a runtime reports
@@ -414,8 +414,10 @@ async function dispatchRun(
     await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
-    notSent = error instanceof TurnNotSentError;
     console.error(`[Chat] Provider runtime "${provider}" failed`, { sessionId, error: failure });
+    if (error instanceof TurnNotSentError) {
+      onNotSent?.();
+    }
   } finally {
     // Safety net: a runtime that crashed (or resolved) without emitting its
     // terminal `complete` would otherwise leave the session stuck in
@@ -425,7 +427,7 @@ async function dispatchRun(
     chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
   }
 
-  return { started: true, error: failure, notSent };
+  return { started: true, error: failure };
 }
 
 /**
@@ -963,8 +965,7 @@ function handlePermissionResponse(data: AnyRecord, dependencies: ChatWebSocketDe
  *
  * Resolves when the provider run settles. Returns false when the session has
  * gone away or is busy without `interruptActiveRun`, which the caller reports
- * on the schedule. `notSent` marks a run that failed before the provider got
- * any of the message, so sending it again cannot repeat it.
+ * on the schedule.
  */
 export async function runDetachedChatTurn(
   input: {
@@ -978,9 +979,15 @@ export async function runDetachedChatTurn(
      * land mid-run, so the timer outranks whatever is running.
      */
     interruptActiveRun?: boolean;
+    /**
+     * Called when the run failed before the provider got any of the message, so
+     * sending it again cannot repeat it. The run has not been reported complete
+     * yet, so nothing else can have started in the session.
+     */
+    onNotSent?: () => void;
   },
   dependencies: ChatWebSocketDependencies,
-): Promise<{ started: boolean; error: string | null; notSent?: boolean }> {
+): Promise<{ started: boolean; error: string | null }> {
   const session = sessionsDb.getSessionById(input.sessionId);
   if (!session) {
     return { started: false, error: 'The session no longer exists.' };
@@ -1015,6 +1022,9 @@ export async function runDetachedChatTurn(
     session,
     { sessionId: input.sessionId, content: input.content, options: input.options ?? {} },
     dependencies,
+    {},
+    undefined,
+    input.onNotSent,
   );
 }
 

@@ -1494,6 +1494,10 @@ async function queryClaudeSDK(
         sessionId: capturedSessionId || sessionId || null,
         provider: 'claude',
       }));
+      // This turn's run has replaced the session's last one, so a tab that
+      // subscribes from now on is attached to its writer: the work reports there.
+      ws = nextWriter;
+      entry.writer = nextWriter;
       throw new TurnNotSentError(reason, { cause: modeError });
     }
     const uuid = crypto.randomUUID();
