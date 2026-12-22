@@ -947,6 +947,17 @@ export type ProviderRunFunction = (
 ) => Promise<unknown>;
 
 /**
+ * Records filesystem inputs read by a provider so cached history can be
+ * refreshed even when only a secondary file changes.
+ */
+export type HistoryCacheDependencies = {
+  /** Records an input before use. Empty files may be treated as absent when they carry no state. */
+  watch(path: string, options?: { emptyIsMissing?: boolean }): Promise<boolean>;
+  /** Exclude a partial result if a dependency could not be read reliably. */
+  skip(): void;
+};
+
+/**
  * Shared options used to fetch historical provider messages.
  *
  * Consumers should pass provider-specific lookup hints (`projectPath`) only
@@ -969,6 +980,8 @@ export type FetchHistoryOptions = {
   offset?: number;
   providerSessionId?: string;
   transcriptPath?: string;
+  /** Internal cache observer for provider inputs beyond the primary transcript. */
+  historyDependencies?: HistoryCacheDependencies;
 };
 
 /**
