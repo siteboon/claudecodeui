@@ -1,8 +1,12 @@
 import { readFile } from 'node:fs/promises';
+import os from 'node:os';
+
+import { query, type ModelInfo } from '@anthropic-ai/claude-agent-sdk';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { ClaudeProviderAuth } from '@/modules/providers/list/claude/claude-auth.provider.js';
 import { bedrockModelsService } from '@/modules/providers/services/bedrock-models.service.js';
+import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
   BedrockFoundationModel,
@@ -488,13 +492,80 @@ const buildClaudeBedrockModelOptions = (
   });
 };
 
-/** The neighbours this adapter reads Amazon Bedrock through, replaceable in tests. */
+const MODEL_CACHE_TTL_MS = 60_000;
+
+/** Initialize the same CLI as Chat without submitting a prompt or saving a transcript. */
+async function readClaudeCliModels(): Promise<ModelInfo[]> {
+  const abortController = new AbortController();
+  const timer = setTimeout(() => abortController.abort(), 10_000);
+  try {
+    const client = query({
+      prompt: (async function* () {})(),
+      options: {
+        cwd: os.homedir(),
+        pathToClaudeCodeExecutable: resolveClaudeCodeExecutablePath(process.env.CLAUDE_CLI_PATH),
+        abortController,
+        persistSession: false,
+        settingSources: ['user'],
+        settings: { disableAllHooks: true },
+        tools: [],
+        strictMcpConfig: true,
+      },
+    });
+    try {
+      return await client.supportedModels();
+    } finally {
+      client.close();
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Map the CLI's visible rows and their exact resolved IDs, not guessed release names. */
+function buildClaudeModelsDefinition(models: ModelInfo[]): ProviderModelsDefinition {
+  const options = new Map<string, ProviderModelOption>();
+  for (const model of models) {
+    const value = model?.value?.trim();
+    if (!value || options.has(value)) continue;
+    const levels = model.supportsEffort === false ? [] : (model.supportedEffortLevels ?? []);
+    const values = [...new Set(levels)].map((level) => ({ value: level as string }));
+    const knownEffort = CLAUDE_PREDEFINED_MODELS.OPTIONS.find((option) => option.value === value)?.effort;
+    if (levels.includes('xhigh') && knownEffort?.values.some((level) => level.value === CLAUDE_ULTRACODE_EFFORT)) {
+      values.push(ULTRACODE_EFFORT_OPTION);
+    }
+    options.set(value, {
+      value,
+      label: model.displayName || value,
+      description: model.description,
+      ...(values.length ? { effort: { values } } : {}),
+    });
+  }
+  for (const model of models) {
+    const id = model?.resolvedModel?.trim();
+    if (model.value === 'default' && models.some((other) => other.value !== 'default' && other.resolvedModel === id)) continue;
+    const alias = options.get(model?.value?.trim());
+    if (id && alias && !options.has(id)) {
+      options.set(id, { ...alias, value: id, label: id });
+    }
+  }
+  if (!options.size) throw new Error('Claude CLI returned no models.');
+  return { OPTIONS: [...options.values()], DEFAULT: options.has('default') ? 'default' : options.keys().next().value! };
+}
+
+/** Model discovery and Bedrock dependencies, replaceable in tests. */
 type ClaudeProviderModelsDependencies = {
   readBedrockTarget?: () => Promise<BedrockTarget | null>;
   loadBedrockCatalog?: typeof bedrockModelsService.loadCatalog;
+  readCliModels?: () => Promise<ModelInfo[]>;
 };
 
+/** Claude catalog adapter used by the provider registry and model service. */
 export class ClaudeProviderModels implements IProviderModels {
+  private catalog = CLAUDE_PREDEFINED_MODELS;
+  private expiresAt = 0;
+  private pending?: Promise<ProviderModelsDefinition>;
+  private readonly readCliModels: () => Promise<ModelInfo[]>;
   private readonly readBedrockTarget: () => Promise<BedrockTarget | null>;
   private readonly loadBedrockCatalog: typeof bedrockModelsService.loadCatalog;
 
@@ -502,37 +573,41 @@ export class ClaudeProviderModels implements IProviderModels {
     this.readBedrockTarget = dependencies.readBedrockTarget
       ?? (() => new ClaudeProviderAuth().readBedrockTarget());
     this.loadBedrockCatalog = dependencies.loadBedrockCatalog ?? bedrockModelsService.loadCatalog;
+    this.readCliModels = dependencies.readCliModels ?? readClaudeCliModels;
   }
 
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
-    // claude creates a new jsonl file as a separate session for this request.
-    // As a result, it lists the workspace where this is invoked when it shouldn't.
-    //
-    // Disabled for now:
-    // const queryInstance = query({
-    //   prompt: 'Get supported models',
-    //   options: buildClaudeQueryOptions(),
-    // });
-    // const supportedModels = await queryInstance.supportedModels();
-    // queryInstance.close();
-    // return buildClaudeModelsDefinition(supportedModels);
     return this.readCatalog(false);
   }
 
-  /** Lists Amazon Bedrock's Claude models again and returns the catalog built from them. */
+  /** Refreshes the CLI or Bedrock catalog. Concurrent calls share the in-flight read. */
   async refreshSupportedModels(): Promise<ProviderModelsDefinition> {
     return this.readCatalog(true);
   }
 
+  private async refreshCliCatalog(): Promise<ProviderModelsDefinition> {
+    try {
+      this.catalog = buildClaudeModelsDefinition(await this.readCliModels());
+    } catch {
+      console.warn('[Claude] Model discovery unavailable; retaining the previous catalog.');
+    } finally {
+      this.expiresAt = Date.now() + MODEL_CACHE_TTL_MS;
+      this.pending = undefined;
+    }
+    return this.catalog;
+  }
+
   /**
-   * The built-in catalog, or while the CLI runs on Amazon Bedrock the alias
+   * The CLI catalog, or while the CLI runs on Amazon Bedrock the alias
    * rows followed by the models Bedrock lists. Until a listing has succeeded
    * the built-in catalog stands in.
    */
   private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
     const target = await this.readBedrockTarget();
     if (!target) {
-      return CLAUDE_PREDEFINED_MODELS;
+      if (!refresh && Date.now() < this.expiresAt) return this.catalog;
+      this.pending ??= this.refreshCliCatalog();
+      return this.pending;
     }
 
     const { options, source } = await this.loadBedrockCatalog({

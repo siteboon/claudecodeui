@@ -64,6 +64,7 @@
 - **Plugin System** - Extend CloudCLI with custom plugins — add new tabs, backend services, and integrations. [Build your own →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)
 - **TaskMaster AI Integration** *(Optional)* - Advanced project management with AI-powered task planning, PRD parsing, and workflow automation
 - **Model Compatibility** - Works with Claude and GPT model families (the full list of supported models is available at runtime via `GET /api/providers/:provider/models`)
+- **Dynamic Claude and Codex Models** - Chat reads model IDs, names and supported reasoning efforts from Codex's `app-server model/list` and Claude Agent SDK's `supportedModels()`. Claude discovery submits no prompt and saves no session transcript. The model list refreshes every minute while visible and on return to the window/tab, preserves custom rows, and retains the last successful catalog on failure. See [feature details](features.md) and the [feature changelog](docs/changelog.md). Source deployments rebuild and restart the existing CloudCLI service.
 
 
 ## Quick Start
@@ -259,6 +260,8 @@ This project is open source and free to use, modify, and distribute under the AG
 
 CloudCLI UI - (https://cloudcli.ai).
 
+Codex model refreshes cannot overwrite a newer custom-model change. See [features](features.md) and [manual change records](docs/changelog.md).
+
 ## Acknowledgments
 
 ### Built With
@@ -279,3 +282,5 @@ CloudCLI UI - (https://cloudcli.ai).
 <div align="center">
  <strong>Made with care for the Claude Code, Cursor and Codex community.</strong>
 </div>
+
+Documentation maintenance (2026-10-12): manual records live in [docs/changelog.md](docs/changelog.md); root `CHANGELOG.md` remains release-generated. No case-only duplicate file is required. This documentation correction does not change runtime behavior or require a service restart.

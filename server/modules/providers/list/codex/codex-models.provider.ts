@@ -22,7 +22,9 @@ import {
   readOptionalString,
 } from '@/shared/utils.js';
 
-/** Curated Codex catalog shipped as immutable CloudCLI defaults. */
+import { codexAppServer } from './codex-app-server.client.js';
+
+/** Last-resort catalog used by the Codex adapter when CLI discovery is unavailable. */
 export const CODEX_PREDEFINED_MODELS: ProviderModelsDefinition = {
   // Chats run the bundled `@openai/codex` CLI (or the user's own Codex when it
   // is newer), which takes model metadata from its own bundled catalog
@@ -171,6 +173,7 @@ export const CODEX_PREDEFINED_MODELS: ProviderModelsDefinition = {
 };
 
 const CODEX_CONFIG_PATH = path.join(os.homedir(), '.codex', 'config.toml');
+const MODEL_CACHE_TTL_MS = 60_000;
 
 const CODEX_CLI_CATALOG_TIMEOUT_MS = 30_000;
 // The catalog holds each model's base instructions and runs to several hundred kilobytes.
@@ -284,6 +287,10 @@ const readCodexConfiguredModel = async (): Promise<string | undefined> => {
 
 /** Provider registry model adapter for Codex predefined models and active config. */
 export class CodexProviderModels implements IProviderModels {
+  private catalog = CODEX_PREDEFINED_MODELS;
+  private expiresAt = 0;
+  private pending: Promise<ProviderModelsDefinition> | undefined;
+
   private readonly readBedrockTarget: () => Promise<BedrockTarget | null>;
   private readonly loadBedrockCatalog: typeof bedrockModelsService.loadCatalog;
   private readonly readCliCatalog: () => Promise<unknown>;
@@ -301,21 +308,41 @@ export class CodexProviderModels implements IProviderModels {
     return this.readCatalog(false);
   }
 
+  private async readOpenAICatalog(): Promise<ProviderModelsDefinition> {
+    if (Date.now() < this.expiresAt) {
+      return this.catalog;
+    }
+    // Concurrent page loads and Chat starts share one short-lived CLI process.
+    this.pending ??= this.refreshCatalog();
+    return this.pending;
+  }
+
+  private async refreshCatalog(): Promise<ProviderModelsDefinition> {
+    try {
+      this.catalog = await codexAppServer.listModels();
+    } catch {
+      // Keep the last successful catalog (or bundled fallback on first failure).
+      console.warn('[Codex] Model discovery unavailable; retaining the previous catalog.');
+    } finally {
+      this.expiresAt = Date.now() + MODEL_CACHE_TTL_MS;
+      this.pending = undefined;
+    }
+    return this.catalog;
+  }
+
   /** Lists Amazon Bedrock's models again and returns the catalog built from them. */
   async refreshSupportedModels(): Promise<ProviderModelsDefinition> {
     return this.readCatalog(true);
   }
 
   /**
-   * The built-in catalog, or while config.toml selects a Bedrock model
-   * provider the models the CLI lists for that provider and Bedrock reports
-   * as available. The built-in ids are OpenAI's own and Bedrock takes none of
-   * them. They stand in only when the CLI cannot list its models at all.
+   * The installed CLI catalog, or the Bedrock provider's CLI catalog filtered
+   * by availability when config.toml selects Bedrock.
    */
   private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
     const target = await this.readBedrockTarget();
     if (!target) {
-      return CODEX_PREDEFINED_MODELS;
+      return this.readOpenAICatalog();
     }
 
     const { options, source } = await this.loadBedrockCatalog({

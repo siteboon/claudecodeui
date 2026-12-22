@@ -8,6 +8,7 @@ import {
   CLAUDE_PREDEFINED_MODELS,
   ClaudeProviderModels,
 } from '@/modules/providers/list/claude/claude-models.provider.js';
+import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import {
   CODEX_PREDEFINED_MODELS,
   CodexProviderModels,
@@ -124,7 +125,7 @@ const CLAUDE_ANSWERS: BedrockAnswers = {
 const CLAUDE_ALIASES = ['default', 'best', 'fable', 'sonnet', 'sonnet[1m]', 'opus', 'opus[1m]', 'haiku', 'opusplan'];
 
 test('Claude off Bedrock answers with the built-in catalog', async () => {
-  const models = new ClaudeProviderModels({ readBedrockTarget: async () => null });
+  const models = new ClaudeProviderModels({ readBedrockTarget: async () => null, readCliModels: async () => { throw new Error("CLI unavailable"); } });
 
   assert.equal(await models.getSupportedModels(), CLAUDE_PREDEFINED_MODELS);
   assert.equal(await models.refreshSupportedModels(), CLAUDE_PREDEFINED_MODELS);
@@ -252,11 +253,13 @@ const MANTLE_ANSWERS: BedrockAnswers = {
   ],
 };
 
-test('Codex off Bedrock answers with the built-in catalog', async () => {
+test('Codex off Bedrock uses the OpenAI catalog fallback when CLI discovery fails', async (t) => {
+  const discovery = t.mock.method(codexAppServer, 'listModels', async () => { throw new Error('CLI unavailable'); });
   const models = new CodexProviderModels({ readBedrockTarget: async () => null });
 
   assert.equal(await models.getSupportedModels(), CODEX_PREDEFINED_MODELS);
   assert.equal(await models.refreshSupportedModels(), CODEX_PREDEFINED_MODELS);
+  assert.equal(discovery.mock.callCount(), 1);
 });
 
 test('Codex on amazon-bedrock lists the models the CLI knows for it and Mantle reports as available', async () => {

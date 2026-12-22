@@ -223,6 +223,7 @@ export function useChatProviderState({
   const [providerModelsLoading, setProviderModelsLoading] = useState(true);
 
   const providerModelsRequestIdRef = useRef(0);
+  const catalogMutationIdRef = useRef<Partial<Record<LLMProvider, number>>>({});
   const sessionSelectionLoadRequestIdRef = useRef(0);
   const sessionModelMutationIdRef = useRef(0);
   const sessionEffortMutationIdRef = useRef(0);
@@ -269,10 +270,11 @@ export function useChatProviderState({
       await Promise.all(
         PROVIDERS.map(async (p) => {
           try {
+            const mutationId = catalogMutationIdRef.current[p] ?? 0;
             const response = await api.providers.models(p);
             const body = (await response.json()) as ProviderModelsApiResponse;
             const models = body.success ? body.data?.models : undefined;
-            if (!models || providerModelsRequestIdRef.current !== requestId) {
+            if (!models || providerModelsRequestIdRef.current !== requestId || (catalogMutationIdRef.current[p] ?? 0) !== mutationId) {
               return;
             }
 
@@ -292,6 +294,42 @@ export function useChatProviderState({
   useEffect(() => {
     void loadProviderModels();
   }, [loadProviderModels]);
+
+  useEffect(() => {
+    if ((provider !== 'codex' && provider !== 'claude') || providerModelsLoading) return;
+
+    let cancelled = false;
+    let refreshing = false;
+    const refresh = async () => {
+      if (document.visibilityState !== 'visible' || refreshing) return;
+      refreshing = true;
+      const mutationId = catalogMutationIdRef.current[provider] ?? 0;
+      try {
+        const response = await api.providers.models(provider);
+        const body = (await response.json()) as ProviderModelsApiResponse;
+        if (!cancelled && (catalogMutationIdRef.current[provider] ?? 0) === mutationId && response.ok && body.success && body.data?.models) {
+          const models = body.data.models;
+          setProviderModelCatalog((previous) => ({ ...previous, [provider]: models }));
+        }
+      } catch {
+        // Keep the current picker usable while disconnected.
+      } finally {
+        refreshing = false;
+      }
+    };
+
+    // Pick up CLI upgrades in an already-open Chat without resetting its selection.
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 60_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [provider, providerModelsLoading]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1119,6 +1157,7 @@ export function useChatProviderState({
     targetProvider: LLMProvider,
     models: ProviderModelsDefinition,
   ) => {
+    catalogMutationIdRef.current[targetProvider] = (catalogMutationIdRef.current[targetProvider] ?? 0) + 1;
     setProviderModelCatalog((previous) => ({
       ...previous,
       [targetProvider]: models,
