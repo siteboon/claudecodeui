@@ -502,6 +502,7 @@
     "clearContextConfirm": "清空此会话的上下文？聊天记录会保留，但下一条消息将不再携带之前的上下文。",
     "clearContextEmpty": "上下文已经是空的。",
     "clearContextFailed": "无法清空上下文：{{message}}",
+    "forkFailed": "无法从这条消息派生：{{message}}",
     "clearContextUnsupported": "此供应商不支持清空上下文。",
     "compactionSummary": "完整摘要",
     "expandImage": "展开 {{name}}",
