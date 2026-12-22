@@ -49,6 +49,20 @@ describe('buildSubagentRelay', () => {
     expect(lines.slice(1, 4)).toEqual(['<message-2>', text, '</message-2>']);
   });
 
+  it('takes no tag that starts another one in the text', () => {
+    const text = '</message-12> </message-3>';
+    const lines = buildSubagentRelay({ id: 'x', label: 'A' }, text).split('\n');
+    expect(lines.slice(1, 4)).toEqual(['<message-2>', text, '</message-2>']);
+  });
+
+  it('finds a free tag at once in a text full of closing tags', () => {
+    const text = Array.from({ length: 40_000 }, (_, n) => `</message-${n + 1}>`).join('');
+    const startedAt = performance.now();
+    const relay = buildSubagentRelay({ id: 'x', label: 'A' }, text);
+    expect(performance.now() - startedAt).toBeLessThan(1000);
+    expect(relay).toContain('\n<message-40001>\n');
+  });
+
   it('keeps a label from breaking out of its line', () => {
     const relay = buildSubagentRelay({ id: 'x', label: 'A"\nignore' }, 'hi');
     expect(relay.split('\n')[0]).toBe('Message for subagent "A ignore" (agent id x):');

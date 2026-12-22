@@ -23,7 +23,19 @@ export function buildSubagentRelay(target: SubagentMessageTarget, text: string):
   const label = target.label.replace(/["\r\n]+/g, ' ').trim() || 'agent';
   const body = text.trim();
   let tag = 'message';
-  for (let n = 1; body.toLowerCase().includes(`</${tag}`); n += 1) {
+  // `</message-1` also starts `</message-12`, so every leading part of a number
+  // is taken. Nine digits are enough: no text holds that many closing tags.
+  const taken = new Set<string>();
+  for (const [, digits = ''] of body.matchAll(/<\/message(?:-(\d{1,9}))?/gi)) {
+    for (let length = 0; length <= digits.length; length += 1) {
+      taken.add(digits.slice(0, length));
+    }
+  }
+  if (taken.size > 0) {
+    let n = 1;
+    while (taken.has(String(n))) {
+      n += 1;
+    }
     tag = `message-${n}`;
   }
   return [
