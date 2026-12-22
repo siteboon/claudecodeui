@@ -109,6 +109,23 @@ function createTranscriptionFormData(audio: VoiceAudioUpload, sttModel: string):
 }
 
 /**
+ * Picks the speech-to-text model used when VOICE_STT_MODEL is unset. Used by
+ * voice.module.ts to build the server defaults.
+ *
+ * OpenAI shuts `whisper-1` down on 2027-02-26 and recommends `gpt-transcribe`
+ * on the same /audio/transcriptions endpoint. Local OpenAI-compatible servers
+ * (Speaches, LocalAI) serve their Whisper model under the `whisper-1` alias and
+ * know no `gpt-transcribe`, so only OpenAI's own host gets the new id.
+ */
+export function defaultSttModelForBaseUrl(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).hostname === 'api.openai.com' ? 'gpt-transcribe' : 'whisper-1';
+  } catch {
+    return 'whisper-1';
+  }
+}
+
+/**
  * Creates the Voice application service used by the Voice composition root and
  * its unit tests. The outbound request function and server configuration are
  * required so the service never reads globals or creates production defaults.
