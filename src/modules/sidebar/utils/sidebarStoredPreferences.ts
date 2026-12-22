@@ -1,9 +1,24 @@
 import type { ProjectSortOrder } from '@/shared/types';
-import { readUserPreference } from '@/shared/userSettings';
+import { readUserPreference, writeUserPreference } from '@/shared/userSettings';
 
-export const readProjectSortOrder = (): ProjectSortOrder => (
-  readUserPreference<ProjectSortOrder>('projectSortOrder', 'name') === 'date' ? 'date' : 'name'
-);
+export const readProjectSortOrder = (): ProjectSortOrder => {
+  const stored = readUserPreference<ProjectSortOrder>('projectSortOrder', 'name');
+  return stored === 'date' || stored === 'manual' ? stored : 'name';
+};
+
+export const writeProjectSortOrder = (order: ProjectSortOrder): void => {
+  writeUserPreference('projectSortOrder', order);
+};
+
+/** The project ids in the order the user dragged them into; ids of deleted projects may still be listed. */
+export const readProjectManualOrder = (): string[] => {
+  const stored: unknown = readUserPreference<unknown>('projectManualOrder', []);
+  return Array.isArray(stored) ? stored.filter((value): value is string => typeof value === 'string') : [];
+};
+
+export const writeProjectManualOrder = (projectIds: string[]): void => {
+  writeUserPreference('projectManualOrder', projectIds);
+};
 
 const LEGACY_STARRED_PROJECTS_STORAGE_KEY = 'starredProjects';
 

@@ -8,12 +8,16 @@ import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProj
 import {
   filterProjects,
   getAllSessions,
+  moveProjectId,
   sortProjects,
 } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import {
   clearLegacyStarredProjectIds,
   readLegacyStarredProjectIds,
+  readProjectManualOrder,
   readProjectSortOrder,
+  writeProjectManualOrder,
+  writeProjectSortOrder,
 } from '@/modules/sidebar/utils/sidebarStoredPreferences';
 
 
@@ -143,6 +147,7 @@ export function useSidebarController({
   const [initialSessionsLoaded, setInitialSessionsLoaded] = useState<Set<string>>(new Set());
   const [currentTime, setCurrentTime] = useState(new Date());
   const [projectSortOrder, setProjectSortOrder] = useState<ProjectSortOrder>('name');
+  const [projectManualOrder, setProjectManualOrder] = useState<string[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [searchFilter, setSearchFilter] = useState('');
   const [deletingProjects, setDeletingProjects] = useState<Set<string>>(new Set());
@@ -245,6 +250,7 @@ export function useSidebarController({
   useEffect(() => {
     const loadSortOrder = () => {
       setProjectSortOrder(readProjectSortOrder());
+      setProjectManualOrder(readProjectManualOrder());
     };
 
     loadSortOrder();
@@ -778,9 +784,17 @@ export function useSidebarController({
   }, [optimisticStarByProjectId, projects]);
 
   const sortedProjects = useMemo(
-    () => sortProjects(projectsWithResolvedStarState, projectSortOrder),
-    [projectSortOrder, projectsWithResolvedStarState],
+    () => sortProjects(projectsWithResolvedStarState, projectSortOrder, projectManualOrder),
+    [projectManualOrder, projectSortOrder, projectsWithResolvedStarState],
   );
+
+  // Dragging a project starts from the order the list shows now, so nothing jumps, and from then on that order is the user's own.
+  const moveProject = useCallback((draggedProjectId: string, targetProjectId: string) => {
+    const order = moveProjectId(sortedProjects.map((project) => project.projectId), draggedProjectId, targetProjectId);
+    if (!order) return;
+    writeProjectManualOrder(order);
+    writeProjectSortOrder('manual');
+  }, [sortedProjects]);
 
   const runningProjects = useMemo(() => {
     if (activeSessionIds.size === 0) {
@@ -1317,6 +1331,7 @@ export function useSidebarController({
     initialSessionsLoaded,
     currentTime,
     isRefreshing,
+    moveProject,
     searchFilter,
     deletingProjects,
     loadingMoreProjects,

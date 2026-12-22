@@ -1702,6 +1702,8 @@ export type SessionRowActions = {
 };
 
 export type SidebarProjectListProps = SessionRowActions & {
+  /** When given, each project row gets a drag handle; dropping a project just before another one saves that order as the user's own. */
+  onMoveProject?: (draggedProjectId: string, targetProjectId: string) => void;
   /** Running supplies its complete eligible slice; only Projects augments it with off-page pins. */
   includeOffPagePins?: boolean;
   projects: Project[];
@@ -1753,7 +1755,7 @@ export type SidebarProjectListProps = SessionRowActions & {
 export type ThemeMode = 'light' | 'dark' | 'system';
 
 /** The ordering applied to the project list, either alphabetically by name or by most recent activity, persisted alongside the user's appearance settings. */
-export type ProjectSortOrder = 'name' | 'date';
+export type ProjectSortOrder = 'name' | 'date' | 'manual';
 
 /** Which list the sidebar is currently showing: projects, conversation search results, running sessions or archived items. */
 export type SidebarSearchMode = 'projects' | 'conversations' | 'running' | 'archived';

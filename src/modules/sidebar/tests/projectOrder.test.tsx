@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+
+import { fireEvent, render, screen } from '@testing-library/react';
+import type { TFunction } from 'i18next';
+import { test, vi } from 'vitest';
+
+import SidebarProjectList from '@/modules/sidebar/SidebarProjectList';
+import { moveProjectId, sortProjects } from '@/modules/sidebar/utils/sidebarProjectFormatting';
+import type { Project, SidebarProjectListProps } from '@/shared/types';
+
+vi.mock('@/shared/api', () => ({ api: {} }));
+vi.mock('@/shared/hooks/useProviderCapabilities', () => ({ useSessionForkingProviders: () => new Set(['claude']) }));
+vi.mock('@/modules/sidebar/hooks/useCompactSidebar', () => ({ useCompactSidebar: () => false }));
+
+const project = (projectId: string, displayName: string, isStarred = false) =>
+  ({ projectId, displayName, fullPath: `/${projectId}`, isStarred, sessions: [] }) as unknown as Project;
+
+const projects = [project('b', 'Beta'), project('a', 'Alpha'), project('c', 'Gamma'), project('s', 'Zed', true)];
+const ids = (list: Project[]) => list.map((entry) => entry.projectId);
+
+test('manual order follows the stored list, keeps starred projects first and puts unlisted ones last by name', () => {
+  assert.deepEqual(ids(sortProjects(projects, 'manual', ['c', 'b', 'a'])), ['s', 'c', 'b', 'a']);
+  // A project the stored order has never seen (here Gamma and Alpha) follows the listed ones, in name order.
+  assert.deepEqual(ids(sortProjects(projects, 'manual', ['b'])), ['s', 'b', 'a', 'c']);
+  // Other modes ignore the stored order.
+  assert.deepEqual(ids(sortProjects(projects, 'name', ['c', 'b', 'a'])), ['s', 'a', 'b', 'c']);
+});
+
+test('moveProjectId drops the dragged project just before the target in both directions', () => {
+  const order = ['a', 'b', 'c', 'd'];
+  assert.deepEqual(moveProjectId(order, 'd', 'b'), ['a', 'd', 'b', 'c']);
+  assert.deepEqual(moveProjectId(order, 'a', 'c'), ['b', 'a', 'c', 'd']);
+  assert.equal(moveProjectId(order, 'a', 'a'), null);
+  assert.equal(moveProjectId(order, 'x', 'a'), null);
+});
+
+const t = ((key: string, fallback?: string | { defaultValue?: string; name?: string }) =>
+  typeof fallback === 'string' ? fallback : (fallback?.defaultValue ?? key).replace('{{name}}', fallback?.name ?? '')) as unknown as TFunction;
+const noop = () => {};
+const baseProps = (onMoveProject?: SidebarProjectListProps['onMoveProject']): SidebarProjectListProps => ({
+  activeRename: null, activeSessions: new Set(), backgroundSessionIds: new Set(), attentionSessionIds: new Set(),
+  onRenameDraftChange: noop, onStartEditingSession: noop, onCancelEditingSession: noop,
+  onSaveEditingSession: noop, onArchiveSession: noop, onDeleteSession: noop,
+  projects: projects.slice(0, 2), filteredProjects: projects.slice(0, 2), selectedProject: null, selectedSession: null,
+  isLoading: false, loadingProgress: null, isProjectExpanded: () => false,
+  initialSessionsLoaded: new Set(), currentTime: new Date(), deletingProjects: new Set(),
+  tasksEnabled: false, mcpServerStatus: {}, getProjectSessions: () => [],
+  onLoadMoreSessions: noop, loadingMoreProjects: new Set(), isProjectStarred: () => false,
+  onToggleProject: noop, onProjectSelect: noop, onToggleStarProject: noop,
+  onStartEditingProject: noop, onCancelEditingProject: noop, onSaveProjectName: noop, onDeleteProject: noop,
+  onSessionSelect: noop, onNewSession: noop, sessionSelection: null, onSetSessionSelection: noop,
+  onToggleSessionSelected: noop, onCancelSessionSelection: noop, onDeleteSelectedSessions: noop,
+  onMoveProject, t,
+});
+const dataTransfer = { effectAllowed: '', setData: noop, setDragImage: noop };
+
+test('dragging a project row onto another project asks to move it there', () => {
+  const onMoveProject = vi.fn();
+  render(<SidebarProjectList {...baseProps(onMoveProject)} />);
+
+  const rows = [screen.getByText('Beta'), screen.getByText('Alpha')].map((label) => label.closest('[draggable]') as HTMLElement);
+  assert.deepEqual(rows.map((row) => row.getAttribute('draggable')), ['true', 'true']);
+  const targetRow = rows[0];
+
+  // Beta is the first row, Alpha the second: Alpha is dragged by its row onto Beta.
+  fireEvent.dragStart(rows[1], { dataTransfer });
+  fireEvent.dragOver(targetRow, { dataTransfer });
+  fireEvent.drop(targetRow, { dataTransfer });
+
+  assert.deepEqual(onMoveProject.mock.calls, [['a', 'b']]);
+});
+
+test('without a move handler the rows cannot be dragged', () => {
+  render(<SidebarProjectList {...baseProps(undefined)} />);
+
+  assert.equal(screen.getByText('Beta').closest('[draggable=true]'), null);
+});

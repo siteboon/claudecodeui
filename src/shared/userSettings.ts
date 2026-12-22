@@ -20,7 +20,9 @@ export type UserPreferences = {
   theme: 'light' | 'dark';
   userLanguage: string;
   tasksEnabled: boolean;
-  projectSortOrder: 'name' | 'date';
+  projectSortOrder: 'name' | 'date' | 'manual';
+  /** Project ids in the order the user dragged them into; used while the sort order is 'manual'. */
+  projectManualOrder: string[];
   claudePermissions: unknown;
   cursorPermissions: unknown;
   codexPermissions: unknown;
@@ -60,6 +62,8 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   userLanguage: 'userLanguage',
   tasksEnabled: 'tasks-enabled',
   projectSortOrder: 'claude-settings',
+  // Unused: the manual order is new and was never kept in localStorage.
+  projectManualOrder: '',
   claudePermissions: 'claude-settings',
   cursorPermissions: 'cursor-tools-settings',
   codexPermissions: 'codex-settings',

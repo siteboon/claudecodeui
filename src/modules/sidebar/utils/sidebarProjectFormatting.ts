@@ -121,8 +121,11 @@ const getProjectLastActivity = (project: Project): Date => {
 export const sortProjects = (
   projects: Project[],
   projectSortOrder: ProjectSortOrder,
+  manualOrder: readonly string[] = [],
 ): Project[] => {
   const byName = [...projects];
+  // Position in the user's own order; projects missing from it (new ones) follow the listed ones, by name.
+  const manualPosition = new Map(manualOrder.map((projectId, index) => [projectId, index]));
 
   byName.sort((projectA, projectB) => {
     // Star order now comes from backend `projects.isStarred`.
@@ -137,6 +140,14 @@ export const sortProjects = (
       return 1;
     }
 
+    if (projectSortOrder === 'manual') {
+      const positionA = manualPosition.get(projectA.projectId) ?? Number.MAX_SAFE_INTEGER;
+      const positionB = manualPosition.get(projectB.projectId) ?? Number.MAX_SAFE_INTEGER;
+      if (positionA !== positionB) {
+        return positionA - positionB;
+      }
+    }
+
     if (projectSortOrder === 'date') {
       return getProjectLastActivity(projectB).getTime() - getProjectLastActivity(projectA).getTime();
     }
@@ -145,6 +156,21 @@ export const sortProjects = (
   });
 
   return byName;
+};
+
+/** The id list after the dragged project is dropped just before the target; null when nothing changes (same project or an unknown id). */
+export const moveProjectId = (projectIds: string[], draggedId: string, targetId: string): string[] | null => {
+  const from = projectIds.indexOf(draggedId);
+  const to = projectIds.indexOf(targetId);
+  if (from === -1 || to === -1 || from === to) {
+    return null;
+  }
+
+  const reordered = [...projectIds];
+  const [dragged] = reordered.splice(from, 1);
+  // After removal a target to the right of the source has shifted left by one; the drop indicator marks the slot before the target.
+  reordered.splice(from < to ? to - 1 : to, 0, dragged);
+  return reordered;
 };
 
 export const filterProjects = (projects: Project[], searchFilter: string): Project[] => {

@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
+import { MoreVertical } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
 import type { SidebarProjectListProps } from '@/shared/types';
-import { getPageTitle } from '@/shared/utils';
+import { cn, getPageTitle } from '@/shared/utils';
 import SidebarProjectItem from '@/modules/sidebar/SidebarProjectItem';
 import SidebarProjectsState from '@/modules/sidebar/SidebarProjectsState';
 
@@ -9,6 +10,7 @@ import SidebarProjectsState from '@/modules/sidebar/SidebarProjectsState';
 /** Rendered by SidebarContent to list the filtered projects, delegating each row to SidebarProjectItem. */
 export default function SidebarProjectList({
   includeOffPagePins = true,
+  onMoveProject,
   projects,
   filteredProjects,
   selectedProject,
@@ -54,6 +56,14 @@ export default function SidebarProjectList({
   t,
 }: SidebarProjectListProps) {
   const pageTitle = getPageTitle(selectedProject, selectedSession);
+  const canReorder = onMoveProject !== undefined;
+  // The row being dragged and the one it is over, so the list can mark where the drop lands (just before that row).
+  const [draggedProjectId, setDraggedProjectId] = useState<string | null>(null);
+  const [dragOverProjectId, setDragOverProjectId] = useState<string | null>(null);
+  const endDrag = () => {
+    setDraggedProjectId(null);
+    setDragOverProjectId(null);
+  };
   const state = (
     <SidebarProjectsState
       isLoading={isLoading}
@@ -95,8 +105,51 @@ export default function SidebarProjectList({
               // React key + per-project state lookups all use the DB `projectId`
               // so they remain stable across renames and session changes.
               return (
-              <SidebarProjectItem
+              <div
                 key={project.projectId}
+                // The whole project row can be grabbed, so clicking, renaming and starring work as before (a drag only
+                // starts once the pointer moves). Its sticky header gets room on the right for the three-dot hint.
+                draggable={canReorder && renamingProject === null}
+                onDragStart={(event) => {
+                  // A session link inside the open project starts its own drag, which bubbles up here; only a drag of the row itself counts.
+                  if (event.target !== event.currentTarget) return;
+                  event.dataTransfer.effectAllowed = 'move';
+                  // Firefox starts no drag without data; the project's header line is the drag image.
+                  event.dataTransfer.setData('text/plain', project.projectId);
+                  const header = event.currentTarget.querySelector('button') ?? event.currentTarget;
+                  event.dataTransfer.setDragImage(header, 16, 16);
+                  setDraggedProjectId(project.projectId);
+                }}
+                onDragEnd={endDrag}
+                className={cn(
+                  'group/project relative',
+                  canReorder && '[&_button.sticky]:md:pr-7',
+                  dragOverProjectId === project.projectId && draggedProjectId !== project.projectId && 'border-t-2 border-t-primary',
+                )}
+                onDragOver={(event) => {
+                  if (!canReorder || draggedProjectId === null) return;
+                  event.preventDefault();
+                  setDragOverProjectId(project.projectId);
+                }}
+                onDragLeave={() => setDragOverProjectId((current) => (current === project.projectId ? null : current))}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  if (canReorder && draggedProjectId !== null) onMoveProject?.(draggedProjectId, project.projectId);
+                  endDrag();
+                }}
+              >
+                {canReorder && renamingProject === null && (
+                  // A hint that the row can be dragged: it sits in the project's own header line (not the vertical
+                  // middle of the block, which grows with the open session list), above that sticky header (z-10),
+                  // and lets pointer events through so the row itself is what gets grabbed.
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-1 top-7 z-20 hidden h-8 w-4 -translate-y-1/2 items-center justify-center text-muted-foreground opacity-60 transition-opacity group-hover/project:opacity-100 md:flex"
+                  >
+                    <MoreVertical className="h-4 w-4 flex-shrink-0" />
+                  </span>
+                )}
+              <SidebarProjectItem
                 project={project}
                 selectedProject={selectedProject}
                 selectedSession={selectedSession}
@@ -141,6 +194,7 @@ export default function SidebarProjectList({
                 onDeleteSelectedSessions={onDeleteSelectedSessions}
                 t={t}
               />
+              </div>
             );
           })}
     </div>
