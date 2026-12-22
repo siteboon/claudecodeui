@@ -37,21 +37,28 @@ type ProcessTableEntry = {
   pid: number;
   ppid: number;
   pgid: number;
-  command: string;
+  state: string;
+  startedAt: string;
 };
 
 /**
- * Parses `ps -A -o pid=,ppid=,pgid=,command=` output. Lines that do not start
- * with three numbers are skipped.
+ * Parses C-locale `ps -A -o pid=,ppid=,pgid=,stat=,lstart=` output.
+ * Skip incomplete rows: they cannot reliably identify a process.
  *
  * Exported for the launch tests in `providers/tests`.
  */
 export function parseProcessTable(output: string): ProcessTableEntry[] {
   const entries: ProcessTableEntry[] = [];
   for (const line of output.split('\n')) {
-    const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s*(.*)$/);
+    const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})$/);
     if (match) {
-      entries.push({ pid: Number(match[1]), ppid: Number(match[2]), pgid: Number(match[3]), command: match[4] });
+      entries.push({
+        pid: Number(match[1]),
+        ppid: Number(match[2]),
+        pgid: Number(match[3]),
+        state: match[4],
+        startedAt: match[5].replace(/\s+/g, ' '),
+      });
     }
   }
   return entries;
@@ -59,8 +66,9 @@ export function parseProcessTable(output: string): ProcessTableEntry[] {
 
 function readProcessTable(): ProcessTableEntry[] | null {
   try {
-    const output = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,command='], {
+    const output = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,stat=,lstart='], {
       encoding: 'utf8',
+      env: { ...process.env, LC_ALL: 'C' },
       maxBuffer: 16 * 1024 * 1024,
     });
     return parseProcessTable(output);
@@ -114,7 +122,7 @@ type StopSummary = {
   usedProcessTable: boolean;
   groupsSignalled: number[];
   pidsSignalled: number[];
-  /** Pids (with their command) still alive after the grace period, which were then SIGKILLed. */
+  /** Tracked pids identified as still alive after the grace period, which were then SIGKILLed. */
   killed: number[];
 };
 
@@ -145,8 +153,9 @@ const defaultStopDependencies: StopDependencies = {
  *    descendant in it is signalled by pid instead.
  * 4. SIGTERM, then SIGCONT, the CLI.
  * 5. Wait up to `graceMs`, then SIGKILL every tracked process still alive. A
- *    process counts as the same one only while both its pid and its command
- *    line match the snapshot, so a recycled pid is never killed.
+ *    process counts as the same one only while its pid and start time match.
+ *    Start time survives an exec. The portable ps field has one-second
+ *    precision, so this mitigates PID reuse rather than guaranteeing against it.
  *
  * Without a process table (no `ps`), only the CLI is signalled, which is the
  * behaviour before this launcher existed.
@@ -188,8 +197,13 @@ export async function stopCodexProcessTree(
 
   const tracked = [...(root ? [root] : []), ...descendants];
   const survivors = (): ProcessTableEntry[] => {
-    const now = deps.readTable() ?? [];
-    return tracked.filter((entry) => now.some((current) => current.pid === entry.pid && current.command === entry.command));
+    const now = new Map((deps.readTable() ?? []).map((entry) => [entry.pid, entry]));
+    return tracked.flatMap((entry) => {
+      const current = now.get(entry.pid);
+      return current && !current.state.startsWith('Z') && current.startedAt === entry.startedAt
+        ? [{ entry, current }]
+        : [];
+    });
   };
 
   let remaining = survivors();
@@ -199,10 +213,15 @@ export async function stopCodexProcessTree(
     remaining = survivors();
   }
 
-  for (const entry of remaining) {
-    if (isSafeGroup(entry.pgid) && groups.includes(entry.pgid)) {
-      deps.signal(-entry.pgid, 'SIGKILL');
-    }
+  // Escalate only groups still occupied by an identified survivor from that
+  // group. A survivor that moved groups is signalled by PID only.
+  const survivorGroups = new Set(remaining
+    .filter(({ entry, current }) => current.pgid === entry.pgid && groups.includes(entry.pgid))
+    .map(({ entry }) => entry.pgid));
+  for (const group of survivorGroups) {
+    deps.signal(-group, 'SIGKILL');
+  }
+  for (const { entry } of remaining) {
     deps.signal(entry.pid, 'SIGKILL');
   }
 
@@ -210,7 +229,7 @@ export async function stopCodexProcessTree(
     usedProcessTable: true,
     groupsSignalled: groups,
     pidsSignalled: [...loosePids, rootPid],
-    killed: remaining.map((entry) => entry.pid),
+    killed: remaining.map(({ entry }) => entry.pid),
   };
 }
 

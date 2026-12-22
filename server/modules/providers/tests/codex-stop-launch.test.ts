@@ -16,52 +16,50 @@ const isWindows = process.platform === 'win32';
 
 // ---------------- process table ----------------
 
-test('parseProcessTable reads pid, ppid, pgid and the command line', () => {
+test('parseProcessTable reads process identity and state, skipping incomplete rows', () => {
   const table = parseProcessTable([
-    '    1     0     1 /sbin/launchd',
-    '  500     1   500 node server.js --port 3001',
-    '  501   500   500 /usr/bin/codex exec --experimental-json',
+    '    1     0     1 Ss Mon Dec  7 12:00:01 2026',
+    '  500     1   500 Z+ Mon Dec  7 12:00:02 2026',
+    '  501   500   500 R -',
     'garbage line',
     '',
   ].join('\n'));
   assert.deepEqual(table, [
-    { pid: 1, ppid: 0, pgid: 1, command: '/sbin/launchd' },
-    { pid: 500, ppid: 1, pgid: 500, command: 'node server.js --port 3001' },
-    { pid: 501, ppid: 500, pgid: 500, command: '/usr/bin/codex exec --experimental-json' },
+    { pid: 1, ppid: 0, pgid: 1, state: 'Ss', startedAt: 'Mon Dec 7 12:00:01 2026' },
+    { pid: 500, ppid: 1, pgid: 500, state: 'Z+', startedAt: 'Mon Dec 7 12:00:02 2026' },
   ]);
 });
 
+type TestEntry = ReturnType<typeof parseProcessTable>[number];
+
+function entry(pid: number, ppid: number, pgid: number, state = 'S', second = '00'): TestEntry {
+  return { pid, ppid, pgid, state, startedAt: `Mon Dec 7 12:00:${second} 2026` };
+}
+
 test('collectDescendants walks every level below the root and nothing else', () => {
-  const table = parseProcessTable([
-    '500 1 500 server',
-    '501 500 500 codex',
-    '502 501 502 zsh -lc build',
-    '503 502 502 make',
-    '504 501 504 python3 sleep',
-    '600 1 600 unrelated',
-    '601 600 600 unrelated child',
-  ].join('\n'));
-  assert.deepEqual(collectDescendants(table, 501).map((entry) => entry.pid), [502, 504, 503]);
+  const table = [
+    entry(500, 1, 500), entry(501, 500, 500), entry(502, 501, 502),
+    entry(503, 502, 502), entry(504, 501, 504), entry(600, 1, 600), entry(601, 600, 600),
+  ];
+  assert.deepEqual(collectDescendants(table, 501).map((process) => process.pid), [502, 504, 503]);
 });
 
 // ---------------- stop order, with a fake process table ----------------
 
-/** Mirrors what was measured on macOS: the CLI shares the server's group, each command leads its own. */
-function fakeCodexTree(): string {
+/** The CLI shares the server's group, and most commands lead their own. */
+function fakeCodexTree(): TestEntry[] {
   return [
-    '500 1 500 node server',              // the CloudCLI server (owns group 500)
-    '510 500 500 node launcher',          // the launcher (same group as the server)
-    '511 510 500 codex exec',             // the Codex CLI (same group as the server)
-    '520 511 520 zsh -lc sleep 60',       // a command in its own group
-    '521 520 520 sleep 60',
-    '530 511 530 node_repl',              // a helper in its own group
-    '540 511 500 helper-in-server-group', // a child that stayed in the server's group
-  ].join('\n');
+    entry(500, 1, 500),   // server
+    entry(510, 500, 500), // launcher
+    entry(511, 510, 500), // CLI
+    entry(520, 511, 520), entry(521, 520, 520), entry(530, 511, 530),
+    entry(540, 511, 500), // helper in the server's group
+  ];
 }
 
 test('stopCodexProcessTree freezes the CLI first and never signals the caller\'s group', async () => {
   const signals: Array<[number, string]> = [];
-  let alive = parseProcessTable(fakeCodexTree());
+  let alive = fakeCodexTree();
   const summary = await stopCodexProcessTree(511, {
     ownPid: 510,
     readTable: () => alive,
@@ -91,11 +89,16 @@ test('stopCodexProcessTree freezes the CLI first and never signals the caller\'s
   assert.deepEqual(signals[cliTerm + 1], [511, 'SIGCONT']);
 });
 
-test('stopCodexProcessTree SIGKILLs survivors after the grace period, but not recycled pids', async () => {
+test('survivor matching uses start time, not command text or parent PID', async () => {
   const signals: Array<[number, string]> = [];
-  const snapshot = parseProcessTable(fakeCodexTree());
-  // 520 ignores SIGTERM; 530's pid was reused by an unrelated program.
-  const afterTerm = parseProcessTable('500 1 500 node server\n510 500 500 node launcher\n520 511 520 zsh -lc sleep 60\n530 1 530 something else');
+  const snapshot = fakeCodexTree().map((process) => ({ ...process, command: 'original' }));
+  const afterTerm = [
+    entry(500, 1, 500),
+    entry(510, 500, 500),
+    { ...entry(520, 1, 520), command: 'different' },       // same process image identity
+    { ...entry(521, 1, 520, 'Z'), command: 'original' },   // exited, awaiting reap
+    { ...entry(530, 1, 530, 'S', '01'), command: 'original' }, // recycled PID
+  ];
   let reads = 0;
   const summary = await stopCodexProcessTree(511, {
     ownPid: 510,
@@ -104,14 +107,29 @@ test('stopCodexProcessTree SIGKILLs survivors after the grace period, but not re
       signals.push([target, signal]);
       return true;
     },
-    sleep: async () => {},
-    graceMs: 20,
-    pollMs: 1,
+    graceMs: 0,
   });
 
   assert.deepEqual(summary.killed, [520]);
-  assert.ok(signals.some(([target, signal]) => target === -520 && signal === 'SIGKILL'));
-  assert.ok(!signals.some(([target, signal]) => (target === 530 || target === -530) && signal === 'SIGKILL'));
+  assert.deepEqual(signals.filter(([, signal]) => signal === 'SIGKILL'), [
+    [-520, 'SIGKILL'], [520, 'SIGKILL'],
+  ]);
+});
+
+test('a surviving process that moved groups is escalated only by PID', async () => {
+  const signals: Array<[number, string]> = [];
+  let reads = 0;
+  const summary = await stopCodexProcessTree(511, {
+    ownPid: 510,
+    readTable: () => (reads++ === 0 ? fakeCodexTree() : [entry(520, 1, 500)]),
+    signal: (target, signal) => {
+      signals.push([target, signal]);
+      return true;
+    },
+    graceMs: 0,
+  });
+  assert.deepEqual(summary.killed, [520]);
+  assert.deepEqual(signals.filter(([, signal]) => signal === 'SIGKILL'), [[520, 'SIGKILL']]);
 });
 
 test('stopCodexProcessTree falls back to signalling only the CLI without a process table', async () => {
@@ -136,13 +154,16 @@ function makeFakeCli(script: string): string {
   return file;
 }
 
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+function processTable(): TestEntry[] {
+  return parseProcessTable(execFileSync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,stat=,lstart='], {
+    encoding: 'utf8',
+    env: { ...process.env, LC_ALL: 'C' },
+  }));
+}
+
+function isSameLiveProcess(original: TestEntry): boolean {
+  return processTable().some((current) => current.pid === original.pid
+    && current.startedAt === original.startedAt && !current.state.startsWith('Z'));
 }
 
 async function waitFor(check: () => boolean, timeoutMs: number): Promise<boolean> {
@@ -182,25 +203,85 @@ test('the launcher passes arguments, stdin, stdout and the exit code through', {
   assert.equal(code, 3);
 });
 
-test('stopping the launcher ends a command the CLI started in its own process group', { skip: isWindows }, async () => {
-  // `set -m` gives the background job its own process group, as Codex does for every command.
-  const pidFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'codex-stop-pid-')), 'pid');
-  const fake = makeFakeCli(`#!/bin/sh\nset -m\nsleep 300 &\necho $! > '${pidFile}'\nwait\n`);
-  const options = createStoppableCodexOptions({ executablePath: fake, env: { ...process.env } as Record<string, string> });
+test('stopping the launcher ends a command the CLI started in its own process group', { skip: isWindows }, async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-stop-test-'));
+  const readyFile = path.join(directory, 'ready.json');
+  const fixture = path.join(directory, 'fake-codex.cjs');
+  const executable = path.join(directory, 'fake-codex');
+  fs.writeFileSync(executable, '#!/bin/sh\nexec "$FIXTURE_NODE" "$FIXTURE_SCRIPT"\n', { mode: 0o755 });
+  fs.writeFileSync(fixture, `
+    const { spawn } = require('node:child_process');
+    const fs = require('node:fs');
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], {
+      detached: true, stdio: 'ignore',
+    });
+    child.once('error', () => process.exit(1));
+    child.once('spawn', () => {
+      const file = process.env.FIXTURE_READY;
+      fs.writeFileSync(file + '.tmp', JSON.stringify({ cli: process.pid, command: child.pid }));
+      fs.renameSync(file + '.tmp', file);
+    });
+  `);
+  const options = createStoppableCodexOptions({
+    executablePath: executable,
+    env: {
+      ...process.env as Record<string, string>,
+      FIXTURE_NODE: process.execPath,
+      FIXTURE_SCRIPT: fixture,
+      FIXTURE_READY: readyFile,
+    },
+  });
   assert.ok(options);
 
+  function readReady(): { cli: number; command: number } | undefined {
+    return fs.existsSync(readyFile) ? JSON.parse(fs.readFileSync(readyFile, 'utf8')) : undefined;
+  }
+
   const launcher = spawn(options.codexPathOverride, ['exec'], { env: options.env, stdio: 'ignore' });
-  assert.ok(await waitFor(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').trim() !== '', 10_000));
-  const commandPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+  let result: { code: number | null; signal: NodeJS.Signals | null } | Error | undefined;
+  launcher.once('error', (error) => { result = error; });
+  launcher.once('close', (code, signal) => { result = { code, signal }; });
+  let owned: TestEntry[] = [];
+  t.after(async () => {
+    try {
+      if (!result) {
+        launcher.kill('SIGTERM');
+        if (!await waitFor(() => Boolean(result), 4_000)) {
+          launcher.kill('SIGKILL');
+          assert.ok(await waitFor(() => Boolean(result), 1_000), 'could not reap the launcher');
+        }
+      }
+    } finally {
+      try {
+        for (const processEntry of owned) {
+          if (isSameLiveProcess(processEntry)) {
+            try {
+              process.kill(processEntry.pid, 'SIGKILL');
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+            }
+          }
+        }
+        assert.ok(await waitFor(() => owned.every((row) => !isSameLiveProcess(row)), 1_000),
+          'could not clean up the fixture');
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    }
+  });
 
-  // Precondition: the command really is outside the launcher's group, like a Codex command.
-  const groups = parseProcessTable(execFileSync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,command='], { encoding: 'utf8' }));
-  const commandGroup = groups.find((entry) => entry.pid === commandPid)?.pgid;
-  const launcherGroup = groups.find((entry) => entry.pid === launcher.pid)?.pgid;
-  assert.ok(commandGroup && launcherGroup && commandGroup !== launcherGroup);
+  assert.ok(await waitFor(() => Boolean(readReady() || result), 5_000), 'fixture did not start');
+  const ready = readReady();
+  assert.ok(ready, 'launcher exited before the fixture was ready');
+  const table = processTable();
+  const cli = table.find((row) => row.pid === ready.cli && row.ppid === launcher.pid);
+  const command = table.find((row) => row.pid === ready.command && row.ppid === ready.cli);
+  owned = [command, cli].filter((row): row is TestEntry => row !== undefined);
 
-  const exited = new Promise((resolve) => launcher.on('exit', (code, signal) => resolve({ code, signal })));
+  const launcherGroup = table.find((row) => row.pid === launcher.pid)?.pgid;
+  assert.ok(cli && command && launcherGroup && command.pgid === command.pid && command.pgid !== launcherGroup);
   launcher.kill('SIGTERM'); // what the SDK does on abort
-  assert.ok(await waitFor(() => !isAlive(commandPid), 5_000), 'the command was left running');
-  assert.deepEqual(await exited, { code: 143, signal: null });
+  assert.ok(await waitFor(() => !isSameLiveProcess(command), 5_000), 'the command was left running');
+  assert.ok(await waitFor(() => Boolean(result), 5_000), 'the launcher did not exit');
+  assert.deepEqual(result, { code: 143, signal: null });
 });
