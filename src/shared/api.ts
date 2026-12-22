@@ -457,7 +457,7 @@ export const api = {
       model?: unknown;
       effort?: unknown;
       permissionMode?: unknown;
-    }) => post('/api/providers/sessions', payload),
+    }, options: ApiRequestOptions = {}) => post('/api/providers/sessions', payload, options),
     sessionMessages: (
       sessionId: string,
       pagination: { limit?: number | null; offset?: number } = {},

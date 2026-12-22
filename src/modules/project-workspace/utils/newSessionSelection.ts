@@ -32,9 +32,12 @@ const isListedModel = async (provider: LLMProvider, model: string): Promise<bool
 };
 
 const readProjectSelection = async (provider: LLMProvider, projectPath: string): Promise<NewSessionSelection> => {
-  const response = await withDeadline(api.providers.projectSelection(provider, projectPath), SELECTION_DEADLINE_MS);
-  if (!response.ok) return {};
-  const { data } = (await response.json()) as ProjectSelectionBody;
+  // Reading the body is inside the deadline too: headers can arrive while the body never does.
+  const read = async (): Promise<ProjectSelectionBody> => {
+    const response = await api.providers.projectSelection(provider, projectPath);
+    return response.ok ? ((await response.json()) as ProjectSelectionBody) : {};
+  };
+  const { data } = await withDeadline(read(), SELECTION_DEADLINE_MS);
   const selection: NewSessionSelection = {};
   if (data?.permissionMode) selection.permissionMode = data.permissionMode;
   if (!data?.model) return selection;

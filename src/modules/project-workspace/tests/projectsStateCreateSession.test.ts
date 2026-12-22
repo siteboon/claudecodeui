@@ -120,6 +120,8 @@ test('a create that never answers releases the lock and shows the blank view', a
   act(() => { pending = result.current.handleCreateSession(project); });
   await act(async () => { await vi.advanceTimersByTimeAsync(20_000); await pending; });
   assert.deepEqual(navigate.mock.calls, [['/']]);
+  // The request itself is cancelled, not only given up on.
+  assert.equal((mocks.createSession.mock.calls[0][1] as { signal: AbortSignal }).signal.aborted, true);
 
   act(() => { void result.current.handleCreateSession(project); });
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });

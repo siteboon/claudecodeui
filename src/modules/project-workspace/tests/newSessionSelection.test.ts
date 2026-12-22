@@ -49,3 +49,14 @@ test('a selection that never answers is given up after its deadline', async () =
   assert.deepEqual(await selection, {});
   vi.useRealTimers();
 });
+
+test('a selection whose body never arrives is given up too', async () => {
+  vi.useFakeTimers();
+  mocks.projectSelection.mockResolvedValue({ ok: true, json: () => new Promise(() => undefined) });
+
+  const selection = loadNewSessionSelection('claude', '/alpha');
+  await vi.advanceTimersByTimeAsync(5_000);
+
+  assert.deepEqual(await selection, {});
+  vi.useRealTimers();
+});

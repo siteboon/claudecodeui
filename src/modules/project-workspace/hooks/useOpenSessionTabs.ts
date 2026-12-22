@@ -142,10 +142,10 @@ export function useOpenSessionTabs({
   const closeTabs = useCallback((tabIds: string[], activeTabId: string | null) => {
     const current = tabsRef.current;
     const closing = new Set(tabIds);
-    const remaining = current.filter((tab) => !closing.has(tab.id));
-    if (remaining.length === current.length) return null;
-
-    setTabs(remaining);
+    // An updater, so a tab another update is adding in the same render survives. The ref only serves to pick
+    // the tab to show next.
+    setTabs((latest) => (latest.some((tab) => closing.has(tab.id)) ? latest.filter((tab) => !closing.has(tab.id)) : latest));
+    if (!current.some((tab) => closing.has(tab.id))) return null;
     if (!activeTabId || !closing.has(activeTabId)) return null;
 
     // Prefer the nearest surviving tab of the same project to the right of the active one, else the nearest to its left.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
 import { api } from '@/shared/api';
@@ -1128,10 +1128,11 @@ export function useProjectsState({
     newSessionTrigger,
     activeTab,
   ]);
-  const navigationRef = useRef({ whereabouts, generation: 0 });
-  if (navigationRef.current.whereabouts !== whereabouts) {
-    navigationRef.current = { whereabouts, generation: navigationRef.current.generation + 1 };
-  }
+  const navigationGenerationRef = useRef(0);
+  // Advances on commit only, so a render React throws away does not count as a move.
+  useLayoutEffect(() => {
+    navigationGenerationRef.current += 1;
+  }, [whereabouts]);
   // One create at a time: a second click while the first is in flight would leave one of the two without its tab.
   const isCreatingSessionRef = useRef(false);
 
@@ -1145,19 +1146,21 @@ export function useProjectsState({
         return;
       }
       isCreatingSessionRef.current = true;
-      const generationAtStart = navigationRef.current.generation;
+      const generationAtStart = navigationGenerationRef.current;
       const provider = readSelectedProvider();
       const projectPath = project.fullPath || project.path || '';
+      // Lets the deadline cancel the request itself rather than only stop waiting for it.
+      const abort = new AbortController();
       try {
         const selection = await loadNewSessionSelection(provider, projectPath);
-        const response = await withDeadline(
-          api.providers.createSession({ provider, projectPath, ...selection }),
-          CREATE_SESSION_DEADLINE_MS,
-        );
-        if (!response.ok) {
-          throw new Error(`Failed to create session (${response.status})`);
-        }
-        const body = await response.json();
+        const create = async () => {
+          const response = await api.providers.createSession({ provider, projectPath, ...selection }, { signal: abort.signal });
+          if (!response.ok) {
+            throw new Error(`Failed to create session (${response.status})`);
+          }
+          return response.json();
+        };
+        const body = await withDeadline(create(), CREATE_SESSION_DEADLINE_MS);
         const createdSessionId: unknown = body?.data?.sessionId;
         if (typeof createdSessionId !== 'string' || !createdSessionId) {
           throw new Error('No session id returned.');
@@ -1165,7 +1168,7 @@ export function useProjectsState({
         const createdName: unknown = body?.data?.sessionName;
 
         // The user picked something else meanwhile: list the new session, but leave them where they are.
-        const hasMovedOn = navigationRef.current.generation !== generationAtStart;
+        const hasMovedOn = navigationGenerationRef.current !== generationAtStart;
         registerOptimisticSession({
           sessionId: createdSessionId,
           provider,
@@ -1185,8 +1188,9 @@ export function useProjectsState({
           setSidebarOpen(false);
         }
       } catch (error) {
+        abort.abort();
         console.error('[Workspace] Could not create a session, showing the blank new-session view:', error);
-        if (navigationRef.current.generation === generationAtStart) {
+        if (navigationGenerationRef.current === generationAtStart) {
           handleNewSession(project);
         }
       } finally {

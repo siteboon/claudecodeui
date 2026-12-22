@@ -332,3 +332,15 @@ test('a rename finished from the keyboard puts the focus back on the tab', () =>
     assert.equal(document.activeElement, screen.getByRole('tab'));
   }
 });
+
+test('a removal committing with a new selection does not drop the tab being added', () => {
+  const hook = renderTabs({ selectedProject: project, selected: null });
+  act(() => hook.result.current.toggleSessionTab('gone', 'p1', 'Gone'));
+
+  act(() => {
+    hook.result.current.toggleSessionTab('added', 'p1', 'Added');
+    hook.result.current.closeTabs(['gone'], null);
+  });
+
+  assert.deepEqual(ids(hook.result.current.tabs), ['added']);
+});
