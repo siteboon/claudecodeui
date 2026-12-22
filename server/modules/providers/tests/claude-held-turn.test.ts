@@ -535,3 +535,24 @@ test('a process that never answers the permission mode does not keep the turn wa
     await assertNotSent(send('plan the next part', PLAN_OPTIONS), proc, processes, 400);
   });
 });
+
+test('a turn taken over while the finished agent reports back does not hold the process afterwards', async () => {
+  await withSession(async ({ processes, send }) => {
+    const { proc } = await holdWithAgent(send, processes);
+    // The last agent is done; its follow-up turn is still going.
+    proc.emit(taskDone());
+    proc.emit(init());
+    proc.emit(text('agent reported'));
+    await settle();
+
+    const second = send('thanks, and now?');
+    await waitFor(() => proc.stdin.length === 2);
+    proc.emit(result());
+    proc.emit(init());
+    proc.emit(echo(proc.stdin[1]));
+    proc.emit(result());
+    await waitFor(() => second.resolved());
+    await settle();
+    assert.equal(proc.released(), true, 'nothing is outstanding');
+  });
+});
