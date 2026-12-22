@@ -59,10 +59,17 @@ function findRenderedMessageElement(
       continue;
     }
     if (candidateTimestamp === targetTimestamp) {
+      // A folded step only has a lightweight anchor. Open the group and let
+      // the caller's next attempt scroll to the actual row after React mounts it.
+      if (candidate.hasAttribute('data-activity-anchor')) {
+        const group = candidate.closest('details');
+        if (group) group.open = true;
+        return null;
+      }
       return candidate;
     }
 
-    if (!allowNearest) {
+    if (!allowNearest || candidate.hasAttribute('data-activity-anchor')) {
       continue;
     }
 

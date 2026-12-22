@@ -1,18 +1,21 @@
 import { useTranslation } from 'react-i18next';
-import { memo, useCallback, useMemo } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 
 import type { BackgroundTaskSummary,
   ChatMessage,
   Project,
   ProjectSession,
+  ToolGroupItem,
   LLMProvider,
   ProviderModelActions,
   ProviderModelsDefinition,
   QuoteReference } from '@/shared/types';
 import { getIntrinsicMessageKey } from '@/modules/chat/utils/messageKeys';
-import { groupConsecutiveTools, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
+import { groupTranscriptActivity, isToolGroupItem, locateLiveTurn } from '@/modules/chat/utils/toolGrouping';
+import type { LiveTurnAnchor } from '@/modules/chat/utils/toolGrouping';
 import { useLazyRowObserver } from '@/modules/chat/hooks/useLazyRowObserver';
+import { ChatActivityGroup } from '@/modules/chat/transcript/ChatActivityGroup';
 import LazyMessageRow from '@/modules/chat/transcript/LazyMessageRow';
 import MessageComponent from '@/modules/chat/transcript/MessageComponent';
 import ProviderSelectionEmptyState from '@/modules/chat/transcript/ProviderSelectionEmptyState';
@@ -159,9 +162,29 @@ function ChatMessagesPane({
 }: ChatMessagesPaneProps) {
   const { t } = useTranslation('chat');
   const lazyRows = useLazyRowObserver(scrollContainerRef);
+  // Where the run in progress started, kept across renders so prompts steered
+  // into it don't fold what it already did. Cleared when the run ends; ignored
+  // when the pane shows another session.
+  const sessionId = selectedSession?.id || currentSessionId;
+  const [liveTurn, setLiveTurn] = useState<{ sessionId: string | null; anchor: LiveTurnAnchor | null } | null>(null);
+  const live = useMemo(
+    () => (isProcessing
+      ? locateLiveTurn(visibleMessages, liveTurn?.sessionId === sessionId ? liveTurn.anchor : null)
+      : null),
+    [isProcessing, visibleMessages, liveTurn, sessionId],
+  );
+  useLayoutEffect(() => {
+    const next = live ? { sessionId, anchor: live.anchor } : null;
+    const unchanged = next === null
+      ? liveTurn === null
+      : liveTurn?.sessionId === next.sessionId
+        && liveTurn.anchor?.prompt === next.anchor?.prompt
+        && liveTurn.anchor?.promptsAfter === next.anchor?.promptsAfter;
+    if (!unchanged) setLiveTurn(next);
+  }, [live, liveTurn, sessionId]);
   const groupedVisibleMessages = useMemo(
-    () => groupConsecutiveTools(visibleMessages, Boolean(showThinking)),
-    [visibleMessages, showThinking],
+    () => groupTranscriptActivity(visibleMessages, Boolean(showThinking), live?.start),
+    [visibleMessages, showThinking, live],
   );
 
   // Stable, deterministic keys for the messages rendered this pass.
@@ -180,21 +203,70 @@ function ChatMessagesPane({
       occurrences.set(intrinsicKey, seen + 1);
       keys.set(message, seen === 0 ? intrinsicKey : `${intrinsicKey}__${seen}`);
     };
-    for (const item of groupedVisibleMessages) {
-      if (isToolGroupItem(item)) {
-        item.messages.forEach(assign);
-      } else {
-        assign(item);
-      }
-    }
+    visibleMessages.forEach(assign);
     return keys;
-  }, [groupedVisibleMessages]);
+  }, [visibleMessages]);
 
   const getMessageKey = useCallback(
     (message: ChatMessage) =>
       messageKeyMap.get(message) ?? getIntrinsicMessageKey(message) ?? 'message-generated',
     [messageKeyMap],
   );
+
+  function renderRow(item: ChatMessage | ToolGroupItem, previous: ChatMessage | null, initiallyNearViewport: boolean) {
+    if (isToolGroupItem(item)) {
+      return (
+        <LazyMessageRow
+          key={`tool-group-${getMessageKey(item.messages[0])}`}
+          lazyRows={lazyRows}
+          timestamp={item.timestamp}
+          initiallyNearViewport={initiallyNearViewport}
+        >
+          <ToolGroupContainer
+            group={item}
+            prevMessage={previous}
+            createDiff={createDiff}
+            getMessageKey={getGroupedMessageKey}
+            onFileOpen={onFileOpen}
+            onShowSettings={onShowSettings}
+            onGrantToolPermission={onGrantToolPermission}
+            showRawParameters={showRawParameters}
+            showThinking={showThinking}
+            selectedProject={selectedProject}
+            provider={provider}
+          />
+        </LazyMessageRow>
+      );
+    }
+
+    return (
+      <LazyMessageRow
+        key={getMessageKey(item)}
+        lazyRows={lazyRows}
+        timestamp={item.timestamp}
+        initiallyNearViewport={initiallyNearViewport}
+        // A side question's answer is the bottom half of the aside
+        // its question row starts, so the list's gap goes.
+        className={item.sideQuestion && item.type === 'assistant' ? '!mt-0' : undefined}
+      >
+        <MessageComponent
+          message={item}
+          prevMessage={previous}
+          createDiff={createDiff}
+          onFileOpen={onFileOpen}
+          onShowSettings={onShowSettings}
+          onGrantToolPermission={onGrantToolPermission}
+          showRawParameters={showRawParameters}
+          showThinking={showThinking}
+          selectedProject={selectedProject}
+          provider={provider}
+          onEditMessage={onEditMessage}
+          onForkFromMessage={onForkFromMessage}
+          onOpenQuoteSource={onOpenQuoteSource}
+        />
+      </LazyMessageRow>
+    );
+  }
 
   return (
     <div
@@ -314,64 +386,21 @@ function ChatMessagesPane({
               // start as placeholders and mount when scrolled toward.
               const initiallyNearViewport = index >= rowCount - INITIAL_MOUNTED_TAIL_ROWS;
 
-              if (isToolGroupItem(item)) {
-                const groupPrevMessage = prevMessage;
-                prevMessage = item.messages[item.messages.length - 1] || prevMessage;
-
+              const previous = prevMessage;
+              if (Array.isArray(item)) {
+                prevMessage = item[item.length - 1];
                 return (
-                  <LazyMessageRow
-                    key={`tool-group-${getMessageKey(item.messages[0])}`}
-                    lazyRows={lazyRows}
-                    timestamp={item.timestamp}
-                    initiallyNearViewport={initiallyNearViewport}
-                  >
-                    <ToolGroupContainer
-                      group={item}
-                      prevMessage={groupPrevMessage}
-                      createDiff={createDiff}
-                      getMessageKey={getGroupedMessageKey}
-                      onFileOpen={onFileOpen}
-                      onShowSettings={onShowSettings}
-                      onGrantToolPermission={onGrantToolPermission}
-                      showRawParameters={showRawParameters}
-                      showThinking={showThinking}
-                      selectedProject={selectedProject}
-                      provider={provider}
-                    />
-                  </LazyMessageRow>
+                  <ChatActivityGroup
+                    key={`activity-${selectedSession?.id || currentSessionId}-${getMessageKey(item[0])}`}
+                    steps={item}
+                    renderSteps={() => item.map((step, stepIndex) =>
+                      renderRow(step, stepIndex ? item[stepIndex - 1] : previous, stepIndex < INITIAL_MOUNTED_TAIL_ROWS)
+                    )}
+                  />
                 );
               }
-
-              const messagePrevMessage = prevMessage;
-              prevMessage = item;
-
-              return (
-                <LazyMessageRow
-                  key={getMessageKey(item)}
-                  lazyRows={lazyRows}
-                  timestamp={item.timestamp}
-                  initiallyNearViewport={initiallyNearViewport}
-                  // A side question's answer is the bottom half of the aside
-                  // its question row starts, so the list's gap goes.
-                  className={item.sideQuestion && item.type === 'assistant' ? '!mt-0' : undefined}
-                >
-                  <MessageComponent
-                    message={item}
-                    prevMessage={messagePrevMessage}
-                    createDiff={createDiff}
-                    onFileOpen={onFileOpen}
-                    onShowSettings={onShowSettings}
-                    onGrantToolPermission={onGrantToolPermission}
-                    showRawParameters={showRawParameters}
-                    showThinking={showThinking}
-                    selectedProject={selectedProject}
-                    provider={provider}
-                    onEditMessage={onEditMessage}
-                    onForkFromMessage={onForkFromMessage}
-                    onOpenQuoteSource={onOpenQuoteSource}
-                  />
-                </LazyMessageRow>
-              );
+              prevMessage = isToolGroupItem(item) ? item.messages[item.messages.length - 1] : item;
+              return renderRow(item, previous, initiallyNearViewport);
             });
           })()}
         </>
