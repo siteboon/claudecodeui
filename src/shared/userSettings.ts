@@ -87,6 +87,9 @@ let preferences: PreferenceRecord = {};
 let pendingServerWrites: PreferenceRecord = {};
 let serverWriteTimer: ReturnType<typeof setTimeout> | null = null;
 let hasHydrated = false;
+let pendingHydration: Promise<void> | null = null;
+/** Bumped on sign-out, so a load started for the previous user is ignored when it answers. */
+let signInGeneration = 0;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => (
   Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -284,22 +287,46 @@ function readLegacyCodeEditorSettings(): unknown {
  * Called once the user is authenticated. Any key the server has never seen is
  * seeded from wherever it used to live in localStorage and pushed up, so the
  * settings an existing install already had survive the move.
+ *
+ * Callers that ask while a load is running share it: a second request answering
+ * after the first would replace edits the user made in between.
  */
-export async function hydrateUserPreferences(): Promise<void> {
+export function hydrateUserPreferences(): Promise<void> {
+  if (pendingHydration) {
+    return pendingHydration;
+  }
+  const hydration = loadServerPreferences(signInGeneration).finally(() => {
+    if (pendingHydration === hydration) {
+      pendingHydration = null;
+    }
+  });
+  pendingHydration = hydration;
+  return hydration;
+}
+
+async function loadServerPreferences(generation: number): Promise<void> {
   let serverPreferences: PreferenceRecord = {};
 
   try {
     const response = await api.user.preferences();
-    if (response.ok) {
-      const payload = (await response.json()) as { preferences?: unknown };
-      if (isRecord(payload.preferences)) {
-        serverPreferences = payload.preferences as PreferenceRecord;
-      }
+    if (!response.ok) {
+      // Not an answer about the preferences: keep the mirror and stay unhydrated so it can be tried again.
+      console.error('Failed to load user preferences:', response.status);
+      return;
+    }
+    const payload = (await response.json()) as { preferences?: unknown };
+    if (isRecord(payload.preferences)) {
+      serverPreferences = payload.preferences as PreferenceRecord;
     }
   } catch (error) {
     // Keep whatever the mirror holds; an offline load must still render the
     // user's own theme and language rather than snapping back to defaults.
     console.error('Failed to load user preferences:', error);
+    return;
+  }
+
+  // The user signed out while this was loading: the answer belongs to them, not to whoever is here now.
+  if (generation !== signInGeneration) {
     return;
   }
 
@@ -347,6 +374,8 @@ export function hasHydratedUserPreferences(): boolean {
  * this device does not start out looking at the previous user's settings.
  */
 export function resetUserPreferences(): void {
+  signInGeneration += 1;
+  pendingHydration = null;
   preferences = {};
   pendingServerWrites = {};
   hasHydrated = false;

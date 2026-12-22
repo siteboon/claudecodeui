@@ -153,7 +153,8 @@ export default function SidebarProjectList({
                 key={project.projectId}
                 // The whole project row can be grabbed, so clicking, renaming and starring work as before (a drag only
                 // starts once the pointer moves). Its sticky header gets room on the right for the three-dot hint.
-                draggable={canReorder && renamingProject === null}
+                // Off while this project or one of its sessions is renamed, so selecting text does not drag the project.
+                draggable={canReorder && renamingProject === null && renamingSession === null}
                 aria-keyshortcuts={canReorder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
                 onKeyDown={(event) => moveByKeyboard(event, project.projectId, project.displayName || project.projectId)}
                 onDragStart={(event) => {
