@@ -165,3 +165,34 @@ test('a retained run\'s eviction timer cannot evict the session\'s next run earl
     mock.timers.reset();
   }
 });
+
+test('Codex subscriptions report the current retry even when the cursor skips the entire run', async () => {
+  await withIsolatedDatabase(async () => {
+    const connection = createFakeSocket();
+    const run = chatRunRegistry.startRun({
+      appSessionId: SESSION_ID, provider: 'codex', providerSessionId: 'native-2',
+      connection: connection as never, userId: 1,
+    });
+    assert.ok(run);
+    const tab = createFakeSocket();
+    handleChatConnection(tab as never, { user: { id: 1 } } as never, {
+      runtime: { hasBackgroundWork: () => false, getPendingApprovalsForSession: () => [] } as never,
+    });
+    const subscribe = async () => {
+      tab.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: SESSION_ID, lastSeq: 42 }] }));
+      await settle();
+      return tab.frames.at(-1);
+    };
+    run.writer.send({ kind: 'status', provider: 'codex', text: 'Reconnecting 1/5', statusDetail: 'Network' });
+    assert.equal(connection.frames.at(-1)?.runStartedAt, run.startedAt);
+    const retry = await subscribe();
+    assert.equal(retry?.kind, 'chat_subscribed');
+    assert.equal(retry?.runStartedAt, run.startedAt);
+    assert.equal(retry?.statusText, 'Reconnecting 1/5');
+    assert.equal(retry?.statusDetail, 'Network');
+    run.writer.send({ kind: 'status', provider: 'codex', clearStatus: true });
+    const cleared = await subscribe();
+    assert.equal(cleared?.statusText, null);
+    assert.equal(cleared?.statusDetail, undefined);
+  });
+});
