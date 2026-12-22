@@ -68,6 +68,11 @@ async function sendClaimedQueuedMessage(
       userId: candidate.userId,
       content: message.content,
       options: { ...message.options, attachments: message.attachments },
+      // Before the run ends: its end would send a message queued meanwhile first.
+      onNotSent: () => {
+        sessionsHeldBack.add(candidate.sessionId);
+        sessionDraftsDb.restoreQueuedMessage(candidate);
+      },
     },
     { runtime },
   );
@@ -75,11 +80,6 @@ async function sendClaimedQueuedMessage(
   // The registry check and run reservation are separate operations. If a run
   // wins that tiny race, put the turn back so the next poll tries again.
   if (!result.started && result.error === 'A run was already in progress for this session.') {
-    sessionDraftsDb.restoreQueuedMessage(candidate);
-    return;
-  }
-  if (result.notSent) {
-    sessionsHeldBack.add(candidate.sessionId);
     sessionDraftsDb.restoreQueuedMessage(candidate);
     return;
   }
