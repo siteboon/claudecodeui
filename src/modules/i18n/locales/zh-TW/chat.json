@@ -283,6 +283,14 @@
     "forkFromHere": "從此處分支",
     "answeredBy": "由 {{model}} 回答"
   },
+  "quote": {
+    "reply": "在回覆中引用",
+    "replyInNewSession": "在新工作階段中引用",
+    "copy": "複製",
+    "menuLabel": "所選文字的動作",
+    "goToSource": "前往被引用的訊息",
+    "untitledSource": "先前的工作階段"
+  },
   "composer": {
     "permissionHeading": "如何核准 {{provider}} 的操作？",
     "permissionCycleHint": "在輸入框中按 Tab 切換模式",

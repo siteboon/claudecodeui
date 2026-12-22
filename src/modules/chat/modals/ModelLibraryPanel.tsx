@@ -206,8 +206,9 @@ export default function ModelLibraryPanel({
       setError(t('chat:misc.enterModelInfo'));
       return;
     }
-    if (/\s/.test(normalizedId)) {
-      setError('Model IDs cannot contain spaces.');
+    // Same rule as the server: some gateways name models with spaces.
+    if (/[^\S ]/.test(normalizedId)) {
+      setError('Model IDs cannot contain line breaks or tabs.');
       return;
     }
 
@@ -362,7 +363,7 @@ export default function ModelLibraryPanel({
             className="mt-1.5 h-10 rounded-xl bg-background font-mono"
           />
           <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground">
-            Use the exact identifier accepted by the provider CLI. IDs cannot contain spaces.
+            Use the exact identifier accepted by the provider CLI.
           </p>
 
           {providerEffortLevels.length > 0 && (

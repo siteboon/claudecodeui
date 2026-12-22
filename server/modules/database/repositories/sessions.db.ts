@@ -10,6 +10,8 @@ type SessionRow = {
   project_path: string | null;
   jsonl_path: string | null;
   custom_name: string | null;
+  /** 1 while `custom_name` is still the placeholder made from the first message. */
+  name_is_provisional: number;
   /** Model this session runs with; NULL until the app records one for it. */
   model: string | null;
   /** Reasoning effort this session runs with; NULL until the app records one. */
@@ -41,7 +43,7 @@ function preservePinsOnReplacement(sourceId: string, targetId: string, replace: 
 }
 
 const SESSION_ROW_COLUMNS =
-  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, model, effort, permission_mode, forked_from_session_id, isArchived, created_at, updated_at';
+  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, name_is_provisional, model, effort, permission_mode, forked_from_session_id, isArchived, created_at, updated_at';
 
 const SQLITE_UTC_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 
@@ -188,13 +190,15 @@ export const sessionsDb = {
    * `session_id` is the stable app-facing id, while `provider_session_id`
    * stays NULL until the provider runtime announces its own id and
    * `assignProviderSessionId` records the mapping. `customName` is derived
-   * from the first visible CloudCLI message by the sessions service.
+   * from the first visible CloudCLI message by the sessions service, which
+   * passes `nameIsProvisional` so the provider's own title may replace it.
    */
   createAppSession(
     sessionId: string,
     provider: string,
     projectPath: string,
     customName?: string,
+    nameIsProvisional = false,
   ): string {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPathForProvider(provider, projectPath);
@@ -202,9 +206,9 @@ export const sessionsDb = {
     projectsDb.createProjectPath(normalizedProjectPath);
 
     db.prepare(
-      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, isArchived, created_at, updated_at)
-       VALUES (?, ?, NULL, ?, ?, NULL, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
-    ).run(sessionId, provider, customName ?? null, normalizedProjectPath);
+      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, name_is_provisional, project_path, jsonl_path, isArchived, created_at, updated_at)
+       VALUES (?, ?, NULL, ?, ?, ?, NULL, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+    ).run(sessionId, provider, customName ?? null, nameIsProvisional ? 1 : 0, normalizedProjectPath);
 
     return sessionId;
   },
@@ -602,13 +606,38 @@ export const sessionsDb = {
     return row ?? null;
   },
 
+  /**
+   * Sets a name somebody chose. It is final: the provider's title no longer
+   * replaces it.
+   */
   updateSessionCustomName(sessionId: string, customName: string): void {
     const db = getConnection();
     db.prepare(
       `UPDATE sessions
-       SET custom_name = ?
+       SET custom_name = ?, name_is_provisional = 0
        WHERE session_id = ?`
     ).run(customName, sessionId);
+  },
+
+  /**
+   * Replaces a placeholder name with the title the provider gave the session.
+   *
+   * Only a row whose name is still provisional changes, and only once, so a
+   * name the user typed is never overwritten. The session must still belong
+   * to `providerSessionId`: the title is read from that transcript, and the
+   * chat may have been cleared while it was being read. Returns whether the
+   * name changed.
+   * Used by the Claude session synchronizer.
+   */
+  adoptProviderSessionTitle(sessionId: string, providerSessionId: string, title: string): boolean {
+    const db = getConnection();
+    const result = db.prepare(
+      `UPDATE sessions
+       SET custom_name = ?, name_is_provisional = 0
+       WHERE session_id = ? AND provider_session_id = ? AND name_is_provisional = 1`
+    ).run(title, sessionId, providerSessionId);
+
+    return result.changes > 0;
   },
 
   getSessionById(sessionId: string): SessionRow | null {

@@ -83,12 +83,14 @@ export default function TerminalShortcutsPanel({
     try {
       const text = await navigator.clipboard.readText();
       if (text.length > 0) {
-        sendInput(text);
+        // Through xterm, like the keyboard paste: sent as plain input, every
+        // line of a multi-line paste would be entered on its own.
+        terminalRef.current?.paste(text);
       }
     } catch {
       // Ignore clipboard permission errors.
     }
-  }, [sendInput]);
+  }, [terminalRef]);
 
   const handleKeyPress = useCallback(
     (seq: string) => {

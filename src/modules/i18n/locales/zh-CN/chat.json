@@ -309,6 +309,14 @@
     "forkFromHere": "从此处派生",
     "answeredBy": "由 {{model}} 回答"
   },
+  "quote": {
+    "reply": "在回复中引用",
+    "replyInNewSession": "在新会话中引用",
+    "copy": "复制",
+    "menuLabel": "所选文本操作",
+    "goToSource": "跳转到被引用的消息",
+    "untitledSource": "之前的会话"
+  },
   "composer": {
     "permissionHeading": "如何批准 {{provider}} 的操作？",
     "permissionCycleHint": "在输入框中按 Tab 切换模式",
@@ -494,6 +502,7 @@
     "clearContextConfirm": "清空此会话的上下文？聊天记录会保留，但下一条消息将不再携带之前的上下文。",
     "clearContextEmpty": "上下文已经是空的。",
     "clearContextFailed": "无法清空上下文：{{message}}",
+    "forkFailed": "无法从这条消息派生：{{message}}",
     "clearContextUnsupported": "此供应商不支持清空上下文。",
     "compactionSummary": "完整摘要",
     "expandImage": "展开 {{name}}",
