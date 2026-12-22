@@ -182,7 +182,10 @@ export default function ShellFileUploadButton({
       {toast &&
         createPortal(
           toast.status === 'error' ? (
-            <div role="alert" className={`${TOAST_CLASS} flex items-start gap-2 border-red-700 bg-red-600 text-white`}>
+            <div
+              role="alert"
+              className={`${TOAST_CLASS} flex items-start gap-2 border-red-700 bg-red-600 text-white ${toast.paths ? '' : 'pointer-events-none'}`}
+            >
               <div className="min-w-0 flex-1 break-words">
                 {toast.message}
                 {toast.paths && (
@@ -203,10 +206,12 @@ export default function ShellFileUploadButton({
               )}
             </div>
           ) : (
-            <div role="status" className={`${TOAST_CLASS} border-border bg-card text-foreground`}>
+            // Lets taps through, since on a phone it covers the tabs and the shell header.
+            <div role="status" className={`${TOAST_CLASS} pointer-events-none border-border bg-card text-foreground`}>
               <div className="flex items-center justify-between gap-3">
                 <span className="truncate font-medium">{toast.summary}</span>
-                <span className="shrink-0 tabular-nums text-muted-foreground">
+                {/* Hidden while it counts: as part of the live region every step would be announced. */}
+                <span className="shrink-0 tabular-nums text-muted-foreground" aria-hidden={toast.status === 'uploading'}>
                   {toast.status === 'done' ? t('terminalShortcuts.uploadFileDone') : `${toast.progress}%`}
                 </span>
               </div>

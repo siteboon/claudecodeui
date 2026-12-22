@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Terminal } from '@xterm/xterm';
 
@@ -75,6 +75,10 @@ describe('ShellFileUploadButton', () => {
     expect(screen.getByRole('progressbar', { name: 'notes.pdf' }).getAttribute('aria-valuenow')).toBe('40');
     const status = screen.getByRole('status');
     expect(status.textContent).toContain('notes.pdf');
+    // A live region: each percentage step would be announced.
+    expect(within(status).getByText('40%').getAttribute('aria-hidden')).toBe('true');
+    // It covers controls on a phone.
+    expect(status.className).toContain('pointer-events-none');
     resolve(json({ attachments: [{ path: '/a/1.pdf' }] }));
     await waitFor(() => expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100'));
     expect(screen.getByRole('status').textContent).toContain('terminalShortcuts.uploadFileDone');
