@@ -34,6 +34,12 @@ let startedRuntime: ProviderRuntimeGateway | null = null;
  * those sends finish, so they neither overtake nor interrupt them.
  */
 const sessionsSending = new Set<string>();
+/**
+ * Sessions whose queued turn failed before the provider got it. It is queued
+ * again, but waits until it can start without stopping work, or it would fail
+ * the same way on every poll.
+ */
+const sessionsHeldBack = new Set<string>();
 
 function readOptions(raw: string): Record<string, unknown> {
   try {
@@ -72,6 +78,11 @@ async function sendClaimedQueuedMessage(
     sessionDraftsDb.restoreQueuedMessage(candidate);
     return;
   }
+  if (result.notSent) {
+    sessionsHeldBack.add(candidate.sessionId);
+    sessionDraftsDb.restoreQueuedMessage(candidate);
+    return;
+  }
   sessionDraftsDb.deleteEmptyDraft(candidate.userId, candidate.sessionId);
 }
 
@@ -97,8 +108,11 @@ function isSessionBusy(sessionId: string, runtime: ProviderRuntimeGateway): bool
  */
 function queuedTurnHasToWait(candidate: QueuedSessionMessageRecord, runtime: ProviderRuntimeGateway): boolean {
   const message = readQueuedChatMessage(candidate.queuedMessage);
-  if (message?.options?.joinHeldWork !== true) {
-    return isSessionBusy(candidate.sessionId, runtime);
+  if (message?.options?.joinHeldWork !== true && isSessionBusy(candidate.sessionId, runtime)) {
+    return true;
+  }
+  if (!message || (message.options?.joinHeldWork !== true && !sessionsHeldBack.has(candidate.sessionId))) {
+    return false;
   }
   return chatRunRegistry.isProcessing(candidate.sessionId)
     || sessionsSending.has(candidate.sessionId)
@@ -130,6 +144,7 @@ export async function dispatchQueuedMessages(
       return;
     }
     claimed += 1;
+    sessionsHeldBack.delete(candidate.sessionId);
     await sendClaimedQueuedMessage(candidate, runtime);
   }));
 
