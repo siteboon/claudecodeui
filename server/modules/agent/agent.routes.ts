@@ -19,13 +19,14 @@ const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode'];
  *   - codex: `acceptEdits` runs in the `workspace-write` sandbox without approval requests. Codex `default` is not
  *     offered: the Codex runtime cannot surface approval requests (see mapPermissionModeToCodexOptions), so a
  *     request for approval could never be answered;
- *   - opencode: `default` asks in the session's tab;
+ *   - opencode: `default` asks in the session's tab, `acceptEdits` approves file edits once and `plan` runs
+ *     OpenCode's plan agent;
  *   - cursor: its CLI cannot ask, so bypass is the only mode.
  */
 export const AGENT_PERMISSION_MODES: Readonly<Record<string, readonly string[]>> = {
   claude: ['bypassPermissions', 'default', 'acceptEdits', 'plan'],
   codex: ['bypassPermissions', 'acceptEdits'],
-  opencode: ['bypassPermissions', 'default'],
+  opencode: ['bypassPermissions', 'default', 'acceptEdits', 'plan'],
   cursor: ['bypassPermissions'],
 };
 
