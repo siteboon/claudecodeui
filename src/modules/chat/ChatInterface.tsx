@@ -520,16 +520,21 @@ function ChatInterface({
 
     try {
       const response = await api.forkSession(sourceSessionId, { upToAnchorId: anchorId });
-      const payload = await response.json();
+      const payload = await response.json().catch(() => null);
       const forkedSessionId = payload?.data?.sessionId;
       if (!response.ok || typeof forkedSessionId !== 'string') {
-        throw new Error(payload?.message || `HTTP ${response.status}`);
+        throw new Error(payload?.error?.message || payload?.message || `HTTP ${response.status}`);
       }
       onNavigateToSession?.(forkedSessionId);
     } catch (error) {
+      // A provider can refuse a fork, as Codex does for a turn it never
+      // finished. Nothing else changes on screen then, so the reason is said
+      // in the transcript instead of only in the console.
       console.error('Error forking session:', error);
+      const message = error instanceof Error ? error.message : String(error);
+      addMessage({ type: 'error', content: t('misc.forkFailed', { message }), timestamp: Date.now() });
     }
-  }, [onNavigateToSession, selectedSession?.id]);
+  }, [addMessage, onNavigateToSession, selectedSession?.id, t]);
 
   const boundScheduleSessionId = selectedSession?.id || currentSessionId || null;
   const scheduledSessionId = routeSessionId && routeSessionId !== boundScheduleSessionId ? null : boundScheduleSessionId;

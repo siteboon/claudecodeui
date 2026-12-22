@@ -493,6 +493,7 @@
     "clearContextConfirm": "このセッションのコンテキストをクリアしますか？会話はここに残りますが、次のメッセージは最初からになります。",
     "clearContextEmpty": "コンテキストはすでにクリアされています。",
     "clearContextFailed": "コンテキストをクリアできませんでした：{{message}}",
+    "forkFailed": "このメッセージから分岐できませんでした：{{message}}",
     "clearContextUnsupported": "このプロバイダーではコンテキストのクリアを利用できません。",
     "compactionSummary": "全文の要約",
     "expandImage": "{{name}} を拡大",
