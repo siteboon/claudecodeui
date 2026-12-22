@@ -131,6 +131,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- id mid-run, or equals \`session_id\` for sessions discovered on disk.
     provider_session_id TEXT,
     custom_name TEXT,
+    -- 1 while custom_name is still the placeholder CloudCLI made from the
+    -- first words of the first message. The provider's own title replaces a
+    -- placeholder once; a name the user typed is never replaced.
+    name_is_provisional BOOLEAN DEFAULT 0,
     project_path TEXT,
     jsonl_path TEXT,
     -- Model and reasoning effort this session runs with. Written when the user

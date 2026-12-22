@@ -10,14 +10,18 @@ import { MarkdownWorkspaceContext } from '@/modules/chat/context/MarkdownWorkspa
 import { TranscriptSessionContext } from '@/modules/chat/context/TranscriptSessionContext';
 import { SubagentChatContext } from '@/modules/chat/context/SubagentChatContext';
 import { api } from '@/shared/api';
+import { readDraftText, writeDraftText } from '@/shared/chatDrafts';
 import type {
   ChatMessage,
   LLMProvider,
   Project,
   ProjectSession,
+  QuoteReference,
   SessionEstablishedContext,
   SessionNavigationOptions,
 } from '@/shared/types';
+import { appendQuoteToDraft, buildQuoteBlock, setPendingQuoteJump } from '@/modules/chat/utils/quoteReply';
+import { useChatFontFamily } from '@/modules/chat/hooks/useChatFontFamily';
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
 import { useScheduledMessages } from '@/modules/chat/composer/useScheduledMessages';
 import { useChatSessionState } from '@/modules/chat/hooks/useChatSessionState';
@@ -43,6 +47,8 @@ type ChatInterfaceProps = {
   sendMessage: (message: unknown) => void;
   onFileOpen?: (filePath: string, diffInfo?: any) => void;
   onNavigateToSession?: (targetSessionId: string, options?: SessionNavigationOptions) => void;
+  /** Opens a blank new session in a project, as the sidebar's New Session does. */
+  onStartNewSession?: (project: Project) => void;
   onSessionEstablished?: (sessionId: string, context: SessionEstablishedContext) => void;
   onShowSettings?: () => void;
   showRawParameters?: boolean;
@@ -68,6 +74,7 @@ function ChatInterface({
   sendMessage,
   onFileOpen,
   onNavigateToSession,
+  onStartNewSession,
   onSessionEstablished,
   onShowSettings,
   showRawParameters,
@@ -79,6 +86,7 @@ function ChatInterface({
 }: ChatInterfaceProps) {
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
   const { subscribe, isConnected } = useWebSocket();
+  useChatFontFamily();
   const { t } = useTranslation('chat');
   const processingSessions = useProcessingSessions();
   const {
@@ -89,8 +97,10 @@ function ChatInterface({
   } = useSessionProtectionActions();
 
   const sessionStore = useSessionStore();
-  const streamTimerRef = useRef<number | null>(null);
-  const accumulatedStreamRef = useRef('');
+  // Streamed text and its pending flush, keyed by session id: several
+  // sessions can be streaming at once and each writes its own transcript row.
+  const streamTimersRef = useRef(new Map<string, number>());
+  const accumulatedStreamsRef = useRef(new Map<string, string>());
   // When each session's `chat.subscribe` was last sent; idle acks older than
   // a later local request are discarded as stale.
   const statusCheckSentAtRef = useRef(new Map<string, number>());
@@ -100,11 +110,11 @@ function ChatInterface({
   const lastSeqRef = useRef(new Map<string, number>());
 
   const resetStreamingState = useCallback(() => {
-    if (streamTimerRef.current) {
-      clearTimeout(streamTimerRef.current);
-      streamTimerRef.current = null;
+    for (const pendingFlush of streamTimersRef.current.values()) {
+      clearTimeout(pendingFlush);
     }
-    accumulatedStreamRef.current = '';
+    streamTimersRef.current.clear();
+    accumulatedStreamsRef.current.clear();
   }, []);
 
   const {
@@ -127,6 +137,7 @@ function ChatInterface({
     visibleMessages,
     loadEarlierMessages,
     revealMessage,
+    revealQuoteSource,
     loadAllMessages,
     loadFullTranscript,
     allMessagesLoaded,
@@ -365,8 +376,8 @@ function ChatInterface({
     setTokenBudget,
     pendingPermissionRequests,
     setPendingPermissionRequests,
-    streamTimerRef,
-    accumulatedStreamRef,
+    streamTimersRef,
+    accumulatedStreamsRef,
     lastSeqRef,
     statusCheckSentAtRef,
     onSessionProcessing,
@@ -400,6 +411,94 @@ function ChatInterface({
 
   usePaletteOpsRegister({ insertComposerText });
 
+  // Puts the caret under a quote that was just handed to the composer. The
+  // quote may not be in the textarea yet — one taken to a new session arrives
+  // with that session's draft, a few renders later — so this waits for it,
+  // and gives up rather than focus a composer that never received it.
+  const focusComposerAfterQuote = useCallback((quoteBlock: string) => {
+    // Focused at once as well, while the tap that asked for the quote is still
+    // being handled: a phone only raises its keyboard for a focus made then.
+    textareaRef.current?.focus({ preventScroll: true });
+    let framesLeft = 30;
+    const focusWhenQuoted = () => {
+      const textarea = textareaRef.current;
+      if (textarea && textarea.value.includes(quoteBlock)) {
+        textarea.focus();
+        const caretPosition = textarea.value.length;
+        textarea.setSelectionRange(caretPosition, caretPosition);
+        textarea.scrollTop = textarea.scrollHeight;
+        return;
+      }
+      framesLeft -= 1;
+      if (framesLeft > 0) {
+        window.requestAnimationFrame(focusWhenQuoted);
+      }
+    };
+    window.requestAnimationFrame(focusWhenQuoted);
+  }, [textareaRef]);
+
+  /** Quotes text selected in a reply into this session's composer, ready to be answered. */
+  const handleQuoteInReply = useCallback((selectedText: string) => {
+    const quoteBlock = buildQuoteBlock(selectedText);
+    setInput((previous) => appendQuoteToDraft(previous, quoteBlock));
+    focusComposerAfterQuote(quoteBlock);
+  }, [focusComposerAfterQuote, setInput]);
+
+  const quoteSourceSessionId = selectedSession?.id || currentSessionId;
+  const quoteSourceTitle = selectedSession?.summary || selectedSession?.title;
+  /**
+   * Opens a new session in this project with the selected text quoted in its
+   * composer. The quote is written to the new chat's draft first, so it is
+   * what the composer shows when it gets there, and it names this session so
+   * the new one can lead back to the reply.
+   */
+  const handleQuoteInNewSession = useCallback((selectedText: string) => {
+    if (!selectedProject || !onStartNewSession) return;
+    const quoteBlock = buildQuoteBlock(selectedText, quoteSourceSessionId ? {
+      sessionId: quoteSourceSessionId,
+      title: quoteSourceTitle || t('quote.untitledSource'),
+    } : undefined);
+    // An edit of a sent message belongs to the session being left. Kept, it
+    // would turn the new session's first send into an edit of a message that
+    // session does not have, which the server refuses after the composer has
+    // already let go of the text.
+    if (editingAnchorId) {
+      cancelEditMessage();
+    }
+    // A chat that has not been sent yet keeps its draft under its project.
+    const newChatDraftScope = `project:${selectedProject.projectId}`;
+    writeDraftText(newChatDraftScope, appendQuoteToDraft(readDraftText(newChatDraftScope), quoteBlock));
+    onStartNewSession(selectedProject);
+    focusComposerAfterQuote(quoteBlock);
+  }, [
+    cancelEditMessage,
+    editingAnchorId,
+    focusComposerAfterQuote,
+    onStartNewSession,
+    quoteSourceSessionId,
+    quoteSourceTitle,
+    selectedProject,
+    t,
+  ]);
+
+  /**
+   * Goes to the reply a quote in a sent message was taken from: a scroll when
+   * it was said in this session, a switch to its own session — which scrolls
+   * once it has loaded — when the quote names another one.
+   */
+  const handleOpenQuoteSource = useCallback((reference: QuoteReference, message: ChatMessage) => {
+    if (reference.sessionId && reference.sessionId !== quoteSourceSessionId) {
+      if (reference.quote) {
+        setPendingQuoteJump(reference.sessionId, { quote: reference.quote, quotedAt: message.timestamp });
+      }
+      onNavigateToSession?.(reference.sessionId);
+      return;
+    }
+    if (reference.quote) {
+      revealQuoteSource(reference.quote, message.timestamp);
+    }
+  }, [onNavigateToSession, quoteSourceSessionId, revealQuoteSource]);
+
   useEscapeToAbortSession({
     canAbortSession,
     onAbortSession: handleAbortSession,
@@ -423,16 +522,21 @@ function ChatInterface({
 
     try {
       const response = await api.forkSession(sourceSessionId, { upToAnchorId: anchorId });
-      const payload = await response.json();
+      const payload = await response.json().catch(() => null);
       const forkedSessionId = payload?.data?.sessionId;
       if (!response.ok || typeof forkedSessionId !== 'string') {
-        throw new Error(payload?.message || `HTTP ${response.status}`);
+        throw new Error(payload?.error?.message || payload?.message || `HTTP ${response.status}`);
       }
       onNavigateToSession?.(forkedSessionId);
     } catch (error) {
+      // A provider can refuse a fork, as Codex does for a turn it never
+      // finished. Nothing else changes on screen then, so the reason is said
+      // in the transcript instead of only in the console.
       console.error('Error forking session:', error);
+      const message = error instanceof Error ? error.message : String(error);
+      addMessage({ type: 'error', content: t('misc.forkFailed', { message }), timestamp: Date.now() });
     }
-  }, [onNavigateToSession, selectedSession?.id]);
+  }, [addMessage, onNavigateToSession, selectedSession?.id, t]);
 
   const boundScheduleSessionId = selectedSession?.id || currentSessionId || null;
   const scheduledSessionId = routeSessionId && routeSessionId !== boundScheduleSessionId ? null : boundScheduleSessionId;
@@ -581,6 +685,9 @@ function ChatInterface({
               onEditMessage={supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
               onForkFromMessage={supportsSessionForking ? handleForkFromMessage : undefined}
               onLoadFullTranscript={loadFullTranscript}
+              onQuoteInReply={handleQuoteInReply}
+              onQuoteInNewSession={onStartNewSession ? handleQuoteInNewSession : undefined}
+              onOpenQuoteSource={handleOpenQuoteSource}
             />
             </SubagentChatContext.Provider>
           </TranscriptSessionContext.Provider>
