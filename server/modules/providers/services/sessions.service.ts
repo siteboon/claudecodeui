@@ -551,7 +551,7 @@ export const sessionsService = {
       permissionMode: source.permission_mode,
     });
 
-    await broadcastSessionUpserted(forkSessionId);
+    await broadcastSessionUpserted(forkSessionId, { forkCreated: true });
 
     return {
       sessionId: forkSessionId,

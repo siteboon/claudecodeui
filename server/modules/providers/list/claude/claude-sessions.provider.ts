@@ -21,6 +21,7 @@ import type {
 import { parseFilesInputTag } from '@/shared/image-attachments.js';
 import { prepareTranscriptMessages, truncateNestedOutput } from '@/shared/message-unification.js';
 import {
+  AppError,
   createNormalizedMessage,
   generateMessageId,
   isClaudeNonTurnMessageRow,
@@ -71,14 +72,6 @@ type ClaudeToolResult = {
   workflow?: WorkflowInfo;
   toolUseResult?: unknown;
 };
-
-type ClaudeHistoryResult =
-  | AnyRecord[]
-  | {
-    messages?: AnyRecord[];
-    total?: number;
-    hasMore?: boolean;
-  };
 
 type ClaudeHistoryMessagesResult =
   | AnyRecord[]
@@ -936,7 +929,7 @@ async function getSessionMessages(
     };
   } catch (error) {
     console.error(`Error reading messages for session ${sessionId}:`, error);
-    return limit === null ? [] : { messages: [], total: 0, hasMore: false };
+    throw new AppError('Could not read Claude session history.', { code: 'CLAUDE_HISTORY_READ_FAILED' });
   }
 }
 
@@ -1293,12 +1286,16 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       const attachment = readObjectRecord(raw.attachment);
       const commandMode = attachment?.commandMode ?? 'prompt';
       if (attachment?.type === 'queued_command' && commandMode === 'prompt' && attachment.prompt) {
-        return this.normalizeMessageRows({
+        const rows = this.normalizeMessageRows({
           type: 'user',
           uuid: typeof attachment.source_uuid === 'string' && attachment.source_uuid ? attachment.source_uuid : baseId,
           timestamp: ts,
           message: { role: 'user', content: attachment.prompt },
         }, sessionId);
+        for (const row of rows) {
+          if (row.kind === 'text' && row.role === 'user') row.isSteeredMessage = true;
+        }
+        return rows;
       }
     }
 
@@ -1621,6 +1618,13 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       // no footer to show it in, and a locally-fabricated row (`<synthetic>`,
       // e.g. the usage-limit notice) gets no label rather than a guessed one.
       const answeredByModel = readAssistantModel(raw.message.model);
+      const reason = raw.message.stop_reason;
+      const synthetic = raw.isApiErrorMessage || raw.message.model === '<synthetic>';
+      const invokesTool = Array.isArray(raw.message.content)
+        && raw.message.content.some((part: AnyRecord) => part.type === 'tool_use');
+      const responsePhase = synthetic || invokesTool || reason === 'tool_use'
+        ? 'commentary'
+        : reason === 'end_turn' || reason === 'stop_sequence' ? 'final_answer' : undefined;
 
       if (Array.isArray(raw.message.content)) {
         let partIndex = 0;
@@ -1635,6 +1639,8 @@ export class ClaudeSessionsProvider implements IProviderSessions {
               role: 'assistant',
               content: part.text,
               model: answeredByModel,
+              responseId: raw.uuid ? `${baseId}_${partIndex}` : undefined,
+              responsePhase,
             }));
           } else if (part.type === 'tool_use') {
             messages.push(createNormalizedMessage({
@@ -1669,6 +1675,8 @@ export class ClaudeSessionsProvider implements IProviderSessions {
           role: 'assistant',
           content: raw.message.content,
           model: answeredByModel,
+          responseId: raw.uuid ? baseId : undefined,
+          responsePhase,
         }));
       }
       return messages;
@@ -1799,25 +1807,17 @@ export class ClaudeSessionsProvider implements IProviderSessions {
     const { limit = null, offset = 0 } = options;
     const providerSessionId = options.providerSessionId ?? sessionId;
 
-    let result: ClaudeHistoryResult;
-    try {
-      // Load full history first so `total` reflects frontend-normalized messages,
-      // not raw JSONL records.
-      result = await getSessionMessages(
-        sessionId,
-        providerSessionId,
-        null,
-        0,
-        this.getLiveRunStartTime,
-        options.transcriptPath,
-      );
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.warn(`[ClaudeProvider] Failed to load session ${sessionId}:`, message);
-      return { messages: [], total: 0, hasMore: false, offset: 0, limit: null };
-    }
-
-    const rawMessages = Array.isArray(result) ? result : (result.messages || []);
+    // Load full history first so `total` reflects frontend-normalized messages,
+    // not raw JSONL records.
+    const result = await getSessionMessages(
+      sessionId,
+      providerSessionId,
+      null,
+      0,
+      this.getLiveRunStartTime,
+      options.transcriptPath,
+    );
+    const rawMessages = Array.isArray(result) ? result : result.messages;
 
     const toolResultMap = new Map<string, ClaudeToolResult>();
     for (const raw of rawMessages) {

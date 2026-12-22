@@ -146,3 +146,35 @@ test('a refresh deferred after visibility changes remains pending', async () => 
   assert.equal(callCount, 2);
   assert.equal(coordinator.hasPending('session-1'), false);
 });
+
+test('starts the requested refill when the older refresh returns deferred', async () => {
+  let finishFirst!: (applied: boolean) => void;
+  const older = new Promise<boolean>((resolve) => { finishFirst = resolve; });
+  let refreshCount = 0;
+  const refresh = () => ++refreshCount === 1 ? older : Promise.resolve(true);
+  const coordinator = createMessageHistoryRefreshCoordinator(refresh, () => true);
+
+  const oldRequest = coordinator.request('session');
+  const refill = coordinator.request('session');
+  finishFirst(false);
+  await Promise.all([oldRequest, refill]);
+  assert.equal(refreshCount, 2);
+  assert.equal(coordinator.hasPending('session'), false);
+});
+
+test('keeps an explicitly deferred signal pending even when the current refresh finishes deferred', async () => {
+  let finishFirst!: (applied: boolean) => void;
+  const older = new Promise<boolean>((resolve) => { finishFirst = resolve; });
+  let refreshCount = 0;
+  const coordinator = createMessageHistoryRefreshCoordinator(
+    () => ++refreshCount === 1 ? older : Promise.resolve(true), () => true,
+  );
+  const running = coordinator.request('session');
+  await coordinator.request('session', false);
+  finishFirst(false);
+  await running;
+  assert.equal(refreshCount, 1);
+  assert.equal(coordinator.hasPending('session'), true);
+  await coordinator.flushPending('session');
+  assert.equal(refreshCount, 2);
+});
