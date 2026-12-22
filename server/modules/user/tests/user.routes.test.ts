@@ -90,7 +90,22 @@ test('POST /drafts/queued-message appends the message for the signed-in user', a
     });
     assert.deepEqual(calls, [[
       'appendQueuedMessage', USER_ID, 'session-a', { content: 'B', options: { model: 'opus' }, attachments: [] },
+      { refuseIfWaiting: false },
     ]]);
+  });
+});
+
+test('POST /drafts/queued-message passes on that the message may not join a waiting one', async () => {
+  await withUserServer(async (baseUrl, calls) => {
+    const response = await send(`${baseUrl}/api/user/drafts/queued-message`, 'POST', {
+      scope: 'session-with-command',
+      queuedMessage: { content: 'B', attachments: [] },
+      refuseIfWaiting: true,
+    });
+
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { code: 'QUEUED_MESSAGE_WAITING' });
+    assert.deepEqual(calls[0]?.at(-1), { refuseIfWaiting: true });
   });
 });
 

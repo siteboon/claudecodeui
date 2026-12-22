@@ -203,17 +203,20 @@ export const sessionDraftsDb = {
    * claimed for sending, the new one is queued on its own and nothing is sent
    * twice. Returns the message that is now queued and whether it was appended,
    * or null, storing nothing, when the waiting message and this one cannot be
-   * one turn because either of them is a slash command.
+   * one turn because either of them is a slash command. With `refuseIfWaiting`
+   * it is refused behind any waiting message: merging would give both the
+   * weaker of their two sending conditions.
    */
   appendQueuedMessage(
     userId: number,
     scope: string,
-    message: QueuedChatMessage
+    message: QueuedChatMessage,
+    { refuseIfWaiting = false }: { refuseIfWaiting?: boolean } = {}
   ): { queuedMessage: QueuedChatMessage; appended: boolean } | null {
     const db = getConnection();
     return db.transaction(() => {
       const waiting = readStoredQueuedMessage(userId, scope);
-      if (waiting && (isSlashCommand(waiting) || isSlashCommand(message))) {
+      if (waiting && (refuseIfWaiting || isSlashCommand(waiting) || isSlashCommand(message))) {
         return null;
       }
       const queuedMessage = waiting ? mergeQueuedMessages(waiting, message) : message;

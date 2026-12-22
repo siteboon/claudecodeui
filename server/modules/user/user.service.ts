@@ -33,6 +33,7 @@ type UserDependencies = {
       userId: number,
       scope: string,
       message: QueuedChatMessage,
+      options: { refuseIfWaiting: boolean },
     ): { queuedMessage: QueuedChatMessage; appended: boolean } | null;
     clearQueuedMessage(userId: number, scope: string): void;
     deleteDraft(userId: number, scope: string): void;
@@ -227,11 +228,25 @@ export function createUserService(dependencies: UserDependencies) {
      *
      * A slash command is the one exception: it only works as a turn of its
      * own, so it is refused rather than merged, and the composer keeps it.
+     * `refuseIfWaiting` asks for the same for a message that is not the
+     * user's next turn (a relay to a subagent).
      */
-    appendQueuedMessage(userId: number, scopeInput: unknown, queuedMessageInput: unknown) {
+    appendQueuedMessage(
+      userId: number,
+      scopeInput: unknown,
+      queuedMessageInput: unknown,
+      refuseIfWaitingInput?: unknown,
+    ) {
       const scope = readDraftScope(scopeInput);
       const message = readQueuedMessageInput(queuedMessageInput);
-      const result = dependencies.drafts.appendQueuedMessage(userId, scope, message);
+      const refuseIfWaiting = refuseIfWaitingInput === true;
+      const result = dependencies.drafts.appendQueuedMessage(userId, scope, message, { refuseIfWaiting });
+      if (!result && refuseIfWaiting) {
+        throw new AppError('Another message is already queued for this session.', {
+          code: 'QUEUED_MESSAGE_WAITING',
+          statusCode: 409,
+        });
+      }
       if (!result) {
         throw new AppError(
           'A slash command runs as a turn of its own, so it cannot be combined with the queued message. '

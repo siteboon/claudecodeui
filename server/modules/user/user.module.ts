@@ -54,8 +54,8 @@ const userService = createUserService({
     getDrafts: (userId) => sessionDraftsDb.getDrafts(userId),
     saveDraft: (userId, scope, draft) => sessionDraftsDb.saveDraft(userId, scope, draft),
     saveDraftText: (userId, scope, text) => sessionDraftsDb.saveDraftText(userId, scope, text),
-    appendQueuedMessage: (userId, scope, message) => {
-      const stored = sessionDraftsDb.appendQueuedMessage(userId, scope, message);
+    appendQueuedMessage: (userId, scope, message, options) => {
+      const stored = sessionDraftsDb.appendQueuedMessage(userId, scope, message, options);
       requestQueuedDispatch(scope);
       return stored;
     },
