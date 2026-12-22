@@ -99,10 +99,12 @@ export const SubagentPanel = memo(({
   const [sentMessages, setSentMessages] = useState<SubagentSentMessage[]>([]);
   // The window's unsent text; kept here so closing the window does not lose it.
   const [windowDraft, setWindowDraft] = useState('');
+  // Whether the button that opens the window has the focus, as it does after the window closes.
+  const [isWindowButtonFocused, setIsWindowButtonFocused] = useState(false);
   const windowButtonRef = useRef<HTMLButtonElement>(null);
   // Scrolled far away, the card would be unmounted, and the window, the unsent
-  // text and a message that may still come back would go with it.
-  useKeepRowMounted(isWindowOpen || Boolean(windowDraft.trim()) || sentMessages.length > 0);
+  // text, a message that may still come back and the focus would go with it.
+  useKeepRowMounted(isWindowOpen || isWindowButtonFocused || Boolean(windowDraft.trim()) || sentMessages.length > 0);
   const showTimeline = isOpen || isExporting;
 
   const parsedInput = useMemo(() => parseToolInput(toolInput), [toolInput]);
@@ -241,6 +243,8 @@ export const SubagentPanel = memo(({
           ref={windowButtonRef}
           type="button"
           onClick={() => setIsWindowOpen(true)}
+          onFocus={() => setIsWindowButtonFocused(true)}
+          onBlur={() => setIsWindowButtonFocused(false)}
           aria-label={t('subagentWindow.open')}
           title={t('subagentWindow.open')}
           className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"

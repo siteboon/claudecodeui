@@ -56,29 +56,37 @@ export default function LazyMessageRow({
   const [usesCount, setUsesCount] = useState(0);
   const elementRef = useRef<HTMLDivElement | null>(null);
 
+  // Called while the content is still in the DOM, so the placeholder that
+  // replaces it occupies exactly the same space. That includes 0px (a hidden
+  // thinking row renders nothing) and fractions of a pixel, which offsetHeight
+  // would round: a placeholder taller than the content, on a row just past the
+  // band's top edge, reaches back into the band, remounts the content, drops
+  // out again, and repeats forever where no scroll anchoring absorbs the shift
+  // (Safari).
+  const measureHeight = useCallback(() => {
+    const rect = elementRef.current?.getBoundingClientRect();
+    // A 0x0 box means the row is not rendered at all (hidden tab), which
+    // says nothing about its height, so the last measurement is kept.
+    if (rect && (rect.width > 0 || rect.height > 0)) {
+      setMeasuredHeight(rect.height);
+    }
+  }, []);
+
   const keepMounted = useCallback(() => {
     setUsesCount((count) => count + 1);
-    return () => setUsesCount((count) => count - 1);
-  }, []);
+    return () => {
+      // The content may have grown since the row left the viewport.
+      measureHeight();
+      setUsesCount((count) => count - 1);
+    };
+  }, [measureHeight]);
 
   const handleNearViewportChange = useCallback((nextIsNearViewport: boolean) => {
     if (!nextIsNearViewport) {
-      // Measured now, while the content is still in the DOM, so the
-      // placeholder that replaces it occupies exactly the same space. That
-      // includes 0px (a hidden thinking row renders nothing) and fractions of
-      // a pixel, which offsetHeight would round: a placeholder taller than the
-      // content, on a row just past the band's top edge, reaches back into the
-      // band, remounts the content, drops out again, and repeats forever where
-      // no scroll anchoring absorbs the shift (Safari).
-      const rect = elementRef.current?.getBoundingClientRect();
-      // A 0x0 box means the row is not rendered at all (hidden tab), which
-      // says nothing about its height, so the last measurement is kept.
-      if (rect && (rect.width > 0 || rect.height > 0)) {
-        setMeasuredHeight(rect.height);
-      }
+      measureHeight();
     }
     setIsNearViewport(nextIsNearViewport);
-  }, []);
+  }, [measureHeight]);
 
   useEffect(() => {
     const element = elementRef.current;

@@ -252,7 +252,7 @@ describe('a row whose content is in use', () => {
     );
     const observer = StubIntersectionObserver.instances.at(-1)!;
     const row = view.container.querySelector('[data-message-timestamp]')!;
-    return { ...view, scrollTo: (near: boolean) => fireIntersection(observer, row, near) };
+    return { ...view, row, scrollTo: (near: boolean) => fireIntersection(observer, row, near) };
   };
   const box = () => screen.getByPlaceholderText('Message to Explore…') as HTMLTextAreaElement;
 
@@ -285,8 +285,34 @@ describe('a row whose content is in use', () => {
     scrollTo(false);
 
     fireEvent.click(screen.getAllByLabelText('Close')[1]);
+    act(() => plan.blur());
     expect(screen.queryAllByText('Explore')).not.toHaveLength(0);
     fireEvent.click(screen.getByLabelText('Close'));
+    act(() => explore.blur());
     expect(screen.queryAllByText('Explore')).toHaveLength(0);
+  });
+
+  it('keeps the button that gets the focus back when the window closes', () => {
+    const { scrollTo } = renderRow();
+    const [explore] = screen.getAllByLabelText('Open agent in a window');
+    fireEvent.click(explore);
+    scrollTo(false);
+
+    fireEvent.click(screen.getByLabelText('Close'));
+    expect(explore.isConnected).toBe(true);
+    expect(document.activeElement).toBe(explore);
+  });
+
+  it('leaves the space its content took last, not what it took when it scrolled away', () => {
+    const { row, scrollTo } = renderRow();
+    const [explore] = screen.getAllByLabelText('Open agent in a window');
+    fireEvent.click(explore);
+    modelRowLayout(row as HTMLElement, 40);
+    scrollTo(false);
+
+    modelRowLayout(row as HTMLElement, 90);
+    fireEvent.click(screen.getByLabelText('Close'));
+    act(() => explore.blur());
+    expect((row as HTMLElement).style.height).toBe('90px');
   });
 });
