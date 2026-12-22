@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
 import type {
@@ -8,13 +8,14 @@ import type {
   ProviderAuthSubscriptionOverride,
 } from '@/shared/types';
 
-const CLI_PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode'];
+const CLI_PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'antigravity'];
 
 const createInitialProviderAuthStatusMap = (loading = true): ProviderAuthStatusMap => ({
   claude: { authenticated: false, email: null, method: null, error: null, loading },
   cursor: { authenticated: false, email: null, method: null, error: null, loading },
   codex: { authenticated: false, email: null, method: null, error: null, loading },
   opencode: { authenticated: false, email: null, method: null, error: null, loading },
+  antigravity: { authenticated: false, email: null, method: null, error: null, loading },
 });
 
 type ProviderAuthStatusPayload = {
@@ -67,6 +68,10 @@ export function useProviderAuthStatus(
     createInitialProviderAuthStatusMap(initialLoading)
   ));
 
+  // Latest request per provider: a check that overlaps a newer one (e.g. the
+  // forced refresh after a login) must not overwrite the newer status.
+  const requestGenerationRef = useRef<Partial<Record<LLMProvider, number>>>({});
+
   const setProviderLoading = useCallback((provider: LLMProvider) => {
     setProviderAuthStatus((previous) => ({
       ...previous,
@@ -85,11 +90,22 @@ export function useProviderAuthStatus(
     }));
   }, []);
 
-  const checkProviderAuthStatus = useCallback(async (provider: LLMProvider): Promise<ProviderAuthStatus> => {
+  const checkProviderAuthStatus = useCallback(async (
+    provider: LLMProvider,
+    options?: { force?: boolean },
+  ): Promise<ProviderAuthStatus> => {
+    const generation = (requestGenerationRef.current[provider] ?? 0) + 1;
+    requestGenerationRef.current[provider] = generation;
+    const commitStatus = (status: ProviderAuthStatus) => {
+      if (requestGenerationRef.current[provider] === generation) {
+        setProviderStatus(provider, status);
+      }
+      return status;
+    };
     setProviderLoading(provider);
 
     try {
-      const response = await api.providers.authStatus(provider);
+      const response = await api.providers.authStatus(provider, options);
 
       if (!response.ok) {
         const status: ProviderAuthStatus = {
@@ -99,14 +115,11 @@ export function useProviderAuthStatus(
           loading: false,
           error: FALLBACK_STATUS_ERROR,
         };
-        setProviderStatus(provider, status);
-        return status;
+        return commitStatus(status);
       }
 
       const payload = (await response.json()) as ProviderAuthStatusApiResponse;
-      const status = toProviderAuthStatus(payload.data);
-      setProviderStatus(provider, status);
-      return status;
+      return commitStatus(toProviderAuthStatus(payload.data));
     } catch (caughtError) {
       console.error(`Error checking ${provider} auth status:`, caughtError);
       const status: ProviderAuthStatus = {
@@ -116,13 +129,15 @@ export function useProviderAuthStatus(
         loading: false,
         error: toErrorMessage(caughtError),
       };
-      setProviderStatus(provider, status);
-      return status;
+      return commitStatus(status);
     }
   }, [setProviderLoading, setProviderStatus]);
 
-  const refreshProviderAuthStatuses = useCallback(async (providers: LLMProvider[] = CLI_PROVIDERS) => {
-    await Promise.all(providers.map((provider) => checkProviderAuthStatus(provider)));
+  const refreshProviderAuthStatuses = useCallback(async (
+    providers: LLMProvider[] = CLI_PROVIDERS,
+    options?: { force?: boolean },
+  ) => {
+    await Promise.all(providers.map((provider) => checkProviderAuthStatus(provider, options)));
   }, [checkProviderAuthStatus]);
 
   return {

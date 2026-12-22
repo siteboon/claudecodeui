@@ -72,9 +72,9 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
       && previousProvider !== null
       && activeLoginProvider === null;
 
-    // Refresh statuses after the login modal is closed.
+    // Force-refresh after the login modal closes so newly saved credentials bypass probe caches.
     if (didCloseModal) {
-      void refreshProviderAuthStatuses();
+      void refreshProviderAuthStatuses(undefined, { force: true });
     }
   }, [activeLoginProvider, refreshProviderAuthStatuses]);
 
@@ -84,7 +84,7 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
 
   const handleLoginComplete = (exitCode: number) => {
     if (exitCode === 0 && activeLoginProvider) {
-      void checkProviderAuthStatus(activeLoginProvider);
+      void checkProviderAuthStatus(activeLoginProvider, { force: true });
     }
   };
 

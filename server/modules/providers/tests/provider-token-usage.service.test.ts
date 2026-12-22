@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -117,6 +117,127 @@ test('Codex token usage uses the latest token_count snapshot', async () => {
   } finally {
     await rm(tempDirectory, { recursive: true, force: true });
   }
+});
+
+test('Antigravity token usage combines the latest context snapshot and billable turn', async () => {
+  const tempDirectory = await mkdtemp(path.join(tmpdir(), 'provider-token-usage-antigravity-'));
+  const transcriptDirectory = path.join(tempDirectory, '.cloudcli', 'acp-sessions');
+  const sessionFilePath = path.join(transcriptDirectory, 'provider-session.jsonl');
+
+  try {
+    await mkdir(transcriptDirectory, { recursive: true });
+    await writeFile(sessionFilePath, [
+      JSON.stringify({
+        kind: 'status', text: 'token_budget',
+        tokenBudget: { used: 100, total: 1_000 },
+      }),
+      JSON.stringify({
+        kind: 'status', text: 'token_budget',
+        tokenBudget: {
+          used: 30, total: 0, inputTokens: 22, outputTokens: 8,
+          cacheReadTokens: 5, cacheCreationTokens: 2, cacheTokens: 7,
+        },
+      }),
+      JSON.stringify({
+        kind: 'status', text: 'token_budget',
+        tokenBudget: { used: 240, total: 1_000 },
+      }),
+    ].join('\n'));
+
+    const service = createProviderTokenUsageService({
+      getSessionById: () => createSessionRow({ provider: 'antigravity' }),
+      getHomeDirectory: () => tempDirectory,
+    });
+
+    assert.deepEqual(await service.getSessionTokenUsage('app-session'), {
+      used: 240,
+      total: 1_000,
+      inputTokens: 22,
+      outputTokens: 8,
+      cacheReadTokens: 5,
+      cacheCreationTokens: 2,
+      cacheTokens: 7,
+      breakdown: { input: 22, output: 8 },
+    });
+  } finally {
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity token usage is empty when its CloudCLI transcript is missing', async () => {
+  const tempDirectory = await mkdtemp(path.join(tmpdir(), 'provider-token-usage-antigravity-missing-'));
+  try {
+    const service = createProviderTokenUsageService({
+      getSessionById: () => createSessionRow({ provider: 'antigravity' }),
+      getHomeDirectory: () => tempDirectory,
+    });
+    assert.deepEqual(await service.getSessionTokenUsage('app-session'), {
+      used: 0,
+      total: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      breakdown: { input: 0, output: 0 },
+    });
+  } finally {
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity token usage reads only the transcript tail when it contains both budget kinds', async () => {
+  const service = createProviderTokenUsageService({
+    getSessionById: () => createSessionRow({ provider: 'antigravity' }),
+    getHomeDirectory: () => '/home/test',
+    fileExists: () => true,
+    readTextFileTail: async () => ({
+      content: [
+        JSON.stringify({
+          kind: 'status', text: 'token_budget',
+          tokenBudget: { used: 50, total: 500 },
+        }),
+        JSON.stringify({
+          kind: 'status', text: 'token_budget',
+          tokenBudget: { used: 50, total: 0, inputTokens: 40, outputTokens: 10 },
+        }),
+      ].join('\n'),
+      isComplete: false,
+    }),
+    readTextFile: () => { throw new Error('full read must not happen when the tail has usage'); },
+  });
+
+  const usage = await service.getSessionTokenUsage('app-session');
+  assert.equal(usage.used, 50);
+  assert.equal(usage.inputTokens, 40);
+  assert.equal(usage.outputTokens, 10);
+});
+
+test('Antigravity token usage falls back when an incomplete tail has only context usage', async () => {
+  const fullContent = [
+    JSON.stringify({
+      kind: 'status', text: 'token_budget',
+      tokenBudget: { used: 18, total: 0, inputTokens: 15, outputTokens: 3 },
+    }),
+    JSON.stringify({
+      kind: 'status', text: 'token_budget',
+      tokenBudget: { used: 200, total: 1_000 },
+    }),
+  ].join('\n');
+  let fullReads = 0;
+  const service = createProviderTokenUsageService({
+    getSessionById: () => createSessionRow({ provider: 'antigravity' }),
+    getHomeDirectory: () => '/home/test',
+    fileExists: () => true,
+    readTextFileTail: async () => ({
+      content: fullContent.split('\n')[1]!,
+      isComplete: false,
+    }),
+    readTextFile: async () => { fullReads += 1; return fullContent; },
+  });
+
+  const usage = await service.getSessionTokenUsage('app-session');
+  assert.equal(fullReads, 1);
+  assert.equal(usage.used, 200);
+  assert.equal(usage.inputTokens, 15);
+  assert.equal(usage.outputTokens, 3);
 });
 
 test('OpenCode token usage resolves its provider-native id from the session row', async () => {

@@ -62,7 +62,7 @@ function Settings({ isOpen, onClose, projects = [], initialTab = 'agents' }: Set
     providerAuthStatus,
     openLoginForProvider,
     showLoginModal,
-    setShowLoginModal,
+    closeLoginModal,
     loginProvider,
     handleLoginComplete,
   } = useSettingsController({
@@ -283,7 +283,7 @@ function Settings({ isOpen, onClose, projects = [], initialTab = 'agents' }: Set
       <ProviderLoginModal
         key={loginProvider || 'claude'}
         isOpen={showLoginModal}
-        onClose={() => setShowLoginModal(false)}
+        onClose={closeLoginModal}
         provider={loginProvider || 'claude'}
         onComplete={handleLoginComplete}
         isAuthenticated={isAuthenticated}

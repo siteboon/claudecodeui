@@ -218,6 +218,7 @@
       "cursor": "Cursor s modelem {{model}} je připraven. Začněte psát zprávu níže.",
       "codex": "Codex s modelem {{model}} je připraven. Začněte psát zprávu níže.",
       "opencode": "OpenCode s modelem {{model}} je připraven. Začněte psát zprávu níže.",
+      "antigravity": "Antigravity s modelem {{model}} je připraven. Začněte psát zprávu níže.",
       "default": "Začněte výběrem provideru výše"
     },
     "pressToSearch": "Stiskněte <kbd>{{shortcut}}</kbd> pro hledání v relacích, souborech a commitech",
@@ -277,10 +278,10 @@
     },
     "loading": "Načítání terminálu...",
     "connecting": "Připojování k shellu...",
-    "startSession": "Zahájit novou relaci Claude",
+    "startSession": "Zahájit novou relaci {{provider}}",
     "resumeSession": "Pokračovat v relaci: {{displayName}}...",
     "runCommand": "Spustit {{command}} v projektu {{projectName}}",
-    "startCli": "Spouštění Claude CLI v projektu {{projectName}}",
+    "startCli": "Spouštění {{provider}} CLI v projektu {{projectName}}",
     "defaultCommand": "příkaz"
   },
   "claudeStatus": {

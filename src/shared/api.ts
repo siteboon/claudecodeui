@@ -426,8 +426,8 @@ export const api = {
   // Provider (coding agent) endpoints — models, capabilities, sessions, MCP, skills.
   providers: {
     capabilities: () => get('/api/providers/capabilities'),
-    authStatus: (provider: string) =>
-      get(`/api/providers/${encodeURIComponent(provider)}/auth/status`),
+    authStatus: (provider: string, options?: { force?: boolean }) =>
+      get(`/api/providers/${encodeURIComponent(provider)}/auth/status${query({ force: options?.force })}`),
     cliStatus: (provider: string) =>
       get(`/api/providers/${encodeURIComponent(provider)}/cli`),
     updateCli: (provider: string) =>

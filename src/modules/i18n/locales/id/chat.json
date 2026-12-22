@@ -192,6 +192,7 @@
       "cursor": "Siap menggunakan Cursor dengan {{model}}. Mulai ketik pesan di bawah.",
       "codex": "Siap menggunakan Codex dengan {{model}}. Mulai ketik pesan di bawah.",
       "opencode": "Siap menggunakan OpenCode dengan {{model}}. Mulai ketik pesan di bawah.",
+      "antigravity": "Siap menggunakan Antigravity dengan {{model}}. Mulai ketik pesan di bawah.",
       "default": "Pilih provider di atas untuk memulai"
     },
     "pressToSearch": "Tekan <kbd>{{shortcut}}</kbd> untuk mencari sesi, file, dan commit",
@@ -249,10 +250,10 @@
     },
     "loading": "Memuat terminal...",
     "connecting": "Menghubungkan ke shell...",
-    "startSession": "Mulai sesi Claude baru",
+    "startSession": "Mulai sesi {{provider}} baru",
     "resumeSession": "Lanjutkan sesi: {{displayName}}...",
     "runCommand": "Jalankan {{command}} di {{projectName}}",
-    "startCli": "Memulai Claude CLI di {{projectName}}",
+    "startCli": "Memulai {{provider}} CLI di {{projectName}}",
     "defaultCommand": "perintah"
   },
   "claudeStatus": {

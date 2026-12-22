@@ -8,7 +8,7 @@ import type { ProviderRunFunction } from '@/shared/types.js';
 import { normalizeProjectPath } from '../../shared/utils.js';
 
 /** The providers an Agent API run can start: the ones with a runtime and a model catalog. */
-const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode'];
+const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode', 'antigravity'];
 
 /**
  * Permission modes an Agent API caller may ask for, per provider. The first entry is what a request that names
@@ -20,13 +20,15 @@ const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode'];
  *     offered: the Codex runtime cannot surface approval requests (see mapPermissionModeToCodexOptions), so a
  *     request for approval could never be answered;
  *   - opencode: `default` asks in the session's tab;
- *   - cursor: its CLI cannot ask, so bypass is the only mode.
+ *   - cursor: its CLI cannot ask, so bypass is the only mode;
+ *   - antigravity: ACP modes are default/accept-edits/plan; bypass runs default and auto-allows requests.
  */
 export const AGENT_PERMISSION_MODES: Readonly<Record<string, readonly string[]>> = {
   claude: ['bypassPermissions', 'default', 'acceptEdits', 'plan'],
   codex: ['bypassPermissions', 'acceptEdits'],
   opencode: ['bypassPermissions', 'default'],
   cursor: ['bypassPermissions'],
+  antigravity: ['bypassPermissions', 'default', 'acceptEdits', 'plan'],
 };
 
 /** What the route reads off a session row it continues: the row, not the request, says which provider and project a session belongs to. */
@@ -60,6 +62,7 @@ type AgentRouterDependencies = {
   queryCursor: ProviderRunFunction;
   queryCodex: ProviderRunFunction;
   queryOpenCode: ProviderRunFunction;
+  queryAntigravity?: ProviderRunFunction;
   GithubClient: typeof import('@octokit/rest').Octokit;
 };
 
@@ -84,6 +87,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
   const spawnCursor = dependencies.queryCursor;
   const queryCodex = dependencies.queryCodex;
   const spawnOpenCode = dependencies.queryOpenCode;
+  const spawnAntigravity = dependencies.queryAntigravity;
   const Octokit = dependencies.GithubClient;
   const router = express.Router();
 
@@ -594,15 +598,17 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
     }
 
     /**
-     * The run's token usage, from the last context-window report the
-     * runtime streamed (`status` / `token_budget`, which the Claude and Codex
-     * runtimes emit per assistant message); zeros for a runtime that
-     * reports none.
+     * The run's token usage, from the last billing-bearing token report. A
+     * context-only token_budget (ACP usage_update) must not replace per-turn
+     * input/output usage reported by session/prompt.
      */
     getTotalTokens() {
       let budget = null;
       for (const msg of this.messages) {
-        if (msg && msg.kind === 'status' && msg.text === 'token_budget' && msg.tokenBudget) {
+        if (
+          msg && msg.kind === 'status' && msg.text === 'token_budget' && msg.tokenBudget
+          && (msg.tokenBudget.inputTokens != null || msg.tokenBudget.outputTokens != null)
+        ) {
           budget = msg.tokenBudget;
         }
       }
@@ -650,7 +656,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                          - Source for auto-generated branch names (if createBranch=true and no branchName)
    *                          - Fallback for PR title if no commits are made
    *
-   * @param {string} provider - (Optional) AI provider to use. Options: 'claude' | 'cursor' | 'codex' | 'opencode'
+   * @param {string} provider - (Optional) AI provider to use. Options: 'claude' | 'cursor' | 'codex' | 'opencode' | 'antigravity'
    *                           Default: 'claude'
    *
    * @param {boolean} stream - (Optional) Enable Server-Sent Events (SSE) streaming for real-time updates.
@@ -799,7 +805,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    * Input Validations (400 Bad Request):
    *   - Either githubUrl OR projectPath must be provided (not neither)
    *   - message must be non-empty string
-   *   - provider must be 'claude', 'cursor', 'codex', or 'opencode'
+   *   - provider must be 'claude', 'cursor', 'codex', 'opencode', or 'antigravity'
    *   - createBranch/createPR requires githubUrl OR projectPath (not neither)
    *   - branchName must pass Git naming rules (if provided)
    *
@@ -961,7 +967,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
     }
 
     if (requestedProvider !== null && !AGENT_RUN_PROVIDERS.includes(requestedProvider)) {
-      return res.status(400).json({ error: 'provider must be "claude", "cursor", "codex", or "opencode"' });
+      return res.status(400).json({ error: 'provider must be "claude", "cursor", "codex", "opencode", or "antigravity"' });
     }
 
     // Validate GitHub branch/PR creation requirements
@@ -1159,6 +1165,18 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
           projectPath: finalProjectPath,
           cwd: finalProjectPath,
           sessionId: appSessionId,
+          model: model || providerModels?.DEFAULT,
+          effort,
+          permissionMode
+        }, run.writer);
+      } else if (provider === 'antigravity') {
+        console.log('Starting Antigravity ACP session');
+
+        await spawnAntigravity(message.trim(), {
+          projectPath: finalProjectPath,
+          cwd: finalProjectPath,
+          sessionId: appSessionId,
+          providerSessionId: sessionRow?.provider_session_id ?? undefined,
           model: model || providerModels?.DEFAULT,
           effort,
           permissionMode

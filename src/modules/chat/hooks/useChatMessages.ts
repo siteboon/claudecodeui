@@ -8,7 +8,8 @@ import { formatUsageLimitText } from '@/modules/chat/utils/chatFormatting';
 import { parseToolPayload } from '@/modules/chat/utils/messageTransforms';
 
 function formatToolResultContent(content: unknown): string {
-  const text = typeof content === 'string' ? content : JSON.stringify(content);
+  if (content === undefined || content === null) return '';
+  const text = typeof content === 'string' ? content : JSON.stringify(content) ?? '';
   const toolUseErrorMatch = /^<tool_use_error>([\s\S]*)<\/tool_use_error>$/.exec(text.trim());
   return toolUseErrorMatch ? toolUseErrorMatch[1] : text;
 }
@@ -508,7 +509,8 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
           content: '',
           timestamp: msg.timestamp,
           isToolUse: true,
-          toolName: msg.toolName,
+          // An ACP update that arrives without its tool_call carries no name; renderers assume a string.
+          toolName: msg.toolName || 'Tool',
           toolInput: typeof toolInput === 'string' ? toolInput : JSON.stringify(toolInput ?? '', null, 2),
           toolId: msg.toolId,
           toolResult,

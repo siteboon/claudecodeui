@@ -470,6 +470,7 @@
       "updateAvailable": "Pembaruan tersedia: v{{version}}",
       "upToDate": "Sudah terbaru",
       "bundled": "Disertakan bersama CloudCLI dan diperbarui bersamanya.",
+      "selfUpdating": "Diinstal oleh Anda; memperbarui sendiri secara otomatis di latar belakang.",
       "platform": "Dikelola oleh platform hosting.",
       "updateTo": "Perbarui ke v{{version}}",
       "runUpdater": "Jalankan pembaru",

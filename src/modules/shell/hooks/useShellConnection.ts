@@ -3,7 +3,7 @@ import type { MutableRefObject } from 'react';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { Terminal } from '@xterm/xterm';
 
-import type { Project, ProjectSession } from '@/shared/types';
+import type { LLMProvider, Project, ProjectSession } from '@/shared/types';
 import { TERMINAL_INIT_DELAY_MS } from '@/shared/constants';
 import { getShellWebSocketUrl, parseShellMessage, sendSocketMessage } from '@/modules/shell/utils/socket';
 import { readSelectedProvider } from '@/shared/selectedProvider';
@@ -18,9 +18,10 @@ type UseShellConnectionOptions = {
   fitAddonRef: MutableRefObject<FitAddon | null>;
   selectedProjectRef: MutableRefObject<Project | null | undefined>;
   selectedSessionRef: MutableRefObject<ProjectSession | null | undefined>;
+  providerRef?: MutableRefObject<LLMProvider | null | undefined>;
   initialCommandRef: MutableRefObject<string | null | undefined>;
   isPlainShellRef: MutableRefObject<boolean>;
-  bypassPermissionsRef: MutableRefObject<boolean>;
+  getBypassPermissionsForProviderRef: MutableRefObject<(provider: string) => boolean>;
   isDarkModeRef: MutableRefObject<boolean>;
   onProcessCompleteRef: MutableRefObject<((exitCode: number) => void) | null | undefined>;
   isInitialized: boolean;
@@ -45,9 +46,10 @@ export function useShellConnection({
   fitAddonRef,
   selectedProjectRef,
   selectedSessionRef,
+  providerRef,
   initialCommandRef,
   isPlainShellRef,
-  bypassPermissionsRef,
+  getBypassPermissionsForProviderRef,
   isDarkModeRef,
   onProcessCompleteRef,
   isInitialized,
@@ -165,20 +167,29 @@ export function useShellConnection({
             const forceRestart = forceRestartOnInitRef.current;
             forceRestartOnInitRef.current = false;
 
+            // Snapshot the provider and its matching bypass choice together so
+            // startup hydration cannot pair one provider with another's flag.
+            const resolvedProvider = isPlainShellRef.current
+              ? (providerRef?.current || 'plain-shell')
+              : (selectedSessionRef.current?.__provider || providerRef?.current || readSelectedProvider());
+            const resolvedBypassPermissions = isPlainShellRef.current
+              ? false
+              : getBypassPermissionsForProviderRef.current(resolvedProvider);
+
             sendSocketMessage(socket, {
               type: 'init',
               projectPath: currentProject.fullPath || currentProject.path || '',
               sessionId: isPlainShellRef.current ? null : selectedSessionRef.current?.id || null,
               hasSession: isPlainShellRef.current ? false : Boolean(selectedSessionRef.current),
-              provider: isPlainShellRef.current ? 'plain-shell' : (selectedSessionRef.current?.__provider || readSelectedProvider()),
+              provider: resolvedProvider,
               cols: currentTerminal.cols,
               rows: currentTerminal.rows,
               initialCommand: initialCommandRef.current,
               isPlainShell: isPlainShellRef.current,
               forceRestart,
-              // Launch-time flag: bypass mode can only join the CLI's
-              // shift+tab cycle when claude starts with it.
-              bypassPermissions: bypassPermissionsRef.current,
+              // Launch-time flag: supported CLIs must start in bypass mode;
+              // the Shell keeps this choice isolated per provider.
+              bypassPermissions: resolvedBypassPermissions,
               // Launch-time too: a CLI picks its colours when it starts.
               colorScheme: isDarkModeRef.current ? 'dark' : 'light',
             });
@@ -211,15 +222,16 @@ export function useShellConnection({
       }
     },
     [
-      bypassPermissionsRef,
       clearTerminalScreen,
       fitAddonRef,
+      getBypassPermissionsForProviderRef,
       handleSocketMessage,
       initialCommandRef,
       isConnected,
       isConnecting,
       isDarkModeRef,
       isPlainShellRef,
+      providerRef,
       selectedProjectRef,
       selectedSessionRef,
       terminalRef,

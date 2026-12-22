@@ -223,9 +223,18 @@ test('migrations add effort columns to an existing provider model table and keep
     assert.equal(legacy?.modelId, 'legacy-model');
     assert.equal(legacy?.effort, null);
 
+    const antigravity = providerModelsDb.createCustomProviderModel('antigravity', {
+      id: 'gemini-custom',
+      model: 'Gemini Custom',
+      effort: { values: ['low', 'high'], default: 'high' },
+    });
+    assert.equal(antigravity.provider, 'antigravity');
+    assert.deepEqual(antigravity.effort, { values: ['low', 'high'], default: 'high' });
+
     // Running the migrations again is a no-op.
     runMigrations(getConnection());
     assert.equal(providerModelsDb.listCustomProviderModels('codex')[0]?.effort, null);
+    assert.equal(providerModelsDb.listCustomProviderModels('antigravity')[0]?.modelId, 'gemini-custom');
   } finally {
     closeConnection();
     if (previousDatabasePath === undefined) {

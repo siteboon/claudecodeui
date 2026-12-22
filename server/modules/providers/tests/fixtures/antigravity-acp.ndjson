@@ -1,0 +1,8 @@
+{"dir":"<","jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-session-1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Inspecting files"}}}}
+{"dir":"<","jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-session-1","update":{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Run write_file?","kind":"edit","status":"pending","rawInput":{"path":"notes.txt","content":"hello"}}}}
+{"dir":"<","jsonrpc":"2.0","id":8,"method":"session/request_permission","params":{"sessionId":"agy-session-1","toolCall":{"toolCallId":"tool-1","title":"Run write_file?","kind":"edit","rawInput":{"path":"notes.txt"}},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}}
+{"dir":"<","jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-session-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tool-1","title":"Run write_file","kind":"edit","status":"completed","rawOutput":{"path":"notes.txt"}}}}
+{"dir":"<","jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-session-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}}}
+{"dir":"<","jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-session-1","update":{"sessionUpdate":"usage_update","used":4096,"size":1048576}}}
+{"dir":"<","jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-session-1","update":{"sessionUpdate":"session_info_update","title":"Edit notes"}}}
+{"dir":"<","jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn","usage":{"inputTokens":120,"outputTokens":24,"cachedReadTokens":80,"cachedWriteTokens":0,"thoughtTokens":12,"totalTokens":236}}}

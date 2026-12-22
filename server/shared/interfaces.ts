@@ -174,8 +174,9 @@ export interface IProviderModels {
 export interface IProviderAuth {
   /**
    * Checks whether the provider is installed and has usable credentials.
+   * When `force` is true, cached probe results are bypassed.
    */
-  getStatus(): Promise<ProviderAuthStatus>;
+  getStatus(options?: { force?: boolean }): Promise<ProviderAuthStatus>;
   /**
    * Runs `--version` on the CLI this provider's chats use: the same check
    * `getStatus()` reports as `installed` and `installedVersion`, without the

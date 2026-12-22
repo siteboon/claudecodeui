@@ -206,7 +206,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     }
 
     void (async () => {
-      const authStatus = await checkProviderAuthStatus(loginProvider);
+      const authStatus = await checkProviderAuthStatus(loginProvider, { force: true });
 
       if (exitCode !== 0) {
         console.warn(`Login process exited with code ${exitCode}; refreshing auth status before setting save status.`);
@@ -214,6 +214,15 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
 
       setSaveStatus(authStatus.authenticated ? 'success' : 'error');
     })();
+  }, [checkProviderAuthStatus, loginProvider]);
+
+  const closeLoginModal = useCallback(() => {
+    setShowLoginModal(false);
+    if (loginProvider) {
+      // Force-refresh on close too: interactive CLIs like `agy` may be closed
+      // via the modal button after signing in rather than exiting on their own.
+      void checkProviderAuthStatus(loginProvider, { force: true });
+    }
   }, [checkProviderAuthStatus, loginProvider]);
 
   const saveSettings = useCallback(async () => {
@@ -372,6 +381,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     openLoginForProvider,
     showLoginModal,
     setShowLoginModal,
+    closeLoginModal,
     loginProvider,
     handleLoginComplete,
   };

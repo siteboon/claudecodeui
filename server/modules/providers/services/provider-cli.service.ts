@@ -101,7 +101,7 @@ const CLI_UPDATERS: Partial<Record<LLMProvider, CliUpdater>> = {
 };
 
 /** Why the settings page offers no update: the CLI ships with CloudCLI, or the hosting platform manages the CLIs. */
-type CliUpdateUnavailableReason = 'bundled' | 'platform';
+type CliUpdateUnavailableReason = 'bundled' | 'platform' | 'selfUpdating';
 
 /** Why an update run went wrong, as read from its exit code and output. */
 type CliUpdateFailure = 'permission_denied' | 'timed_out' | 'failed';
@@ -193,6 +193,7 @@ function getProviderLabel(provider: LLMProvider): string {
     codex: 'Codex',
     cursor: 'Cursor CLI',
     opencode: 'OpenCode',
+    antigravity: 'Antigravity',
   };
   return labels[provider];
 }
@@ -418,7 +419,8 @@ export function createProviderCliService(dependencyOverrides: Partial<ProviderCl
       const update = resolveUpdateCommand(provider.id);
       const updateUnavailableReason: CliUpdateUnavailableReason | null = dependencies.platformMode
         ? 'platform'
-        : update ? null : 'bundled';
+        // agy replaces its own binary in the background while it runs.
+        : update ? null : provider.id === 'antigravity' ? 'selfUpdating' : 'bundled';
 
       // The registry is only worth asking when the answer can lead to an update
       // of a CLI that is there.
@@ -466,7 +468,11 @@ export function createProviderCliService(dependencyOverrides: Partial<ProviderCl
       const provider = dependencies.resolveProvider(providerName);
       const update = resolveUpdateCommand(provider.id);
       if (!update) {
-        throw new AppError(`${getProviderLabel(provider.id)} ships with CloudCLI and is updated together with it.`, {
+        // Antigravity is an external `agy` that keeps itself up to date; the others ship with CloudCLI.
+        const reason = provider.id === 'antigravity'
+          ? `${getProviderLabel(provider.id)} updates itself; CloudCLI does not run an updater for it.`
+          : `${getProviderLabel(provider.id)} ships with CloudCLI and is updated together with it.`;
+        throw new AppError(reason, {
           code: 'PROVIDER_CLI_UPDATE_UNAVAILABLE',
           statusCode: 400,
         });

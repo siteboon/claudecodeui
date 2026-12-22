@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 
-import type { Project, ProjectSession } from '@/shared/types';
+import type { LLMProvider, Project, ProjectSession } from '@/shared/types';
 import { Shell } from '@/modules/shell';
 import StandaloneShellEmptyState from '@/modules/standalone-shell/StandaloneShellEmptyState';
 import StandaloneShellHeader from '@/modules/standalone-shell/StandaloneShellHeader';
@@ -8,6 +8,7 @@ import StandaloneShellHeader from '@/modules/standalone-shell/StandaloneShellHea
 type StandaloneShellProps = {
   project?: Project | null;
   session?: ProjectSession | null;
+  provider?: LLMProvider | null;
   command?: string | null;
   isPlainShell?: boolean | null;
   isActive?: boolean;
@@ -25,6 +26,7 @@ type StandaloneShellProps = {
 export default function StandaloneShell({
   project = null,
   session = null,
+  provider = null,
   command = null,
   isPlainShell = null,
   isActive = true,
@@ -66,6 +68,7 @@ export default function StandaloneShell({
         <Shell
           selectedProject={project}
           selectedSession={session}
+          provider={provider}
           initialCommand={command}
           isPlainShell={shouldUsePlainShell}
           isActive={isActive}
