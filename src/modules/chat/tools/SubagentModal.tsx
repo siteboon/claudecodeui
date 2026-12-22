@@ -166,7 +166,7 @@ export function SubagentModal({ open, onClose, label, description, status, child
               rows={2}
               placeholder={canSend
                 ? t('subagentWindow.placeholder', { agent: label })
-                : t('subagentWindow.unavailable')}
+                : t(onSend ? 'subagentWindow.noAgentId' : 'subagentWindow.unavailable')}
               className="max-h-40 min-h-12 flex-1 resize-y rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-primary disabled:opacity-60"
             />
             <button

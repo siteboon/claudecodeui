@@ -136,6 +136,17 @@ describe('the subagent window', () => {
     expect(box.disabled).toBe(true);
   });
 
+  it('does not blame the session for an agent whose id is not known yet', () => {
+    render(
+      <SubagentChatContext.Provider value={{ sendToSubagent: () => {} }}>
+        <SubagentPanel toolInput={JSON.stringify({ subagent_type: 'Explore' })} createDiff={createDiff} />
+      </SubagentChatContext.Provider>,
+    );
+    openWindow();
+    const box = screen.getByPlaceholderText('This agent cannot take messages yet') as HTMLTextAreaElement;
+    expect(box.disabled).toBe(true);
+  });
+
   const nextFrame = () => act(async () => { await new Promise<void>((resolve) => { requestAnimationFrame(() => requestAnimationFrame(() => resolve())); }); });
   const openWindow = () => {
     const button = screen.getByLabelText('Open agent in a window');
@@ -160,7 +171,7 @@ describe('the subagent window', () => {
     openWindow();
     await nextFrame();
     expect(document.activeElement).not.toBe(screen.getByPlaceholderText('Message to Explore…'));
-    expect(screen.getByText(/The main agent passes it on/)).toBeTruthy();
+    expect(screen.getByText(/The main agent is asked to pass it on/)).toBeTruthy();
     expect(screen.queryByText(/Shift\+Enter/)).toBeNull();
     media.mockRestore();
   });
