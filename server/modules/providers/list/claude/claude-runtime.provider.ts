@@ -583,6 +583,30 @@ function launchSignature(options: AnyRecord): string {
   ]);
 }
 
+/** How long a held process gets to answer a change of its permission mode. */
+const PERMISSION_MODE_TIMEOUT_MS = 5_000;
+
+/** Puts a held process into a permission mode. Rejects when it refuses or does not answer in time. */
+async function restorePermissionMode(instance: ClaudeQuery | null, mode: string): Promise<void> {
+  if (!instance?.setPermissionMode) {
+    throw new Error('The Claude process takes no permission mode.');
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      instance.setPermissionMode(mode),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`The Claude process did not answer the change to permission mode "${mode}".`)),
+          PERMISSION_MODE_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Moves the shell commands and subagents the running turn is waiting on to the
  * background, so a message just written to stdin is read now instead of when
@@ -1272,6 +1296,8 @@ async function queryClaudeSDK(
   let sawTaskEventThisTurn = false;
   // A tool whose work reports no task was used on this process.
   let usedDeferredTool = false;
+  // The process is held although no task is tracked for the work it waits on.
+  let heldWithoutTask = false;
   // The turn took over a process that was held for such work.
   let inheritedDeferredWork = false;
   // True while the process is being held open for background work, so a later
@@ -1306,8 +1332,14 @@ async function queryClaudeSDK(
   const launchedAllowedTools: string[] = [...(options.toolsSettings?.allowedTools ?? [])];
   // The array `canUseTool` reads, once the SDK options exist.
   let liveAllowedTools: string[] = [];
-  // The entries of `liveAllowedTools` a takeover added, so a later one can take them back.
+  // The entries of `liveAllowedTools` added after launch, by a takeover or a
+  // remembered answer to a prompt, so a later takeover can take them back.
   const takeoverAllowedTools = new Set<string>();
+  // The mode the process was launched in and the one it is in now, as the CLI
+  // reports them. Its first `init` names the former, also where it came from
+  // the user's settings rather than from the options.
+  let launchPermissionMode: string | null = null;
+  let currentPermissionMode: string | null = null;
   // Settles the call that handed a later turn to this process.
   let finishAdoptedTurn: () => void = () => {};
 
@@ -1421,12 +1453,39 @@ async function queryClaudeSDK(
   const canAdopt = (nextOptions: AnyRecord) => heldEntry(nextOptions) !== null;
 
   const adoptTurn: AdoptTurn = async (nextCommand, nextOptions, nextWriter) => {
-    if (!heldEntry(nextOptions)) {
+    const held = heldEntry(nextOptions);
+    if (!held) {
       return null;
     }
     const [nextMessage] = await buildPromptMessages(nextCommand, nextOptions.images, nextOptions.files, nextOptions.cwd);
-    // Reading attachments takes a moment; the hold may have ended meanwhile.
+    // An approved plan, or Claude entering plan mode, moved the process to
+    // another mode than the one it was launched in and this turn asks for.
+    let modeError: unknown = null;
+    if (launchPermissionMode && currentPermissionMode !== launchPermissionMode) {
+      try {
+        await restorePermissionMode(queryInstance, launchPermissionMode);
+        currentPermissionMode = launchPermissionMode;
+      } catch (error) {
+        modeError = error;
+      }
+    }
+    // Both take a moment. A stop meanwhile was meant for this turn too.
+    if (held.status === 'aborted' || abortedSessionIds.has(sessionKey()!)) {
+      return { done: Promise.resolve() };
+    }
+    // The hold may also have ended meanwhile.
     const entry = heldEntry(nextOptions);
+    if (entry && modeError) {
+      // A new process would stop the work this one is held for, which nobody
+      // agreed to, and in the wrong mode the turn could do what it must not.
+      nextWriter.send(createNormalizedMessage({
+        kind: 'error',
+        content: 'Message not sent: the running Claude process did not return to the chosen permission mode. Its background work goes on. Try again, or stop that work first.',
+        sessionId: capturedSessionId || sessionId || null,
+        provider: 'claude',
+      }));
+      throw modeError;
+    }
     const uuid = crypto.randomUUID();
     if (!entry || !nextMessage || !pushPromptMessage({ ...nextMessage, priority: 'next', uuid })) {
       return null;
@@ -1434,8 +1493,8 @@ async function queryClaudeSDK(
 
     // Until the CLI has read it, a `result` belongs to an earlier turn.
     pendingSteerIds.add(uuid);
-    // Permissions granted by an earlier takeover end when this turn no longer
-    // lists them; the ones the process was launched with cannot be withdrawn
+    // Permissions granted since the launch end when this turn no longer lists
+    // them; the ones the process was launched with cannot be withdrawn
     // (the guard above refuses the takeover then).
     const nextAllowedTools: string[] = nextOptions.toolsSettings?.allowedTools ?? [];
     for (const tool of [...takeoverAllowedTools]) {
@@ -1463,11 +1522,11 @@ async function queryClaudeSDK(
       clearTimeout(idleReleaseTimer);
       idleReleaseTimer = null;
     }
-    // A hold with no task to show for it (a scheduled wakeup) has to survive
-    // this turn's `result` too.
     // Work held without a task of its own (a Monitor, a wake-up) outlives this
-    // turn's task events, which would otherwise be read as the whole truth.
-    inheritedDeferredWork = !backgroundWork.hasOutstanding(sessionKey()!) || usedDeferredTool;
+    // turn's task events, which would otherwise be read as the whole truth. An
+    // empty tracker alone does not mean such work: the last task may be done
+    // and its follow-up turn still going.
+    inheritedDeferredWork = usedDeferredTool || heldWithoutTask;
     heldForBackgroundWork = false;
     turnCompleteSent = false;
     const done = new Promise<void>((resolve) => { finishAdoptedTurn = resolve; });
@@ -1664,6 +1723,7 @@ async function queryClaudeSDK(
         if (decision.rememberEntry && typeof decision.rememberEntry === 'string') {
           if (!sdkOptions.allowedTools.includes(decision.rememberEntry)) {
             sdkOptions.allowedTools.push(decision.rememberEntry);
+            takeoverAllowedTools.add(decision.rememberEntry);
           }
           if (Array.isArray(sdkOptions.disallowedTools)) {
             sdkOptions.disallowedTools = sdkOptions.disallowedTools.filter((entry: string) => entry !== decision.rememberEntry);
@@ -1752,6 +1812,7 @@ async function queryClaudeSDK(
       // alive for the full ceiling with nothing outstanding.
       const holdForTurn = inheritedDeferredWork
         || (sawTaskEventThisTurn ? stillOutstanding : backgroundWorkPending || stillOutstanding);
+      heldWithoutTask = holdForTurn && (inheritedDeferredWork || !stillOutstanding);
       inheritedDeferredWork = false;
       backgroundWorkPending = false;
       sawTaskEventThisTurn = false;
@@ -1809,6 +1870,15 @@ async function queryClaudeSDK(
         }
       } else {
         // session_id already captured
+      }
+
+      if (
+        message.type === 'system'
+        && (message.subtype === 'init' || message.subtype === 'status')
+        && typeof message.permissionMode === 'string'
+      ) {
+        currentPermissionMode = message.permissionMode;
+        launchPermissionMode ??= message.permissionMode;
       }
 
       // The follow-up turn for unread steered messages has started; its own
