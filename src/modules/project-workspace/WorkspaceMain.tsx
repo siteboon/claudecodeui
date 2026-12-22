@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, type Dispatch, type SetStateAction, useState } from 'react';
 
+import { BotChatTabs } from '@/modules/bots';
 import { ChatInterface } from '@/modules/chat';
 import { FileTree } from '@/modules/file-tree';
 import { StandaloneShell } from '@/modules/standalone-shell';
@@ -160,6 +161,11 @@ function WorkspaceMain({
         onMenuClick={onMenuClick}
         onRenameSession={onRenameSession}
       />
+
+      {activeTab === 'chat' && selectedSession && (
+        <BotChatTabs project={selectedProject} session={selectedSession}
+          onOpen={onNavigateToSession} onRefresh={onProjectsRefresh} />
+      )}
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className={`flex min-h-0 min-w-[200px] flex-col overflow-hidden ${editorExpanded ? 'hidden' : ''} flex-1`}>

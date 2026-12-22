@@ -104,6 +104,9 @@ const worktreeServices: WorktreeServices = {
   remove,
 };
 
+/** Bots use the same create-and-register transaction as the Worktrees HTTP API. */
+export const createWorkerWorktree = worktreeServices.createAndOpen;
+
 /**
  * Worktrees router mounted by the server entrypoint at `/api/worktrees`.
  *

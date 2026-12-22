@@ -274,6 +274,10 @@
         "description": "Editor font size in pixels"
       }
     },
+    "showBotProjects": {
+      "label": "Show bot projects",
+      "description": "Include bot homes and worker worktrees in Projects."
+    },
     "keepProjectsExpanded": {
       "section": "Sidebar",
       "label": "Keep projects expanded",

@@ -283,6 +283,75 @@ CREATE TABLE IF NOT EXISTS session_pins (
 CREATE INDEX IF NOT EXISTS idx_session_pins_user_order ON session_pins(user_id, pin_id DESC);
 `;
 
+/** Migrations attach each bot to its current Home Chat after session table repairs. */
+export const BOTS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS bots (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    session_id TEXT UNIQUE REFERENCES sessions(session_id) ON DELETE SET NULL ON UPDATE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_bots_user ON bots(user_id);
+CREATE TABLE IF NOT EXISTS bot_chat_defaults (
+    bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    effort TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_automations (
+    id TEXT PRIMARY KEY NOT NULL,
+    bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('once','interval','commit','look','calendar','worker','memory')),
+    prompt TEXT NOT NULL,
+    minutes INTEGER NOT NULL,
+    proactive INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    next_at INTEGER NOT NULL,
+    fingerprint TEXT,
+    schedule TEXT,
+    project_id TEXT,
+    worker_session TEXT REFERENCES sessions(session_id) ON DELETE SET NULL ON UPDATE CASCADE,
+    state TEXT NOT NULL DEFAULT 'waiting',
+    last_at INTEGER,
+    detail TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_bot_automations_due ON bot_automations(enabled, next_at);
+CREATE INDEX IF NOT EXISTS idx_bot_automations_bot ON bot_automations(bot_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bots_one_look ON bot_automations(bot_id) WHERE kind = 'look';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bots_one_memory ON bot_automations(bot_id) WHERE kind = 'memory';
+CREATE TABLE IF NOT EXISTS bot_look_options (
+    rule_id TEXT PRIMARY KEY NOT NULL REFERENCES bot_automations(id) ON DELETE CASCADE,
+    options TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_suggestions (
+    id TEXT PRIMARY KEY NOT NULL,
+    bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    why TEXT NOT NULL,
+    ask TEXT NOT NULL,
+    link TEXT,
+    status TEXT NOT NULL CHECK(status IN ('open','started','dismissed')),
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bot_suggestions ON bot_suggestions(bot_id, updated_at);
+CREATE TABLE IF NOT EXISTS bot_home_activity (
+    bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    last_turn INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_notices (
+    id TEXT PRIMARY KEY NOT NULL,
+    bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    message TEXT NOT NULL,
+    dismissed INTEGER NOT NULL DEFAULT 0,
+    revision TEXT,
+    previous_memory TEXT,
+    worker_session TEXT REFERENCES sessions(session_id) ON DELETE SET NULL ON UPDATE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_bot_notices ON bot_notices(bot_id, dismissed, created_at);
+`;
+
 export const INIT_SCHEMA_SQL = `
 -- Initialize authentication database
 PRAGMA foreign_keys = ON;

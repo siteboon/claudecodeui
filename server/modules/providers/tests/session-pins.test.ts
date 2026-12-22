@@ -124,3 +124,23 @@ test('pinned forks include canonical ancestry beyond project pages and stop at a
     assert.deepEqual(archived.data.sessions[0]?.forkAncestors, []);
   });
 });
+
+test('Conversations excludes bot homes and workers before search and pagination without losing pins', async () => {
+  await withServer(async (_base, userId) => {
+    const id = '01234567-aaaa-4000-8000-aaaaaaaaaaaa';
+    sessionsDb.createAppSession('ordinary', 'codex', '/repo-worktrees/bot-docs', 'needle ordinary');
+    sessionsDb.createAppSession('home', 'codex', '/workspace/.cloudcli-bots/' + id, 'needle home');
+    sessionsDb.createAppSession('worker', 'codex', '/repo-worktrees/bot-' + id, 'needle worker');
+    const page = sessionsService.listRecentSessions(2, 0);
+    assert.equal(page.total, 2);
+    assert.equal(page.hasMore, false);
+    assert.deepEqual(page.conversations.map(item => item.sessionId).sort(), ['ordinary', 'pin-target']);
+    const { searchConversations } = await import('@/modules/providers/services/session-conversations-search.service.js');
+    const results = await searchConversations('needle', 1);
+    assert.deepEqual(results.titleResults.map(item => item.sessionId), ['ordinary']);
+    assert.equal(sessionsDb.getAllSessions().length, 4);
+    const pins = sessionsService.setSessionPinned(userId, 'worker', true);
+    assert.equal(pins[0].botSession, true);
+    assert.equal(pins[0].sessionId, 'worker');
+  });
+});

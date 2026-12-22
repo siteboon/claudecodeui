@@ -82,7 +82,13 @@ export default function AppearanceSettingsTab({
       </SettingsSection>
 
       <SettingsSection title={t('appearanceSettings.keepProjectsExpanded.section', { defaultValue: 'Sidebar' })}>
-        <SettingsCard>
+        <SettingsCard divided>
+          <SettingsRow label={t('appearanceSettings.showBotProjects.label')}
+            description={t('appearanceSettings.showBotProjects.description')}>
+            <SettingsToggle checked={preferences.showBotProjects}
+              onChange={(value) => setPreference('showBotProjects', value)}
+              ariaLabel={t('appearanceSettings.showBotProjects.label')} />
+          </SettingsRow>
           <SettingsRow
             label={t('appearanceSettings.keepProjectsExpanded.label', { defaultValue: 'Keep projects expanded' })}
             description={t('appearanceSettings.keepProjectsExpanded.description', { defaultValue: 'Open several projects together and remember them after reloading.' })}

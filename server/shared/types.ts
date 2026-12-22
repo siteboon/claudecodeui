@@ -535,6 +535,8 @@ export type SessionForkAncestor = {
  * Nullable project fields support sessions whose project was removed.
  */
 export type SessionPinRecord = {
+  /** SQLite flag for reserved bot folders. Pin state is shared with Projects even when Conversations hides the pin. */
+  bot_session: number;
   session_id: string;
   /** Canonical app parent id, used with bounded active ancestry in pin summaries. */
   forked_from_session_id: string | null;
@@ -608,6 +610,8 @@ export type NormalizedMessage = {
    */
   seq?: number;
   role?: 'user' | 'assistant';
+  /** Provider-reported phase. Only explicit final answers can verify disconnected bot workers. */
+  responsePhase?: 'commentary' | 'final_answer';
   content?: string;
   /**
    * The model that produced this assistant message, as the provider reported
