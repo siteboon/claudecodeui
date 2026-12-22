@@ -2074,6 +2074,8 @@ export type SessionTabsContextValue = {
   closeTabs: (tabIds: string[], activeTabId: string | null) => string | null;
   /** Moves the dragged tab to just before the target tab. */
   moveTab: (draggedId: string, targetId: string) => void;
+  /** Updates the stored title of a tab whose session was renamed but may not be loaded in the sidebar. */
+  setTabTitle: (tabId: string, title: string) => void;
 };
 
 /** What a session tab's status dot shows: a response in flight, background work only, or an answer waiting for the user. */

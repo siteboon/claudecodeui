@@ -291,3 +291,41 @@ test('the context menu shows how each action is reached without it', () => {
   assert.ok(screen.getByRole('menuitem', { name: /Rename\s*F2/ }));
   assert.ok(screen.getByRole('menuitem', { name: /Keep Open\s*Double-click/ }));
 });
+
+test('a session of another project is not filed under the project still selected', () => {
+  const hook = renderTabs({ selectedProject: project, selected: session('a1', 'A1') });
+  const foreign = { ...session('b1', 'B1'), __projectId: 'p2' };
+
+  // The sidebar shows the session first and selects its project a render later.
+  hook.rerender({ selectedProject: project, selected: foreign });
+  assert.deepEqual(ids(hook.result.current.tabs), ['a1']);
+  hook.rerender({ selectedProject: other, selected: foreign });
+  assert.deepEqual(hook.result.current.tabs.map((tab) => [tab.id, tab.projectId]), [['a1', 'p1'], ['b1', 'p2']]);
+});
+
+test('releasing the tab on screen leaves it as the only preview of its project', () => {
+  const hook = renderTabs({ selectedProject: project, selected: session('a', 'A') });
+  openPermanent(hook, project, 'a', 'A');
+  hook.rerender({ selectedProject: project, selected: session('b', 'B') });
+  hook.rerender({ selectedProject: project, selected: session('a', 'A') });
+
+  act(() => hook.result.current.toggleSessionTab('a', 'p1', 'A'));
+  assert.deepEqual(hook.result.current.tabs.map((tab) => [tab.id, tab.isPreview]), [['a', true]]);
+});
+
+test('setTabTitle updates the stored title of a tab that is not on screen', () => {
+  const hook = renderTabs({ selectedProject: project, selected: null });
+  act(() => hook.result.current.toggleSessionTab('a', 'p1', 'Old'));
+  act(() => hook.result.current.setTabTitle('a', 'New'));
+  assert.equal(hook.result.current.tabs[0].title, 'New');
+});
+
+test('a rename finished from the keyboard puts the focus back on the tab', () => {
+  renderStrip([resolved('a', { title: 'First' })], 'a');
+
+  for (const key of ['Enter', 'Escape']) {
+    fireEvent.doubleClick(screen.getByRole('tab'));
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Tab name' }), { key });
+    assert.equal(document.activeElement, screen.getByRole('tab'));
+  }
+});

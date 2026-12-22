@@ -9,7 +9,7 @@ import { SessionTabsContext } from '@/shared/context/SessionTabsContext';
 function SessionTabsProvider({ children }: { children: ReactNode }) {
   const { selectedProject, selectedSession, newlyCreatedSessionId, clearNewlyCreatedSessionId } = useProjectMainState();
   const state = useOpenSessionTabs({ selectedProject, selectedSession, newlyCreatedSessionId });
-  const { tabs, permanentSessionIds, pinTab, toggleSessionTab, closeTab, closeTabs, moveTab } = state;
+  const { tabs, permanentSessionIds, pinTab, toggleSessionTab, closeTab, closeTabs, moveTab, setTabTitle } = state;
 
   // Once the created session has its tab the id is spent; closing that tab and looking at the session again must open a preview.
   useEffect(() => {
@@ -17,8 +17,8 @@ function SessionTabsProvider({ children }: { children: ReactNode }) {
   }, [clearNewlyCreatedSessionId, newlyCreatedSessionId, tabs]);
 
   const value = useMemo(
-    () => ({ tabs, permanentSessionIds, pinTab, toggleSessionTab, closeTab, closeTabs, moveTab }),
-    [tabs, permanentSessionIds, pinTab, toggleSessionTab, closeTab, closeTabs, moveTab],
+    () => ({ tabs, permanentSessionIds, pinTab, toggleSessionTab, closeTab, closeTabs, moveTab, setTabTitle }),
+    [tabs, permanentSessionIds, pinTab, toggleSessionTab, closeTab, closeTabs, moveTab, setTabTitle],
   );
 
   return <SessionTabsContext.Provider value={value}>{children}</SessionTabsContext.Provider>;

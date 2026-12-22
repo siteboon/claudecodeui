@@ -7,7 +7,7 @@
   },
   "tabs": {
     "open": "Open as tab",
-    "close": "Close tab"
+    "release": "Release tab"
   },
   "projects": {
     "title": "Projects",

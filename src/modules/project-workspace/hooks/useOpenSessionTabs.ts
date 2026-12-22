@@ -66,11 +66,15 @@ export function useOpenSessionTabs({
   const selectedSessionId = selectedSession?.id ?? null;
   const selectedTitle = selectedSession ? getSessionTitle(selectedSession) : '';
   const selectedProjectId = selectedProject?.projectId ?? null;
+  const sessionProjectId = selectedSession?.__projectId ?? null;
 
   // A session shown from the sidebar or a link gets a tab: the one it already has, a permanent one when the
   // user just created it, or else the project's single preview tab (replaced by the next session looked at).
   useEffect(() => {
     if (!selectedSessionId || !selectedProjectId) return;
+    // A session picked in the sidebar is shown a render before its project is selected; filing it under the
+    // previous project would replace that project's preview tab.
+    if (sessionProjectId && sessionProjectId !== selectedProjectId) return;
     setTabs((current) => {
       if (current.some((tab) => tab.id === selectedSessionId)) {
         return refreshTab(current, { id: selectedSessionId, projectId: selectedProjectId, title: selectedTitle });
@@ -85,7 +89,7 @@ export function useOpenSessionTabs({
       if (previewIndex !== -1) return current.map((tab, position) => (position === previewIndex ? next : tab));
       return [...current, next].slice(-MAX_OPEN_TABS);
     });
-  }, [selectedSessionId, selectedProjectId, selectedTitle, newlyCreatedSessionId]);
+  }, [selectedSessionId, selectedProjectId, sessionProjectId, selectedTitle, newlyCreatedSessionId]);
 
   useEffect(() => {
     try {
@@ -122,10 +126,17 @@ export function useOpenSessionTabs({
       }
       // Letting go of the tab on screen keeps it as a preview, so the session does not vanish from under the user.
       if (sessionId === selectedSessionIdRef.current) {
-        return current.map((candidate, position) => (position === index ? { ...candidate, isPreview: true } : candidate));
+        // It becomes the project's one preview tab, so an earlier preview goes.
+        return current
+          .map((candidate, position) => (position === index ? { ...candidate, isPreview: true } : candidate))
+          .filter((candidate) => candidate.id === sessionId || !candidate.isPreview || candidate.projectId !== tab.projectId);
       }
       return current.filter((_, position) => position !== index);
     });
+  }, []);
+
+  const setTabTitle = useCallback((tabId: string, title: string) => {
+    setTabs((current) => current.map((tab) => (tab.id === tabId ? { ...tab, title } : tab)));
   }, []);
 
   const closeTabs = useCallback((tabIds: string[], activeTabId: string | null) => {
@@ -165,5 +176,5 @@ export function useOpenSessionTabs({
     });
   }, []);
 
-  return { tabs, permanentSessionIds, pinTab, toggleSessionTab, closeTab, closeTabs, moveTab };
+  return { tabs, permanentSessionIds, pinTab, toggleSessionTab, closeTab, closeTabs, moveTab, setTabTitle };
 }

@@ -11,6 +11,7 @@ import type { ServerEvent,
   ProjectSession,IsSessionProcessing } from '@/shared/types';
 import { mergeProjectSelectionMetadata } from '@/modules/project-workspace/utils/projectSelectionMetadata';
 import { readSelectedProvider } from '@/shared/selectedProvider';
+import { loadNewSessionSelection } from '@/modules/project-workspace/utils/newSessionSelection';
 
 type UseProjectsStateArgs = {
   sessionId?: string;
@@ -615,7 +616,8 @@ export function useProjectsState({
     provider,
     project,
     summary,
-  }: RegisterOptimisticSessionArgs) => {
+    select = true,
+  }: RegisterOptimisticSessionArgs & { select?: boolean }) => {
     if (!newSessionId || !project?.projectId) {
       return;
     }
@@ -667,6 +669,10 @@ export function useProjectsState({
         candidate.projectId === existingProject.projectId ? updatedProject : candidate,
       );
     });
+
+    if (!select) {
+      return;
+    }
 
     setSelectedSession((previousSession) => (
       previousSession?.id === newSessionId
@@ -1105,18 +1111,33 @@ export function useProjectsState({
     [isMobile, navigate],
   );
 
+  // Where the user is right now, so a create request that answers late can tell they have moved on.
+  const navigationIntentRef = useRef('');
+  navigationIntentRef.current = JSON.stringify([
+    sessionId ?? null,
+    selectedProject?.projectId ?? null,
+    selectedSession?.id ?? null,
+    newSessionTrigger,
+  ]);
+  // One create at a time: a second click while the first is in flight would leave one of the two without its tab.
+  const isCreatingSessionRef = useRef(false);
+
   /**
    * Starts a new conversation as a real session: the backend allocates it before any message exists, so it is
    * listed in the sidebar at once and can be a tab. Falls back to the blank new-session view when that fails.
    */
   const handleCreateSession = useCallback(
     async (project: Project) => {
+      if (isCreatingSessionRef.current) {
+        return;
+      }
+      isCreatingSessionRef.current = true;
+      const intentAtStart = navigationIntentRef.current;
       const provider = readSelectedProvider();
+      const projectPath = project.fullPath || project.path || '';
       try {
-        const response = await api.providers.createSession({
-          provider,
-          projectPath: project.fullPath || project.path || '',
-        });
+        const selection = await loadNewSessionSelection(provider, projectPath);
+        const response = await api.providers.createSession({ provider, projectPath, ...selection });
         if (!response.ok) {
           throw new Error(`Failed to create session (${response.status})`);
         }
@@ -1127,12 +1148,18 @@ export function useProjectsState({
         }
         const createdName: unknown = body?.data?.sessionName;
 
+        // The user picked something else meanwhile: list the new session, but leave them where they are.
+        const hasMovedOn = navigationIntentRef.current !== intentAtStart;
         registerOptimisticSession({
           sessionId: createdSessionId,
           provider,
           project,
           summary: typeof createdName === 'string' ? createdName : null,
+          select: !hasMovedOn,
         });
+        if (hasMovedOn) {
+          return;
+        }
         setNewlyCreatedSessionId(createdSessionId);
         setSelectedProject(project);
         setActiveTab('chat');
@@ -1143,7 +1170,11 @@ export function useProjectsState({
         }
       } catch (error) {
         console.error('[Workspace] Could not create a session, showing the blank new-session view:', error);
-        handleNewSession(project);
+        if (navigationIntentRef.current === intentAtStart) {
+          handleNewSession(project);
+        }
+      } finally {
+        isCreatingSessionRef.current = false;
       }
     },
     [handleNewSession, isMobile, navigate, registerOptimisticSession],

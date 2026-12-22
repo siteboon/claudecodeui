@@ -54,7 +54,18 @@ export default function WorkspaceSessionTabs({
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
 
+  // The tab to focus again once a rename finished from the keyboard, as removing the input would drop the focus.
+  const refocusTabIdRef = useRef<string | null>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
   const isRenaming = renaming !== null;
+  useEffect(() => {
+    if (isRenaming || refocusTabIdRef.current === null) return;
+    const tabId = refocusTabIdRef.current;
+    refocusTabIdRef.current = null;
+    Array.from(stripRef.current?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])
+      .find((element) => element.dataset.tabId === tabId)
+      ?.focus();
+  }, [isRenaming]);
   useEffect(() => {
     if (!isRenaming) return;
     renameInputRef.current?.focus();
@@ -151,6 +162,7 @@ export default function WorkspaceSessionTabs({
 
   return (
     <div
+      ref={stripRef}
       role="tablist"
       aria-label={t('sessionTabs.label', { defaultValue: 'Open sessions' })}
       className="scrollbar-thin flex flex-shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60 bg-muted/40 px-2 py-1.5"
@@ -171,6 +183,7 @@ export default function WorkspaceSessionTabs({
           <div
             key={tab.id}
             role="tab"
+            data-tab-id={tab.id}
             aria-selected={isActive}
             tabIndex={isActive || (!hasActiveTab && tab.id === tabs[0]?.id) ? 0 : -1}
             draggable={renaming?.id !== tab.id}
@@ -258,9 +271,11 @@ export default function WorkspaceSessionTabs({
                   if (event.key === 'Enter') {
                     if (event.nativeEvent.isComposing) return;
                     event.preventDefault();
+                    refocusTabIdRef.current = tab.id;
                     commitRename();
                   } else if (event.key === 'Escape') {
                     event.preventDefault();
+                    refocusTabIdRef.current = tab.id;
                     setRenaming(null);
                   }
                 }}

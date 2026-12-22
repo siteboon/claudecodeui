@@ -16,7 +16,7 @@ export default function SessionTabButton({ sessionId, sessionName, projectId, t 
   if (!sessionTabs || projectId === null) return null;
 
   const hasTab = sessionTabs.permanentSessionIds.has(sessionId);
-  const label = hasTab ? t('tabs.close', 'Close tab') : t('tabs.open', 'Open as tab');
+  const label = hasTab ? t('tabs.release', 'Release tab') : t('tabs.open', 'Open as tab');
   return (
     <button
       type="button"

@@ -78,17 +78,20 @@ function ProjectSessionTabsRegion({ onNavigateToSession, onLeaveSession }: Proje
 
   // A tab is a view of its session, so naming the tab names the session (the sidebar and header follow); naming also keeps a preview tab open.
   const pinTab = sessionTabs?.pinTab;
+  const setTabTitle = sessionTabs?.setTabTitle;
   const handleRename = useCallback(async (tabId: string, name: string) => {
     pinTab?.(tabId);
     try {
-      if (!(await renameSession(tabId, name))) {
+      if (await renameSession(tabId, name)) {
+        setTabTitle?.(tabId, name.trim());
+      } else {
         alert(t('sidebar:messages.renameSessionFailed'));
       }
     } catch (error) {
       console.error('[Workspace] Error renaming session from its tab:', error);
       alert(t('sidebar:messages.renameSessionError'));
     }
-  }, [pinTab, renameSession, t]);
+  }, [pinTab, renameSession, setTabTitle, t]);
 
   if (!sessionTabs || resolvedTabs.length === 0) return null;
 

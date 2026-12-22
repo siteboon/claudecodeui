@@ -18,6 +18,7 @@ test('the sidebar button opens a session as a tab and shows when it already has 
     closeTab: vi.fn(() => null),
     closeTabs: vi.fn(() => null),
     moveTab: vi.fn(),
+    setTabTitle: vi.fn(),
   };
   const t = ((key: string, fallback?: string) => fallback ?? key) as unknown as TFunction;
   render(
@@ -29,7 +30,7 @@ test('the sidebar button opens a session as a tab and shows when it already has 
   );
 
   const open = screen.getByRole('button', { name: 'Open as tab: Free chat' });
-  const close = screen.getByRole('button', { name: 'Close tab: Tabbed chat' });
+  const close = screen.getByRole('button', { name: 'Release tab: Tabbed chat' });
   assert.equal(open.getAttribute('aria-pressed'), 'false');
   assert.equal(close.getAttribute('aria-pressed'), 'true');
   assert.equal(screen.queryByRole('button', { name: /No project/ }), null);
