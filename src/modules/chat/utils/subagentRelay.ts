@@ -15,16 +15,22 @@ export type SubagentSendResult = 'sent' | 'queued' | 'refused' | 'unread';
  * takes user turns for the main agent only, and the main agent hands text to a
  * running (or finished) subagent with its `SendMessage` tool. The window
  * therefore sends the main agent a turn that asks for exactly that hand-off.
- * The text is fenced so that nothing in it reads as part of the instruction.
+ * The text is fenced so that nothing in it reads as part of the instruction,
+ * by a tag it does not contain itself: it is to arrive word for word, so
+ * nothing in it can be escaped.
  */
 export function buildSubagentRelay(target: SubagentMessageTarget, text: string): string {
   const label = target.label.replace(/["\r\n]+/g, ' ').trim() || 'agent';
-  const body = text.trim().replace(/<\/message>/gi, '<\\/message>');
+  const body = text.trim();
+  let tag = 'message';
+  for (let n = 1; body.toLowerCase().includes(`</${tag}`); n += 1) {
+    tag = `message-${n}`;
+  }
   return [
     `Message for subagent "${label}" (agent id ${target.id}):`,
-    '<message>',
+    `<${tag}>`,
     body,
-    '</message>',
+    `</${tag}>`,
     `Pass it on with SendMessage (to: "${target.id}"), word for word, and do nothing else this turn. Do not answer it yourself.`,
   ].join('\n');
 }
