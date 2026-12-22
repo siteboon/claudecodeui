@@ -94,7 +94,9 @@
     "needsInput": "{{agent}} が入力を求めています",
     "dismiss": "却下",
     "alwaysAllow": "常に許可",
-    "alwaysAllowCovers": "「常に許可」の対象"
+    "alwaysAllowCovers": "「常に許可」の対象",
+    "denyReason": "代わりに何をすべきかを{{agent}}に伝える（任意）",
+    "theAgent": "エージェント"
   },
   "mcpElicitation": {
     "asks": "{{server}} から入力のお願いがあります",
@@ -459,6 +461,7 @@
     "modelDeleteFailed": "このモデルを削除できません。",
     "cancelEditing": "編集をキャンセル",
     "userDeniedTool": "ユーザーがツールの使用を拒否しました",
+    "userDeniedToolAndSaid": "ユーザーがツールの使用を拒否し、次のように伝えました：{{reason}}",
     "showTokenUsage": "トークン使用量を表示",
     "fallbackCommands": {
       "models": "現在のプロバイダーで利用できるモデルを参照します。",

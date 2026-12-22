@@ -94,7 +94,9 @@
     "needsInput": "{{agent}} needs your input",
     "dismiss": "Dismiss",
     "alwaysAllow": "Always allow",
-    "alwaysAllowCovers": "Always allow covers"
+    "alwaysAllowCovers": "Always allow covers",
+    "denyReason": "Tell {{agent}} what to do instead (optional)",
+    "theAgent": "the agent"
   },
   "mcpElicitation": {
     "asks": "{{server}} asks for your input",
@@ -459,6 +461,7 @@
     "modelDeleteFailed": "Unable to delete this model.",
     "cancelEditing": "Cancel editing",
     "userDeniedTool": "User denied tool use",
+    "userDeniedToolAndSaid": "User denied tool use and said: {{reason}}",
     "showTokenUsage": "Show token usage",
     "fallbackCommands": {
       "models": "Browse available models for the active provider.",
