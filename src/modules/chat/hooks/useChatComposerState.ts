@@ -1152,6 +1152,10 @@ export function useChatComposerState({
         content: message.content,
         options: { attachments: message.uploadedAttachments },
       });
+      if (message.onResult) {
+        // From the subagent window: neither the composer nor its history has anything to do with it.
+        return;
+      }
       recordSentMessage(message.content, steerSessionKey);
       // Attachments are not kept per chat: the steered ones leave even when another chat is open now.
       setAttachedFiles((files) => files.filter((file) => !message.attachments.includes(file)));
@@ -2061,6 +2065,8 @@ export function useChatComposerState({
         const startedMeanwhile = processingSessionsRef.current?.get(targetSessionId);
         if (startedMeanwhile && !startedMeanwhile.background) {
           activity = 'turn';
+        } else if (startedMeanwhile && activity === 'idle') {
+          activity = 'background';
         }
       }
 

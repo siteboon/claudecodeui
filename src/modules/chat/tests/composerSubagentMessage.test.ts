@@ -22,6 +22,8 @@ type Stored = { content: string; options?: Record<string, unknown>; attachments?
 let queued: Stored[];
 /** What the server lists as running; null makes that request fail. */
 let runningSessions: Array<{ sessionId: string; background?: boolean }> | null;
+/** Runs while the server is asked what is running. */
+let whileAsked: (() => void) | null;
 /** Answers a queue request instead of storing the message. */
 let queueFailure: (() => Response) | null;
 
@@ -30,6 +32,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 beforeEach(() => {
   queued = [];
   runningSessions = [];
+  whileAsked = null;
   queueFailure = null;
   resetChatDrafts();
   localStorage.clear();
@@ -37,6 +40,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (url: RequestInfo | URL, init?: RequestInit) => {
     const path = String(url);
     if (path.endsWith('/api/providers/sessions/running')) {
+      whileAsked?.();
       return runningSessions ? json({ success: true, data: { sessions: runningSessions } }) : json({}, 502);
     }
     if (path.endsWith('/api/user/drafts/queued-message') && init?.method === 'POST') {
@@ -117,6 +121,18 @@ test('a running turn is steered', async () => {
   assert.equal(view.result.current.input, 'my unfinished draft');
 });
 
+test('a steer leaves the composer alone even when it holds the very same text', async () => {
+  const { view, sent } = render({ isLoading: true });
+  await send(view);
+  const relay = String(sent[0].content);
+  act(() => { view.result.current.setInput(relay); });
+
+  await send(view);
+  assert.equal(sent[1].content, relay);
+  assert.equal(view.result.current.input, relay);
+  assert.equal(localStorage.getItem('chat-input-history'), null, 'ArrowUp does not bring it back either');
+});
+
 test('while only background work runs it is queued to join that work, not sent over it', async () => {
   runningSessions = [{ sessionId: 'session-1', background: true }];
   const { view, sent } = render({ activity: holding });
@@ -133,6 +149,16 @@ test('background work this tab has not heard of yet is not sent over either', as
 
   assert.deepEqual(await send(view), ['queued']);
   assert.deepEqual(sent, []);
+});
+
+test('background work that shows up while the server is asked is not sent over', async () => {
+  const activity: SessionActivityMap = new Map();
+  const { view, sent } = render({ activity });
+  whileAsked = () => holding.forEach((entry, id) => (activity as Map<string, typeof entry>).set(id, entry));
+
+  assert.deepEqual(await send(view), ['queued']);
+  assert.deepEqual(sent, []);
+  assert.equal(queued[0].options?.joinHeldWork, true);
 });
 
 test('it is refused when the server does not say what the session is doing', async () => {
