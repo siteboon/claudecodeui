@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { api } from '@/shared/api';
 import type { PendingPermissionRequest, PermissionMode,
@@ -10,8 +10,9 @@ import type { PendingPermissionRequest, PermissionMode,
   ProviderModelOption,
   ProviderModelsDefinition,
   SessionEstablishedContext } from '@/shared/types';
-import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
+import { DEFAULT_EFFORT_VALUE, PROVIDER_PERMISSION_PREFERENCE_KEYS } from '@/shared/constants';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
+import { readUserPreference, subscribeToUserPreferences } from '@/shared/userSettings';
 
 const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly string[]>> = {
   // Superset used only before the model catalog loads; `ultracode` belongs to the
@@ -172,6 +173,24 @@ type ProjectSelectionApiResponse = {
 const getSessionSelectionKey = (provider: LLMProvider, sessionId: string): string => (
   `${provider}:${sessionId}`
 );
+
+/**
+ * The permission mode a provider's Settings ask every chat to start in, or
+ * null when they ask for none.
+ *
+ * Only Codex's settings carry a mode. `default` is what they hold until the
+ * user chooses another one (saving any other setting writes it too), so it
+ * reads as no choice: the chat then starts as it always has, from the
+ * project's latest session or the last pick.
+ */
+const readSettingsPermissionMode = (targetProvider: LLMProvider): string | null => {
+  const settings = readUserPreference<unknown>(PROVIDER_PERMISSION_PREFERENCE_KEYS[targetProvider], null);
+  if (!settings || typeof settings !== 'object') {
+    return null;
+  }
+  const { permissionMode } = settings as { permissionMode?: unknown };
+  return typeof permissionMode === 'string' && permissionMode !== 'default' ? permissionMode : null;
+};
 
 export function useChatProviderState({
   selectedSession,
@@ -701,6 +720,13 @@ export function useChatProviderState({
     };
   }, [newSessionTrigger, provider, selectedProjectPath, selectedSessionId]);
 
+  // Read from the preference store, not once on mount: preferences arrive
+  // from the server after login, and Settings can be saved while a chat is open.
+  const settingsPermissionMode = useSyncExternalStore(
+    subscribeToUserPreferences,
+    () => readSettingsPermissionMode(provider),
+  );
+
   useEffect(() => {
     const validModes = getPermissionModesForProvider(provider);
     // The per-session key answers until the backend row has loaded, and for
@@ -713,13 +739,29 @@ export function useChatProviderState({
     // mode chosen beforehand would snap back to the default as soon as the
     // session id appears.
     const providerSavedMode = localStorage.getItem(`permissionMode-last-${provider}`) as PermissionMode | null;
-    const savedMode = [sessionSavedMode, activeProjectSelection?.permissionMode, providerSavedMode].find(
+    // A mode the user picked in this new chat is in the per-provider key by
+    // now, and it is the one choice here that is newer than Settings.
+    const pickedInThisChat = !selectedSessionId
+      && pickedProjectFieldsRef.current.has(`${provider}:permissionMode`);
+    const savedMode = [
+      sessionSavedMode,
+      pickedInThisChat ? providerSavedMode : null,
+      // Above what the project last ran with and above an older pick: the
+      // mode chosen in Settings is the one every chat is meant to start in.
+      settingsPermissionMode,
+      activeProjectSelection?.permissionMode,
+      providerSavedMode,
+    ].find(
       (mode): mode is PermissionMode => Boolean(mode && validModes.includes(mode as PermissionMode)),
     );
     setPermissionMode(savedMode ?? getDefaultPermissionModeForProvider(provider));
   }, [
     selectedSessionId,
     provider,
+    settingsPermissionMode,
+    // A New Session click ends the chat a pick was made in, and with it the
+    // pick's place above the Settings mode.
+    newSessionTrigger,
     activeSessionSelection?.permissionMode,
     activeProjectSelection?.permissionMode,
     getDefaultPermissionModeForProvider,
