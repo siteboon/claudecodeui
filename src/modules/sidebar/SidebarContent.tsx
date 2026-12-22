@@ -94,7 +94,7 @@ type SidebarContentProps = {
   archivedSessionsCount: number;
   isArchivedSessionsLoading: boolean;
   recentConversations: RecentConversationListItem[];
-  recentConversationsTotal: number;
+  recentConversationsTotal: number | null;
   recentConversationsHasMore: boolean;
   isRecentConversationsLoading: boolean;
   isLoadingMoreRecentConversations: boolean;

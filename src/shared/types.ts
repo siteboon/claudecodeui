@@ -96,6 +96,11 @@ export type ScheduledMessage = {
   createdAt: string;
 };
 
+/** Observe a workspace title write from request start through successful confirmation. */
+export type SubscribeToWorkspaceTitleRenames = (
+  begin: (sessionId: string, title: string) => () => void,
+) => () => void;
+
 /** A single conversation inside a project, as returned by the sessions API and rendered in the sidebar and chat. */
 export type ProjectSession = {
   id: string;
