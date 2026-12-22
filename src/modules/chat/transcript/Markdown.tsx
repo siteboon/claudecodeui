@@ -1,5 +1,6 @@
 import React, { memo, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import type { Nodes as HastNodes } from 'hast';
 import type { Nodes, Root } from 'mdast';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
@@ -174,14 +175,48 @@ const remarkTableBreaks = () => (tree: Root) => {
   visit(tree);
 };
 
+type TextDirection = 'ltr' | 'rtl';
+
+// Letters and direction marks settle a direction; digits and punctuation do not.
+const STRONG_CHARACTER = /[\p{L}\u200e\u200f]/u;
+// Unicode's right-to-left blocks: Hebrew, Arabic and their neighbours, the
+// presentation forms, and the two supplementary-plane ranges.
+const RTL_CHARACTER = /[\u0590-\u08ff\u200f\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
+// The direction of a block that holds other blocks, from its first strong
+// character. dir="auto" cannot do this: it skips descendants that have a `dir`
+// of their own, as every paragraph and table cell here does. Fenced code is
+// skipped, and a block without letters inherits its direction.
+const readTextDirection = (node?: HastNodes): TextDirection | undefined => {
+  if (node?.type === 'text') {
+    const character = STRONG_CHARACTER.exec(node.value)?.[0];
+    if (!character) return undefined;
+    return RTL_CHARACTER.test(character) ? 'rtl' : 'ltr';
+  }
+  if (!node || !('children' in node) || (node.type === 'element' && node.tagName === 'pre')) {
+    return undefined;
+  }
+  for (const child of node.children) {
+    const direction = readTextDirection(child);
+    if (direction) return direction;
+  }
+  return undefined;
+};
+
+type MarkdownBlockProps = {
+  node?: HastNodes;
+  children?: React.ReactNode;
+};
+
 type SourceLinkedQuoteProps = {
   children?: React.ReactNode;
+  direction?: TextDirection;
   onQuoteClick: (reference: QuoteReference) => void;
 };
 
 // A blockquote in one of the user's own turns: a quote taken from the
 // transcript, which leads back to the reply it came from when activated.
-const SourceLinkedQuote = ({ children, onQuoteClick }: SourceLinkedQuoteProps) => {
+const SourceLinkedQuote = ({ children, direction, onQuoteClick }: SourceLinkedQuoteProps) => {
   const { t } = useTranslation('chat');
 
   const openQuoteSource = (
@@ -213,7 +248,7 @@ const SourceLinkedQuote = ({ children, onQuoteClick }: SourceLinkedQuoteProps) =
       title={t('quote.goToSource')}
       // Not `cursor-pointer`: on small screens the app makes everything with
       // that class unselectable, and the text of a quote is still text to copy.
-      dir="auto"
+      dir={direction}
       className="my-3 border-s-2 border-primary/50 ps-4 italic text-muted-foreground transition-colors [cursor:pointer] hover:border-primary hover:text-foreground focus-visible:border-primary focus-visible:text-foreground focus-visible:outline-none"
       onClick={openQuoteSource}
       onKeyDown={(event) => {
@@ -268,7 +303,7 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
   const languageLabel = language.charAt(0).toUpperCase() + language.slice(1);
 
   if (language === 'mermaid') {
-    return <MermaidDiagram code={raw} />;
+    return <div dir="ltr"><MermaidDiagram code={raw} /></div>;
   }
 
   return (
@@ -396,22 +431,22 @@ const markdownComponents = {
     }
     return <>{children}</>;
   },
-  blockquote: ({ children }: { children?: React.ReactNode }) => (
-    <blockquote dir="auto" className="my-3 border-s-2 border-primary/50 ps-4 italic text-muted-foreground">
+  blockquote: ({ node, children }: MarkdownBlockProps) => (
+    <blockquote dir={readTextDirection(node)} className="my-3 border-s-2 border-primary/50 ps-4 italic text-muted-foreground">
       {children}
     </blockquote>
   ),
   hr: () => <hr className="my-4 border-t border-border" />,
   p: ({ children }: { children?: React.ReactNode }) => <div dir="auto" className="mb-2 last:mb-0">{children}</div>,
-  ul: ({ children }: { children?: React.ReactNode }) => (
-    <ul dir="auto" className="mb-2 list-outside list-disc space-y-1 ps-5 marker:text-current last:mb-0">{children}</ul>
+  ul: ({ node, children }: MarkdownBlockProps) => (
+    <ul dir={readTextDirection(node)} className="mb-2 list-outside list-disc space-y-1 ps-5 marker:text-current last:mb-0">{children}</ul>
   ),
-  ol: ({ children }: { children?: React.ReactNode }) => (
-    <ol dir="auto" className="mb-2 list-outside list-decimal space-y-1 ps-5 marker:text-current last:mb-0">{children}</ol>
+  ol: ({ node, children }: MarkdownBlockProps) => (
+    <ol dir={readTextDirection(node)} className="mb-2 list-outside list-decimal space-y-1 ps-5 marker:text-current last:mb-0">{children}</ol>
   ),
   li: ({ children }: { children?: React.ReactNode }) => <li className="[&>div:last-child]:mb-0 [&>div]:mb-1">{children}</li>,
-  table: ({ children }: { children?: React.ReactNode }) => (
-    <div className="my-3 min-w-0 max-w-full overflow-x-auto rounded-lg border border-border">
+  table: ({ node, children }: MarkdownBlockProps) => (
+    <div dir={readTextDirection(node)} className="my-3 min-w-0 max-w-full overflow-x-auto rounded-lg border border-border">
       {/* Keep content-based column sizing; readable cell minimums overflow only this wrapper. */}
       <table className="my-0 w-full table-auto border-collapse text-sm [&_code]:[overflow-wrap:anywhere]">{children}</table>
     </div>
@@ -464,8 +499,8 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
     () => ({
       ...markdownComponents,
       ...(onQuoteClick ? {
-        blockquote: ({ children: quoteChildren }: { children?: React.ReactNode }) => (
-          <SourceLinkedQuote onQuoteClick={onQuoteClick}>{quoteChildren}</SourceLinkedQuote>
+        blockquote: ({ node, children: quoteChildren }: MarkdownBlockProps) => (
+          <SourceLinkedQuote direction={readTextDirection(node)} onQuoteClick={onQuoteClick}>{quoteChildren}</SourceLinkedQuote>
         ),
       } : {}),
       a: ({ href, children: linkChildren }: { href?: string; children?: React.ReactNode }) => {
