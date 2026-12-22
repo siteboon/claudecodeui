@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 
 import { api } from '@/shared/api';
-import { hasHydratedUserPreferences, subscribeToUserPreferences } from '@/shared/userSettings';
+import { hasHydratedUserPreferences, hydrateUserPreferences, subscribeToUserPreferences } from '@/shared/userSettings';
 import { usePaletteOps } from '@/modules/command-palette';
 import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, SessionTitleSearchResult, SessionWithProvider, SidebarSearchMode, SidebarSessionSelection } from '@/shared/types';
 import {
   filterProjects,
   getAllSessions,
+  mergeProjectOrder,
   moveProjectId,
   sortProjects,
 } from '@/modules/sidebar/utils/sidebarProjectFormatting';
@@ -80,6 +81,9 @@ type UseSidebarControllerArgs = {
   sidebarVisible: boolean;
   keepProjectsExpanded?: boolean;
 };
+
+/** How often a failed load of the server's preferences is tried again while the sidebar is open. */
+const PREFERENCES_RETRY_MS = 15_000;
 
 /** Used by Sidebar to coordinate project navigation, expansion and session actions. */
 export function useSidebarController({
@@ -249,6 +253,24 @@ export function useSidebarController({
   // The sort order used to be polled once a second (plus a `storage` listener
   // for other tabs) because nothing announced a change. The preference store
   // notifies on every write and on every hydrate, so both are unnecessary.
+  // The load at sign-in is not retried elsewhere; without this a brief network failure would leave reordering off until a reload.
+  useEffect(() => {
+    if (canSaveOrder) return undefined;
+    let isLoading = false;
+    const retry = async () => {
+      if (isLoading || hasHydratedUserPreferences()) return;
+      isLoading = true;
+      await hydrateUserPreferences();
+      isLoading = false;
+    };
+    const interval = window.setInterval(() => void retry(), PREFERENCES_RETRY_MS);
+    window.addEventListener('online', retry);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('online', retry);
+    };
+  }, [canSaveOrder]);
+
   useEffect(() => {
     const loadSortOrder = () => {
       setProjectSortOrder(readProjectSortOrder());
@@ -792,10 +814,11 @@ export function useSidebarController({
   );
 
   // Dragging a project starts from the order the list shows now, so nothing jumps, and from then on that order is the user's own.
-  const moveProject = useCallback((draggedProjectId: string, targetProjectId: string) => {
-    const order = moveProjectId(sortedProjects.map((project) => project.projectId), draggedProjectId, targetProjectId);
+  const moveProject = useCallback((draggedProjectId: string, targetProjectId: string, placement?: 'before' | 'after') => {
+    const listedIds = sortedProjects.map((project) => project.projectId);
+    const order = moveProjectId(listedIds, draggedProjectId, targetProjectId, placement);
     if (!order) return;
-    writeProjectManualOrder(order);
+    writeProjectManualOrder(mergeProjectOrder(readProjectManualOrder(), order));
     writeProjectSortOrder('manual');
   }, [sortedProjects]);
 

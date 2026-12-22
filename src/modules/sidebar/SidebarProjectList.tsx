@@ -83,11 +83,13 @@ export default function SidebarProjectList({
     const neighbour = filteredProjects[index + step];
     if (!neighbour || !sharesGroup(projectId, neighbour.projectId)) return;
     refocusHeaderRef.current = header;
-    // A move drops the first project just before the second, so moving down drops the neighbour before this one.
-    if (step === -1) onMoveProject?.(projectId, neighbour.projectId);
-    else onMoveProject?.(neighbour.projectId, projectId);
-    setMoveAnnouncement(t('projectOrder.moved', {
-      defaultValue: 'Moved {{name}} to position {{position}} of {{total}}',
+    // Only the focused project moves, so projects a search is hiding keep their order among themselves.
+    onMoveProject?.(projectId, neighbour.projectId, step === -1 ? 'before' : 'after');
+    const isFiltered = filteredProjects.length < projects.length;
+    setMoveAnnouncement(t(isFiltered ? 'projectOrder.movedFiltered' : 'projectOrder.moved', {
+      defaultValue: isFiltered
+        ? 'Moved {{name}} to position {{position}} of {{total}} in the filtered list'
+        : 'Moved {{name}} to position {{position}} of {{total}}',
       name,
       position: index + step + 1,
       total: filteredProjects.length,

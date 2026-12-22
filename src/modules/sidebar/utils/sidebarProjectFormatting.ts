@@ -158,19 +158,31 @@ export const sortProjects = (
   return byName;
 };
 
-/** The id list after the dragged project is dropped just before the target; null when nothing changes (it already sits there, or an id is unknown). */
-export const moveProjectId = (projectIds: string[], draggedId: string, targetId: string): string[] | null => {
-  const from = projectIds.indexOf(draggedId);
-  const to = projectIds.indexOf(targetId);
-  if (from === -1 || to === -1 || from === to || to === from + 1) {
+/** The id list after the dragged project is put just before (or after) the target; null when nothing changes or an id is unknown. */
+export const moveProjectId = (
+  projectIds: string[],
+  draggedId: string,
+  targetId: string,
+  placement: 'before' | 'after' = 'before',
+): string[] | null => {
+  if (draggedId === targetId || !projectIds.includes(draggedId) || !projectIds.includes(targetId)) {
     return null;
   }
 
-  const reordered = [...projectIds];
-  const [dragged] = reordered.splice(from, 1);
-  // After removal a target to the right of the source has shifted left by one; the drop indicator marks the slot before the target.
-  reordered.splice(from < to ? to - 1 : to, 0, dragged);
-  return reordered;
+  const reordered = projectIds.filter((projectId) => projectId !== draggedId);
+  reordered.splice(reordered.indexOf(targetId) + (placement === 'after' ? 1 : 0), 0, draggedId);
+  return reordered.some((projectId, index) => projectId !== projectIds[index]) ? reordered : null;
+};
+
+/**
+ * The order to store after the listed projects were rearranged: a stored project that is not listed right now (an
+ * archived one, say) keeps its place, and the listed ones take the remaining places in their new relative order.
+ */
+export const mergeProjectOrder = (storedIds: string[], listedIds: string[]): string[] => {
+  const listed = new Set(listedIds);
+  const queue = [...listedIds];
+  const merged = storedIds.flatMap((projectId) => (listed.has(projectId) ? queue.splice(0, 1) : [projectId]));
+  return [...merged, ...queue];
 };
 
 export const filterProjects = (projects: Project[], searchFilter: string): Project[] => {

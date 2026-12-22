@@ -5,7 +5,7 @@ import type { TFunction } from 'i18next';
 import { test, vi } from 'vitest';
 
 import SidebarProjectList from '@/modules/sidebar/SidebarProjectList';
-import { moveProjectId, sortProjects } from '@/modules/sidebar/utils/sidebarProjectFormatting';
+import { mergeProjectOrder, moveProjectId, sortProjects } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import type { Project, SidebarProjectListProps } from '@/shared/types';
 
 vi.mock('@/shared/api', () => ({ api: {} }));
@@ -105,5 +105,16 @@ test('Alt and an arrow on a project header move it one place and announce it', (
   fireEvent.keyDown(header('Alpha'), { key: 'ArrowUp' });
   fireEvent.keyDown(header('Alpha'), { key: 'ArrowDown', altKey: true });
 
-  assert.deepEqual(onMoveProject.mock.calls, [['a', 'b'], ['a', 'b']]);
+  assert.deepEqual(onMoveProject.mock.calls, [['a', 'b', 'before'], ['b', 'a', 'after']]);
+});
+
+test('moving after a neighbour leaves the hidden projects between them where they were', () => {
+  // "h" is hidden by a search: only the focused "a" crosses it.
+  assert.deepEqual(moveProjectId(['a', 'h', 'b'], 'a', 'b', 'after'), ['h', 'b', 'a']);
+  assert.equal(moveProjectId(['a', 'b'], 'b', 'a', 'after'), null);
+});
+
+test('a stored project that is not listed keeps its place in the saved order', () => {
+  assert.deepEqual(mergeProjectOrder(['a', 'archived', 'b', 'c'], ['c', 'a', 'b', 'new']), ['c', 'archived', 'a', 'b', 'new']);
+  assert.deepEqual(mergeProjectOrder([], ['b', 'a']), ['b', 'a']);
 });
