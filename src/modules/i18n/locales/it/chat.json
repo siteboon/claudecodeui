@@ -321,6 +321,7 @@
     "hint": "L’agente principale lo inoltra con SendMessage; {{agent}} lo legge al passo successivo.",
     "newlineHint": "Maiusc+Invio aggiunge una riga.",
     "queued": "In coda: partirà appena possibile senza interrompere il lavoro in corso.",
-    "refused": "Non inviato: c’è già un messaggio in coda o la sessione non è pronta."
+    "refused": "Non inviato: c’è già un messaggio in coda o la sessione non è pronta.",
+    "unread": "Non letto: il turno è finito prima che l’agente principale lo vedesse."
   }
 }

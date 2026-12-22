@@ -494,6 +494,7 @@
     "hint": "Ana ajan bunu SendMessage ile iletir; {{agent}} bir sonraki adımda okur.",
     "newlineHint": "Shift+Enter satır ekler.",
     "queued": "Kuyrukta: çalışan işi durdurmadan gönderilebildiği anda gider.",
-    "refused": "Gönderilmedi: kuyrukta zaten bir mesaj var veya oturum hazır değil."
+    "refused": "Gönderilmedi: kuyrukta zaten bir mesaj var veya oturum hazır değil.",
+    "unread": "Okunmadı: ana ajan mesajı görmeden tur sona erdi."
   }
 }

@@ -371,6 +371,7 @@
     "hint": "Der Haupt-Agent leitet sie mit SendMessage weiter; {{agent}} liest sie beim nächsten Schritt.",
     "newlineHint": "Umschalt+Enter fügt eine Zeile ein.",
     "queued": "In der Warteschlange: geht raus, sobald dabei keine laufende Arbeit gestoppt wird.",
-    "refused": "Nicht gesendet: Es wartet bereits eine Nachricht, oder die Sitzung ist nicht bereit."
+    "refused": "Nicht gesendet: Es wartet bereits eine Nachricht, oder die Sitzung ist nicht bereit.",
+    "unread": "Nicht gelesen: Der Turn endete, bevor der Haupt-Agent dazu kam."
   }
 }

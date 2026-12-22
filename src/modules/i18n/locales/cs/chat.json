@@ -451,6 +451,7 @@
     "hint": "Hlavní agent ji předá pomocí SendMessage; {{agent}} ji přečte v dalším kroku.",
     "newlineHint": "Shift+Enter přidá řádek.",
     "queued": "Ve frontě: odešle se, jakmile to nezastaví běžící práci.",
-    "refused": "Neodesláno: ve frontě už je zpráva nebo relace není připravena."
+    "refused": "Neodesláno: ve frontě už je zpráva nebo relace není připravena.",
+    "unread": "Nepřečteno: tah skončil dříve, než se k ní hlavní agent dostal."
   }
 }

@@ -408,6 +408,7 @@
     "hint": "Agen utama meneruskannya dengan SendMessage; {{agent}} membacanya pada langkah berikutnya.",
     "newlineHint": "Shift+Enter menambah baris.",
     "queued": "Dalam antrean: dikirim begitu bisa tanpa menghentikan pekerjaan yang berjalan.",
-    "refused": "Tidak terkirim: sudah ada pesan dalam antrean atau sesi belum siap."
+    "refused": "Tidak terkirim: sudah ada pesan dalam antrean atau sesi belum siap.",
+    "unread": "Tidak terbaca: giliran berakhir sebelum agen utama membacanya."
   }
 }

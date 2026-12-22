@@ -449,6 +449,7 @@
     "hint": "El agente principal lo reenvía con SendMessage; {{agent}} lo lee en su siguiente paso.",
     "newlineHint": "Mayús+Intro añade una línea.",
     "queued": "En cola: se enviará en cuanto pueda sin detener el trabajo en curso.",
-    "refused": "No enviado: ya hay un mensaje en cola o la sesión no está lista."
+    "refused": "No enviado: ya hay un mensaje en cola o la sesión no está lista.",
+    "unread": "No leído: el turno terminó antes de que el agente principal lo viera."
   }
 }

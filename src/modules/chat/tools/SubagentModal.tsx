@@ -5,15 +5,13 @@ import { Bot, CircleAlert, CircleCheck, CircleDashed, SendHorizontal, X } from '
 import type { BackgroundTaskStatus } from '@/shared/types';
 import { Dialog, DialogContent, DialogTitle } from '@/shared/ui';
 import { cn } from '@/shared/utils';
-import { useSubagentChat } from '@/modules/chat/context/SubagentChatContext';
 import type { SubagentSendResult } from '@/modules/chat/utils/subagentRelay';
 
-export type SubagentSentMessage = { id: number; text: string; result: SubagentSendResult };
+export type SubagentSentMessage = { id: number; text: string; result: SubagentSendResult | 'sending' };
 
 type SubagentModalProps = {
   open: boolean;
   onClose: () => void;
-  agentId?: string;
   label: string;
   description?: string;
   status: BackgroundTaskStatus;
@@ -21,7 +19,10 @@ type SubagentModalProps = {
   children: ReactNode;
   /** Messages sent from this window; kept by the caller so they outlive it. */
   sent: SubagentSentMessage[];
-  onSent: (message: SubagentSentMessage) => void;
+  /** Sends a message to the agent; null where the session cannot do that at all. */
+  onSend: ((text: string) => void) | null;
+  /** False until the agent's id is known, without which nothing can be addressed to it. */
+  hasAgentId: boolean;
   /** The text not sent yet; kept by the caller so closing the window does not lose it. */
   draft: string;
   onDraftChange: (draft: string) => void;
@@ -41,14 +42,12 @@ const enterSends = () => typeof window === 'undefined' || !window.matchMedia?.('
  * A subagent in a window of its own: the live run on top, a composer below
  * that writes to the agent the way the terminal does once an agent is opened.
  */
-export function SubagentModal({ open, onClose, agentId, label, description, status, children, sent, onSent, draft, onDraftChange }: SubagentModalProps) {
+export function SubagentModal({ open, onClose, label, description, status, children, sent, onSend, hasAgentId, draft, onDraftChange }: SubagentModalProps) {
   const { t } = useTranslation('chat');
-  const { sendToSubagent } = useSubagentChat();
   const bodyRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pinnedRef = useRef(true);
-  const nextIdRef = useRef(sent.length);
-  const canSend = Boolean(sendToSubagent && agentId);
+  const canSend = Boolean(onSend && hasAgentId);
 
   const handleScroll = useCallback(() => {
     const element = bodyRef.current;
@@ -83,17 +82,12 @@ export function SubagentModal({ open, onClose, agentId, label, description, stat
 
   const submit = useCallback(() => {
     const text = draft.trim();
-    if (!text || !sendToSubagent || !agentId) {
+    if (!text || !onSend || !hasAgentId) {
       return;
     }
-    const result = sendToSubagent({ id: agentId, label }, text);
-    nextIdRef.current += 1;
-    onSent({ id: nextIdRef.current, text, result });
-    if (result !== 'refused') {
-      onDraftChange('');
-    }
+    onSend(text);
     pinnedRef.current = true;
-  }, [agentId, draft, label, onDraftChange, onSent, sendToSubagent]);
+  }, [draft, hasAgentId, onSend]);
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -151,11 +145,11 @@ export function SubagentModal({ open, onClose, agentId, label, description, stat
               <div
                 className={cn(
                   'max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm px-3 py-2 text-sm',
-                  message.result === 'refused' ? 'bg-red-500/10 text-red-700 dark:text-red-300' : 'bg-primary text-primary-foreground',
+                  message.result === 'refused' || message.result === 'unread' ? 'bg-red-500/10 text-red-700 dark:text-red-300' : 'bg-primary text-primary-foreground',
                 )}
               >
                 {message.text}
-                {message.result !== 'sent' && <div className="mt-1 text-[11px] opacity-80">{t(`subagentWindow.${message.result}`)}</div>}
+                {message.result !== 'sent' && message.result !== 'sending' && <div className="mt-1 text-[11px] opacity-80">{t(`subagentWindow.${message.result}`)}</div>}
               </div>
             </div>
           ))}
@@ -170,7 +164,9 @@ export function SubagentModal({ open, onClose, agentId, label, description, stat
               onKeyDown={handleKeyDown}
               disabled={!canSend}
               rows={2}
-              placeholder={canSend ? t('subagentWindow.placeholder', { agent: label }) : t('subagentWindow.unavailable')}
+              placeholder={canSend
+                ? t('subagentWindow.placeholder', { agent: label })
+                : t('subagentWindow.unavailable')}
               className="max-h-40 min-h-12 flex-1 resize-y rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-primary disabled:opacity-60"
             />
             <button

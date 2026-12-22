@@ -876,6 +876,11 @@ export type PendingSteer = {
   /** Descriptors uploaded before it was sent, reused if it has to be queued instead. */
   uploadedAttachments: unknown[];
   status: 'sending' | 'accepted';
+  /**
+   * Set for a message written in a subagent's window: it hears what became of
+   * the message, which then goes back there and never into the composer.
+   */
+  onResult?: (result: 'queued' | 'refused' | 'unread') => void;
 };
 
 /**

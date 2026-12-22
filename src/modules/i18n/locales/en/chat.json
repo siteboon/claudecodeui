@@ -524,6 +524,7 @@
     "hint": "The main agent passes it on with SendMessage; {{agent}} reads it at its next step.",
     "newlineHint": "Shift+Enter adds a line.",
     "queued": "Queued: goes out as soon as it can without stopping running work.",
-    "refused": "Not sent: another message is already queued or the session is not ready."
+    "refused": "Not sent: another message is already queued or the session is not ready.",
+    "unread": "Not read: the turn ended before the main agent got to it."
   }
 }

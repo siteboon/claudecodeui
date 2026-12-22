@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next';
 import type { DiffLine, LiveTaskStatus, Project, SubagentActivity, SubagentInfo, ToolResult } from '@/shared/types';
 import { cn } from '@/shared/utils';
 import { SubagentTimeline } from '@/modules/chat/tools/SubagentTimeline';
+import { useSubagentChat } from '@/modules/chat/context/SubagentChatContext';
+import type { SubagentSendResult } from '@/modules/chat/utils/subagentRelay';
 import { SubagentModal, type SubagentSentMessage } from '@/modules/chat/tools/SubagentModal';
 import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
 import { MarkdownContent } from '@/modules/chat/tools/ContentRenderers/MarkdownContent';
@@ -122,7 +124,30 @@ export const SubagentPanel = memo(({
   const nickname = subagent?.name && subagent.name !== subagent.type ? subagent.name : '';
   const description = subagent?.description ?? String(parsedInput.description ?? '');
   const prompt = String(parsedInput.prompt ?? '');
-  const addSentMessage = useCallback((message: SubagentSentMessage) => setSentMessages((previous) => [...previous, message]), []);
+
+  const { sendToSubagent } = useSubagentChat();
+  const nextSentIdRef = useRef(0);
+  const agentId = subagent?.id;
+  const agentLabel = label || 'Agent';
+  // Handled here rather than in the window, which may be closed by the time
+  // the server has answered. The text leaves the box at once, so what is typed
+  // meanwhile is the next message; one that did not go out comes back into the
+  // box, unless something else has been typed there.
+  const sendFromWindow = useCallback((text: string) => {
+    if (!sendToSubagent || !agentId) {
+      return;
+    }
+    nextSentIdRef.current += 1;
+    const id = nextSentIdRef.current;
+    setSentMessages((previous) => [...previous, { id, text, result: 'sending' }]);
+    setWindowDraft('');
+    sendToSubagent({ id: agentId, label: agentLabel }, text, (result: SubagentSendResult) => {
+      setSentMessages((previous) => previous.map((message) => (message.id === id ? { ...message, result } : message)));
+      if (result === 'refused' || result === 'unread') {
+        setWindowDraft((current) => (current.trim() ? current : text));
+      }
+    });
+  }, [agentId, agentLabel, sendToSubagent]);
 
   const closeWindow = useCallback(() => {
     setIsWindowOpen(false);
@@ -227,12 +252,12 @@ export const SubagentPanel = memo(({
         <SubagentModal
           open
           onClose={closeWindow}
-          agentId={subagent?.id}
-          label={label || 'Agent'}
+          label={agentLabel}
           description={description}
           status={status}
           sent={sentMessages}
-          onSent={addSentMessage}
+          onSend={sendToSubagent ? sendFromWindow : null}
+          hasAgentId={Boolean(agentId)}
           draft={windowDraft}
           onDraftChange={setWindowDraft}
         >

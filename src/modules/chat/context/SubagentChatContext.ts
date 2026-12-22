@@ -4,10 +4,16 @@ import type { SubagentMessageTarget, SubagentSendResult } from '@/modules/chat/u
 
 export type SubagentChatContextValue = {
   /**
-   * Sends a message to one subagent of the open session. Null where it cannot
-   * be done at all (not a Claude session).
+   * Sends a message to one subagent of the open session. `onResult` hears what
+   * became of it, and again when that changes: a message sent into the running
+   * turn can still end up queued, refused or unread. Null where it cannot be
+   * done at all (not a Claude session).
    */
-  sendToSubagent: ((target: SubagentMessageTarget, text: string) => SubagentSendResult) | null;
+  sendToSubagent: ((
+    target: SubagentMessageTarget,
+    text: string,
+    onResult: (result: SubagentSendResult) => void,
+  ) => void) | null;
 };
 
 export const SubagentChatContext = createContext<SubagentChatContextValue>({ sendToSubagent: null });

@@ -323,6 +323,7 @@
     "hint": "L’agent principal le transmet avec SendMessage ; {{agent}} le lit à sa prochaine étape.",
     "newlineHint": "Maj+Entrée ajoute une ligne.",
     "queued": "En file d’attente : sera envoyé dès que possible sans arrêter le travail en cours.",
-    "refused": "Non envoyé : un message est déjà en attente ou la session n’est pas prête."
+    "refused": "Non envoyé : un message est déjà en attente ou la session n’est pas prête.",
+    "unread": "Non lu : le tour s’est terminé avant que l’agent principal ne le voie."
   }
 }

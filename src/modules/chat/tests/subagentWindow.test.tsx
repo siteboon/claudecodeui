@@ -14,9 +14,19 @@ const createDiff = createCachedDiffCalculator();
 
 afterEach(cleanup);
 
-const renderPanel = (sendToSubagent: ((target: { id: string; label: string }, text: string) => SubagentSendResult) | null) =>
+type Send = NonNullable<React.ContextType<typeof SubagentChatContext>['sendToSubagent']>;
+
+/** `send` answers at once with what it returns; `null` is a session that takes no messages. */
+const renderPanel = (send: ((target: Parameters<Send>[0], text: string) => SubagentSendResult | void) | null, onSend?: Send) =>
   render(
-    <SubagentChatContext.Provider value={{ sendToSubagent }}>
+    <SubagentChatContext.Provider
+      value={{
+        sendToSubagent: onSend ?? (send && ((target, text, onResult) => {
+          const result = send(target, text);
+          if (result) onResult(result);
+        })),
+      }}
+    >
       <SubagentPanel
         toolInput={JSON.stringify({ subagent_type: 'Explore', description: 'Survey the repo', prompt: 'Find the routes' })}
         subagent={{ id: 'a1b2c3', type: 'Explore', status: 'running' }}
@@ -85,6 +95,37 @@ describe('the subagent window', () => {
 
     expect(box.value).toBe('hello');
     expect(screen.getByText(/Not sent/)).toBeTruthy();
+  });
+
+  it('gives a text back when it was not read after all, even to a window closed meanwhile', () => {
+    let report: (result: SubagentSendResult) => void = () => {};
+    renderPanel(null, (_target, _text, onResult) => { report = onResult; });
+    openWindow();
+    const box = () => screen.getByPlaceholderText('Message to Explore…') as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: 'hello' } });
+    fireEvent.click(screen.getByLabelText('Send message'));
+    expect(box().value).toBe('');
+    act(() => report('sent'));
+    fireEvent.click(screen.getByLabelText('Close'));
+
+    act(() => report('unread'));
+    openWindow();
+    expect(box().value).toBe('hello');
+    expect(screen.getByText(/Not read/)).toBeTruthy();
+  });
+
+  it('does not overwrite what was typed since with a text it gives back', () => {
+    let report: (result: SubagentSendResult) => void = () => {};
+    renderPanel(null, (_target, _text, onResult) => { report = onResult; });
+    openWindow();
+    const box = screen.getByPlaceholderText('Message to Explore…') as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'first' } });
+    fireEvent.click(screen.getByLabelText('Send message'));
+    fireEvent.change(box, { target: { value: 'second' } });
+
+    act(() => report('refused'));
+    expect(box.value).toBe('second');
+    expect(screen.getByText('first')).toBeTruthy();
   });
 
   it('is read-only where no session can take a message', () => {

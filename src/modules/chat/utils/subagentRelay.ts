@@ -4,8 +4,11 @@ export type SubagentMessageTarget = {
   label: string;
 };
 
-/** Sent right away, waiting in the session's queue, or not taken at all. */
-export type SubagentSendResult = 'sent' | 'queued' | 'refused';
+/**
+ * Sent right away, waiting in the session's queue, not taken at all, or taken
+ * into a turn that ended before the main agent read it.
+ */
+export type SubagentSendResult = 'sent' | 'queued' | 'refused' | 'unread';
 
 /**
  * Claude Code has no input for a message addressed to one subagent: the stream

@@ -200,6 +200,26 @@ const extendsQueuedMessage = (card: QueuedDraft, stored: QueuedDraft): boolean =
   return JSON.stringify(storedUploads.slice(0, cardUploads.length)) === JSON.stringify(cardUploads);
 };
 
+/** What a session is doing: a turn, only background work, or nothing. */
+type ServerSessionActivity = 'turn' | 'background' | 'idle';
+
+/** Asks the server what a session is doing now. Rejects when it does not say. */
+async function readServerSessionActivity(sessionId: string): Promise<ServerSessionActivity> {
+  const response = await api.runningSessions();
+  const payload = (await response.json().catch(() => null)) as {
+    data?: { sessions?: Array<{ sessionId?: unknown; background?: unknown }> };
+  } | null;
+  const sessions = payload?.data?.sessions;
+  if (!response.ok || !Array.isArray(sessions)) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  const running = sessions.find((session) => session.sessionId === sessionId);
+  if (!running) {
+    return 'idle';
+  }
+  return running.background === true ? 'background' : 'turn';
+}
+
 const getNotificationSessionSummary = (
   selectedSession: ProjectSession | null,
   fallbackInput: string,
@@ -974,12 +994,22 @@ export function useChatComposerState({
   // `fromComposer: false` queues a message that already left the composer — a
   // steered message refused because its turn had ended — so whatever the user
   // has typed since stays where it is.
+  //
+  // `fromSubagentWindow` queues a message that never was in the composer: it is
+  // not merged with a waiting one, and when it is refused the composer is left
+  // alone and the caller, told by the returned `false`, gives it back.
   const queueMessage = useCallback(
     async (durableDraft: QueuedDraft, queuedSessionKey: string | null, {
       fromComposer = true,
       submittedScope = fromComposer ? draftScopeRef.current : queuedSessionKey,
       submittedRevision = readInputRevision(submittedScope),
-    }: { fromComposer?: boolean; submittedScope?: string | null; submittedRevision?: number } = {}) => {
+      fromSubagentWindow = false,
+    }: {
+      fromComposer?: boolean;
+      submittedScope?: string | null;
+      submittedRevision?: number;
+      fromSubagentWindow?: boolean;
+    } = {}): Promise<boolean> => {
       const queuedFromOpenComposer = fromComposer && draftScopeRef.current === submittedScope;
       let clearedSubmittedText = false;
       // Attachments are not kept per chat: the queued ones leave even when another chat is
@@ -1018,7 +1048,7 @@ export function useChatComposerState({
             content: durableDraft.content,
             options: durableDraft.options,
             attachments: durableDraft.uploadedAttachments,
-          });
+          }, fromSubagentWindow ? { refuseIfWaiting: true } : undefined);
           appendedToEarlierMessage = appended;
           queuedCard = {
             content: queuedMessage.content,
@@ -1029,6 +1059,9 @@ export function useChatComposerState({
         } catch (error) {
           const message = error instanceof Error ? error.message : 'Unknown error';
           console.error('Failed to queue message:', error);
+          if (fromSubagentWindow) {
+            return false;
+          }
           addMessage({
             type: 'error',
             // A slash command is refused by design, and the reason is said in
@@ -1057,7 +1090,7 @@ export function useChatComposerState({
               writeDraftText(submittedScope, withTypedSince(readDraftText(submittedScope)));
             }
           }
-          return;
+          return false;
         }
       }
 
@@ -1070,7 +1103,7 @@ export function useChatComposerState({
       // sessions meanwhile, the durable record is already enough; do not
       // attach its UI card to the newly opened composer.
       if (queuedSessionKey && sessionKeyRef.current !== queuedSessionKey) {
-        return;
+        return true;
       }
 
       queuedDraftSessionRef.current = queuedSessionKey;
@@ -1083,6 +1116,7 @@ export function useChatComposerState({
           ? [...previous.attachments, ...queuedCard.attachments]
           : queuedCard.attachments,
       }));
+      return true;
     },
     [addMessage, readInputRevision, recordSentMessage, resetCommandMenuState, setInput, t],
   );
@@ -1100,7 +1134,7 @@ export function useChatComposerState({
   // composer at once, as a sent message does, and waits as a card until the
   // agent reads it. Attachments must already be uploaded.
   const steerIntoRunningTurn = useCallback(
-    (message: { content: string; attachments: File[]; uploadedAttachments: unknown[] }, steerSessionKey: string, submittedScope: string | null, submittedRevision: number) => {
+    (message: Pick<PendingSteer, 'content' | 'attachments' | 'uploadedAttachments' | 'onResult'>, steerSessionKey: string, submittedScope: string | null, submittedRevision: number) => {
       const messageId = createSteerMessageId();
       updatePendingSteers((current) => [...current, {
         messageId,
@@ -1109,6 +1143,7 @@ export function useChatComposerState({
         attachments: message.attachments,
         uploadedAttachments: message.uploadedAttachments,
         status: 'sending',
+        onResult: message.onResult,
       }]);
       sendMessage({
         type: 'chat.steer',
@@ -1177,7 +1212,8 @@ export function useChatComposerState({
         // Background work may still hold the session: this one need not wait
         // for it when the server can start it without stopping that work.
         options: { ...buildSendOptions(steer.content), joinHeldWork: true },
-      }, steer.sessionKey, { fromComposer: false });
+      }, steer.sessionKey, { fromComposer: false, fromSubagentWindow: Boolean(steer.onResult) })
+        .then((queued) => steer.onResult?.(queued ? 'queued' : 'refused'));
     },
     [buildSendOptions, queueMessage, updatePendingSteers],
   );
@@ -1185,7 +1221,8 @@ export function useChatComposerState({
   // The run ended with a steered message the server took but the agent never
   // read — the user stopped the run, or it failed. Nothing will send it now,
   // so it goes back into the composer (ahead of anything typed since) rather
-  // than vanishing or being sent behind the user's back after a stop.
+  // than vanishing or being sent behind the user's back after a stop. One
+  // written in a subagent's window goes back there instead.
   const wasLoadingRef = useRef(isLoading);
   useEffect(() => {
     const wasLoading = wasLoadingRef.current;
@@ -1200,12 +1237,17 @@ export function useChatComposerState({
       return;
     }
     updatePendingSteers((current) => current.filter((steer) => !unread.includes(steer)));
-    const restored = [...unread.map((steer) => steer.content), inputValueRef.current]
+    unread.forEach((steer) => steer.onResult?.('unread'));
+    const fromComposer = unread.filter((steer) => !steer.onResult);
+    if (fromComposer.length === 0) {
+      return;
+    }
+    const restored = [...fromComposer.map((steer) => steer.content), inputValueRef.current]
       .filter((part) => part.trim())
       .join('\n\n');
     setInput(restored);
     inputValueRef.current = restored;
-    setAttachedFiles((current) => [...unread.flatMap((steer) => steer.attachments), ...current]);
+    setAttachedFiles((current) => [...fromComposer.flatMap((steer) => steer.attachments), ...current]);
     writeDraftText(sessionKey, restored);
   }, [isLoading, sessionKey, setInput, updatePendingSteers]);
 
@@ -1971,6 +2013,12 @@ export function useChatComposerState({
     [sendMessage, setPendingPermissionRequests],
   );
 
+  // Read when a request answers, by which time the connection may have changed.
+  const isConnectedRef = useRef(isConnected);
+  useEffect(() => {
+    isConnectedRef.current = isConnected;
+  }, [isConnected]);
+
   /**
    * Writes to one subagent from its window. The text goes to the main agent as a
    * request to pass it on (see `buildSubagentRelay`). It never touches the
@@ -1982,42 +2030,78 @@ export function useChatComposerState({
    * - idle: sent as a turn of its own.
    */
   const sendToSubagent = useCallback(
-    (target: SubagentMessageTarget, text: string): SubagentSendResult => {
+    async (
+      target: SubagentMessageTarget,
+      text: string,
+      onResult: (result: SubagentSendResult) => void,
+    ): Promise<void> => {
       const body = text.trim();
       const targetSessionId = selectedSession?.id || currentSessionId || null;
       if (!body || !selectedProject || !targetSessionId || refuseUnresolvedRouteSession()) {
-        return 'refused';
+        onResult('refused');
+        return;
       }
-      const content = buildSubagentRelay(target, body);
-      if (isLoading && supportsSteering) {
-        const scope = draftScopeRef.current;
-        steerIntoRunningTurn({ content, attachments: [], uploadedAttachments: [] }, targetSessionId, scope, readInputRevision(scope));
-        return 'sent';
-      }
-      const options = buildSendOptions(content);
-      if (isLoading || processingSessionsRef.current?.get(targetSessionId)?.background) {
-        // The queue holds one message per session and appends to it; the
-        // request must not run into a message the user queued.
-        if (queuedDraft && queuedDraftSessionRef.current === targetSessionId) {
-          return 'refused';
+
+      // This tab learns of background work from a poll, so right after a load
+      // or a reconnect it can take a session for idle while a subagent runs in
+      // it. A turn sent then could stop that subagent, so the server is asked.
+      let activity: ServerSessionActivity = 'turn';
+      if (!isLoading) {
+        try {
+          activity = await readServerSessionActivity(targetSessionId);
+        } catch (error) {
+          console.error('Failed to read the session state:', error);
+          onResult('refused');
+          return;
         }
-        void queueMessage({
+        if (sessionKeyRef.current !== targetSessionId) {
+          onResult('refused');
+          return;
+        }
+        const startedMeanwhile = processingSessionsRef.current?.get(targetSessionId);
+        if (startedMeanwhile && !startedMeanwhile.background) {
+          activity = 'turn';
+        }
+      }
+
+      // A closed socket drops what is written to it; the queue goes over HTTP.
+      const isSocketOpen = isConnectedRef.current;
+      const content = buildSubagentRelay(target, body);
+      if (activity === 'turn' && supportsSteering && isSocketOpen) {
+        const scope = draftScopeRef.current;
+        steerIntoRunningTurn(
+          { content, attachments: [], uploadedAttachments: [], onResult },
+          targetSessionId, scope, readInputRevision(scope),
+        );
+        onResult('sent');
+        return;
+      }
+
+      const options = buildSendOptions(content);
+      if (activity !== 'idle') {
+        const queued = await queueMessage({
           content,
           attachments: [],
           uploadedAttachments: [],
           options: { ...options, joinHeldWork: true },
-        }, targetSessionId, { fromComposer: false });
-        return 'queued';
+        }, targetSessionId, { fromComposer: false, fromSubagentWindow: true });
+        onResult(queued ? 'queued' : 'refused');
+        return;
+      }
+
+      if (!isSocketOpen) {
+        onResult('refused');
+        return;
       }
       addMessage({ type: 'user', content, timestamp: new Date() });
       onSessionProcessing?.(targetSessionId, { statusText: null, canInterrupt: true });
       setIsUserScrolledUp(false);
       setTimeout(() => scrollToBottom(), 100);
       sendMessage({ type: 'chat.send', sessionId: targetSessionId, content, options: { ...options, attachments: [] } });
-      return 'sent';
+      onResult('sent');
     },
     [
-      addMessage, buildSendOptions, currentSessionId, isLoading, onSessionProcessing, queueMessage, queuedDraft,
+      addMessage, buildSendOptions, currentSessionId, isLoading, onSessionProcessing, queueMessage,
       readInputRevision, refuseUnresolvedRouteSession, scrollToBottom, selectedProject, selectedSession,
       sendMessage, setIsUserScrolledUp, steerIntoRunningTurn, supportsSteering,
     ],
