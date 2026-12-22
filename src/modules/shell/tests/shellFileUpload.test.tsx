@@ -18,10 +18,8 @@ function setup() {
   const { container } = render(
     <ShellFileUploadButton wsRef={wsRef} terminalRef={terminalRef} isConnected className="" iconClassName="" />,
   );
-  const pick = () =>
-    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
-      target: { files: [new File(['x'], 'notes.pdf', { type: 'application/pdf' })] },
-    });
+  const pick = (files = [new File(['x'], 'notes.pdf', { type: 'application/pdf' })]) =>
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, { target: { files } });
   return { terminal, terminalRef, wsRef, pick };
 }
 
@@ -84,6 +82,22 @@ describe('ShellFileUploadButton', () => {
 
     expect((await screen.findByRole('alert')).textContent).toContain('too large');
     expect(terminal.paste).not.toHaveBeenCalled();
+  });
+
+  it('refuses files over the limits without uploading them', async () => {
+    const upload = vi.spyOn(api.assets, 'uploadFilesWithProgress');
+    const { pick } = setup();
+    const large = new File(['x'], 'video.mp4');
+    Object.defineProperty(large, 'size', { value: 10 * 1024 * 1024 + 1 });
+
+    pick([new File(['x'], 'notes.pdf'), large]);
+    expect((await screen.findByRole('alert')).textContent).toContain('video.mp4 chat:input.attachmentRejected.tooLarge');
+
+    pick(Array.from({ length: 11 }, (_, index) => new File(['x'], `${index}.txt`)));
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain('10.txt chat:input.attachmentRejected.tooMany'),
+    );
+    expect(upload).not.toHaveBeenCalled();
   });
 
   it.each([

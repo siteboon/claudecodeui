@@ -5,6 +5,11 @@ import { useTranslation } from 'react-i18next';
 import type { Terminal } from '@xterm/xterm';
 
 import { api } from '@/shared/api';
+import {
+  MAX_CHAT_ATTACHMENT_COUNT,
+  MAX_CHAT_ATTACHMENT_SIZE_BYTES,
+  MAX_CHAT_ATTACHMENT_SIZE_MB,
+} from '@/shared/constants';
 
 const ERROR_VISIBLE_MS = 6000;
 const DONE_VISIBLE_MS = 2000;
@@ -63,6 +68,19 @@ export default function ShellFileUploadButton({
     // Remembered to tell afterwards whether this is still the same connection.
     const socket = wsRef.current;
     if (files.length === 0 || !terminal) return;
+
+    // Same route and limits as the chat composer. Checked here because the server refuses a file
+    // only after it has been transferred.
+    const refused =
+      files.find((file) => file.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) ?? files[MAX_CHAT_ATTACHMENT_COUNT];
+    if (refused) {
+      const reason =
+        refused.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES
+          ? t('chat:input.attachmentRejected.tooLarge', { maxSize: MAX_CHAT_ATTACHMENT_SIZE_MB })
+          : t('chat:input.attachmentRejected.tooMany', { maxCount: MAX_CHAT_ATTACHMENT_COUNT });
+      setToast({ status: 'error', message: `${t('terminalShortcuts.uploadFileFailed')}: ${refused.name} ${reason}` });
+      return;
+    }
 
     const summary =
       files.length === 1 ? files[0].name : t('terminalShortcuts.uploadFileCount', { total: files.length });
