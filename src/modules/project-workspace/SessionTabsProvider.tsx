@@ -1,0 +1,27 @@
+import { memo, useEffect, useMemo } from 'react';
+import type { ReactNode } from 'react';
+
+import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
+import { useOpenSessionTabs } from '@/modules/project-workspace/hooks/useOpenSessionTabs';
+import { SessionTabsContext } from '@/shared/context/SessionTabsContext';
+
+/** Rendered by ProjectWorkspaceShell around the sidebar and the main region so the tab strip and the sidebar's open-as-tab buttons share one list of open tabs. */
+function SessionTabsProvider({ children }: { children: ReactNode }) {
+  const { selectedProject, selectedSession, newlyCreatedSessionId, clearNewlyCreatedSessionId } = useProjectMainState();
+  const state = useOpenSessionTabs({ selectedProject, selectedSession, newlyCreatedSessionId });
+  const { tabs, permanentSessionIds, pinTab, toggleSessionTab, closeTab, closeTabs, moveTab } = state;
+
+  // Once the created session has its tab the id is spent; closing that tab and looking at the session again must open a preview.
+  useEffect(() => {
+    if (newlyCreatedSessionId && tabs.some((tab) => tab.id === newlyCreatedSessionId)) clearNewlyCreatedSessionId();
+  }, [clearNewlyCreatedSessionId, newlyCreatedSessionId, tabs]);
+
+  const value = useMemo(
+    () => ({ tabs, permanentSessionIds, pinTab, toggleSessionTab, closeTab, closeTabs, moveTab }),
+    [tabs, permanentSessionIds, pinTab, toggleSessionTab, closeTab, closeTabs, moveTab],
+  );
+
+  return <SessionTabsContext.Provider value={value}>{children}</SessionTabsContext.Provider>;
+}
+
+export default memo(SessionTabsProvider);

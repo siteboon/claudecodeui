@@ -5,87 +5,202 @@ import { beforeEach, test, vi } from 'vitest';
 
 import { useOpenSessionTabs } from '@/modules/project-workspace/hooks/useOpenSessionTabs';
 import WorkspaceSessionTabs from '@/modules/project-workspace/WorkspaceSessionTabs';
-import type { Project, ProjectSession, ResolvedSessionTab } from '@/shared/types';
+import type { OpenSessionTab, Project, ProjectSession, ResolvedSessionTab } from '@/shared/types';
 
 const project = { projectId: 'p1', displayName: 'Alpha', fullPath: '/alpha' } as Project;
+const other = { projectId: 'p2', displayName: 'Beta', fullPath: '/beta' } as Project;
 const session = (id: string, summary: string) => ({ id, summary, __provider: 'claude' }) as ProjectSession;
+
+type HookProps = {
+  selectedProject: Project | null;
+  selected: ProjectSession | null;
+  newlyCreatedSessionId?: string | null;
+};
+
+const renderTabs = (initial: HookProps) =>
+  renderHook(
+    ({ selectedProject, selected, newlyCreatedSessionId = null }: HookProps) =>
+      useOpenSessionTabs({ selectedProject, selectedSession: selected, newlyCreatedSessionId }),
+    { initialProps: initial },
+  );
+
+/** Looks at the session and keeps its tab, as a double-click on the preview tab does. */
+const openPermanent = (
+  hook: ReturnType<typeof renderTabs>,
+  selectedProject: Project,
+  id: string,
+  summary: string,
+) => {
+  hook.rerender({ selectedProject, selected: session(id, summary) });
+  act(() => hook.result.current.pinTab(id));
+};
+
+const ids = (tabs: OpenSessionTab[]) => tabs.map((tab) => tab.id);
+
+const resolved = (id: string, overrides: Partial<ResolvedSessionTab> = {}): ResolvedSessionTab => ({
+  id,
+  projectId: 'p1',
+  title: id,
+  projectName: 'Alpha',
+  status: 'idle',
+  ...overrides,
+});
+
+const renderStrip = (tabs: ResolvedSessionTab[], activeSessionId: string, handlers: Record<string, ReturnType<typeof vi.fn>> = {}) =>
+  render(
+    <WorkspaceSessionTabs
+      tabs={tabs}
+      activeSessionId={activeSessionId}
+      onSelect={handlers.onSelect ?? vi.fn()}
+      onClose={handlers.onClose ?? vi.fn()}
+      onCloseMany={handlers.onCloseMany ?? vi.fn()}
+      onRename={handlers.onRename ?? vi.fn()}
+      onPin={handlers.onPin ?? vi.fn()}
+      onMove={handlers.onMove ?? vi.fn()}
+      onNewSession={handlers.onNewSession ?? vi.fn()}
+    />,
+  );
 
 beforeEach(() => {
   localStorage.clear();
 });
 
-test('opening sessions adds one tab each and renaming refreshes the stored title', () => {
-  const { result, rerender } = renderHook(
-    ({ selected }) => useOpenSessionTabs({ selectedProject: project, selectedSession: selected }),
-    { initialProps: { selected: session('a', 'First') } },
-  );
-  rerender({ selected: session('b', 'Second') });
-  rerender({ selected: session('a', 'First renamed') });
+test('a session looked at opens a preview tab that the next one replaces, until it is kept open', () => {
+  const hook = renderTabs({ selectedProject: project, selected: session('a', 'First') });
+  assert.deepEqual(hook.result.current.tabs.map((tab) => [tab.id, tab.isPreview]), [['a', true]]);
 
-  assert.deepEqual(result.current.tabs.map((tab) => [tab.id, tab.title]), [['a', 'First renamed'], ['b', 'Second']]);
+  hook.rerender({ selectedProject: project, selected: session('b', 'Second') });
+  assert.deepEqual(ids(hook.result.current.tabs), ['b']);
+
+  act(() => hook.result.current.pinTab('b'));
+  hook.rerender({ selectedProject: project, selected: session('c', 'Third') });
+  assert.deepEqual(hook.result.current.tabs.map((tab) => [tab.id, tab.isPreview]), [['b', undefined], ['c', true]]);
 });
 
-test('tabs survive a reload through localStorage', () => {
-  const first = renderHook(() => useOpenSessionTabs({ selectedProject: project, selectedSession: session('a', 'First') }));
-  first.unmount();
-  const second = renderHook(() => useOpenSessionTabs({ selectedProject: project, selectedSession: null }));
+test('each project has its own preview tab and a title change refreshes the stored title', () => {
+  const hook = renderTabs({ selectedProject: project, selected: session('a', 'First') });
+  hook.rerender({ selectedProject: other, selected: session('b', 'Second') });
+  assert.deepEqual(ids(hook.result.current.tabs), ['a', 'b']);
 
-  assert.deepEqual(second.result.current.tabs.map((tab) => tab.id), ['a']);
+  hook.rerender({ selectedProject: other, selected: session('b', 'Second renamed') });
+  assert.equal(hook.result.current.tabs[1].title, 'Second renamed');
+});
+
+test('tabs survive a reload through localStorage, previews included', () => {
+  const first = renderTabs({ selectedProject: project, selected: session('a', 'First') });
+  first.unmount();
+  const second = renderTabs({ selectedProject: project, selected: null });
+
+  assert.deepEqual(second.result.current.tabs.map((tab) => [tab.id, tab.isPreview]), [['a', true]]);
+});
+
+test('a session created by a new tab gets a permanent tab, not a preview', () => {
+  const hook = renderTabs({ selectedProject: project, selected: null });
+  hook.rerender({ selectedProject: project, selected: session('s1', 'Untitled Session'), newlyCreatedSessionId: 's1' });
+
+  assert.deepEqual(hook.result.current.tabs.map((tab) => [tab.id, tab.isPreview]), [['s1', undefined]]);
+  assert.ok(hook.result.current.permanentSessionIds.has('s1'));
+});
+
+test('toggleSessionTab opens a session as a permanent tab and lets go of it again', () => {
+  const hook = renderTabs({ selectedProject: project, selected: session('a', 'Open one') });
+
+  // A session nobody is looking at gets a tab, and clicking again removes it.
+  act(() => hook.result.current.toggleSessionTab('b', 'p1', 'Other'));
+  assert.deepEqual(hook.result.current.tabs.map((tab) => [tab.id, tab.isPreview]), [['a', true], ['b', undefined]]);
+  act(() => hook.result.current.toggleSessionTab('b', 'p1', 'Other'));
+  assert.deepEqual(ids(hook.result.current.tabs), ['a']);
+
+  // The preview tab on screen is kept open, and letting go of it later leaves a preview rather than closing it.
+  act(() => hook.result.current.toggleSessionTab('a', 'p1', 'Open one'));
+  assert.ok(hook.result.current.permanentSessionIds.has('a'));
+  act(() => hook.result.current.toggleSessionTab('a', 'p1', 'Open one'));
+  assert.deepEqual(hook.result.current.tabs.map((tab) => [tab.id, tab.isPreview]), [['a', true]]);
 });
 
 test('closing the active tab hands back its right neighbour, else the left one, else null', () => {
-  const { result, rerender } = renderHook(
-    ({ selected }) => useOpenSessionTabs({ selectedProject: project, selectedSession: selected }),
-    { initialProps: { selected: session('a', 'A') } },
-  );
-  rerender({ selected: session('b', 'B') });
-  rerender({ selected: session('c', 'C') });
+  const hook = renderTabs({ selectedProject: project, selected: session('a', 'A') });
+  openPermanent(hook, project, 'a', 'A');
+  openPermanent(hook, project, 'b', 'B');
+  openPermanent(hook, project, 'c', 'C');
 
   let next: string | null = 'unset';
-  act(() => { next = result.current.closeTab('b', 'b'); });
+  act(() => { next = hook.result.current.closeTab('b', 'b'); });
   assert.equal(next, 'c');
-  act(() => { next = result.current.closeTab('c', 'c'); });
+  act(() => { next = hook.result.current.closeTab('c', 'c'); });
   assert.equal(next, 'a');
-  act(() => { next = result.current.closeTab('a', 'a'); });
+  act(() => { next = hook.result.current.closeTab('a', 'a'); });
   assert.equal(next, null);
-  assert.equal(result.current.tabs.length, 0);
+  assert.equal(hook.result.current.tabs.length, 0);
 });
 
 test('closing a background tab keeps the active one', () => {
-  const { result, rerender } = renderHook(
-    ({ selected }) => useOpenSessionTabs({ selectedProject: project, selectedSession: selected }),
-    { initialProps: { selected: session('a', 'A') } },
-  );
-  rerender({ selected: session('b', 'B') });
+  const hook = renderTabs({ selectedProject: project, selected: session('a', 'A') });
+  openPermanent(hook, project, 'a', 'A');
+  openPermanent(hook, project, 'b', 'B');
 
   let next: string | null = 'unset';
-  act(() => { next = result.current.closeTab('a', 'b'); });
+  act(() => { next = hook.result.current.closeTab('a', 'b'); });
   assert.equal(next, null);
-  assert.deepEqual(result.current.tabs.map((tab) => tab.id), ['b']);
+  assert.deepEqual(ids(hook.result.current.tabs), ['b']);
 });
 
-test('moveTab reorders and ignores unknown ids', () => {
-  const { result, rerender } = renderHook(
-    ({ selected }) => useOpenSessionTabs({ selectedProject: project, selectedSession: selected }),
-    { initialProps: { selected: session('a', 'A') } },
-  );
-  rerender({ selected: session('b', 'B') });
-  rerender({ selected: session('c', 'C') });
+test('closeTabs picks the nearest surviving tab when the active one is closed', () => {
+  const hook = renderTabs({ selectedProject: project, selected: session('a', 'A') });
+  for (const id of ['a', 'b', 'c', 'd']) openPermanent(hook, project, id, id.toUpperCase());
 
-  act(() => result.current.moveTab('c', 'a'));
-  assert.deepEqual(result.current.tabs.map((tab) => tab.id), ['c', 'a', 'b']);
-  act(() => result.current.moveTab('x', 'a'));
-  assert.deepEqual(result.current.tabs.map((tab) => tab.id), ['c', 'a', 'b']);
+  let next: string | null = 'unset';
+  act(() => { next = hook.result.current.closeTabs(['a', 'b', 'c'], 'b'); });
+  assert.equal(next, 'd');
+  assert.deepEqual(ids(hook.result.current.tabs), ['d']);
+
+  act(() => { next = hook.result.current.closeTabs(['x'], 'd'); });
+  assert.equal(next, null);
+  assert.deepEqual(ids(hook.result.current.tabs), ['d']);
+});
+
+test('closing the active tab never hands back a tab of another project', () => {
+  const hook = renderTabs({ selectedProject: project, selected: session('a', 'A') });
+  openPermanent(hook, project, 'a', 'A');
+  openPermanent(hook, other, 'b', 'B');
+  openPermanent(hook, project, 'c', 'C');
+
+  let next: string | null = 'unset';
+  act(() => { next = hook.result.current.closeTab('c', 'c'); });
+  assert.equal(next, 'a');
+  act(() => { next = hook.result.current.closeTab('a', 'a'); });
+  assert.equal(next, null);
+  assert.deepEqual(ids(hook.result.current.tabs), ['b']);
+});
+
+test('moveTab reorders, drops a forward drag just before the target and ignores unknown ids', () => {
+  const hook = renderTabs({ selectedProject: project, selected: session('a', 'A') });
+  for (const id of ['a', 'b', 'c']) openPermanent(hook, project, id, id.toUpperCase());
+
+  act(() => hook.result.current.moveTab('c', 'a'));
+  assert.deepEqual(ids(hook.result.current.tabs), ['c', 'a', 'b']);
+  act(() => hook.result.current.moveTab('x', 'a'));
+  assert.deepEqual(ids(hook.result.current.tabs), ['c', 'a', 'b']);
+  act(() => hook.result.current.moveTab('c', 'b'));
+  assert.deepEqual(ids(hook.result.current.tabs), ['a', 'c', 'b']);
+});
+
+test('a session rename is followed by its tab, which keeps its place', () => {
+  const hook = renderTabs({ selectedProject: project, selected: session('a', 'First') });
+  hook.rerender({ selectedProject: project, selected: session('a', 'First renamed') });
+
+  assert.equal(hook.result.current.tabs[0].title, 'First renamed');
+  assert.equal(hook.result.current.tabs.length, 1);
 });
 
 test('the strip marks the active tab, selects on click and closes without selecting', () => {
-  const tabs: ResolvedSessionTab[] = [
-    { id: 'a', projectId: 'p1', title: 'First', sessionTitle: 'First', projectName: 'Alpha', status: 'running' },
-    { id: 'b', projectId: 'p1', title: 'Second', sessionTitle: 'Second', projectName: 'Alpha', status: 'attention' },
-  ];
   const onSelect = vi.fn();
   const onClose = vi.fn();
-  render(<WorkspaceSessionTabs tabs={tabs} activeSessionId="a" onSelect={onSelect} onClose={onClose} onCloseMany={vi.fn()} onRename={vi.fn()} onMove={vi.fn()} onNewSession={vi.fn()} />);
+  renderStrip(
+    [resolved('a', { title: 'First', status: 'running' }), resolved('b', { title: 'Second', status: 'attention' })],
+    'a',
+    { onSelect, onClose },
+  );
 
   const [first, second] = screen.getAllByRole('tab');
   assert.equal(first.getAttribute('aria-selected'), 'true');
@@ -101,48 +216,9 @@ test('the strip marks the active tab, selects on click and closes without select
   assert.equal(onSelect.mock.calls.length, 1);
 });
 
-test('renameTab stores a custom name that survives title refreshes, and an empty name clears it', () => {
-  const { result, rerender } = renderHook(
-    ({ selected }) => useOpenSessionTabs({ selectedProject: project, selectedSession: selected }),
-    { initialProps: { selected: session('a', 'First') } },
-  );
-
-  act(() => result.current.renameTab('a', '  My tab  '));
-  assert.equal(result.current.tabs[0].customTitle, 'My tab');
-
-  rerender({ selected: session('a', 'First renamed') });
-  assert.equal(result.current.tabs[0].customTitle, 'My tab');
-  assert.equal(result.current.tabs[0].title, 'First renamed');
-
-  act(() => result.current.renameTab('a', '   '));
-  assert.equal(result.current.tabs[0].customTitle, undefined);
-});
-
-test('closeTabs picks the nearest surviving tab when the active one is closed', () => {
-  const { result, rerender } = renderHook(
-    ({ selected }) => useOpenSessionTabs({ selectedProject: project, selectedSession: selected }),
-    { initialProps: { selected: session('a', 'A') } },
-  );
-  rerender({ selected: session('b', 'B') });
-  rerender({ selected: session('c', 'C') });
-  rerender({ selected: session('d', 'D') });
-
-  let next: string | null = 'unset';
-  act(() => { next = result.current.closeTabs(['a', 'b', 'c'], 'b'); });
-  assert.equal(next, 'd');
-  assert.deepEqual(result.current.tabs.map((tab) => tab.id), ['d']);
-
-  act(() => { next = result.current.closeTabs(['x'], 'd'); });
-  assert.equal(next, null);
-  assert.deepEqual(result.current.tabs.map((tab) => tab.id), ['d']);
-});
-
-test('double-click renames a tab in place and Enter saves it', () => {
-  const tabs: ResolvedSessionTab[] = [
-    { id: 'a', projectId: 'p1', title: 'First', sessionTitle: 'First', projectName: 'Alpha', status: 'idle' },
-  ];
+test('double-click renames a permanent tab in place, Enter saves it and an unchanged name does nothing', () => {
   const onRename = vi.fn();
-  render(<WorkspaceSessionTabs tabs={tabs} activeSessionId="a" onSelect={vi.fn()} onClose={vi.fn()} onCloseMany={vi.fn()} onRename={onRename} onMove={vi.fn()} onNewSession={vi.fn()} />);
+  renderStrip([resolved('a', { title: 'First' })], 'a', { onRename });
 
   fireEvent.doubleClick(screen.getByRole('tab'));
   const input = screen.getByRole('textbox', { name: 'Tab name' });
@@ -151,14 +227,25 @@ test('double-click renames a tab in place and Enter saves it', () => {
 
   assert.deepEqual(onRename.mock.calls, [['a', 'Checkout work']]);
   assert.equal(screen.queryByRole('textbox'), null);
+
+  fireEvent.doubleClick(screen.getByRole('tab'));
+  fireEvent.keyDown(screen.getByRole('textbox', { name: 'Tab name' }), { key: 'Enter' });
+  assert.equal(onRename.mock.calls.length, 1);
+});
+
+test('a preview tab is italic and a double-click keeps it open instead of renaming it', () => {
+  const onPin = vi.fn();
+  renderStrip([resolved('a', { title: 'Peek', isPreview: true })], 'a', { onPin });
+
+  assert.ok(screen.getByText('Peek').className.includes('italic'));
+  fireEvent.doubleClick(screen.getByRole('tab'));
+  assert.deepEqual(onPin.mock.calls, [['a']]);
+  assert.equal(screen.queryByRole('textbox'), null);
 });
 
 test('the context menu closes tabs to the left, right and all but this one', () => {
-  const tabs: ResolvedSessionTab[] = ['a', 'b', 'c'].map((id) => ({
-    id, projectId: 'p1', title: id, sessionTitle: id, projectName: 'Alpha', status: 'idle' as const,
-  }));
   const onCloseMany = vi.fn();
-  render(<WorkspaceSessionTabs tabs={tabs} activeSessionId="b" onSelect={vi.fn()} onClose={vi.fn()} onCloseMany={onCloseMany} onRename={vi.fn()} onMove={vi.fn()} onNewSession={vi.fn()} />);
+  renderStrip(['a', 'b', 'c'].map((id) => resolved(id)), 'b', { onCloseMany });
 
   const open = (label: string) => {
     fireEvent.contextMenu(screen.getAllByRole('tab')[1]);
@@ -172,28 +259,35 @@ test('the context menu closes tabs to the left, right and all but this one', () 
   assert.deepEqual(onCloseMany.mock.calls, [[['a', 'c']], [['a']], [['c']], [['a', 'b', 'c']]]);
 });
 
-test('moveTab drops a forward-dragged tab just before the target, matching the indicator', () => {
-  const { result, rerender } = renderHook(
-    ({ selected }) => useOpenSessionTabs({ selectedProject: project, selectedSession: selected }),
-    { initialProps: { selected: session('a', 'A') } },
-  );
-  rerender({ selected: session('b', 'B') });
-  rerender({ selected: session('c', 'C') });
-
-  act(() => result.current.moveTab('a', 'c'));
-  assert.deepEqual(result.current.tabs.map((tab) => tab.id), ['b', 'a', 'c']);
-});
-
 test('arrow keys move focus between tabs without selecting', () => {
-  const tabs: ResolvedSessionTab[] = ['a', 'b'].map((id) => ({
-    id, projectId: 'p1', title: id, sessionTitle: id, projectName: 'Alpha', status: 'idle' as const,
-  }));
   const onSelect = vi.fn();
-  render(<WorkspaceSessionTabs tabs={tabs} activeSessionId="a" onSelect={onSelect} onClose={vi.fn()} onCloseMany={vi.fn()} onRename={vi.fn()} onMove={vi.fn()} onNewSession={vi.fn()} />);
+  renderStrip(['a', 'b'].map((id) => resolved(id)), 'a', { onSelect });
 
   const [first, second] = screen.getAllByRole('tab');
   first.focus();
   fireEvent.keyDown(first, { key: 'ArrowRight' });
   assert.equal(document.activeElement, second);
   assert.equal(onSelect.mock.calls.length, 0);
+});
+
+test('the + button asks for a new session', () => {
+  const onNewSession = vi.fn();
+  renderStrip([resolved('a')], 'a', { onNewSession });
+
+  fireEvent.click(screen.getByRole('button', { name: 'New session' }));
+  assert.equal(onNewSession.mock.calls.length, 1);
+});
+
+test('the context menu shows how each action is reached without it', () => {
+  renderStrip([resolved('a'), resolved('b', { isPreview: true })], 'a');
+
+  fireEvent.contextMenu(screen.getAllByRole('tab')[0]);
+  assert.ok(screen.getByRole('menuitem', { name: /Rename\s*Double-click/ }));
+  assert.ok(screen.getByRole('menuitem', { name: /Close\s*Middle-click/ }));
+  fireEvent.keyDown(document, { key: 'Escape' });
+
+  // On a preview tab a double-click keeps it open, so rename is advertised with F2.
+  fireEvent.contextMenu(screen.getAllByRole('tab')[1]);
+  assert.ok(screen.getByRole('menuitem', { name: /Rename\s*F2/ }));
+  assert.ok(screen.getByRole('menuitem', { name: /Keep Open\s*Double-click/ }));
 });

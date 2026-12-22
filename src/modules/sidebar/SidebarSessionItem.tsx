@@ -12,6 +12,7 @@ import { useCompactSidebar } from '@/modules/sidebar/hooks/useCompactSidebar';
 import { useProviderSessionIdCopy } from '@/modules/sidebar/hooks/useProviderSessionIdCopy';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
 import SessionPinButton from '@/modules/sidebar/SessionPinButton';
+import SessionTabButton from '@/modules/sidebar/SessionTabButton';
 import { useSessionPins } from '@/modules/sidebar/hooks/useSessionPins';
 
 type SidebarSessionItemProps = {
@@ -241,6 +242,7 @@ function SidebarSessionItem({
 
             {!isSelecting && (
               <>
+              <SessionTabButton sessionId={session.id} sessionName={sessionView.sessionName} projectId={project.projectId} t={t} />
               <SessionPinButton sessionId={session.id} sessionName={sessionView.sessionName} t={t} />
               <button
                 type="button"
@@ -434,7 +436,7 @@ function SidebarSessionItem({
           className={cn(
             buttonVariants({ variant: 'ghost' }),
             'h-auto w-full justify-start rounded-md border bg-card p-2 text-left font-normal transition-all duration-150',
-            isSelecting ? 'pr-2' : pins ? 'pr-[4.5rem]' : 'pr-11',
+            isSelecting ? 'pr-2' : pins ? 'pr-[6.5rem]' : 'pr-11',
             isSelected ? 'border-primary/20 bg-primary/5' : 'border-border/30',
             !isSelected && isProcessing
               ? 'border-border/60 bg-muted/20 hover:bg-muted/25'

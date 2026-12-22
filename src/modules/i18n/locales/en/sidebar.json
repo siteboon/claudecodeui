@@ -5,6 +5,10 @@
     "unpin": "Unpin session",
     "error": "Could not load or save session pins. Please try again."
   },
+  "tabs": {
+    "open": "Open as tab",
+    "close": "Close tab"
+  },
   "projects": {
     "title": "Projects",
     "newProject": "New Project",

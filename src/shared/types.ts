@@ -2055,8 +2055,25 @@ export type OpenSessionTab = {
   id: string;
   projectId: string;
   title: string;
-  /** A name the user gave this tab; shown instead of the session title and kept only in this browser. */
-  customTitle?: string;
+  /** A tab opened just by looking at a session; the next session looked at in the same project replaces it until it is kept open. */
+  isPreview?: boolean;
+};
+
+/** What the workspace shares about open session tabs so the tab strip and the sidebar's session rows show and change the same list. */
+export type SessionTabsContextValue = {
+  tabs: OpenSessionTab[];
+  /** Session ids that have a permanent tab (previews are not counted), for the sidebar's open-as-tab markers. */
+  permanentSessionIds: ReadonlySet<string>;
+  /** Turns a preview tab into a permanent one. */
+  pinTab: (tabId: string) => void;
+  /** Opens the session as a permanent tab, or lets go of its tab when it already has a permanent one. */
+  toggleSessionTab: (sessionId: string, projectId: string, title: string) => void;
+  /** Closes a tab and returns the tab id to show instead (null when no tab is left or the closed tab was not the active one). */
+  closeTab: (tabId: string, activeTabId: string | null) => string | null;
+  /** Closes several tabs at once; like closeTab, it returns the tab to show when the active tab was among them. */
+  closeTabs: (tabIds: string[], activeTabId: string | null) => string | null;
+  /** Moves the dragged tab to just before the target tab. */
+  moveTab: (draggedId: string, targetId: string) => void;
 };
 
 /** What a session tab's status dot shows: a response in flight, background work only, or an answer waiting for the user. */
@@ -2064,8 +2081,6 @@ export type SessionTabStatus = 'running' | 'background' | 'attention' | 'idle';
 
 /** An open session tab with its live title and status resolved, ready for the tab bar to render. */
 export type ResolvedSessionTab = OpenSessionTab & {
-  /** The session's own title, which the tab falls back to when it has no custom name. */
-  sessionTitle: string;
   projectName: string;
   status: SessionTabStatus;
 };

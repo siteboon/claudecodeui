@@ -1,33 +1,35 @@
 import { memo, useCallback, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 
-import { useOpenSessionTabs } from '@/modules/project-workspace/hooks/useOpenSessionTabs';
 import {
   useProjectMainState,
   useProjectSidebarState,
 } from '@/modules/project-workspace/context/ProjectsStateContext';
 import WorkspaceSessionTabs from '@/modules/project-workspace/WorkspaceSessionTabs';
+import { useSessionTabs } from '@/shared/context/SessionTabsContext';
 import { useBackgroundSessionIdSet, useBusySessionIdSet } from '@/shared/context/SessionProtectionContext';
-import type { Project, ResolvedSessionTab, SessionTabStatus } from '@/shared/types';
+import type { ResolvedSessionTab, SessionTabStatus } from '@/shared/types';
 import { getSessionTitle } from '@/shared/utils';
 
 type ProjectSessionTabsRegionProps = {
   /** Shows a session: the shell navigates to its route, which selects the owning project. */
   onNavigateToSession: (sessionId: string) => void;
-  /** Starts a blank session in the active project. */
-  onNewSession: (project: Project) => void;
   /** Leaves the session route once the last open tab is closed. */
   onLeaveSession: () => void;
 };
 
-/** Rendered by ProjectMainRegion above the workspace to bind open-session state, session activity and navigation to the tab strip. */
-function ProjectSessionTabsRegion({ onNavigateToSession, onNewSession, onLeaveSession }: ProjectSessionTabsRegionProps) {
-  const { selectedProject, selectedSession } = useProjectMainState();
+/** Rendered by ProjectMainRegion above the workspace to bind the open tabs, session activity and navigation to the tab strip. */
+function ProjectSessionTabsRegion({ onNavigateToSession, onLeaveSession }: ProjectSessionTabsRegionProps) {
+  const { t } = useTranslation();
+  const { selectedProject, selectedSession, handleCreateSession, renameSession } = useProjectMainState();
   const {
     sidebarSharedProps: { projects, attentionSessionIds },
   } = useProjectSidebarState();
   const busySessionIds = useBusySessionIdSet();
   const backgroundSessionIds = useBackgroundSessionIdSet();
-  const { tabs, closeTab, closeTabs, renameTab, moveTab } = useOpenSessionTabs({ selectedProject, selectedSession });
+  const sessionTabs = useSessionTabs();
+  const tabs = sessionTabs?.tabs;
+  const selectedProjectId = selectedProject?.projectId ?? null;
   const activeSessionId = selectedSession?.id ?? null;
 
   const resolvedTabs = useMemo<ResolvedSessionTab[]>(() => {
@@ -39,43 +41,56 @@ function ProjectSessionTabsRegion({ onNavigateToSession, onNewSession, onLeaveSe
     }
     const projectNames = new Map(projects.map((project) => [project.projectId, project.displayName]));
 
-    return tabs.map((tab) => {
-      const live = sessionsById.get(tab.id);
-      let status: SessionTabStatus = 'idle';
-      if (busySessionIds.has(tab.id)) {
-        status = backgroundSessionIds.has(tab.id) ? 'background' : 'running';
-      } else if (attentionSessionIds.has(tab.id) && tab.id !== activeSessionId) {
-        status = 'attention';
-      }
-      return {
-        ...tab,
-        sessionTitle: live?.title ?? tab.title,
-        title: tab.customTitle || (live?.title ?? tab.title),
-        projectName: live?.projectName ?? projectNames.get(tab.projectId) ?? '',
-        status,
-      };
-    });
-  }, [activeSessionId, attentionSessionIds, backgroundSessionIds, busySessionIds, projects, tabs]);
+    // Each project has its own tabs; the strip shows only those of the selected project.
+    return (tabs ?? [])
+      .filter((tab) => tab.projectId === selectedProjectId)
+      .map((tab) => {
+        const live = sessionsById.get(tab.id);
+        let status: SessionTabStatus = 'idle';
+        if (busySessionIds.has(tab.id)) {
+          status = backgroundSessionIds.has(tab.id) ? 'background' : 'running';
+        } else if (attentionSessionIds.has(tab.id) && tab.id !== activeSessionId) {
+          status = 'attention';
+        }
+        return {
+          ...tab,
+          title: live?.title ?? tab.title,
+          projectName: live?.projectName ?? projectNames.get(tab.projectId) ?? '',
+          status,
+        };
+      });
+  }, [activeSessionId, attentionSessionIds, backgroundSessionIds, busySessionIds, projects, selectedProjectId, tabs]);
 
-  const handleClose = useCallback((sessionId: string) => {
-    const nextSessionId = closeTab(sessionId, activeSessionId);
-    if (sessionId !== activeSessionId) return;
-    if (nextSessionId) onNavigateToSession(nextSessionId);
-    else onLeaveSession();
-  }, [activeSessionId, closeTab, onLeaveSession, onNavigateToSession]);
-
-  const handleCloseMany = useCallback((sessionIds: string[]) => {
-    const nextSessionId = closeTabs(sessionIds, activeSessionId);
-    if (!activeSessionId || !sessionIds.includes(activeSessionId)) return;
+  const closeTabs = sessionTabs?.closeTabs;
+  const handleCloseMany = useCallback((tabIds: string[]) => {
+    const nextSessionId = closeTabs?.(tabIds, activeSessionId);
+    if (!activeSessionId || !tabIds.includes(activeSessionId)) return;
     if (nextSessionId) onNavigateToSession(nextSessionId);
     else onLeaveSession();
   }, [activeSessionId, closeTabs, onLeaveSession, onNavigateToSession]);
 
-  const handleNewSession = useCallback(() => {
-    if (selectedProject) onNewSession(selectedProject);
-  }, [onNewSession, selectedProject]);
+  const handleClose = useCallback((tabId: string) => handleCloseMany([tabId]), [handleCloseMany]);
 
-  if (resolvedTabs.length === 0) return null;
+  // A new tab is a new session: it is created right away, so it is listed in the sidebar like any other.
+  const handleNewSession = useCallback(() => {
+    if (selectedProject) void handleCreateSession(selectedProject);
+  }, [handleCreateSession, selectedProject]);
+
+  // A tab is a view of its session, so naming the tab names the session (the sidebar and header follow); naming also keeps a preview tab open.
+  const pinTab = sessionTabs?.pinTab;
+  const handleRename = useCallback(async (tabId: string, name: string) => {
+    pinTab?.(tabId);
+    try {
+      if (!(await renameSession(tabId, name))) {
+        alert(t('sidebar:messages.renameSessionFailed'));
+      }
+    } catch (error) {
+      console.error('[Workspace] Error renaming session from its tab:', error);
+      alert(t('sidebar:messages.renameSessionError'));
+    }
+  }, [pinTab, renameSession, t]);
+
+  if (!sessionTabs || resolvedTabs.length === 0) return null;
 
   return (
     <WorkspaceSessionTabs
@@ -84,8 +99,9 @@ function ProjectSessionTabsRegion({ onNavigateToSession, onNewSession, onLeaveSe
       onSelect={onNavigateToSession}
       onClose={handleClose}
       onCloseMany={handleCloseMany}
-      onRename={renameTab}
-      onMove={moveTab}
+      onRename={handleRename}
+      onPin={sessionTabs.pinTab}
+      onMove={sessionTabs.moveTab}
       onNewSession={handleNewSession}
     />
   );

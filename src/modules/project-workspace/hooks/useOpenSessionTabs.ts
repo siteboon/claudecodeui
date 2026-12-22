@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { OpenSessionTab, Project, ProjectSession } from '@/shared/types';
+import type { OpenSessionTab, Project, ProjectSession, SessionTabsContextValue } from '@/shared/types';
 import { getSessionTitle } from '@/shared/utils';
 
 const STORAGE_KEY = 'open-session-tabs';
@@ -14,7 +14,7 @@ const isOpenSessionTab = (value: unknown): value is OpenSessionTab => {
     typeof tab.id === 'string' &&
     typeof tab.projectId === 'string' &&
     typeof tab.title === 'string' &&
-    (tab.customTitle === undefined || typeof tab.customTitle === 'string')
+    (tab.isPreview === undefined || typeof tab.isPreview === 'boolean')
   );
 };
 
@@ -27,39 +27,28 @@ const readStoredTabs = (): OpenSessionTab[] => {
   }
 };
 
-/** Pure reducer step: adds the session as a tab, or refreshes the stored title of the tab it already has. */
-const upsertTab = (tabs: OpenSessionTab[], next: OpenSessionTab): OpenSessionTab[] => {
+/** Pure reducer step: refreshes the stored title of the tab a session already has. */
+const refreshTab = (tabs: OpenSessionTab[], next: OpenSessionTab): OpenSessionTab[] => {
   const index = tabs.findIndex((tab) => tab.id === next.id);
-  if (index === -1) return [...tabs, next].slice(-MAX_OPEN_TABS);
-
   const current = tabs[index];
   if (current.title === next.title && current.projectId === next.projectId) return tabs;
-  // Keep the user's own tab name when the session's title or project changes.
+  // The tab shows the session's own title, so a rename of the session (from anywhere) is followed here.
   return tabs.map((tab, position) => (position === index ? { ...tab, title: next.title, projectId: next.projectId } : tab));
 };
 
 type UseOpenSessionTabsArgs = {
   selectedProject: Project | null;
   selectedSession: ProjectSession | null;
+  /** A session the user just created with a new tab; it gets a permanent tab rather than a preview. */
+  newlyCreatedSessionId: string | null;
 };
 
-type UseOpenSessionTabsResult = {
-  tabs: OpenSessionTab[];
-  /** Closes a tab and returns the session id to show instead (null when no tab is left or the closed tab was not the active one). */
-  closeTab: (sessionId: string, activeSessionId: string | null) => string | null;
-  /** Closes several tabs at once; like closeTab, it returns the session to show when the active tab was among them. */
-  closeTabs: (sessionIds: string[], activeSessionId: string | null) => string | null;
-  /** Names a tab; an empty name removes the custom name so the session title shows again. */
-  renameTab: (sessionId: string, name: string) => void;
-  /** Moves the dragged tab to just before the target tab. */
-  moveTab: (draggedId: string, targetId: string) => void;
-};
-
-/** Used by the project-workspace session tab bar to keep the list of open session tabs, persisted per browser. */
+/** Used by the project-workspace SessionTabsProvider to keep the list of open tabs: permanent tabs and one preview tab per project, persisted per browser. */
 export function useOpenSessionTabs({
   selectedProject,
   selectedSession,
-}: UseOpenSessionTabsArgs): UseOpenSessionTabsResult {
+  newlyCreatedSessionId,
+}: UseOpenSessionTabsArgs): SessionTabsContextValue {
   // Essential: the strip's contents must survive navigation between sessions and page reloads,
   // which the route alone (one session id) cannot express. Mirrored to localStorage on change.
   const [tabs, setTabs] = useState<OpenSessionTab[]>(readStoredTabs);
@@ -70,15 +59,33 @@ export function useOpenSessionTabs({
     tabsRef.current = tabs;
   }, [tabs]);
 
+  // Lets the toggle know which session is on screen without making its identity change with every navigation.
+  const selectedSessionIdRef = useRef<string | null>(null);
+  selectedSessionIdRef.current = selectedSession?.id ?? null;
+
   const selectedSessionId = selectedSession?.id ?? null;
   const selectedTitle = selectedSession ? getSessionTitle(selectedSession) : '';
   const selectedProjectId = selectedProject?.projectId ?? null;
 
-  // Opening a session, from the sidebar or a link, adds its tab; a rename updates the stored title.
+  // A session shown from the sidebar or a link gets a tab: the one it already has, a permanent one when the
+  // user just created it, or else the project's single preview tab (replaced by the next session looked at).
   useEffect(() => {
     if (!selectedSessionId || !selectedProjectId) return;
-    setTabs((current) => upsertTab(current, { id: selectedSessionId, projectId: selectedProjectId, title: selectedTitle }));
-  }, [selectedSessionId, selectedProjectId, selectedTitle]);
+    setTabs((current) => {
+      if (current.some((tab) => tab.id === selectedSessionId)) {
+        return refreshTab(current, { id: selectedSessionId, projectId: selectedProjectId, title: selectedTitle });
+      }
+
+      if (selectedSessionId === newlyCreatedSessionId) {
+        return [...current, { id: selectedSessionId, projectId: selectedProjectId, title: selectedTitle }].slice(-MAX_OPEN_TABS);
+      }
+
+      const next: OpenSessionTab = { id: selectedSessionId, projectId: selectedProjectId, title: selectedTitle, isPreview: true };
+      const previewIndex = current.findIndex((tab) => tab.isPreview && tab.projectId === selectedProjectId);
+      if (previewIndex !== -1) return current.map((tab, position) => (position === previewIndex ? next : tab));
+      return [...current, next].slice(-MAX_OPEN_TABS);
+    });
+  }, [selectedSessionId, selectedProjectId, selectedTitle, newlyCreatedSessionId]);
 
   useEffect(() => {
     try {
@@ -88,37 +95,61 @@ export function useOpenSessionTabs({
     }
   }, [tabs]);
 
-  const closeTabs = useCallback((sessionIds: string[], activeSessionId: string | null) => {
+  const permanentSessionIds = useMemo<ReadonlySet<string>>(
+    () => new Set(tabs.filter((tab) => !tab.isPreview).map((tab) => tab.id)),
+    [tabs],
+  );
+
+  const pinTab = useCallback((tabId: string) => {
+    setTabs((current) =>
+      current.map((tab) => {
+        if (tab.id !== tabId || !tab.isPreview) return tab;
+        const { isPreview: _preview, ...rest } = tab;
+        return rest;
+      }),
+    );
+  }, []);
+
+  const toggleSessionTab = useCallback((sessionId: string, projectId: string, title: string) => {
+    setTabs((current) => {
+      const index = current.findIndex((tab) => tab.id === sessionId);
+      if (index === -1) return [...current, { id: sessionId, projectId, title }].slice(-MAX_OPEN_TABS);
+
+      const tab = current[index];
+      if (tab.isPreview) {
+        const { isPreview: _preview, ...kept } = tab;
+        return current.map((candidate, position) => (position === index ? kept : candidate));
+      }
+      // Letting go of the tab on screen keeps it as a preview, so the session does not vanish from under the user.
+      if (sessionId === selectedSessionIdRef.current) {
+        return current.map((candidate, position) => (position === index ? { ...candidate, isPreview: true } : candidate));
+      }
+      return current.filter((_, position) => position !== index);
+    });
+  }, []);
+
+  const closeTabs = useCallback((tabIds: string[], activeTabId: string | null) => {
     const current = tabsRef.current;
-    const closing = new Set(sessionIds);
+    const closing = new Set(tabIds);
     const remaining = current.filter((tab) => !closing.has(tab.id));
     if (remaining.length === current.length) return null;
 
     setTabs(remaining);
-    if (!activeSessionId || !closing.has(activeSessionId)) return null;
+    if (!activeTabId || !closing.has(activeTabId)) return null;
 
-    // Prefer the nearest surviving tab to the right of the active one, else the nearest to its left.
-    const activeIndex = current.findIndex((tab) => tab.id === activeSessionId);
-    const right = current.slice(activeIndex + 1).find((tab) => !closing.has(tab.id));
-    const left = current.slice(0, activeIndex).reverse().find((tab) => !closing.has(tab.id));
+    // Prefer the nearest surviving tab of the same project to the right of the active one, else the nearest to its left.
+    const activeIndex = current.findIndex((tab) => tab.id === activeTabId);
+    const projectId = current[activeIndex]?.projectId;
+    const survives = (tab: OpenSessionTab) => !closing.has(tab.id) && tab.projectId === projectId;
+    const right = current.slice(activeIndex + 1).find(survives);
+    const left = current.slice(0, activeIndex).reverse().find(survives);
     return (right ?? left)?.id ?? null;
   }, []);
 
   const closeTab = useCallback(
-    (sessionId: string, activeSessionId: string | null) => closeTabs([sessionId], activeSessionId),
+    (tabId: string, activeTabId: string | null) => closeTabs([tabId], activeTabId),
     [closeTabs],
   );
-
-  const renameTab = useCallback((sessionId: string, name: string) => {
-    const customTitle = name.trim();
-    setTabs((current) =>
-      current.map((tab) => {
-        if (tab.id !== sessionId) return tab;
-        const { customTitle: _previous, ...rest } = tab;
-        return customTitle ? { ...rest, customTitle } : rest;
-      }),
-    );
-  }, []);
 
   const moveTab = useCallback((draggedId: string, targetId: string) => {
     if (draggedId === targetId) return;
@@ -134,5 +165,5 @@ export function useOpenSessionTabs({
     });
   }, []);
 
-  return { tabs, closeTab, closeTabs, renameTab, moveTab };
+  return { tabs, permanentSessionIds, pinTab, toggleSessionTab, closeTab, closeTabs, moveTab };
 }

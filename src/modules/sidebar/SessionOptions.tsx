@@ -9,6 +9,7 @@ import { useSessionForkingProviders } from '@/shared/hooks/useProviderCapabiliti
 import { useProviderSessionIdCopy } from '@/modules/sidebar/hooks/useProviderSessionIdCopy';
 import { PROVIDER_LABELS } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import SessionPinButton from '@/modules/sidebar/SessionPinButton';
+import SessionTabButton from '@/modules/sidebar/SessionTabButton';
 
 type SessionOptionsProps = {
   sessionId: string;
@@ -146,6 +147,7 @@ export default function SessionOptions({
         </>
       ) : (
         <>
+        <SessionTabButton sessionId={sessionId} sessionName={sessionName} projectId={projectId} t={t} />
         <SessionPinButton sessionId={sessionId} sessionName={sessionName} t={t} />
         <ActionMenu
           label="Session options"

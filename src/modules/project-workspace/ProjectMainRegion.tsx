@@ -66,7 +66,6 @@ function ProjectMainRegion({
     <div className="flex h-full min-h-0 flex-col">
       <ProjectSessionTabsRegion
         onNavigateToSession={handleSelectTab}
-        onNewSession={handleNewSession}
         onLeaveSession={handleLeaveSession}
       />
       <div className="min-h-0 flex-1">

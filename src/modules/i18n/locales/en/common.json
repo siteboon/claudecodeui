@@ -36,14 +36,17 @@
     "idle": "Idle",
     "new": "New session",
     "rename": "Rename",
-    "resetName": "Reset name",
     "renameLabel": "Tab name",
     "menuLabel": "Tab actions",
     "closeTab": "Close",
     "closeOthers": "Close Others",
     "closeLeft": "Close Tabs to Left",
     "closeRight": "Close Tabs to Right",
-    "closeAll": "Close All"
+    "closeAll": "Close All",
+    "newSession": "New session",
+    "keepOpen": "Keep Open",
+    "shortcutDoubleClick": "Double-click",
+    "shortcutMiddleClick": "Middle-click"
   },
   "status": {
     "loading": "Loading...",

@@ -9,6 +9,8 @@ export type SessionTabMenuAction = {
   label: string;
   icon?: LucideIcon;
   onSelect: () => void;
+  /** How the same action is reached without the menu, shown at the right edge. */
+  shortcut?: string;
   disabled?: boolean;
   showDividerBefore?: boolean;
 };
@@ -94,6 +96,9 @@ export default function SessionTabContextMenu({ x, y, actions, ariaLabel, onClos
           >
             {action.icon ? <action.icon className="h-4 w-4 flex-shrink-0" /> : <span className="h-4 w-4 flex-shrink-0" />}
             <span className="flex-1">{action.label}</span>
+            {action.shortcut && (
+              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{action.shortcut}</span>
+            )}
           </button>
         </Fragment>
       ))}

@@ -444,6 +444,9 @@ export function useProjectsState({
    * (for example websocket/project refresh updates) that could cause accidental resets.
    */
   const [newSessionTrigger, setNewSessionTrigger] = useState(0);
+  /** The session the last 'new session' action created, so the tab strip can give it a permanent tab. */
+  const [newlyCreatedSessionId, setNewlyCreatedSessionId] = useState<string | null>(null);
+  const clearNewlyCreatedSessionId = useCallback(() => setNewlyCreatedSessionId(null), []);
 
   const loadingProgressTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /**
@@ -1102,6 +1105,50 @@ export function useProjectsState({
     [isMobile, navigate],
   );
 
+  /**
+   * Starts a new conversation as a real session: the backend allocates it before any message exists, so it is
+   * listed in the sidebar at once and can be a tab. Falls back to the blank new-session view when that fails.
+   */
+  const handleCreateSession = useCallback(
+    async (project: Project) => {
+      const provider = readSelectedProvider();
+      try {
+        const response = await api.providers.createSession({
+          provider,
+          projectPath: project.fullPath || project.path || '',
+        });
+        if (!response.ok) {
+          throw new Error(`Failed to create session (${response.status})`);
+        }
+        const body = await response.json();
+        const createdSessionId: unknown = body?.data?.sessionId;
+        if (typeof createdSessionId !== 'string' || !createdSessionId) {
+          throw new Error('No session id returned.');
+        }
+        const createdName: unknown = body?.data?.sessionName;
+
+        registerOptimisticSession({
+          sessionId: createdSessionId,
+          provider,
+          project,
+          summary: typeof createdName === 'string' ? createdName : null,
+        });
+        setNewlyCreatedSessionId(createdSessionId);
+        setSelectedProject(project);
+        setActiveTab('chat');
+        navigate(`/session/${createdSessionId}`);
+
+        if (isMobile) {
+          setSidebarOpen(false);
+        }
+      } catch (error) {
+        console.error('[Workspace] Could not create a session, showing the blank new-session view:', error);
+        handleNewSession(project);
+      }
+    },
+    [handleNewSession, isMobile, navigate, registerOptimisticSession],
+  );
+
   const handleSessionDelete = useCallback(
     (sessionIdToDelete: string) => {
       clearSessionAttention(sessionIdToDelete);
@@ -1286,7 +1333,7 @@ export function useProjectsState({
       attentionSessionIds,
       onProjectSelect: handleProjectSelect,
       onSessionSelect: handleSessionSelect,
-      onNewSession: handleNewSession,
+      onNewSession: handleCreateSession,
       onSessionDelete: handleSessionDelete,
       onLoadMoreSessions: loadMoreProjectSessions,
       onProjectDelete: handleProjectDelete,
@@ -1301,7 +1348,7 @@ export function useProjectsState({
     }),
     [
       attentionSessionIds,
-      handleNewSession,
+      handleCreateSession,
       handleProjectDelete,
       handleProjectSelect,
       handleSessionDelete,
@@ -1342,6 +1389,9 @@ export function useProjectsState({
     handleProjectSelect,
     handleSessionSelect,
     handleNewSession,
+    handleCreateSession,
+    newlyCreatedSessionId,
+    clearNewlyCreatedSessionId,
     handleSessionDelete,
     loadMoreProjectSessions,
     handleProjectDelete,

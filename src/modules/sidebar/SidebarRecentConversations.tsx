@@ -228,7 +228,7 @@ export default function SidebarRecentConversations({
                 data-testid="recent-conversation-row"
                 className={cn(
                   'flex min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors',
-                  pins ? 'pr-[4.5rem]' : 'pr-11',
+                  pins ? 'pr-[6.5rem]' : 'pr-11',
                   isSelected
                     ? 'bg-primary/10 text-foreground'
                     : 'text-foreground hover:bg-accent/60',

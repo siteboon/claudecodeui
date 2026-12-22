@@ -1,4 +1,4 @@
-import { Pencil, Plus, RotateCcw, X } from 'lucide-react';
+import { Pencil, Plus, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -14,8 +14,10 @@ type WorkspaceSessionTabsProps = {
   onClose: (sessionId: string) => void;
   /** Closes several tabs at once (the close-others, left, right and all menu entries). */
   onCloseMany: (sessionIds: string[]) => void;
-  /** Names a tab; an empty name restores the session title. */
+  /** Renames the session the tab shows. */
   onRename: (sessionId: string, name: string) => void;
+  /** Turns a preview tab (shown in italics) into a permanent one. */
+  onPin: (sessionId: string) => void;
   onMove: (draggedId: string, targetId: string) => void;
   /** Starts a new session in the active project. */
   onNewSession: () => void;
@@ -36,6 +38,7 @@ export default function WorkspaceSessionTabs({
   onClose,
   onCloseMany,
   onRename,
+  onPin,
   onMove,
   onNewSession,
 }: WorkspaceSessionTabsProps) {
@@ -62,8 +65,8 @@ export default function WorkspaceSessionTabs({
     if (renaming) {
       const tab = tabs.find((candidate) => candidate.id === renaming.id);
       const name = renaming.value.trim();
-      // A name equal to the session title is no custom name at all, so the tab keeps following the session.
-      if (tab) onRename(renaming.id, name === tab.sessionTitle ? '' : name);
+      // An empty or unchanged name is a cancelled edit, not a rename.
+      if (tab && name && name !== tab.title) onRename(renaming.id, name);
     }
     setRenaming(null);
   };
@@ -83,20 +86,23 @@ export default function WorkspaceSessionTabs({
         key: 'rename',
         icon: Pencil,
         label: t('sessionTabs.rename', { defaultValue: 'Rename' }),
+        // A double-click keeps a preview tab open instead of renaming it, so F2 is the one shortcut that always works.
+        shortcut: tab.isPreview ? 'F2' : t('sessionTabs.shortcutDoubleClick', { defaultValue: 'Double-click' }),
         onSelect: () => startRename(tab),
       },
-      ...(tab.customTitle
+      ...(tab.isPreview
         ? [{
-            key: 'resetName',
-            icon: RotateCcw,
-            label: t('sessionTabs.resetName', { defaultValue: 'Reset name' }),
-            onSelect: () => onRename(tab.id, ''),
+            key: 'keepOpen',
+            label: t('sessionTabs.keepOpen', { defaultValue: 'Keep Open' }),
+            shortcut: t('sessionTabs.shortcutDoubleClick', { defaultValue: 'Double-click' }),
+            onSelect: () => onPin(tab.id),
           }]
         : []),
       {
         key: 'close',
         icon: X,
         label: t('sessionTabs.closeTab', { defaultValue: 'Close' }),
+        shortcut: t('sessionTabs.shortcutMiddleClick', { defaultValue: 'Middle-click' }),
         onSelect: () => onClose(tab.id),
         showDividerBefore: true,
       },
@@ -168,9 +174,13 @@ export default function WorkspaceSessionTabs({
             aria-selected={isActive}
             tabIndex={isActive || (!hasActiveTab && tab.id === tabs[0]?.id) ? 0 : -1}
             draggable={renaming?.id !== tab.id}
-            title={tab.customTitle ? `${tab.title} (${tab.sessionTitle}) - ${tab.projectName}` : `${tab.title} - ${tab.projectName}`}
+            title={`${tab.title} - ${tab.projectName}`}
             onClick={() => onSelect(tab.id)}
-            onDoubleClick={() => startRename(tab)}
+            onDoubleClick={() => {
+              // A preview tab is kept open by a double-click, as in VS Code; a permanent one is renamed.
+              if (tab.isPreview) onPin(tab.id);
+              else startRename(tab);
+            }}
             onContextMenu={(event) => {
               event.preventDefault();
               setMenu({ id: tab.id, x: event.clientX, y: event.clientY });
@@ -257,7 +267,7 @@ export default function WorkspaceSessionTabs({
                 className="min-w-0 flex-1 rounded border border-primary/50 bg-background px-1 text-xs text-foreground outline-none"
               />
             ) : (
-              <span className="min-w-0 flex-1 truncate">{tab.title}</span>
+              <span className={cn('min-w-0 flex-1 truncate', tab.isPreview && 'italic')}>{tab.title}</span>
             )}
             <button
               type="button"
