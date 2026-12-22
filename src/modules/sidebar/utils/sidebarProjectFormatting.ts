@@ -158,11 +158,11 @@ export const sortProjects = (
   return byName;
 };
 
-/** The id list after the dragged project is dropped just before the target; null when nothing changes (same project or an unknown id). */
+/** The id list after the dragged project is dropped just before the target; null when nothing changes (it already sits there, or an id is unknown). */
 export const moveProjectId = (projectIds: string[], draggedId: string, targetId: string): string[] | null => {
   const from = projectIds.indexOf(draggedId);
   const to = projectIds.indexOf(targetId);
-  if (from === -1 || to === -1 || from === to) {
+  if (from === -1 || to === -1 || from === to || to === from + 1) {
     return null;
   }
 

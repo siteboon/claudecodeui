@@ -1,5 +1,6 @@
 import { MoreVertical } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 
 import type { SidebarProjectListProps } from '@/shared/types';
 import { cn, getPageTitle } from '@/shared/utils';
@@ -57,6 +58,41 @@ export default function SidebarProjectList({
 }: SidebarProjectListProps) {
   const pageTitle = getPageTitle(selectedProject, selectedSession);
   const canReorder = onMoveProject !== undefined;
+  // Starred projects always sort first, so a project can only be placed among its own group.
+  const sharesGroup = (projectId: string, otherId: string) => {
+    const starred = (id: string) => Boolean(filteredProjects.find((candidate) => candidate.projectId === id)?.isStarred);
+    return starred(projectId) === starred(otherId);
+  };
+  // Where the last keyboard move put a project, read out to screen readers.
+  const [moveAnnouncement, setMoveAnnouncement] = useState('');
+  // The header to focus again after a keyboard move, as reordering the rows can drop the focus.
+  const refocusHeaderRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    refocusHeaderRef.current?.focus();
+    refocusHeaderRef.current = null;
+  }, [filteredProjects]);
+
+  /** Alt+Arrow on a project's header moves it one place within its group. */
+  const moveByKeyboard = (event: KeyboardEvent<HTMLDivElement>, projectId: string, name: string) => {
+    if (!canReorder || !event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+    const header = event.target as HTMLElement;
+    if (!header.matches('button.sticky')) return;
+    event.preventDefault();
+    const index = filteredProjects.findIndex((candidate) => candidate.projectId === projectId);
+    const step = event.key === 'ArrowUp' ? -1 : 1;
+    const neighbour = filteredProjects[index + step];
+    if (!neighbour || !sharesGroup(projectId, neighbour.projectId)) return;
+    refocusHeaderRef.current = header;
+    // A move drops the first project just before the second, so moving down drops the neighbour before this one.
+    if (step === -1) onMoveProject?.(projectId, neighbour.projectId);
+    else onMoveProject?.(neighbour.projectId, projectId);
+    setMoveAnnouncement(t('projectOrder.moved', {
+      defaultValue: 'Moved {{name}} to position {{position}} of {{total}}',
+      name,
+      position: index + step + 1,
+      total: filteredProjects.length,
+    }));
+  };
   // The row being dragged and the one it is over, so the list can mark where the drop lands (just before that row).
   const [draggedProjectId, setDraggedProjectId] = useState<string | null>(null);
   const [dragOverProjectId, setDragOverProjectId] = useState<string | null>(null);
@@ -110,13 +146,16 @@ export default function SidebarProjectList({
                 // The whole project row can be grabbed, so clicking, renaming and starring work as before (a drag only
                 // starts once the pointer moves). Its sticky header gets room on the right for the three-dot hint.
                 draggable={canReorder && renamingProject === null}
+                aria-keyshortcuts={canReorder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+                onKeyDown={(event) => moveByKeyboard(event, project.projectId, project.displayName || project.projectId)}
                 onDragStart={(event) => {
                   // A session link inside the open project starts its own drag, which bubbles up here; only a drag of the row itself counts.
                   if (event.target !== event.currentTarget) return;
                   event.dataTransfer.effectAllowed = 'move';
                   // Firefox starts no drag without data; the project's header line is the drag image.
                   event.dataTransfer.setData('text/plain', project.projectId);
-                  const header = event.currentTarget.querySelector('button') ?? event.currentTarget;
+                  // The sticky button is the desktop header; the row's first button belongs to the hidden mobile one.
+                  const header = event.currentTarget.querySelector('button.sticky') ?? event.currentTarget;
                   event.dataTransfer.setDragImage(header, 16, 16);
                   setDraggedProjectId(project.projectId);
                 }}
@@ -127,14 +166,16 @@ export default function SidebarProjectList({
                   dragOverProjectId === project.projectId && draggedProjectId !== project.projectId && 'border-t-2 border-t-primary',
                 )}
                 onDragOver={(event) => {
-                  if (!canReorder || draggedProjectId === null) return;
+                  if (!canReorder || draggedProjectId === null || !sharesGroup(draggedProjectId, project.projectId)) return;
                   event.preventDefault();
                   setDragOverProjectId(project.projectId);
                 }}
                 onDragLeave={() => setDragOverProjectId((current) => (current === project.projectId ? null : current))}
                 onDrop={(event) => {
                   event.preventDefault();
-                  if (canReorder && draggedProjectId !== null) onMoveProject?.(draggedProjectId, project.projectId);
+                  if (canReorder && draggedProjectId !== null && sharesGroup(draggedProjectId, project.projectId)) {
+                    onMoveProject?.(draggedProjectId, project.projectId);
+                  }
                   endDrag();
                 }}
               >
@@ -197,6 +238,11 @@ export default function SidebarProjectList({
               </div>
             );
           })}
+        {canReorder && (
+          <div aria-live="polite" className="sr-only">
+            {moveAnnouncement}
+          </div>
+        )}
     </div>
   );
 }

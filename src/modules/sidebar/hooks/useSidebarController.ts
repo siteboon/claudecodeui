@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 
 import { api } from '@/shared/api';
-import { subscribeToUserPreferences } from '@/shared/userSettings';
+import { hasHydratedUserPreferences, subscribeToUserPreferences } from '@/shared/userSettings';
 import { usePaletteOps } from '@/modules/command-palette';
 import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, SessionTitleSearchResult, SessionWithProvider, SidebarSearchMode, SidebarSessionSelection } from '@/shared/types';
 import {
@@ -148,6 +148,8 @@ export function useSidebarController({
   const [currentTime, setCurrentTime] = useState(new Date());
   const [projectSortOrder, setProjectSortOrder] = useState<ProjectSortOrder>('name');
   const [projectManualOrder, setProjectManualOrder] = useState<string[]>([]);
+  // Loading the server's preferences replaces anything written before it, so reordering waits for it.
+  const [canSaveOrder, setCanSaveOrder] = useState(hasHydratedUserPreferences);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [searchFilter, setSearchFilter] = useState('');
   const [deletingProjects, setDeletingProjects] = useState<Set<string>>(new Set());
@@ -251,6 +253,7 @@ export function useSidebarController({
     const loadSortOrder = () => {
       setProjectSortOrder(readProjectSortOrder());
       setProjectManualOrder(readProjectManualOrder());
+      setCanSaveOrder(hasHydratedUserPreferences());
     };
 
     loadSortOrder();
@@ -1331,7 +1334,7 @@ export function useSidebarController({
     initialSessionsLoaded,
     currentTime,
     isRefreshing,
-    moveProject,
+    moveProject: canSaveOrder ? moveProject : undefined,
     searchFilter,
     deletingProjects,
     loadingMoreProjects,

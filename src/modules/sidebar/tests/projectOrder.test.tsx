@@ -35,7 +35,7 @@ test('moveProjectId drops the dragged project just before the target in both dir
 });
 
 const t = ((key: string, fallback?: string | { defaultValue?: string; name?: string }) =>
-  typeof fallback === 'string' ? fallback : (fallback?.defaultValue ?? key).replace('{{name}}', fallback?.name ?? '')) as unknown as TFunction;
+  typeof fallback === 'string' ? fallback : (fallback?.defaultValue ?? key).replace(/{{(\w+)}}/g, (_, field) => String((fallback as Record<string, unknown>)?.[field] ?? ''))) as unknown as TFunction;
 const noop = () => {};
 const baseProps = (onMoveProject?: SidebarProjectListProps['onMoveProject']): SidebarProjectListProps => ({
   activeRename: null, activeSessions: new Set(), backgroundSessionIds: new Set(), attentionSessionIds: new Set(),
@@ -74,4 +74,36 @@ test('without a move handler the rows cannot be dragged', () => {
   render(<SidebarProjectList {...baseProps(undefined)} />);
 
   assert.equal(screen.getByText('Beta').closest('[draggable=true]'), null);
+});
+
+test('dropping a project onto the row right below it changes nothing', () => {
+  assert.equal(moveProjectId(['a', 'b', 'c'], 'a', 'b'), null);
+});
+
+test('a project cannot be dropped into the other starred group', () => {
+  const onMoveProject = vi.fn();
+  const mixed = [projects[3], projects[0]];
+  render(<SidebarProjectList {...baseProps(onMoveProject)} projects={mixed} filteredProjects={mixed} />);
+  const rows = [screen.getByText('Zed'), screen.getByText('Beta')].map((label) => label.closest('[draggable]') as HTMLElement);
+
+  fireEvent.dragStart(rows[0], { dataTransfer });
+  fireEvent.dragOver(rows[1], { dataTransfer });
+  fireEvent.drop(rows[1], { dataTransfer });
+
+  assert.equal(onMoveProject.mock.calls.length, 0);
+});
+
+test('Alt and an arrow on a project header move it one place and announce it', () => {
+  const onMoveProject = vi.fn();
+  render(<SidebarProjectList {...baseProps(onMoveProject)} />);
+  const header = (name: string) => screen.getByText(name).closest('button.sticky') as HTMLElement;
+
+  fireEvent.keyDown(header('Alpha'), { key: 'ArrowUp', altKey: true });
+  assert.ok(screen.getByText('Moved Alpha to position 1 of 2'));
+  fireEvent.keyDown(header('Beta'), { key: 'ArrowDown', altKey: true });
+  // Without Alt, and past the end of the list, nothing happens.
+  fireEvent.keyDown(header('Alpha'), { key: 'ArrowUp' });
+  fireEvent.keyDown(header('Alpha'), { key: 'ArrowDown', altKey: true });
+
+  assert.deepEqual(onMoveProject.mock.calls, [['a', 'b'], ['a', 'b']]);
 });
