@@ -16,7 +16,7 @@ export default function SidebarPinnedSessions(props: Pick<ComponentProps<typeof 
       {pins.hasError && (
         <div role="alert" className="px-2 py-2 text-xs text-muted-foreground">
           <p>{props.t('pinned.error', 'Could not load or save session pins. Please try again.')}</p>
-          <Button variant="ghost" size="sm" className="mt-1 h-7 text-xs" onClick={() => void pins.refresh()}>
+          <Button variant="ghost" size="sm" className="mt-1 h-7 text-xs" onClick={() => void pins.retry()}>
             {props.t('buttons.retry', { ns: 'common', defaultValue: 'Try again' })}
           </Button>
         </div>
@@ -32,7 +32,7 @@ export default function SidebarPinnedSessions(props: Pick<ComponentProps<typeof 
           isLoadingMore={false}
           hasError={false}
           onLoadMore={() => {}}
-          onRetry={() => void pins.refresh()}
+          onRetry={() => void pins.retry()}
         />
       )}
     </div>
