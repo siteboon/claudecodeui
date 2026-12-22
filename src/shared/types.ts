@@ -2055,6 +2055,8 @@ export type OpenSessionTab = {
   id: string;
   projectId: string;
   title: string;
+  /** A name the user gave this tab; shown instead of the session title and kept only in this browser. */
+  customTitle?: string;
 };
 
 /** What a session tab's status dot shows: a response in flight, background work only, or an answer waiting for the user. */
@@ -2062,6 +2064,8 @@ export type SessionTabStatus = 'running' | 'background' | 'attention' | 'idle';
 
 /** An open session tab with its live title and status resolved, ready for the tab bar to render. */
 export type ResolvedSessionTab = OpenSessionTab & {
+  /** The session's own title, which the tab falls back to when it has no custom name. */
+  sessionTitle: string;
   projectName: string;
   status: SessionTabStatus;
 };

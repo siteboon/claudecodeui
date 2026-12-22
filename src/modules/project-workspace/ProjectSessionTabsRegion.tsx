@@ -27,7 +27,7 @@ function ProjectSessionTabsRegion({ onNavigateToSession, onNewSession, onLeaveSe
   } = useProjectSidebarState();
   const busySessionIds = useBusySessionIdSet();
   const backgroundSessionIds = useBackgroundSessionIdSet();
-  const { tabs, closeTab, moveTab } = useOpenSessionTabs({ selectedProject, selectedSession });
+  const { tabs, closeTab, closeTabs, renameTab, moveTab } = useOpenSessionTabs({ selectedProject, selectedSession });
   const activeSessionId = selectedSession?.id ?? null;
 
   const resolvedTabs = useMemo<ResolvedSessionTab[]>(() => {
@@ -49,7 +49,8 @@ function ProjectSessionTabsRegion({ onNavigateToSession, onNewSession, onLeaveSe
       }
       return {
         ...tab,
-        title: live?.title ?? tab.title,
+        sessionTitle: live?.title ?? tab.title,
+        title: tab.customTitle || (live?.title ?? tab.title),
         projectName: live?.projectName ?? projectNames.get(tab.projectId) ?? '',
         status,
       };
@@ -63,6 +64,13 @@ function ProjectSessionTabsRegion({ onNavigateToSession, onNewSession, onLeaveSe
     else onLeaveSession();
   }, [activeSessionId, closeTab, onLeaveSession, onNavigateToSession]);
 
+  const handleCloseMany = useCallback((sessionIds: string[]) => {
+    const nextSessionId = closeTabs(sessionIds, activeSessionId);
+    if (!activeSessionId || !sessionIds.includes(activeSessionId)) return;
+    if (nextSessionId) onNavigateToSession(nextSessionId);
+    else onLeaveSession();
+  }, [activeSessionId, closeTabs, onLeaveSession, onNavigateToSession]);
+
   const handleNewSession = useCallback(() => {
     if (selectedProject) onNewSession(selectedProject);
   }, [onNewSession, selectedProject]);
@@ -75,6 +83,8 @@ function ProjectSessionTabsRegion({ onNavigateToSession, onNewSession, onLeaveSe
       activeSessionId={activeSessionId}
       onSelect={onNavigateToSession}
       onClose={handleClose}
+      onCloseMany={handleCloseMany}
+      onRename={renameTab}
       onMove={moveTab}
       onNewSession={handleNewSession}
     />

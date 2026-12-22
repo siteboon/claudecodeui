@@ -46,8 +46,10 @@ function ProjectMainRegion({
   }, [navigate]);
 
   const handleLeaveSession = useCallback(() => {
-    navigate('/');
-  }, [navigate]);
+    // Selecting the project clears the selected session as well as leaving the route; navigating alone would keep the closed session on screen.
+    if (selectedProject) handleProjectSelect(selectedProject);
+    else navigate('/');
+  }, [handleProjectSelect, navigate, selectedProject]);
 
   const handleSessionEstablished = useCallback((
     targetSessionId: string,

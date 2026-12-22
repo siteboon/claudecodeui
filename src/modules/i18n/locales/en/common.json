@@ -34,7 +34,16 @@
     "background": "Background work",
     "attention": "Waiting for your reply",
     "idle": "Idle",
-    "new": "New session"
+    "new": "New session",
+    "rename": "Rename",
+    "resetName": "Reset name",
+    "renameLabel": "Tab name",
+    "menuLabel": "Tab actions",
+    "closeTab": "Close",
+    "closeOthers": "Close Others",
+    "closeLeft": "Close Tabs to Left",
+    "closeRight": "Close Tabs to Right",
+    "closeAll": "Close All"
   },
   "status": {
     "loading": "Loading...",

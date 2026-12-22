@@ -1,7 +1,9 @@
-import { Plus, X } from 'lucide-react';
-import { useState } from 'react';
+import { Pencil, Plus, RotateCcw, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import SessionTabContextMenu from '@/modules/project-workspace/SessionTabContextMenu';
+import type { SessionTabMenuAction } from '@/modules/project-workspace/SessionTabContextMenu';
 import type { ResolvedSessionTab, SessionTabStatus } from '@/shared/types';
 import { cn } from '@/shared/utils';
 
@@ -10,6 +12,10 @@ type WorkspaceSessionTabsProps = {
   activeSessionId: string | null;
   onSelect: (sessionId: string) => void;
   onClose: (sessionId: string) => void;
+  /** Closes several tabs at once (the close-others, left, right and all menu entries). */
+  onCloseMany: (sessionIds: string[]) => void;
+  /** Names a tab; an empty name restores the session title. */
+  onRename: (sessionId: string, name: string) => void;
   onMove: (draggedId: string, targetId: string) => void;
   /** Starts a new session in the active project. */
   onNewSession: () => void;
@@ -28,6 +34,8 @@ export default function WorkspaceSessionTabs({
   activeSessionId,
   onSelect,
   onClose,
+  onCloseMany,
+  onRename,
   onMove,
   onNewSession,
 }: WorkspaceSessionTabsProps) {
@@ -36,6 +44,91 @@ export default function WorkspaceSessionTabs({
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   // The tab being dragged; a drag carries no data other tabs could read reliably across browsers.
   const [draggedId, setDraggedId] = useState<string | null>(null);
+
+  // The tab being renamed in place, with the text typed so far.
+  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  const isRenaming = renaming !== null;
+  useEffect(() => {
+    if (!isRenaming) return;
+    renameInputRef.current?.focus();
+    renameInputRef.current?.select();
+  }, [isRenaming]);
+
+  const commitRename = () => {
+    if (renaming) {
+      const tab = tabs.find((candidate) => candidate.id === renaming.id);
+      const name = renaming.value.trim();
+      // A name equal to the session title is no custom name at all, so the tab keeps following the session.
+      if (tab) onRename(renaming.id, name === tab.sessionTitle ? '' : name);
+    }
+    setRenaming(null);
+  };
+
+  const startRename = (tab: ResolvedSessionTab) => setRenaming({ id: tab.id, value: tab.title });
+
+  const menuActions = (tabId: string): SessionTabMenuAction[] => {
+    const index = tabs.findIndex((tab) => tab.id === tabId);
+    const tab = tabs[index];
+    if (!tab) return [];
+    const idsWhere = (keep: (position: number) => boolean) => tabs.filter((_, position) => keep(position)).map((candidate) => candidate.id);
+    const others = idsWhere((position) => position !== index);
+    const left = idsWhere((position) => position < index);
+    const right = idsWhere((position) => position > index);
+    return [
+      {
+        key: 'rename',
+        icon: Pencil,
+        label: t('sessionTabs.rename', { defaultValue: 'Rename' }),
+        onSelect: () => startRename(tab),
+      },
+      ...(tab.customTitle
+        ? [{
+            key: 'resetName',
+            icon: RotateCcw,
+            label: t('sessionTabs.resetName', { defaultValue: 'Reset name' }),
+            onSelect: () => onRename(tab.id, ''),
+          }]
+        : []),
+      {
+        key: 'close',
+        icon: X,
+        label: t('sessionTabs.closeTab', { defaultValue: 'Close' }),
+        onSelect: () => onClose(tab.id),
+        showDividerBefore: true,
+      },
+      {
+        key: 'closeOthers',
+        label: t('sessionTabs.closeOthers', { defaultValue: 'Close Others' }),
+        onSelect: () => onCloseMany(others),
+        disabled: others.length === 0,
+      },
+      {
+        key: 'closeLeft',
+        label: t('sessionTabs.closeLeft', { defaultValue: 'Close Tabs to Left' }),
+        onSelect: () => onCloseMany(left),
+        disabled: left.length === 0,
+      },
+      {
+        key: 'closeRight',
+        label: t('sessionTabs.closeRight', { defaultValue: 'Close Tabs to Right' }),
+        onSelect: () => onCloseMany(right),
+        disabled: right.length === 0,
+      },
+      {
+        key: 'closeAll',
+        label: t('sessionTabs.closeAll', { defaultValue: 'Close All' }),
+        onSelect: () => onCloseMany(tabs.map((candidate) => candidate.id)),
+        showDividerBefore: true,
+      },
+    ];
+  };
+
+  // When the route shows no open tab (a session opened elsewhere), the first tab stays reachable by Tab.
+  const hasActiveTab = tabs.some((tab) => tab.id === activeSessionId);
 
   const statusLabel = (status: SessionTabStatus) => {
     switch (status) {
@@ -73,15 +166,38 @@ export default function WorkspaceSessionTabs({
             key={tab.id}
             role="tab"
             aria-selected={isActive}
-            tabIndex={isActive ? 0 : -1}
-            draggable
-            title={`${tab.title} - ${tab.projectName}`}
+            tabIndex={isActive || (!hasActiveTab && tab.id === tabs[0]?.id) ? 0 : -1}
+            draggable={renaming?.id !== tab.id}
+            title={tab.customTitle ? `${tab.title} (${tab.sessionTitle}) - ${tab.projectName}` : `${tab.title} - ${tab.projectName}`}
             onClick={() => onSelect(tab.id)}
+            onDoubleClick={() => startRename(tab)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setMenu({ id: tab.id, x: event.clientX, y: event.clientY });
+            }}
             onAuxClick={(event) => {
               // Middle click closes, as in a browser.
               if (event.button === 1) onClose(tab.id);
             }}
             onKeyDown={(event) => {
+              if (event.target !== event.currentTarget) return;
+              const moveFocus = (target: number) => {
+                const siblings = Array.from(event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]') ?? []);
+                if (siblings.length === 0) return;
+                event.preventDefault();
+                siblings[(target + siblings.length) % siblings.length]?.focus();
+              };
+              const position = tabs.findIndex((candidate) => candidate.id === tab.id);
+              // Roving focus: arrows move focus between tabs and Enter or Space selects the focused one.
+              if (event.key === 'ArrowRight') return moveFocus(position + 1);
+              if (event.key === 'ArrowLeft') return moveFocus(position - 1);
+              if (event.key === 'Home') return moveFocus(0);
+              if (event.key === 'End') return moveFocus(tabs.length - 1);
+              if (event.key === 'F2') {
+                event.preventDefault();
+                startRename(tab);
+                return;
+              }
               if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
                 onSelect(tab.id);
@@ -116,7 +232,33 @@ export default function WorkspaceSessionTabs({
               aria-label={label}
               className={cn('h-2 w-2 flex-shrink-0 rounded-full', STATUS_DOT_CLASS[tab.status])}
             />
-            <span className="min-w-0 flex-1 truncate">{tab.title}</span>
+            {renaming?.id === tab.id ? (
+              <input
+                ref={renameInputRef}
+                value={renaming.value}
+                maxLength={120}
+                aria-label={t('sessionTabs.renameLabel', { defaultValue: 'Tab name' })}
+                onChange={(event) => setRenaming({ id: tab.id, value: event.target.value })}
+                onClick={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+                onBlur={commitRename}
+                onKeyDown={(event) => {
+                  // Keep keystrokes from reaching the tab's own shortcuts and the workspace's global ones.
+                  event.stopPropagation();
+                  if (event.key === 'Enter') {
+                    if (event.nativeEvent.isComposing) return;
+                    event.preventDefault();
+                    commitRename();
+                  } else if (event.key === 'Escape') {
+                    event.preventDefault();
+                    setRenaming(null);
+                  }
+                }}
+                className="min-w-0 flex-1 rounded border border-primary/50 bg-background px-1 text-xs text-foreground outline-none"
+              />
+            ) : (
+              <span className="min-w-0 flex-1 truncate">{tab.title}</span>
+            )}
             <button
               type="button"
               aria-label={t('sessionTabs.close', { defaultValue: 'Close tab' })}
@@ -124,13 +266,22 @@ export default function WorkspaceSessionTabs({
                 event.stopPropagation();
                 onClose(tab.id);
               }}
-              className="flex-shrink-0 rounded p-0.5 opacity-0 hover:bg-muted group-hover:opacity-100 group-aria-selected:opacity-100"
+              className="flex-shrink-0 rounded p-0.5 opacity-0 hover:bg-muted group-hover:opacity-100 group-aria-selected:opacity-100 focus-visible:opacity-100"
             >
               <X className="h-3 w-3" />
             </button>
           </div>
         );
       })}
+      {menu && (
+        <SessionTabContextMenu
+          x={menu.x}
+          y={menu.y}
+          actions={menuActions(menu.id)}
+          ariaLabel={t('sessionTabs.menuLabel', { defaultValue: 'Tab actions' })}
+          onClose={closeMenu}
+        />
+      )}
     </div>
   );
 }

@@ -10,7 +10,12 @@ const MAX_OPEN_TABS = 30;
 const isOpenSessionTab = (value: unknown): value is OpenSessionTab => {
   if (!value || typeof value !== 'object') return false;
   const tab = value as Record<string, unknown>;
-  return typeof tab.id === 'string' && typeof tab.projectId === 'string' && typeof tab.title === 'string';
+  return (
+    typeof tab.id === 'string' &&
+    typeof tab.projectId === 'string' &&
+    typeof tab.title === 'string' &&
+    (tab.customTitle === undefined || typeof tab.customTitle === 'string')
+  );
 };
 
 const readStoredTabs = (): OpenSessionTab[] => {
@@ -29,7 +34,8 @@ const upsertTab = (tabs: OpenSessionTab[], next: OpenSessionTab): OpenSessionTab
 
   const current = tabs[index];
   if (current.title === next.title && current.projectId === next.projectId) return tabs;
-  return tabs.map((tab, position) => (position === index ? next : tab));
+  // Keep the user's own tab name when the session's title or project changes.
+  return tabs.map((tab, position) => (position === index ? { ...tab, title: next.title, projectId: next.projectId } : tab));
 };
 
 type UseOpenSessionTabsArgs = {
@@ -41,7 +47,11 @@ type UseOpenSessionTabsResult = {
   tabs: OpenSessionTab[];
   /** Closes a tab and returns the session id to show instead (null when no tab is left or the closed tab was not the active one). */
   closeTab: (sessionId: string, activeSessionId: string | null) => string | null;
-  /** Moves the dragged tab to the position of the target tab. */
+  /** Closes several tabs at once; like closeTab, it returns the session to show when the active tab was among them. */
+  closeTabs: (sessionIds: string[], activeSessionId: string | null) => string | null;
+  /** Names a tab; an empty name removes the custom name so the session title shows again. */
+  renameTab: (sessionId: string, name: string) => void;
+  /** Moves the dragged tab to just before the target tab. */
   moveTab: (draggedId: string, targetId: string) => void;
 };
 
@@ -78,16 +88,36 @@ export function useOpenSessionTabs({
     }
   }, [tabs]);
 
-  const closeTab = useCallback((sessionId: string, activeSessionId: string | null) => {
+  const closeTabs = useCallback((sessionIds: string[], activeSessionId: string | null) => {
     const current = tabsRef.current;
-    const index = current.findIndex((tab) => tab.id === sessionId);
-    if (index === -1) return null;
+    const closing = new Set(sessionIds);
+    const remaining = current.filter((tab) => !closing.has(tab.id));
+    if (remaining.length === current.length) return null;
 
-    const remaining = current.filter((tab) => tab.id !== sessionId);
     setTabs(remaining);
-    if (sessionId !== activeSessionId) return null;
-    // Prefer the tab that slides into the closed one's place, else the one before it.
-    return (remaining[index] ?? remaining[index - 1])?.id ?? null;
+    if (!activeSessionId || !closing.has(activeSessionId)) return null;
+
+    // Prefer the nearest surviving tab to the right of the active one, else the nearest to its left.
+    const activeIndex = current.findIndex((tab) => tab.id === activeSessionId);
+    const right = current.slice(activeIndex + 1).find((tab) => !closing.has(tab.id));
+    const left = current.slice(0, activeIndex).reverse().find((tab) => !closing.has(tab.id));
+    return (right ?? left)?.id ?? null;
+  }, []);
+
+  const closeTab = useCallback(
+    (sessionId: string, activeSessionId: string | null) => closeTabs([sessionId], activeSessionId),
+    [closeTabs],
+  );
+
+  const renameTab = useCallback((sessionId: string, name: string) => {
+    const customTitle = name.trim();
+    setTabs((current) =>
+      current.map((tab) => {
+        if (tab.id !== sessionId) return tab;
+        const { customTitle: _previous, ...rest } = tab;
+        return customTitle ? { ...rest, customTitle } : rest;
+      }),
+    );
   }, []);
 
   const moveTab = useCallback((draggedId: string, targetId: string) => {
@@ -98,10 +128,11 @@ export function useOpenSessionTabs({
       if (from === -1 || to === -1) return current;
       const reordered = [...current];
       const [dragged] = reordered.splice(from, 1);
-      reordered.splice(to, 0, dragged);
+      // After removal, a target to the right of the source has shifted left by one; the drop indicator marks the slot before the target.
+      reordered.splice(from < to ? to - 1 : to, 0, dragged);
       return reordered;
     });
   }, []);
 
-  return { tabs, closeTab, moveTab };
+  return { tabs, closeTab, closeTabs, renameTab, moveTab };
 }
