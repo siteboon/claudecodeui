@@ -10,6 +10,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { Terminal } from '@xterm/xterm';
 
+import ShellFileUploadButton from '@/modules/shell/ShellFileUploadButton';
 import { sendSocketMessage } from '@/modules/shell/utils/socket';
 
 type Shortcut =
@@ -38,6 +39,7 @@ const ARROW_ICONS = {
 } as const;
 
 type TerminalShortcutsPanelProps = {
+  sessionId?: string | null;
   wsRef: MutableRefObject<WebSocket | null>;
   terminalRef: MutableRefObject<Terminal | null>;
   isConnected: boolean;
@@ -55,6 +57,7 @@ const ICON_BTN =
 
 /** Rendered by Shell's full and minimal views to send keys a mobile keyboard cannot produce, such as Esc, Tab, Ctrl and the arrows. */
 export default function TerminalShortcutsPanel({
+  sessionId = null,
   wsRef,
   terminalRef,
   isConnected,
@@ -127,6 +130,15 @@ export default function TerminalShortcutsPanel({
         >
           <Clipboard className="h-4 w-4" />
         </button>
+
+        <ShellFileUploadButton
+          wsRef={wsRef}
+          terminalRef={terminalRef}
+          sessionId={sessionId}
+          isConnected={isConnected}
+          className={ICON_BTN}
+          iconClassName="h-4 w-4"
+        />
 
         {MOBILE_KEYS.map((key) => {
           if (key.type === 'modifier') {
