@@ -7,6 +7,7 @@ import type {
   LLMProvider,
   McpScope,
   NormalizedMessage,
+  ProviderFileSynchronizationResult,
   ProviderSkill,
   ProviderSkillListOptions,
   ProviderAuthStatus,
@@ -263,7 +264,9 @@ export interface IProviderSessions {
   /**
    * Rewinds the session so `keepThroughId` is the last row of its
    * conversation, and points the session at whatever provider session now
-   * holds it. `null` keeps nothing: the conversation starts over.
+   * holds it. `null` keeps nothing: the conversation starts over. Returns
+   * the fork summaries to refresh if the new provider session had already
+   * been indexed under a different app ID.
    *
    * Implemented only by providers whose runtime cannot resume a transcript
    * partway and have to branch instead. Codex is one — it has no
@@ -273,7 +276,7 @@ export interface IProviderSessions {
    * runtime as a resume option instead; that is the difference the edit
    * gateway branches on.
    */
-  rewindSession?(sessionId: string, keepThroughId: string | null): Promise<void>;
+  rewindSession?(sessionId: string, keepThroughId: string | null): Promise<string[]>;
 
   /**
    * Reads what one agent of a workflow run did, from the transcript the run
@@ -310,4 +313,15 @@ export interface IProviderSessionSynchronizer {
    * Parses and upserts one provider artifact file without running a full scan.
    */
   synchronizeFile(filePath: string): Promise<string | null>;
+
+  /** Orchestration uses this to publish recovered canonical rows without normal upserts. */
+  synchronizeFileWithRecovery?(filePath: string): Promise<ProviderFileSynchronizationResult>;
+
+  /**
+   * Optional shared-store variant used by the synchronization service. Returns
+   * every canonical app ID touched by a bounded file update, newest first, so
+   * the watcher can publish imported ancestors as well as the selected session.
+   * Providers with one session per artifact only implement synchronizeFile.
+   */
+  synchronizeFileBatch?(filePath: string): Promise<string[]>;
 }
