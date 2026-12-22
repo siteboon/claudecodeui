@@ -123,8 +123,8 @@ const CLAUDE_ANSWERS: BedrockAnswers = {
 
 const CLAUDE_ALIASES = ['default', 'best', 'fable', 'sonnet', 'sonnet[1m]', 'opus', 'opus[1m]', 'haiku', 'opusplan'];
 
-test('Claude off Bedrock answers with the built-in catalog', async () => {
-  const models = new ClaudeProviderModels({ readBedrockTarget: async () => null });
+test('Claude off Bedrock answers with the built-in catalog when the CLI lists nothing new', async () => {
+  const models = new ClaudeProviderModels({ readBedrockTarget: async () => null, listCliModels: async () => [] });
 
   assert.equal(await models.getSupportedModels(), CLAUDE_PREDEFINED_MODELS);
   assert.equal(await models.refreshSupportedModels(), CLAUDE_PREDEFINED_MODELS);
@@ -252,8 +252,8 @@ const MANTLE_ANSWERS: BedrockAnswers = {
   ],
 };
 
-test('Codex off Bedrock answers with the built-in catalog', async () => {
-  const models = new CodexProviderModels({ readBedrockTarget: async () => null });
+test('Codex off Bedrock answers with the built-in catalog when the CLI lists nothing new', async () => {
+  const models = new CodexProviderModels({ readBedrockTarget: async () => null, readCliCatalog: async () => ({ models: [] }) });
 
   assert.equal(await models.getSupportedModels(), CODEX_PREDEFINED_MODELS);
   assert.equal(await models.refreshSupportedModels(), CODEX_PREDEFINED_MODELS);

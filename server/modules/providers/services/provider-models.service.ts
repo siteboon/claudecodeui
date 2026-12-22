@@ -185,9 +185,10 @@ const isUniqueConstraintError = (error: unknown): boolean => (
  * Creates the provider model application service used by Providers routes,
  * Commands, and provider runtimes.
  *
- * Curated adapter definitions stay source-controlled and are merged at read
- * time with custom SQLite rows. This deliberately has no predefined-model
- * persistence, memory cache, disk cache, TTL, or provider-native discovery.
+ * Each adapter answers with its source-controlled catalog, plus what its CLI
+ * reports where it asks (OpenCode, Claude and Codex do, each with its own
+ * short-lived cache), and that is merged at read time with custom SQLite rows.
+ * This service keeps no copy of the predefined models itself.
  * Tests inject a small custom-model store through the same boundary.
  */
 export const createProviderModelsService = (dependencies: ProviderModelsServiceDependencies = {}) => {

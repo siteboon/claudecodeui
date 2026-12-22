@@ -8,6 +8,11 @@ import TOML from '@iarna/toml';
 import { CodexProviderAuth } from '@/modules/providers/list/codex/codex-auth.provider.js';
 import { createCodexProcessEnv, resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import { bedrockModelsService } from '@/modules/providers/services/bedrock-models.service.js';
+import {
+  addListedModelOptions,
+  CliModelListing,
+  isListedModelId,
+} from '@/modules/providers/shared/models/cli-model-listing.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
   BedrockTarget,
@@ -177,10 +182,12 @@ const CODEX_CLI_CATALOG_TIMEOUT_MS = 30_000;
 const CODEX_CLI_CATALOG_MAX_BYTES = 64 * 1024 * 1024;
 
 /**
- * Asks the Codex CLI for its model catalog, as parsed JSON. Under a Bedrock
- * model provider the CLI answers with the ids that provider takes. It reads
- * them from a table it ships: the answer is the same in every Region and for
- * every account, and says nothing about what Bedrock has.
+ * Asks the Codex CLI for its model catalog, as parsed JSON. Signed in to
+ * ChatGPT, the CLI answers with OpenAI's current catalog for the account, so
+ * it names models newer than the CLI itself; otherwise with the catalog it
+ * ships. Under a Bedrock model provider it answers with the ids that provider
+ * takes. It reads them from a table it ships: the answer is the same in every
+ * Region and for every account, and says nothing about what Bedrock has.
  */
 const readCodexCliCatalog = (): Promise<unknown> => new Promise((resolve, reject) => {
   const cli = resolveCodexCli();
@@ -264,12 +271,73 @@ const buildCodexBedrockModelOptions = (
   return options;
 };
 
-/** The neighbours this adapter reads Amazon Bedrock through, replaceable in tests. */
+/**
+ * `GPT-6.3-Astra` as the built-in rows write it: `GPT-6.3 Astra`. The CLI's
+ * display names join the version and the name with a hyphen, except where they
+ * do not (`GPT-6.1 Terra`).
+ */
+const formatCodexDisplayName = (name: string): string => name.replace(/^(GPT-\d+(?:\.\d+)*)-(?=[A-Za-z])/, '$1 ');
+
+/**
+ * The models the Codex CLI lists for its picker (`visibility: list`), in its
+ * own order, as rows. Labels, descriptions and effort levels, with the effort
+ * default, are the CLI's.
+ */
+export const buildCodexListedModelOptions = (cliCatalog: unknown): ProviderModelOption[] => {
+  const models: unknown = readObjectRecord(cliCatalog)?.models;
+  const options: ProviderModelOption[] = [];
+  for (const entry of Array.isArray(models) ? models : []) {
+    const model = readObjectRecord(entry);
+    const id = readOptionalString(model?.slug);
+    if (!isListedModelId(id) || model?.visibility !== 'list') {
+      continue;
+    }
+
+    const displayName = readOptionalString(model?.display_name);
+    const description = readOptionalString(model?.description);
+    const effortLevels: unknown = model?.supported_reasoning_levels;
+    const effortValues = (Array.isArray(effortLevels) ? effortLevels : [])
+      .map((level) => readOptionalString(readObjectRecord(level)?.effort))
+      .filter((value): value is string => Boolean(value) && /^[a-z]+$/.test(value as string));
+    const defaultEffort = readOptionalString(model?.default_reasoning_level);
+    options.push({
+      value: id,
+      label: displayName ? formatCodexDisplayName(displayName) : id,
+      ...(description ? { description } : {}),
+      ...(effortValues.length > 0
+        ? {
+          effort: {
+            ...(defaultEffort && effortValues.includes(defaultEffort) ? { default: defaultEffort } : {}),
+            values: effortValues.map((value) => ({ value })),
+          },
+        }
+        : {}),
+    });
+  }
+  return options;
+};
+
+/**
+ * The built-in catalog plus the models the CLI lists that it lacks, each placed
+ * where the CLI lists it: in front of the next built-in model that follows it
+ * there. With nothing to add it is the built-in catalog itself.
+ */
+const withCodexListedModels = (listed: ProviderModelOption[] | null): ProviderModelsDefinition => {
+  const options = listed
+    ? addListedModelOptions(CODEX_PREDEFINED_MODELS.OPTIONS, listed)
+    : CODEX_PREDEFINED_MODELS.OPTIONS;
+  return options === CODEX_PREDEFINED_MODELS.OPTIONS
+    ? CODEX_PREDEFINED_MODELS
+    : { ...CODEX_PREDEFINED_MODELS, OPTIONS: options };
+};
+
+/** The neighbours this adapter reads its models through, replaceable in tests. */
 type CodexProviderModelsDependencies = {
   readBedrockTarget?: () => Promise<BedrockTarget | null>;
   loadBedrockCatalog?: typeof bedrockModelsService.loadCatalog;
   readCliCatalog?: () => Promise<unknown>;
   readConfiguredModel?: () => Promise<string | undefined>;
+  now?: () => number;
 };
 
 /** The `model` of ~/.codex/config.toml, which the CLI runs when a chat names none. */
@@ -288,6 +356,7 @@ export class CodexProviderModels implements IProviderModels {
   private readonly loadBedrockCatalog: typeof bedrockModelsService.loadCatalog;
   private readonly readCliCatalog: () => Promise<unknown>;
   private readonly readConfiguredModel: () => Promise<string | undefined>;
+  private readonly cliModels: CliModelListing<ProviderModelOption[]>;
 
   constructor(dependencies: CodexProviderModelsDependencies = {}) {
     this.readBedrockTarget = dependencies.readBedrockTarget
@@ -295,27 +364,34 @@ export class CodexProviderModels implements IProviderModels {
     this.loadBedrockCatalog = dependencies.loadBedrockCatalog ?? bedrockModelsService.loadCatalog;
     this.readCliCatalog = dependencies.readCliCatalog ?? readCodexCliCatalog;
     this.readConfiguredModel = dependencies.readConfiguredModel ?? readCodexConfiguredModel;
+    this.cliModels = new CliModelListing(
+      async () => buildCodexListedModelOptions(await this.readCliCatalog()),
+      { now: dependencies.now },
+    );
   }
 
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
     return this.readCatalog(false);
   }
 
-  /** Lists Amazon Bedrock's models again and returns the catalog built from them. */
+  /** Lists the CLI's, or Amazon Bedrock's, models again and returns the catalog built from them. */
   async refreshSupportedModels(): Promise<ProviderModelsDefinition> {
     return this.readCatalog(true);
   }
 
   /**
-   * The built-in catalog, or while config.toml selects a Bedrock model
-   * provider the models the CLI lists for that provider and Bedrock reports
-   * as available. The built-in ids are OpenAI's own and Bedrock takes none of
-   * them. They stand in only when the CLI cannot list its models at all.
+   * The built-in catalog plus the models the CLI lists that it lacks, or while
+   * config.toml selects a Bedrock model provider the models the CLI lists for
+   * that provider and Bedrock reports as available. The built-in ids are
+   * OpenAI's own and Bedrock takes none of them. They stand in only when the
+   * CLI cannot list its models at all.
    */
   private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
     const target = await this.readBedrockTarget();
     if (!target) {
-      return CODEX_PREDEFINED_MODELS;
+      return withCodexListedModels(
+        await (refresh ? this.cliModels.refresh() : this.cliModels.read()),
+      );
     }
 
     const { options, source } = await this.loadBedrockCatalog({
