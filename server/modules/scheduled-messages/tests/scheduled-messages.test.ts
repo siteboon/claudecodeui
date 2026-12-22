@@ -14,6 +14,7 @@ import {
 } from '@/modules/scheduled-messages/services/scheduled-message-dispatcher.service.js';
 import { scheduledMessagesService } from '@/modules/scheduled-messages/services/scheduled-messages.service.js';
 import { chatRunRegistry, connectedClients } from '@/modules/websocket/index.js';
+import { TurnNotSentError } from '@/shared/utils.js';
 
 const SESSION_ID = 'scheduled-session';
 
@@ -913,5 +914,50 @@ test('refused steers joined together still go over background work', async () =>
 
     assert.equal(await dispatchQueuedMessages(runtime), 1);
     assert.equal(runs[0].command, 'first\n\nsecond');
+  });
+});
+
+test('a queued turn the provider never got stays queued and is not tried again until it can go', async () => {
+  // Without the mark, too: work that reports no task does not make the session look busy.
+  for (const joinHeldWork of [true, undefined]) {
+    await withIsolatedDatabase(async (userId) => {
+      const message = { content: 'keep me', options: { model: 'model-1', joinHeldWork }, attachments: [] };
+      sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, message);
+
+      let refuses = true;
+      const attempts: string[] = [];
+      const runtime = Object.assign(createRuntime([]) as object, {
+        // The held process takes no turn once it has refused one.
+        canTakeOver: () => attempts.length === 0 || !refuses,
+        run: async (_provider: string, command: string) => {
+          attempts.push(command);
+          if (refuses) throw new TurnNotSentError('mode refused');
+        },
+      }) as never;
+
+      initializeScheduledMessageDispatcher(runtime);
+      try {
+        await new Promise((resolve) => { setTimeout(resolve, 50); });
+        assert.deepEqual(attempts, ['keep me'], 'the end of the failed run does not send it again');
+        assert.equal(sessionDraftsDb.listQueuedMessages(SESSION_ID).length, 1);
+        assert.equal(await dispatchQueuedMessages(runtime), 0, 'nor does the next poll');
+
+        refuses = false;
+        assert.equal(await dispatchQueuedMessages(runtime), 1);
+        assert.deepEqual(attempts, ['keep me', 'keep me']);
+        assert.equal(sessionDraftsDb.listQueuedMessages(SESSION_ID).length, 0);
+      } finally {
+        closeScheduledMessageDispatcher();
+      }
+    });
+  }
+});
+
+test('a queued turn that failed after the provider had it is not sent a second time', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, { content: 'once', attachments: [] });
+
+    assert.equal(await dispatchQueuedMessages(createRuntime([], 'throw')), 1);
+    assert.equal(sessionDraftsDb.listQueuedMessages(SESSION_ID).length, 0);
   });
 });

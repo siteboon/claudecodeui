@@ -13,6 +13,7 @@ import {
   resolveToolApproval,
   steerClaudeSDKSession,
 } from '@/modules/providers/list/claude/claude-runtime.provider.js';
+import { TurnNotSentError } from '@/shared/utils.js';
 import type { AnyRecord, NormalizedMessage, ProviderRuntimeContext } from '@/shared/types.js';
 
 /**
@@ -99,7 +100,7 @@ async function waitFor(condition: () => boolean, attempts = 200): Promise<void> 
   assert.ok(condition(), 'condition never became true');
 }
 
-type Send = (command: string, options?: AnyRecord) => { sent: NormalizedMessage[]; done: Promise<unknown>; resolved: () => boolean; failed: () => boolean };
+type Send = (command: string, options?: AnyRecord) => { sent: NormalizedMessage[]; done: Promise<unknown>; outcome: Promise<unknown>; resolved: () => boolean; failed: () => boolean };
 
 async function withSession(
   runTest: (session: { sessionId: string; processes: Process[]; send: Send }) => Promise<void>,
@@ -125,10 +126,11 @@ async function withSession(
     let resolved = false;
     let failure: unknown = null;
     const writer = { send: (message: NormalizedMessage) => { sent.push(message); }, userId: null };
-    const done = queryClaudeSDK(command, { sessionId, cwd, ...options }, writer as never, context)
+    const outcome = queryClaudeSDK(command, { sessionId, cwd, ...options }, writer as never, context);
+    const done = outcome
       .then(() => { resolved = true; }, (error) => { failure = error; unexpected.add(error); });
     runs.push(done);
-    return { sent, done, resolved: () => resolved, failed: () => { unexpected.delete(failure); return failure !== null; } };
+    return { sent, done, outcome, resolved: () => resolved, failed: () => { unexpected.delete(failure); return failure !== null; } };
   };
   try {
     await runTest({ sessionId, processes, send });
@@ -525,6 +527,42 @@ test('a process that refuses the permission mode costs neither the agent nor the
     send('plan the next part', PLAN_OPTIONS);
     await waitFor(() => proc.stdin.length === 2);
     assert.equal(processes.length, 1);
+  });
+});
+
+test('a hold that ends while the permission mode is refused leaves nothing to stop: a new process takes the turn', async () => {
+  await withSession(async ({ processes, send }) => {
+    const proc = await holdAfterApprovedPlan(send, processes);
+    let refuse: () => void = () => {};
+    proc.setMode = () => new Promise<void>((_resolve, reject) => { refuse = () => reject(new Error('mode refused')); });
+
+    send('plan the next part', PLAN_OPTIONS);
+    await waitFor(() => proc.modes.length === 1);
+    // The user stops the last agent meanwhile.
+    proc.emit({ ...taskDone(), status: 'stopped' });
+    await waitFor(() => proc.released());
+    refuse();
+    await waitFor(() => processes[1]?.stdin.length === 1);
+    assert.deepEqual(proc.stopped, [], 'no work was stopped for it');
+    assert.equal(proc.stdin.length, 1);
+    assert.equal(processes[1].options.permissionMode, 'plan');
+  });
+});
+
+test('after a refused permission mode an unattended turn is told to wait until the process is back in it', async () => {
+  await withSession(async ({ sessionId, processes, send }) => {
+    const proc = await holdAfterApprovedPlan(send, processes);
+    const options = { ...PLAN_OPTIONS, cwd: proc.options.cwd, sessionId };
+    assert.equal(canTakeOverClaudeSDKSession(sessionId, options), true);
+    proc.setMode = async () => { throw new Error('mode refused'); };
+    const turn = send('plan the next part', PLAN_OPTIONS);
+    await assertNotSent(turn, proc, processes);
+    await assert.rejects(turn.outcome, TurnNotSentError);
+    assert.equal(canTakeOverClaudeSDKSession(sessionId, options), false);
+
+    proc.emit(modeChanged('plan'));
+    await settle();
+    assert.equal(canTakeOverClaudeSDKSession(sessionId, options), true);
   });
 });
 

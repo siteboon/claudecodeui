@@ -43,7 +43,7 @@ import {
   getReportedClaudeContextWindow,
   rememberClaudeContextWindow
 } from '@/modules/providers/services/provider-token-usage.service.js';
-import { createCompleteMessage, createNormalizedMessage, errorMessage } from '@/shared/utils.js';
+import { createCompleteMessage, createNormalizedMessage, errorMessage, TurnNotSentError } from '@/shared/utils.js';
 import type {
   AnyRecord,
   BackgroundTaskSummary,
@@ -1340,6 +1340,8 @@ async function queryClaudeSDK(
   // the user's settings rather than from the options.
   let launchPermissionMode: string | null = null;
   let currentPermissionMode: string | null = null;
+  // The process did not go back to its launch mode when a turn asked for it.
+  let refusedLaunchMode = false;
   // Settles the call that handed a later turn to this process.
   let finishAdoptedTurn: () => void = () => {};
 
@@ -1450,7 +1452,11 @@ async function queryClaudeSDK(
     return takesIt ? entry : null;
   };
 
-  const canAdopt = (nextOptions: AnyRecord) => heldEntry(nextOptions) !== null;
+  // Asked before a turn nobody is watching starts. After a refusal such a turn
+  // waits, or it would be tried, and refused, on every poll; a turn the user
+  // sends is still tried.
+  const canAdopt = (nextOptions: AnyRecord) => heldEntry(nextOptions) !== null
+    && !(refusedLaunchMode && currentPermissionMode !== launchPermissionMode);
 
   const adoptTurn: AdoptTurn = async (nextCommand, nextOptions, nextWriter) => {
     const held = heldEntry(nextOptions);
@@ -1465,26 +1471,30 @@ async function queryClaudeSDK(
       try {
         await restorePermissionMode(queryInstance, launchPermissionMode);
         currentPermissionMode = launchPermissionMode;
+        refusedLaunchMode = false;
       } catch (error) {
         modeError = error;
+        refusedLaunchMode = true;
       }
     }
     // Both take a moment. A stop meanwhile was meant for this turn too.
     if (held.status === 'aborted' || abortedSessionIds.has(sessionKey()!)) {
       return { done: Promise.resolve() };
     }
-    // The hold may also have ended meanwhile.
+    // The hold may also have ended meanwhile. Then a refused mode no longer
+    // matters: no work is left to stop, and a new process starts in the mode.
     const entry = heldEntry(nextOptions);
     if (entry && modeError) {
       // A new process would stop the work this one is held for, which nobody
       // agreed to, and in the wrong mode the turn could do what it must not.
+      const reason = 'Message not sent: the running Claude process did not return to the chosen permission mode. Its background work goes on.';
       nextWriter.send(createNormalizedMessage({
         kind: 'error',
-        content: 'Message not sent: the running Claude process did not return to the chosen permission mode. Its background work goes on. Try again, or stop that work first.',
+        content: `${reason} A queued message stays queued. Send any other one again, or stop that work first.`,
         sessionId: capturedSessionId || sessionId || null,
         provider: 'claude',
       }));
-      throw modeError;
+      throw new TurnNotSentError(reason, { cause: modeError });
     }
     const uuid = crypto.randomUUID();
     if (!entry || !nextMessage || !pushPromptMessage({ ...nextMessage, priority: 'next', uuid })) {
