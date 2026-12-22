@@ -1,6 +1,6 @@
 import { type ChangeEvent, type MutableRefObject, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Loader2, Paperclip } from 'lucide-react';
+import { Loader2, Paperclip, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Terminal } from '@xterm/xterm';
 
@@ -9,15 +9,20 @@ import {
   MAX_CHAT_ATTACHMENT_COUNT,
   MAX_CHAT_ATTACHMENT_SIZE_BYTES,
   MAX_CHAT_ATTACHMENT_SIZE_MB,
+  TERMINAL_INIT_DELAY_MS,
 } from '@/shared/constants';
 
 const ERROR_VISIBLE_MS = 6000;
 const DONE_VISIBLE_MS = 2000;
+const RECONNECT_TIMEOUT_MS = 5000;
+// Longer than the delay after which a new socket sends `init`; the server drops input before that.
+const RECONNECT_POLL_MS = TERMINAL_INIT_DELAY_MS * 2;
 const TOAST_CLASS = 'fixed inset-x-4 top-16 z-50 mx-auto max-w-md rounded-md border px-3 py-2 text-xs shadow-lg';
 
 type UploadToast =
   | { status: 'uploading' | 'done'; summary: string; progress: number }
-  | { status: 'error'; message: string };
+  // `paths` is set when the files are stored but could not be inserted.
+  | { status: 'error'; message: string; paths?: string[] };
 
 // The path lands on a shell or CLI prompt line, so spaces and metacharacters must stay literal.
 // Stored paths are posix-normalized; a drive letter or a UNC `//` marks Windows, where backslash is no escape and
@@ -33,6 +38,7 @@ function escapePath(path: string): string {
 type ShellFileUploadButtonProps = {
   wsRef: MutableRefObject<WebSocket | null>;
   terminalRef: MutableRefObject<Terminal | null>;
+  sessionId: string | null;
   isConnected: boolean;
   className: string;
   iconClassName: string;
@@ -42,19 +48,28 @@ type ShellFileUploadButtonProps = {
 export default function ShellFileUploadButton({
   wsRef,
   terminalRef,
+  sessionId,
   isConnected,
   className,
   iconClassName,
 }: ShellFileUploadButtonProps) {
   const { t } = useTranslation('settings');
   const inputRef = useRef<HTMLInputElement>(null);
+  // Lets a running upload see a session switch, which keeps the terminal and replaces the socket.
+  const sessionIdRef = useRef(sessionId);
   // Progress, completion or failure of the last upload. It is shown outside the terminal, since
   // writing into it would corrupt a full-screen CLI.
   const [toast, setToast] = useState<UploadToast | null>(null);
   const isUploading = toast?.status === 'uploading';
 
   useEffect(() => {
+    sessionIdRef.current = sessionId;
+  }, [sessionId]);
+
+  useEffect(() => {
     if (!toast || toast.status === 'uploading') return;
+    // Nothing else shows where the files went, so this stays until it is closed.
+    if (toast.status === 'error' && toast.paths) return;
     const delay = toast.status === 'done' ? DONE_VISIBLE_MS : ERROR_VISIBLE_MS;
     const timeoutId = window.setTimeout(() => setToast(null), delay);
     return () => window.clearTimeout(timeoutId);
@@ -65,8 +80,6 @@ export default function ShellFileUploadButton({
     // Reset so that picking the same file again fires another change event.
     event.target.value = '';
     const terminal = terminalRef.current;
-    // Remembered to tell afterwards whether this is still the same connection.
-    const socket = wsRef.current;
     if (files.length === 0 || !terminal) return;
 
     // Same route and limits as the chat composer. Checked here because the server refuses a file
@@ -84,6 +97,22 @@ export default function ShellFileUploadButton({
 
     const summary =
       files.length === 1 ? files[0].name : t('terminalShortcuts.uploadFileCount', { total: files.length });
+    const isSameShell = () => terminalRef.current === terminal && sessionIdRef.current === sessionId;
+    let readySocket = wsRef.current?.readyState === WebSocket.OPEN ? wsRef.current : null;
+    // Phones drop the socket while their file picker is open. The shell then reconnects to the same
+    // pty, so a new socket is fine once it has been open long enough to have sent its `init`.
+    const waitForShell = async () => {
+      const deadline = Date.now() + RECONNECT_TIMEOUT_MS;
+      while (isSameShell()) {
+        const socket = wsRef.current;
+        const isOpen = socket?.readyState === WebSocket.OPEN;
+        if (isOpen && socket === readySocket) return true;
+        if (Date.now() >= deadline) return false;
+        if (isOpen) readySocket = socket;
+        await new Promise((resolve) => window.setTimeout(resolve, RECONNECT_POLL_MS));
+      }
+      return false;
+    };
     setToast({ status: 'uploading', summary, progress: 0 });
     try {
       const formData = new FormData();
@@ -99,21 +128,18 @@ export default function ShellFileUploadButton({
         throw new Error(body?.error || `HTTP ${response.status}`);
       }
 
-      // A disconnect or session switch during the upload swaps or closes the socket while the
-      // terminal can stay: pasting then would lose the path or type it into another session.
-      if (
-        terminalRef.current !== terminal ||
-        wsRef.current !== socket ||
-        socket?.readyState !== WebSocket.OPEN
-      ) {
-        setToast({ status: 'error', message: t('terminalShortcuts.uploadFileNotInserted') });
+      const paths = body.attachments.map((attachment) => escapePath(attachment.path));
+      // Pasting without a connection would lose the path, and after a session switch it would land
+      // in the other session.
+      if (!(await waitForShell())) {
+        setToast({ status: 'error', message: t('terminalShortcuts.uploadFileNotInserted'), paths });
         return;
       }
 
       // One paste per file, so a CLI that recognises pasted paths sees each on its own.
       // No Enter: the user adds their text and submits.
-      for (const attachment of body.attachments) {
-        terminal.paste(escapePath(attachment.path));
+      for (const path of paths) {
+        terminal.paste(path);
         terminal.paste(' ');
       }
       terminal.focus();
@@ -156,8 +182,25 @@ export default function ShellFileUploadButton({
       {toast &&
         createPortal(
           toast.status === 'error' ? (
-            <div role="alert" className={`${TOAST_CLASS} border-red-700 bg-red-600 text-white`}>
-              {toast.message}
+            <div role="alert" className={`${TOAST_CLASS} flex items-start gap-2 border-red-700 bg-red-600 text-white`}>
+              <div className="min-w-0 flex-1 break-words">
+                {toast.message}
+                {toast.paths && (
+                  <div className="mt-1 max-h-[40vh] select-text overflow-y-auto whitespace-pre-wrap break-all font-mono">
+                    {toast.paths.join('\n')}
+                  </div>
+                )}
+              </div>
+              {toast.paths && (
+                <button
+                  type="button"
+                  onClick={() => setToast(null)}
+                  className="-m-1 shrink-0 rounded-md p-2 hover:bg-white/20"
+                  aria-label={t('common:buttons.close')}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
             </div>
           ) : (
             <div role="status" className={`${TOAST_CLASS} border-border bg-card text-foreground`}>

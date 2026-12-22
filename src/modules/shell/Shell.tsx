@@ -298,6 +298,7 @@ export default function Shell({
   return (
     <div className="flex h-full w-full flex-col bg-card">
       <ShellHeader
+        sessionId={selectedSession?.id ?? null}
         wsRef={wsRef}
         terminalRef={terminalRef}
         isConnected={isConnected}
@@ -381,6 +382,7 @@ export default function Shell({
       </div>
 
       <TerminalShortcutsPanel
+        sessionId={selectedSession?.id ?? null}
         wsRef={wsRef}
         terminalRef={terminalRef}
         isConnected={isConnected}

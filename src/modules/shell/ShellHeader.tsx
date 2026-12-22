@@ -7,6 +7,7 @@ import ShellFileUploadButton from '@/modules/shell/ShellFileUploadButton';
 type ShellHeaderProps = {
   wsRef: MutableRefObject<WebSocket | null>;
   terminalRef: MutableRefObject<Terminal | null>;
+  sessionId: string | null;
   isConnected: boolean;
   isInitialized: boolean;
   isRestarting: boolean;
@@ -35,6 +36,7 @@ type ShellHeaderProps = {
 export default function ShellHeader({
   wsRef,
   terminalRef,
+  sessionId,
   isConnected,
   isInitialized,
   isRestarting,
@@ -80,6 +82,7 @@ export default function ShellHeader({
           <ShellFileUploadButton
             wsRef={wsRef}
             terminalRef={terminalRef}
+            sessionId={sessionId}
             isConnected={isConnected}
             className="hidden h-8 items-center rounded-md border border-input bg-background px-2 text-foreground shadow-sm transition-colors hover:border-blue-400/70 hover:bg-blue-600 hover:text-white focus:outline-none focus:ring-2 focus:ring-blue-400/70 disabled:cursor-not-allowed disabled:opacity-60 md:inline-flex"
             iconClassName="h-3.5 w-3.5"

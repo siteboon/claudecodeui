@@ -5,22 +5,26 @@ import type { Terminal } from '@xterm/xterm';
 
 import ShellFileUploadButton from '@/modules/shell/ShellFileUploadButton';
 import { api } from '@/shared/api';
+import { TERMINAL_INIT_DELAY_MS } from '@/shared/constants';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const openSocket = () => ({ readyState: WebSocket.OPEN as number }) as WebSocket;
 
+const button = (sessionId: string | null, refs: Pick<Parameters<typeof ShellFileUploadButton>[0], 'wsRef' | 'terminalRef'>) => (
+  <ShellFileUploadButton {...refs} sessionId={sessionId} isConnected className="" iconClassName="" />
+);
+
 function setup() {
   const terminal = { paste: vi.fn(), focus: vi.fn() };
   const terminalRef = { current: terminal as unknown as Terminal | null };
   const wsRef = { current: openSocket() as WebSocket | null };
-  const { container } = render(
-    <ShellFileUploadButton wsRef={wsRef} terminalRef={terminalRef} isConnected className="" iconClassName="" />,
-  );
+  const { container, rerender } = render(button('s1', { wsRef, terminalRef }));
   const pick = (files = [new File(['x'], 'notes.pdf', { type: 'application/pdf' })]) =>
     fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, { target: { files } });
-  return { terminal, terminalRef, wsRef, pick };
+  const switchSession = () => rerender(button('s2', { wsRef, terminalRef }));
+  return { terminal, terminalRef, wsRef, pick, switchSession };
 }
 
 function deferUpload() {
@@ -31,6 +35,7 @@ function deferUpload() {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -68,7 +73,8 @@ describe('ShellFileUploadButton', () => {
     act(() => report(40));
 
     expect(screen.getByRole('progressbar', { name: 'notes.pdf' }).getAttribute('aria-valuenow')).toBe('40');
-    expect(screen.getByRole('status').textContent).toContain('notes.pdf');
+    const status = screen.getByRole('status');
+    expect(status.textContent).toContain('notes.pdf');
     resolve(json({ attachments: [{ path: '/a/1.pdf' }] }));
     await waitFor(() => expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100'));
     expect(screen.getByRole('status').textContent).toContain('terminalShortcuts.uploadFileDone');
@@ -100,22 +106,54 @@ describe('ShellFileUploadButton', () => {
     expect(upload).not.toHaveBeenCalled();
   });
 
+  it('inserts the path after the shell reconnected to the same session during the upload', async () => {
+    vi.useFakeTimers();
+    const finish = deferUpload();
+    const { terminal, wsRef, pick } = setup();
+
+    pick();
+    Object.assign(wsRef.current!, { readyState: WebSocket.CLOSED });
+    finish();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    wsRef.current = openSocket();
+    // The server ignores input until the new socket has sent its `init`.
+    await act(() => vi.advanceTimersByTimeAsync(TERMINAL_INIT_DELAY_MS));
+    expect(terminal.paste).not.toHaveBeenCalled();
+
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(terminal.paste).toHaveBeenCalledWith('/a/1.pdf');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it.each([
     ['the terminal was replaced', (s: ReturnType<typeof setup>) => (s.terminalRef.current = null)],
-    ['the session changed', (s: ReturnType<typeof setup>) => (s.wsRef.current = openSocket())],
+    [
+      'the session changed',
+      (s: ReturnType<typeof setup>) => {
+        s.wsRef.current = openSocket();
+        s.switchSession();
+      },
+    ],
     [
       'the connection closed',
       (s: ReturnType<typeof setup>) => Object.assign(s.wsRef.current!, { readyState: WebSocket.CLOSED }),
     ],
-  ])('reports instead of typing when %s during the upload', async (_name, change) => {
+  ])('shows the path instead of typing it when %s during the upload', async (_name, change) => {
+    vi.useFakeTimers();
     const finish = deferUpload();
     const shell = setup();
 
     shell.pick();
     change(shell);
     finish();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
 
-    expect((await screen.findByRole('alert')).textContent).toBe('terminalShortcuts.uploadFileNotInserted');
+    // Still there after a minute: the path is written nowhere else.
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('terminalShortcuts.uploadFileNotInserted');
+    expect(alert.textContent).toContain('/a/1.pdf');
     expect(shell.terminal.paste).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'common:buttons.close' }));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
