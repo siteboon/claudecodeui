@@ -27,6 +27,15 @@
     "computer": "Computer",
     "views": "Workspace views"
   },
+  "sessionTabs": {
+    "label": "Open sessions",
+    "close": "Close tab",
+    "running": "Running",
+    "background": "Background work",
+    "attention": "Waiting for your reply",
+    "idle": "Idle",
+    "new": "New session"
+  },
   "status": {
     "loading": "Loading...",
     "success": "Success",

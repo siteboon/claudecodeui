@@ -117,6 +117,8 @@ function SidebarProjectItem({
   const sessionCountDisplay = getSessionCountDisplay(project, sessions);
   const sessionCountLabel = `${sessionCountDisplay} session${totalSessionCount === 1 ? '' : 's'}`;
   const taskStatus = getTaskIndicatorStatus(project, mcpServerStatus);
+  // Sessions of this project with a response in flight or background work, for the running/total badge.
+  const runningSessionCount = sessions.reduce((count, session) => count + (activeSessions.has(session.id) ? 1 : 0), 0);
   const mobileRenameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -343,6 +345,19 @@ function SidebarProjectItem({
                 )}
               />
             </div>
+            <span
+              className={cn(
+                'flex-shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums',
+                runningSessionCount > 0 ? 'bg-blue-500/15 text-blue-500' : 'bg-muted text-muted-foreground',
+              )}
+              title={t('tooltips.runningSessionsBadge', {
+                defaultValue: '{{running}} of {{total}} sessions running',
+                running: runningSessionCount,
+                total: totalSessionCount,
+              })}
+            >
+              {runningSessionCount}/{totalSessionCount}
+            </span>
             <div className="min-w-0 flex-1 text-left">
               {isEditing ? (
                 <div className="space-y-1">

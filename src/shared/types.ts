@@ -2045,3 +2045,23 @@ type TaskStatus =
 
 /** A TaskMaster task's priority; high, medium and low are the known values and the string fallback tolerates anything else TaskMaster emits. */
 type TaskPriority = 'high' | 'medium' | 'low' | string;
+
+// ---------------------------
+
+//----------------- SESSION TABS ------------
+
+/** A session held open in the workspace's tab bar; the stored title is only a fallback for sessions the sidebar has not loaded. */
+export type OpenSessionTab = {
+  id: string;
+  projectId: string;
+  title: string;
+};
+
+/** What a session tab's status dot shows: a response in flight, background work only, or an answer waiting for the user. */
+export type SessionTabStatus = 'running' | 'background' | 'attention' | 'idle';
+
+/** An open session tab with its live title and status resolved, ready for the tab bar to render. */
+export type ResolvedSessionTab = OpenSessionTab & {
+  projectName: string;
+  status: SessionTabStatus;
+};
