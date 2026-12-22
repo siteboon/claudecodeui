@@ -557,6 +557,20 @@ export type SessionPinRecord = {
  * where the "context cleared" marker sits in the stitched history. Segments
  * are read-only: nothing resumes, edits or forks from them.
  */
+/** The provider artifact selected for erasure, including earlier conversation segments. */
+export type TranscriptErasureTarget = {
+  path: string;
+  provider: string;
+  providerSessionId: string | null;
+};
+
+/** A committed erasure request bound to the selected file and storage directory. */
+export type PendingTranscriptErasure = TranscriptErasureTarget & {
+  batchId: string;
+  fileVersion: string;
+  directoryIdentity: string;
+};
+
 export type ClearedContextSegment = {
   providerSessionId: string;
   jsonlPath: string | null;

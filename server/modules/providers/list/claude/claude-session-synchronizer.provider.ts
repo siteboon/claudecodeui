@@ -10,6 +10,7 @@ import {
   normalizeSessionName,
   readFileTimestamps,
 } from '@/shared/utils.js';
+import { indexSessionTranscript } from '@/modules/providers/services/transcript-erasure.service.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
 
 type ParsedSession = {
@@ -108,7 +109,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       return null;
     }
 
-    return sessionsDb.createSession(
+    return indexSessionTranscript(
       parsed.sessionId,
       this.provider,
       parsed.projectPath,

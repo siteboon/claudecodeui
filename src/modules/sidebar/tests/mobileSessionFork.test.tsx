@@ -103,7 +103,7 @@ test('mobile archive and delete are separate actions with their own handlers', a
   let sheet = await openOptions();
 
   fireEvent.click(sheet.getByRole('button', { name: 'Archive session' }));
-  assert.deepEqual(onArchiveSession.mock.calls, [[SESSION.id]]);
+  assert.deepEqual(onArchiveSession.mock.calls, [[SESSION.id, 'Session one']]);
   assert.equal(onDeleteSession.mock.calls.length, 0);
   assert.equal(screen.queryByRole('dialog'), null);
   unmount();
