@@ -46,7 +46,6 @@ const project: Project = {
 // as they do from ChatInterface.
 const session = { id: SESSION } as ProjectSession;
 const sendMessage = vi.fn();
-const resetStreamingState = vi.fn();
 const setTokenBudget = () => {};
 const setPendingPermissionRequests = () => {};
 const requestLatestMessages = async () => {};
@@ -73,8 +72,6 @@ function renderChat() {
 
   const view = renderHook(() => {
     const sessionStore = useSessionStore();
-    const streamTimersRef = useRef(new Map<string, number>());
-    const accumulatedStreamsRef = useRef(new Map<string, string>());
     const lastSeqRef = useRef(new Map<string, number>());
     const statusCheckSentAtRef = useRef(new Map<string, number>());
 
@@ -90,8 +87,6 @@ function renderChat() {
       setTokenBudget,
       pendingPermissionRequests: NO_PERMISSION_REQUESTS,
       setPendingPermissionRequests,
-      streamTimersRef,
-      accumulatedStreamsRef,
       lastSeqRef,
       statusCheckSentAtRef,
       requestLatestMessages,
@@ -104,7 +99,6 @@ function renderChat() {
       selectedSession: session,
       ws: null,
       sendMessage,
-      resetStreamingState,
       statusCheckSentAtRef,
       lastSeqRef,
       sessionStore,

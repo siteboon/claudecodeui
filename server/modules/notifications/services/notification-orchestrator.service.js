@@ -14,6 +14,7 @@ const PROVIDER_LABELS = {
   claude: 'Claude',
   cursor: 'Cursor',
   codex: 'Codex',
+  antigravity: 'Antigravity',
   system: 'System'
 };
 
@@ -259,6 +260,15 @@ function notifyUserIfEnabled({ userId, event }) {
   }
 }
 
+/**
+ * @param {{
+ *   userId: string | number | null,
+ *   provider: string,
+ *   sessionId?: string | null,
+ *   stopReason?: string,
+ *   sessionName?: string | null
+ * }} input
+ */
 function notifyRunStopped({ userId, provider, sessionId = null, stopReason = 'completed', sessionName = null }) {
   notifyUserIfEnabled({
     userId,

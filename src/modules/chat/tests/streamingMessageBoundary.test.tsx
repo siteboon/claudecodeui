@@ -32,10 +32,6 @@ const renderChat = () => {
 
   const view = renderHook(() => {
     const sessionStore = useSessionStore();
-    // The refs ChatInterface owns and hands to the handler, held across
-    // renders exactly as it holds them.
-    const streamTimersRef = useRef(new Map<string, number>());
-    const accumulatedStreamsRef = useRef(new Map<string, string>());
     const lastSeqRef = useRef(new Map<string, number>());
     const statusCheckSentAtRef = useRef(new Map<string, number>());
 
@@ -51,8 +47,6 @@ const renderChat = () => {
       setTokenBudget: () => {},
       pendingPermissionRequests: [],
       setPendingPermissionRequests: () => {},
-      streamTimersRef,
-      accumulatedStreamsRef,
       lastSeqRef,
       statusCheckSentAtRef,
       requestLatestMessages: async () => {},
@@ -139,6 +133,20 @@ describe('streamed message boundaries', () => {
       rows().filter((row) => row.startsWith('text:')),
       ['text:The agents are still running.'],
     );
+  });
+
+  it('keeps a newer native reply open when an earlier final arrives', () => {
+    const { dispatch, rows } = renderChat();
+    const newerReply = { provider: 'claude', assistantReplyId: 'newer' };
+
+    dispatch(event({ ...newerReply, kind: 'stream_delta', content: 'Newer ' }));
+    dispatch(event({
+      provider: 'claude', assistantReplyId: 'earlier', kind: 'text', role: 'assistant', content: 'Earlier answer.',
+    }));
+    dispatch(event({ ...newerReply, kind: 'stream_delta', content: 'answer.' }));
+    dispatch(event({ ...newerReply, kind: 'stream_end' }));
+
+    assert.deepEqual(rows().sort(), ['text:Earlier answer.', 'text:Newer answer.']);
   });
 
   it('leaves a provider that closes its own messages unchanged', () => {
