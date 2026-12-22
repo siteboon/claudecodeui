@@ -257,15 +257,18 @@ export function readQueuedMessage(scope: string): StoredQueuedMessage | null {
  * with the appends around it. Rejects when the server did not accept the
  * message, so the composer can keep it instead of showing a card that will
  * never be sent; the ApiRequestError carries the server's error code, if any.
+ * With `refuseIfWaiting` the server also refuses a message it would have to
+ * append to one already waiting.
  */
 export async function appendQueuedMessage(
   scope: string,
   message: StoredQueuedMessage,
+  options?: { refuseIfWaiting?: boolean },
 ): Promise<{ queuedMessage: StoredQueuedMessage; appended: boolean }> {
   for (;;) {
     const result = await sendQueueRequest(scope, async () => {
       const revisionAtRequest = queueRevisions.get(scope) ?? 0;
-      const response = await api.user.appendQueuedMessage(scope, message);
+      const response = await api.user.appendQueuedMessage(scope, message, options);
       const payload = (await response.json().catch(() => null)) as {
         queuedMessage?: unknown;
         appended?: unknown;

@@ -562,9 +562,10 @@ export const api = {
     saveDraft: (scope: string, draft: { text: string; queuedMessage?: unknown }) =>
       put('/api/user/drafts', { scope, ...draft }),
     // Appends to the scope's queued message on the server and returns the
-    // message that is now queued.
-    appendQueuedMessage: (scope: string, queuedMessage: unknown) =>
-      post('/api/user/drafts/queued-message', { scope, queuedMessage }),
+    // message that is now queued. With `refuseIfWaiting` it answers 409
+    // instead of appending to a message that is already waiting.
+    appendQueuedMessage: (scope: string, queuedMessage: unknown, options?: { refuseIfWaiting?: boolean }) =>
+      post('/api/user/drafts/queued-message', { scope, queuedMessage, ...options }),
     clearQueuedMessage: (scope: string) => del('/api/user/drafts/queued-message', { scope }),
   },
 

@@ -173,7 +173,7 @@ test('appendQueuedMessage hands the repository the message and returns what is n
     content: 'B',
     options: { model: 'opus' },
     attachments: [{ name: 'b.txt' }],
-  }]]);
+  }, { refuseIfWaiting: false }]]);
   assert.deepEqual(result, {
     success: true,
     queuedMessage: { content: 'A\n\nB', attachments: [] },
@@ -187,6 +187,24 @@ test('appendQueuedMessage refuses a message with nothing to send, or a bad scope
   assert.throws(() => service.appendQueuedMessage(5, 'session-1', { content: '  ', attachments: [] }), /text or attachments/);
   assert.throws(() => service.appendQueuedMessage(5, 'session-1', 'not an object'), /text or attachments/);
   assert.throws(() => service.appendQueuedMessage(5, '   ', { content: 'B' }), /scope/i);
+});
+
+test('appendQueuedMessage says when a message that may not join another found one waiting', () => {
+  const options: unknown[] = [];
+  const service = createUserService(createDependencies({
+    drafts: { ...noDrafts, appendQueuedMessage: (...args) => { options.push(args[3]); return null; } },
+  }));
+
+  assert.throws(
+    () => service.appendQueuedMessage(5, 'session-1', { content: 'B', attachments: [] }, true),
+    (error: unknown) => {
+      const appError = error as { code?: string; statusCode?: number };
+      assert.equal(appError.code, 'QUEUED_MESSAGE_WAITING');
+      assert.equal(appError.statusCode, 409);
+      return true;
+    },
+  );
+  assert.deepEqual(options, [{ refuseIfWaiting: true }]);
 });
 
 test('appendQueuedMessage refuses, as a conflict, a slash command the repository cannot combine', () => {

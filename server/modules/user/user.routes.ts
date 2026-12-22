@@ -95,8 +95,10 @@ export function createUserRouter(service: ReturnType<typeof createUserService>):
   // copy of it.
   router.post('/drafts/queued-message', (req, res, next) => {
     try {
-      const body = req.body as { scope?: unknown; queuedMessage?: unknown };
-      res.json(service.appendQueuedMessage(readUserId(req), body?.scope, body?.queuedMessage));
+      const body = req.body as { scope?: unknown; queuedMessage?: unknown; refuseIfWaiting?: unknown };
+      res.json(service.appendQueuedMessage(
+        readUserId(req), body?.scope, body?.queuedMessage, body?.refuseIfWaiting,
+      ));
     } catch (error) {
       next(error);
     }

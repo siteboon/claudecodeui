@@ -1,9 +1,14 @@
-import { memo, useMemo, useState } from 'react';
-import { Bot, ChevronRight, CircleAlert, CircleCheck, CircleDashed } from 'lucide-react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { Bot, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Maximize2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import type { DiffLine, LiveTaskStatus, Project, SubagentActivity, SubagentInfo, ToolResult } from '@/shared/types';
 import { cn } from '@/shared/utils';
 import { SubagentTimeline } from '@/modules/chat/tools/SubagentTimeline';
+import { useKeepRowMounted } from '@/modules/chat/context/KeepRowMountedContext';
+import { useSubagentChat } from '@/modules/chat/context/SubagentChatContext';
+import type { SubagentSendResult } from '@/modules/chat/utils/subagentRelay';
+import { SubagentModal, type SubagentSentMessage } from '@/modules/chat/tools/SubagentModal';
 import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
 import { MarkdownContent } from '@/modules/chat/tools/ContentRenderers/MarkdownContent';
 import { resolveBackgroundTaskStatus } from '@/modules/chat/utils/backgroundTasks';
@@ -85,8 +90,21 @@ export const SubagentPanel = memo(({
 }: SubagentPanelProps) => {
   // Collapsed by default: an agent is a summary of work, and its detail is
   // only wanted on demand.
+  const { t } = useTranslation('chat');
   const isExporting = useIsExportingTranscript();
   const [isOpen, setIsOpen] = useState(false);
+  // Whether the agent is shown in a window of its own.
+  const [isWindowOpen, setIsWindowOpen] = useState(false);
+  // What was written to the agent from the window; kept here so reopening it still shows that.
+  const [sentMessages, setSentMessages] = useState<SubagentSentMessage[]>([]);
+  // The window's unsent text; kept here so closing the window does not lose it.
+  const [windowDraft, setWindowDraft] = useState('');
+  // Whether the button that opens the window has the focus, as it does after the window closes.
+  const [isWindowButtonFocused, setIsWindowButtonFocused] = useState(false);
+  const windowButtonRef = useRef<HTMLButtonElement>(null);
+  // Scrolled far away, the card would be unmounted, and the window, the unsent
+  // text, a message that may still come back and the focus would go with it.
+  useKeepRowMounted(isWindowOpen || isWindowButtonFocused || Boolean(windowDraft.trim()) || sentMessages.length > 0);
   const showTimeline = isOpen || isExporting;
 
   const parsedInput = useMemo(() => parseToolInput(toolInput), [toolInput]);
@@ -113,17 +131,78 @@ export const SubagentPanel = memo(({
   const description = subagent?.description ?? String(parsedInput.description ?? '');
   const prompt = String(parsedInput.prompt ?? '');
 
+  const { sendToSubagent } = useSubagentChat();
+  const nextSentIdRef = useRef(0);
+  const agentId = subagent?.id;
+  const agentLabel = label || 'Agent';
+  // Handled here rather than in the window, which may be closed by the time
+  // the server has answered. The text leaves the box at once, so what is typed
+  // meanwhile is the next message; one that did not go out comes back into the
+  // box, unless something else has been typed there.
+  const sendFromWindow = useCallback((text: string) => {
+    if (!sendToSubagent || !agentId) {
+      return;
+    }
+    nextSentIdRef.current += 1;
+    const id = nextSentIdRef.current;
+    setSentMessages((previous) => [...previous, { id, text, result: 'sending' }]);
+    setWindowDraft('');
+    sendToSubagent({ id: agentId, label: agentLabel }, text, (result: SubagentSendResult) => {
+      setSentMessages((previous) => previous.map((message) => (message.id === id ? { ...message, result } : message)));
+      if (result === 'refused' || result === 'unread') {
+        setWindowDraft((current) => (current.trim() ? current : text));
+      }
+    });
+  }, [agentId, agentLabel, sendToSubagent]);
+
+  const closeWindow = useCallback(() => {
+    setIsWindowOpen(false);
+    // The dialog goes away with its element, so it cannot hand the focus back itself.
+    windowButtonRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const renderDetails = (openFile: typeof onFileOpen) => (
+    <>
+      {subagent?.model && (
+        <div className="text-[10px] uppercase tracking-wide text-muted-foreground/50">{subagent.model}</div>
+      )}
+
+      {prompt && (
+        <div className="rounded border border-border/40 bg-muted/40 p-2 text-xs text-muted-foreground">
+          <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground/60">Task</div>
+          <div className="line-clamp-6 whitespace-pre-wrap break-words">{prompt}</div>
+        </div>
+      )}
+
+      <SubagentTimeline
+        activity={entries}
+        activityCount={subagent?.activityCount}
+        onFileOpen={openFile}
+        createDiff={createDiff}
+        selectedProject={selectedProject}
+      />
+
+      {resultText && (
+        <div className="rounded border border-border/40 bg-muted/30 p-2">
+          <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground/60">Result</div>
+          <MarkdownContent content={resultText} className="prose prose-sm max-w-none dark:prose-invert" />
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div className="my-1 border-l-2 border-l-purple-500 py-0.5 pl-3 dark:border-l-purple-400">
+      <div className="flex items-center gap-1">
       <button
         type="button"
         aria-expanded={isOpen}
         onClick={() => setIsOpen((previous) => !previous)}
-        className="flex w-full select-none items-center gap-1.5 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
+        className="flex min-w-0 flex-1 select-none items-center gap-1.5 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
       >
         <ChevronRight className={cn('h-3 w-3 flex-shrink-0 transition-transform duration-150', isOpen && 'rotate-90')} />
         <Bot className="h-3.5 w-3.5 flex-shrink-0 text-purple-500 dark:text-purple-400" />
-        <span className="flex-shrink-0 font-medium text-foreground">{label || 'Agent'}</span>
+        <span className="min-w-0 truncate font-medium text-foreground">{label || 'Agent'}</span>
         {description && (
           <>
             <span className="flex-shrink-0 text-[10px] text-muted-foreground/40">/</span>
@@ -137,19 +216,19 @@ export const SubagentPanel = memo(({
           {status === 'running' ? (
             <>
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-purple-500 dark:bg-purple-400" />
-              running
+              {t('subagentWindow.status.running')}
             </>
           ) : status === 'failed' ? (
             <>
               <CircleAlert className="h-3 w-3" />
-              failed
+              {t('subagentWindow.status.failed')}
             </>
           ) : status === 'stopped' ? (
             // Neither a spinner nor a check mark: the agent never reported and
             // the process it ran in is gone, so there is no outcome to draw.
             <span title="The run ended before this agent reported back" className="flex items-center gap-1">
               <CircleDashed className="h-3 w-3" />
-              no result
+              {t('subagentWindow.status.stopped')}
             </span>
           ) : (
             <>
@@ -159,35 +238,42 @@ export const SubagentPanel = memo(({
           )}
         </span>
       </button>
+      {!isExporting && (
+        <button
+          ref={windowButtonRef}
+          type="button"
+          onClick={() => setIsWindowOpen(true)}
+          onFocus={() => setIsWindowButtonFocused(true)}
+          onBlur={() => setIsWindowButtonFocused(false)}
+          aria-label={t('subagentWindow.open')}
+          title={t('subagentWindow.open')}
+          className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <Maximize2 className="h-3.5 w-3.5" />
+        </button>
+      )}
+      </div>
 
-      {showTimeline && (
-        <div className="mt-1.5 space-y-2 pl-[18px]">
-          {subagent?.model && (
-            <div className="text-[10px] uppercase tracking-wide text-muted-foreground/50">{subagent.model}</div>
-          )}
+      {showTimeline && <div className="mt-1.5 space-y-2 pl-[18px]">{renderDetails(onFileOpen)}</div>}
 
-          {prompt && (
-            <div className="rounded border border-border/40 bg-muted/40 p-2 text-xs text-muted-foreground">
-              <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground/60">Task</div>
-              <div className="line-clamp-6 whitespace-pre-wrap break-words">{prompt}</div>
-            </div>
-          )}
-
-          <SubagentTimeline
-            activity={entries}
-            activityCount={subagent?.activityCount}
-            onFileOpen={onFileOpen}
-            createDiff={createDiff}
-            selectedProject={selectedProject}
-          />
-
-          {resultText && (
-            <div className="rounded border border-border/40 bg-muted/30 p-2">
-              <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground/60">Result</div>
-              <MarkdownContent content={resultText} className="prose prose-sm max-w-none dark:prose-invert" />
-            </div>
-          )}
-        </div>
+      {isWindowOpen && (
+        <SubagentModal
+          open
+          onClose={closeWindow}
+          label={agentLabel}
+          description={description}
+          status={status}
+          sent={sentMessages}
+          onSend={sendToSubagent ? sendFromWindow : null}
+          hasAgentId={Boolean(agentId)}
+          draft={windowDraft}
+          onDraftChange={setWindowDraft}
+        >
+          {renderDetails(onFileOpen && ((...args: Parameters<NonNullable<typeof onFileOpen>>) => {
+            setIsWindowOpen(false);
+            onFileOpen(...args);
+          }))}
+        </SubagentModal>
       )}
     </div>
   );

@@ -227,6 +227,21 @@ export class AppError extends Error {
 }
 
 /**
+ * A turn that failed before any of it reached the provider.
+ *
+ * Provider runtimes throw this only when nothing was handed to the provider
+ * process, so the caller may keep the message and send it again later without
+ * the provider reading it twice. The queued-turn dispatcher relies on that;
+ * any other error means the message may have been read.
+ */
+export class TurnNotSentError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'TurnNotSentError';
+  }
+}
+
+/**
  * Flattens a failed `git` invocation into one searchable string: the error
  * message followed by whatever stderr/stdout the process runner attached.
  *

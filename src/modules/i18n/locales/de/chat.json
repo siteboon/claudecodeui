@@ -362,5 +362,25 @@
     "customModelsOnlyHint": "Blendet die integrierten {{provider}}-Modelle in allen Modellauswahlen aus und macht dein erstes Modell zum Standard. Die integrierten Modelle bleiben sichtbar, bis du ein Modell hinzufügst.",
     "builtInModelsHidden": "In den Modellauswahlen ausgeblendet, solange „Nur meine Modelle verwenden“ aktiv ist.",
     "customModelsOnlyFailed": "Diese Einstellung konnte nicht geändert werden."
+  },
+  "subagentWindow": {
+    "title": "Subagent {{agent}}",
+    "open": "Agent in einem Fenster öffnen",
+    "status": {
+      "running": "läuft",
+      "completed": "fertig",
+      "failed": "fehlgeschlagen",
+      "stopped": "kein Ergebnis"
+    },
+    "close": "Schließen",
+    "send": "Nachricht senden",
+    "placeholder": "Nachricht an {{agent}}…",
+    "unavailable": "Nachrichten an Subagents brauchen eine geöffnete Claude-Sitzung",
+    "noAgentId": "Dieser Agent kann noch keine Nachrichten empfangen",
+    "hint": "Der Haupt-Agent wird gebeten, sie mit SendMessage weiterzuleiten; {{agent}} kann sie beim nächsten Schritt lesen.",
+    "newlineHint": "Umschalt+Enter fügt eine Zeile ein.",
+    "queued": "In der Warteschlange: geht raus, sobald dabei keine laufende Arbeit gestoppt wird.",
+    "refused": "Nicht gesendet: Es wartet bereits eine Nachricht, oder die Sitzung ist nicht bereit.",
+    "unread": "Nicht gelesen: Der Turn endete, bevor der Haupt-Agent dazu kam."
   }
 }
