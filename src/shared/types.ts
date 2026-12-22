@@ -1702,7 +1702,7 @@ export type SessionRowActions = {
 };
 
 export type SidebarProjectListProps = SessionRowActions & {
-  /** When given, each project row gets a drag handle; dropping a project just before another one saves that order as the user's own. */
+  /** When given, each project row gets a drag handle; dropping a project onto another one saves that order as the user's own. */
   onMoveProject?: (draggedProjectId: string, targetProjectId: string, placement?: 'before' | 'after') => void;
   /** Running supplies its complete eligible slice; only Projects augments it with off-page pins. */
   includeOffPagePins?: boolean;

@@ -63,6 +63,12 @@ export default function SidebarProjectList({
     const starred = (id: string) => Boolean(filteredProjects.find((candidate) => candidate.projectId === id)?.isStarred);
     return starred(projectId) === starred(otherId);
   };
+  // A project takes the target's place: after it when dragged down, before it when dragged up, so every place,
+  // the last one of its group included, is reachable.
+  const dropPlacement = (draggedId: string, targetId: string): 'before' | 'after' => {
+    const indexOf = (id: string) => filteredProjects.findIndex((candidate) => candidate.projectId === id);
+    return indexOf(draggedId) < indexOf(targetId) ? 'after' : 'before';
+  };
   // Where the last keyboard move put a project, read out to screen readers.
   const [moveAnnouncement, setMoveAnnouncement] = useState('');
   // The header to focus again after a keyboard move, as reordering the rows can drop the focus.
@@ -165,7 +171,10 @@ export default function SidebarProjectList({
                 className={cn(
                   'group/project relative',
                   canReorder && '[&_button.sticky]:md:pr-7',
-                  dragOverProjectId === project.projectId && draggedProjectId !== project.projectId && 'border-t-2 border-t-primary',
+                  // The marked edge is where the dragged project will land.
+                  dragOverProjectId === project.projectId && draggedProjectId !== null && draggedProjectId !== project.projectId && (
+                    dropPlacement(draggedProjectId, project.projectId) === 'after' ? 'border-b-2 border-b-primary' : 'border-t-2 border-t-primary'
+                  ),
                 )}
                 onDragOver={(event) => {
                   if (!canReorder || draggedProjectId === null || !sharesGroup(draggedProjectId, project.projectId)) return;
@@ -176,7 +185,7 @@ export default function SidebarProjectList({
                 onDrop={(event) => {
                   event.preventDefault();
                   if (canReorder && draggedProjectId !== null && sharesGroup(draggedProjectId, project.projectId)) {
-                    onMoveProject?.(draggedProjectId, project.projectId);
+                    onMoveProject?.(draggedProjectId, project.projectId, dropPlacement(draggedProjectId, project.projectId));
                   }
                   endDrag();
                 }}

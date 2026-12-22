@@ -67,7 +67,13 @@ test('dragging a project row onto another project asks to move it there', () => 
   fireEvent.dragOver(targetRow, { dataTransfer });
   fireEvent.drop(targetRow, { dataTransfer });
 
-  assert.deepEqual(onMoveProject.mock.calls, [['a', 'b']]);
+  assert.deepEqual(onMoveProject.mock.calls, [['a', 'b', 'before']]);
+
+  // Dragged downwards it lands after the target, which is how the last place is reached.
+  fireEvent.dragStart(rows[0], { dataTransfer });
+  fireEvent.dragOver(rows[1], { dataTransfer });
+  fireEvent.drop(rows[1], { dataTransfer });
+  assert.deepEqual(onMoveProject.mock.calls[1], ['b', 'a', 'after']);
 });
 
 test('without a move handler the rows cannot be dragged', () => {
