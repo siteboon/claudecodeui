@@ -11,7 +11,7 @@ import type { ServerEvent,
   ProjectSession,IsSessionProcessing } from '@/shared/types';
 import { mergeProjectSelectionMetadata } from '@/modules/project-workspace/utils/projectSelectionMetadata';
 import { readSelectedProvider } from '@/shared/selectedProvider';
-import { loadNewSessionSelection } from '@/modules/project-workspace/utils/newSessionSelection';
+import { loadNewSessionSelection, withDeadline } from '@/modules/project-workspace/utils/newSessionSelection';
 
 type UseProjectsStateArgs = {
   sessionId?: string;
@@ -397,6 +397,9 @@ const readPersistedTab = (): AppTab => {
   return 'chat';
 };
 
+/** After this long a create request counts as failed, so the next `+` is not ignored for good. */
+const CREATE_SESSION_DEADLINE_MS = 20_000;
+
 export function useProjectsState({
   sessionId,
   navigate,
@@ -448,6 +451,11 @@ export function useProjectsState({
   /** The session the last 'new session' action created, so the tab strip can give it a permanent tab. */
   const [newlyCreatedSessionId, setNewlyCreatedSessionId] = useState<string | null>(null);
   const clearNewlyCreatedSessionId = useCallback(() => setNewlyCreatedSessionId(null), []);
+  /** Sessions deleted or archived since the tab strip last looked, so their tabs can go. */
+  const [removedSessionIds, setRemovedSessionIds] = useState<string[]>([]);
+  const clearRemovedSessionIds = useCallback((handled: string[]) => {
+    setRemovedSessionIds((current) => current.filter((id) => !handled.includes(id)));
+  }, []);
 
   const loadingProgressTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /**
@@ -1111,14 +1119,19 @@ export function useProjectsState({
     [isMobile, navigate],
   );
 
-  // Where the user is right now, so a create request that answers late can tell they have moved on.
-  const navigationIntentRef = useRef('');
-  navigationIntentRef.current = JSON.stringify([
+  // Counts the user's moves around the workspace, so a create request that answers late can tell they have moved
+  // on, even when they have since come back to where they started.
+  const whereabouts = JSON.stringify([
     sessionId ?? null,
     selectedProject?.projectId ?? null,
     selectedSession?.id ?? null,
     newSessionTrigger,
+    activeTab,
   ]);
+  const navigationRef = useRef({ whereabouts, generation: 0 });
+  if (navigationRef.current.whereabouts !== whereabouts) {
+    navigationRef.current = { whereabouts, generation: navigationRef.current.generation + 1 };
+  }
   // One create at a time: a second click while the first is in flight would leave one of the two without its tab.
   const isCreatingSessionRef = useRef(false);
 
@@ -1132,12 +1145,15 @@ export function useProjectsState({
         return;
       }
       isCreatingSessionRef.current = true;
-      const intentAtStart = navigationIntentRef.current;
+      const generationAtStart = navigationRef.current.generation;
       const provider = readSelectedProvider();
       const projectPath = project.fullPath || project.path || '';
       try {
         const selection = await loadNewSessionSelection(provider, projectPath);
-        const response = await api.providers.createSession({ provider, projectPath, ...selection });
+        const response = await withDeadline(
+          api.providers.createSession({ provider, projectPath, ...selection }),
+          CREATE_SESSION_DEADLINE_MS,
+        );
         if (!response.ok) {
           throw new Error(`Failed to create session (${response.status})`);
         }
@@ -1149,7 +1165,7 @@ export function useProjectsState({
         const createdName: unknown = body?.data?.sessionName;
 
         // The user picked something else meanwhile: list the new session, but leave them where they are.
-        const hasMovedOn = navigationIntentRef.current !== intentAtStart;
+        const hasMovedOn = navigationRef.current.generation !== generationAtStart;
         registerOptimisticSession({
           sessionId: createdSessionId,
           provider,
@@ -1170,7 +1186,7 @@ export function useProjectsState({
         }
       } catch (error) {
         console.error('[Workspace] Could not create a session, showing the blank new-session view:', error);
-        if (navigationIntentRef.current === intentAtStart) {
+        if (navigationRef.current.generation === generationAtStart) {
           handleNewSession(project);
         }
       } finally {
@@ -1183,6 +1199,7 @@ export function useProjectsState({
   const handleSessionDelete = useCallback(
     (sessionIdToDelete: string) => {
       clearSessionAttention(sessionIdToDelete);
+      setRemovedSessionIds((current) => [...current, sessionIdToDelete]);
 
       if (selectedSessionRef.current?.id === sessionIdToDelete) {
         setSelectedSession(null);
@@ -1423,6 +1440,8 @@ export function useProjectsState({
     handleCreateSession,
     newlyCreatedSessionId,
     clearNewlyCreatedSessionId,
+    removedSessionIds,
+    clearRemovedSessionIds,
     handleSessionDelete,
     loadMoreProjectSessions,
     handleProjectDelete,

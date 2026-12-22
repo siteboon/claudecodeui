@@ -2072,7 +2072,7 @@ export type SessionTabsContextValue = {
   closeTab: (tabId: string, activeTabId: string | null) => string | null;
   /** Closes several tabs at once; like closeTab, it returns the tab to show when the active tab was among them. */
   closeTabs: (tabIds: string[], activeTabId: string | null) => string | null;
-  /** Moves the dragged tab to just before the target tab. */
+  /** Moves the dragged tab to the target tab's place. */
   moveTab: (draggedId: string, targetId: string) => void;
   /** Updates the stored title of a tab whose session was renamed but may not be loaded in the sidebar. */
   setTabTitle: (tabId: string, title: string) => void;

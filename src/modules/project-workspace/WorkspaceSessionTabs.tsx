@@ -247,7 +247,12 @@ export default function WorkspaceSessionTabs({
               isActive
                 ? 'border-primary/40 bg-background text-foreground shadow-sm'
                 : 'border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground',
-              dragOverId === tab.id && draggedId !== tab.id && 'border-l-2 border-l-primary',
+              // The marked edge is where the dragged tab will land: past the target when moving rightwards.
+              dragOverId === tab.id && draggedId !== tab.id && (
+                tabs.findIndex((candidate) => candidate.id === draggedId) < tabs.findIndex((candidate) => candidate.id === tab.id)
+                  ? 'border-r-2 border-r-primary'
+                  : 'border-l-2 border-l-primary'
+              ),
             )}
           >
             <span

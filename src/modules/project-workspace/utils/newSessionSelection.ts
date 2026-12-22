@@ -9,8 +9,30 @@ type ProjectSelectionBody = {
 
 type ModelCatalogBody = { data?: { models?: { OPTIONS?: { value: string }[] } } };
 
+/** The selection is optional, so a server that does not answer must not hold the new session back for long. */
+const SELECTION_DEADLINE_MS = 5_000;
+
+/** Used here and by useProjectsState so that a request that never settles cannot block creating sessions for good. */
+export async function withDeadline<T>(request: Promise<T>, milliseconds: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`No answer within ${milliseconds} ms.`)), milliseconds);
+  });
+  try {
+    return await Promise.race([request, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const isListedModel = async (provider: LLMProvider, model: string): Promise<boolean> => {
+  const response = await api.providers.models(provider);
+  const catalog = (await response.json()) as ModelCatalogBody;
+  return Boolean(catalog.data?.models?.OPTIONS?.some((option) => option.value === model));
+};
+
 const readProjectSelection = async (provider: LLMProvider, projectPath: string): Promise<NewSessionSelection> => {
-  const response = await api.providers.projectSelection(provider, projectPath);
+  const response = await withDeadline(api.providers.projectSelection(provider, projectPath), SELECTION_DEADLINE_MS);
   if (!response.ok) return {};
   const { data } = (await response.json()) as ProjectSelectionBody;
   const selection: NewSessionSelection = {};
@@ -19,9 +41,12 @@ const readProjectSelection = async (provider: LLMProvider, projectPath: string):
 
   // Only a model the catalog lists is recorded, so a deleted custom model never lands on a new session.
   // The effort belongs to that model, so it goes along with it or not at all.
-  const catalogResponse = await api.providers.models(provider);
-  const catalog = (await catalogResponse.json()) as ModelCatalogBody;
-  if (!catalog.data?.models?.OPTIONS?.some((option) => option.value === data.model)) return selection;
+  // A catalog that cannot be read costs only the model: the permission mode already read still applies.
+  const listed = await withDeadline(isListedModel(provider, data.model), SELECTION_DEADLINE_MS).catch((error) => {
+    console.error('[Workspace] Could not check the project model against the catalog:', error);
+    return false;
+  });
+  if (!listed) return selection;
 
   selection.model = data.model;
   if (data.effort) selection.effort = data.effort;

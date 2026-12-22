@@ -31,3 +31,21 @@ test('an unreadable selection does not block the session', async () => {
 
   assert.deepEqual(await loadNewSessionSelection('claude', '/alpha'), {});
 });
+
+test('a catalog that cannot be read costs the model, not the permission mode', async () => {
+  mocks.projectSelection.mockResolvedValue(reply({ model: 'opus', effort: 'high', permissionMode: 'plan' }));
+  mocks.models.mockRejectedValue(new Error('offline'));
+
+  assert.deepEqual(await loadNewSessionSelection('claude', '/alpha'), { permissionMode: 'plan' });
+});
+
+test('a selection that never answers is given up after its deadline', async () => {
+  vi.useFakeTimers();
+  mocks.projectSelection.mockReturnValue(new Promise(() => undefined));
+
+  const selection = loadNewSessionSelection('claude', '/alpha');
+  await vi.advanceTimersByTimeAsync(5_000);
+
+  assert.deepEqual(await selection, {});
+  vi.useRealTimers();
+});

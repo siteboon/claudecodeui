@@ -7,7 +7,14 @@ import { SessionTabsContext } from '@/shared/context/SessionTabsContext';
 
 /** Rendered by ProjectWorkspaceShell around the sidebar and the main region so the tab strip and the sidebar's open-as-tab buttons share one list of open tabs. */
 function SessionTabsProvider({ children }: { children: ReactNode }) {
-  const { selectedProject, selectedSession, newlyCreatedSessionId, clearNewlyCreatedSessionId } = useProjectMainState();
+  const {
+    selectedProject,
+    selectedSession,
+    newlyCreatedSessionId,
+    clearNewlyCreatedSessionId,
+    removedSessionIds,
+    clearRemovedSessionIds,
+  } = useProjectMainState();
   const state = useOpenSessionTabs({ selectedProject, selectedSession, newlyCreatedSessionId });
   const { tabs, permanentSessionIds, pinTab, toggleSessionTab, closeTab, closeTabs, moveTab, setTabTitle } = state;
 
@@ -15,6 +22,13 @@ function SessionTabsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (newlyCreatedSessionId && tabs.some((tab) => tab.id === newlyCreatedSessionId)) clearNewlyCreatedSessionId();
   }, [clearNewlyCreatedSessionId, newlyCreatedSessionId, tabs]);
+
+  // A deleted or archived session has nothing left to show, so its tab goes with it.
+  useEffect(() => {
+    if (removedSessionIds.length === 0) return;
+    closeTabs(removedSessionIds, null);
+    clearRemovedSessionIds(removedSessionIds);
+  }, [clearRemovedSessionIds, closeTabs, removedSessionIds]);
 
   const value = useMemo(
     () => ({ tabs, permanentSessionIds, pinTab, toggleSessionTab, closeTab, closeTabs, moveTab, setTabTitle }),

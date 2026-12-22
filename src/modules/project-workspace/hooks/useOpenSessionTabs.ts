@@ -170,8 +170,9 @@ export function useOpenSessionTabs({
       if (from === -1 || to === -1) return current;
       const reordered = [...current];
       const [dragged] = reordered.splice(from, 1);
-      // After removal, a target to the right of the source has shifted left by one; the drop indicator marks the slot before the target.
-      reordered.splice(from < to ? to - 1 : to, 0, dragged);
+      // The dragged tab takes the target's place: after it when dragged rightwards, before it when dragged
+      // leftwards, which the strip's drop indicator shows. So every place, the last one included, is reachable.
+      reordered.splice(to, 0, dragged);
       return reordered;
     });
   }, []);

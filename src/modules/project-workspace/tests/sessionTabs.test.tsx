@@ -173,7 +173,7 @@ test('closing the active tab never hands back a tab of another project', () => {
   assert.deepEqual(ids(hook.result.current.tabs), ['b']);
 });
 
-test('moveTab reorders, drops a forward drag just before the target and ignores unknown ids', () => {
+test('moveTab gives the dragged tab the place of the target in both directions and ignores unknown ids', () => {
   const hook = renderTabs({ selectedProject: project, selected: session('a', 'A') });
   for (const id of ['a', 'b', 'c']) openPermanent(hook, project, id, id.toUpperCase());
 
@@ -182,7 +182,10 @@ test('moveTab reorders, drops a forward drag just before the target and ignores 
   act(() => hook.result.current.moveTab('x', 'a'));
   assert.deepEqual(ids(hook.result.current.tabs), ['c', 'a', 'b']);
   act(() => hook.result.current.moveTab('c', 'b'));
-  assert.deepEqual(ids(hook.result.current.tabs), ['a', 'c', 'b']);
+  assert.deepEqual(ids(hook.result.current.tabs), ['a', 'b', 'c']);
+  // Dragged onto the last tab, a tab becomes the last one.
+  act(() => hook.result.current.moveTab('a', 'c'));
+  assert.deepEqual(ids(hook.result.current.tabs), ['b', 'c', 'a']);
 });
 
 test('a session rename is followed by its tab, which keeps its place', () => {
