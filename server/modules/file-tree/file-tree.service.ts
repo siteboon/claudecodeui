@@ -4,6 +4,7 @@ import ignore from 'ignore';
 
 import type {
   FileTreeDirectoryEntry,
+  FileTreeFileManager,
   FileTreeNode,
   FileTreeServiceDependencies,
   FileTreeServices,
@@ -490,6 +491,40 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
         contentType: dependencies.resolveMimeType(resolvedPath),
         stream: fileSystem.createReadStream(resolvedPath),
       };
+    },
+
+    // Revealing is a read-only host action, so it accepts exactly the paths the
+    // viewer is allowed to read: a transcript reference the editor cannot open
+    // never reaches the host shell by a different door.
+    async revealFile(projectId, filePath) {
+      const projectRoot = await resolveProjectRoot(projectId);
+      const resolvedPath = await resolveReadablePath(projectRoot, filePath);
+      // resolveReadablePath falls back to the lexical project check, so a file
+      // deleted while its viewer stays open still resolves. Windows reports a
+      // successful spawn regardless and Linux opens the containing directory,
+      // so the launch alone would claim success for a missing file.
+      try {
+        await fileSystem.access(resolvedPath);
+      } catch {
+        throw createFileTreeError('File not found', 404, 'FILE_NOT_FOUND');
+      }
+
+      let launch: Awaited<ReturnType<FileTreeFileManager['reveal']>>;
+      try {
+        launch = await dependencies.fileManager.reveal(resolvedPath);
+      } catch (error) {
+        dependencies.logger.error(`Error revealing "${resolvedPath}" in the file manager`, error);
+        throw createFileTreeError(
+          'Could not open the file manager on the CloudCLI host',
+          500,
+          'FILE_MANAGER_UNAVAILABLE',
+        );
+      }
+
+      // A launcher that was still running at the deadline may have opened the
+      // file manager, but it never reported back, so the response keeps that
+      // distinction instead of claiming the launch was confirmed.
+      return { success: true, path: resolvedPath, confirmed: launch.confirmed };
     },
 
     async saveTextFile(projectId, filePath, content) {

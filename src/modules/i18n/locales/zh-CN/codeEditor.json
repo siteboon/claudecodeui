@@ -35,6 +35,10 @@
   "binaryFile": {
     "title": "二进制文件",
     "message": "文件 \"{{fileName}}\" 无法在文本编辑器中显示，因为它是二进制文件。",
+    "reveal": "在资源管理器中显示",
+    "revealing": "正在打开文件位置…",
+    "revealFailed": "无法打开资源管理器。仅在 CloudCLI 与浏览器运行在同一台电脑上时可用。",
+    "revealUnconfirmed": "资源管理器没有回报结果，可能已经打开，请查看任务栏，或改用下载。",
     "download": "下载原始文件",
     "downloading": "正在下载…",
     "downloadFailed": "无法下载文件，请重试。"

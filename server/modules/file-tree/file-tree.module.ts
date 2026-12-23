@@ -1,6 +1,8 @@
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs, { promises as fsPromises } from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 
 import mime from 'mime-types';
 import multer from 'multer';
@@ -9,6 +11,7 @@ import { projectsDb } from '@/modules/database/index.js';
 import { createFileTreeRouter } from '@/modules/file-tree/file-tree.routes.js';
 import { createFileTreeService } from '@/modules/file-tree/file-tree.service.js';
 import type {
+  FileTreeFileManager,
   FileTreeFileSystem,
   FileTreeLogger,
   FileTreeProjectGateway,
@@ -69,6 +72,78 @@ const fileTreeFileSystem: FileTreeFileSystem = {
 };
 
 /**
+ * How long a launcher that keeps running may hold the reveal request.
+ *
+ * `xdg-open` may hand the directory to a handler in the foreground and stay
+ * alive until that file manager closes, and `open` can outlive the request the
+ * same way. A launcher still running after this grace period ends the request
+ * as an unconfirmed launch: the viewer must not stay disabled, but elapsed time
+ * alone does not prove that anything opened, so it is not reported as success.
+ * A launcher that fails exits before it.
+ */
+const FILE_MANAGER_LAUNCH_GRACE_MS = 1500;
+
+/**
+ * Production file-manager adapter owned by the File Tree composition root.
+ *
+ * Reads and writes stay inside the module's services; only the platform shell
+ * command lives here. `explorer.exe` reports a non-zero exit status even when it
+ * succeeded, so Windows resolves as soon as the process spawns and only a spawn
+ * failure is an error. The other platforms report a clean exit, which is a
+ * confirmed launch; a launcher that is still running after the grace period
+ * settles as unconfirmed instead of a success.
+ */
+const fileTreeFileManager: FileTreeFileManager = {
+  reveal: (targetPath) => new Promise((resolve, reject) => {
+    const [command, args] = process.platform === 'win32'
+      // `/select,` and the path stay separate arguments: Node quotes a path
+      // containing spaces, which is the form Explorer documents.
+      ? ['explorer.exe', ['/select,', targetPath]]
+      : process.platform === 'darwin'
+        ? ['open', ['-R', targetPath]]
+        // No cross-desktop "select this file" command exists on Linux, so the
+        // containing directory is opened instead.
+        : ['xdg-open', [path.dirname(targetPath)]];
+
+    const child = spawn(command, args, { detached: true, stdio: 'ignore' });
+
+    let settled = false;
+    let deadline: NodeJS.Timeout | undefined;
+    const settle = (error: Error | null, confirmed: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (deadline) clearTimeout(deadline);
+      child.unref();
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve({ confirmed });
+    };
+
+    // A launcher that cannot start at all reports the failure here.
+    child.once('error', (error) => settle(error, false));
+
+    if (process.platform === 'win32') {
+      child.once('spawn', () => settle(null, true));
+      return;
+    }
+
+    // A launcher that has not exited by now may already be showing the file
+    // manager, so the wait ends; it has not reported back, so it is unconfirmed.
+    deadline = setTimeout(() => settle(null, false), FILE_MANAGER_LAUNCH_GRACE_MS);
+
+    child.once('exit', (exitCode) => {
+      if (exitCode === 0) {
+        settle(null, true);
+        return;
+      }
+      settle(new Error(`${command} exited with code ${exitCode ?? 'unknown'}`), false);
+    });
+  }),
+};
+
+/**
  * Database boundary used only by File Tree production composition.
  * The Database module is consumed through its barrel; services and routes see
  * only the narrow project-path lookup contract.
@@ -98,6 +173,7 @@ const fileTreeServices = createFileTreeService({
   workspace: fileTreeWorkspace,
   resolveMimeType: (filePath) => mime.lookup(filePath) || 'application/octet-stream',
   fileSystemConcurrency: readFileSystemConcurrency(),
+  fileManager: fileTreeFileManager,
   logger: fileTreeLogger,
 });
 
