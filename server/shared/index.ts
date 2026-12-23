@@ -12,6 +12,6 @@ export { AppError, asyncHandler, createApiSuccessResponse, SIDE_QUESTION_ID_PATT
 export type { BackgroundTaskSummary, ClearedContextSegment, FetchHistoryOptions, FetchHistoryResult, NormalizedMessage, WorkflowAgentActivity } from './types.js';
 export { sliceTailPage } from './utils.js';
 
-// Session persistence uses canonical path normalization and fork/history metadata.
-export { normalizeProjectPath } from './utils.js';
+// Session persistence and Agent routes use canonical path normalization, JSON record parsing, and fork/history metadata.
+export { normalizeProjectPath, readJsonRecord } from './utils.js';
 export type { SessionForkAncestor } from './types.js';
