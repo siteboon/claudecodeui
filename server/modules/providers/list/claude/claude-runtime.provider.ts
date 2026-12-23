@@ -727,9 +727,10 @@ function buildTokenBudget(messageUsage: AnyRecord, reportedContextWindow?: numbe
 /**
  * Extracts the session's context-window usage from an SDK stream message.
  *
- * Only assistant messages describe the context window: each one reports the
- * prompt its own request carried. The turn-ending `result` is deliberately not
- * a source here — see `extractCumulativeTokenBudget`.
+ * Assistant messages describe the context window: each one reports the
+ * prompt its own request carried. A `compact_boundary` does too, with the
+ * count the compaction left behind. The turn-ending `result` is deliberately
+ * not a source here — see `extractCumulativeTokenBudget`.
  * @param {Object} sdkMessage - SDK stream message
  * @param {number|null} [reportedContextWindow] - SDK-reported window for the session's model
  * @returns {TokenBudget|null} Token budget object or null
@@ -745,6 +746,16 @@ function extractTokenBudget(sdkMessage: unknown, reportedContextWindow?: number 
   const message = sdkMessage as AnyRecord;
   if (message.parent_tool_use_id) {
     return null;
+  }
+
+  // A compaction replaces the history with a summary. No assistant message
+  // follows it until the next turn, so without this the counter keeps the
+  // pre-compaction figure for as long as the session sits idle.
+  if (message.type === 'system' && message.subtype === 'compact_boundary') {
+    const postCompactionTokens = readNumber(message.compact_metadata?.post_tokens);
+    return postCompactionTokens > 0
+      ? buildTokenBudget({ input_tokens: postCompactionTokens }, reportedContextWindow)
+      : null;
   }
 
   // Only assistant messages carry Anthropic-shaped usage. System
@@ -1733,7 +1744,10 @@ async function queryClaudeSDK(
         tokenBudgetData = { ...(lastSentTokenBudget as TokenBudget), total: turnContextWindow };
       }
       if (tokenBudgetData) {
-        if (message.type === 'assistant') {
+        // A compaction boundary is a real reading too: a manual /compact ends
+        // in a `result` with no assistant message before it, and the turn's
+        // bill must not replace the post-compaction count.
+        if (message.type === 'assistant' || (message.type === 'system' && message.subtype === 'compact_boundary')) {
           assistantBudgetSent = true;
         }
         lastSentTokenBudget = tokenBudgetData;
