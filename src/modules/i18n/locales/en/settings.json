@@ -274,6 +274,11 @@
         "description": "Editor font size in pixels"
       }
     },
+    "sessionTabs": {
+      "section": "Workspace",
+      "label": "Session tabs",
+      "description": "Show open sessions as tabs above the workspace."
+    },
     "keepProjectsExpanded": {
       "section": "Sidebar",
       "label": "Keep projects expanded",

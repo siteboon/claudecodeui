@@ -2045,3 +2045,44 @@ type TaskStatus =
 
 /** A TaskMaster task's priority; high, medium and low are the known values and the string fallback tolerates anything else TaskMaster emits. */
 type TaskPriority = 'high' | 'medium' | 'low' | string;
+
+// ---------------------------
+
+//----------------- SESSION TABS ------------
+
+/** A session held open in the workspace's tab bar; the stored title is only a fallback for sessions the sidebar has not loaded. */
+export type OpenSessionTab = {
+  id: string;
+  projectId: string;
+  title: string;
+  /** A tab opened just by looking at a session; the next session looked at in the same project replaces it until it is kept open. */
+  isPreview?: boolean;
+};
+
+/** What the workspace shares about open session tabs so the tab strip and the sidebar's session rows show and change the same list. */
+export type SessionTabsContextValue = {
+  tabs: OpenSessionTab[];
+  /** Session ids that have a permanent tab (previews are not counted), for the sidebar's open-as-tab markers. */
+  permanentSessionIds: ReadonlySet<string>;
+  /** Turns a preview tab into a permanent one. */
+  pinTab: (tabId: string) => void;
+  /** Opens the session as a permanent tab, or lets go of its tab when it already has a permanent one. */
+  toggleSessionTab: (sessionId: string, projectId: string, title: string) => void;
+  /** Closes a tab and returns the tab id to show instead (null when no tab is left or the closed tab was not the active one). */
+  closeTab: (tabId: string, activeTabId: string | null) => string | null;
+  /** Closes several tabs at once; like closeTab, it returns the tab to show when the active tab was among them. */
+  closeTabs: (tabIds: string[], activeTabId: string | null) => string | null;
+  /** Moves the dragged tab to the target tab's place. */
+  moveTab: (draggedId: string, targetId: string) => void;
+  /** Updates the stored title of a tab whose session was renamed but may not be loaded in the sidebar. */
+  setTabTitle: (tabId: string, title: string) => void;
+};
+
+/** What a session tab's status dot shows: a response in flight, background work only, or an answer waiting for the user. */
+export type SessionTabStatus = 'running' | 'background' | 'attention' | 'idle';
+
+/** An open session tab with its live title and status resolved, ready for the tab bar to render. */
+export type ResolvedSessionTab = OpenSessionTab & {
+  projectName: string;
+  status: SessionTabStatus;
+};

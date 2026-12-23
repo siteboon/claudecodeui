@@ -9,6 +9,7 @@ import type { ProjectSession, RecentConversationListItem, SessionRowActions } fr
 import { formatCompactAge } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
 import { useSessionPins } from '@/modules/sidebar/hooks/useSessionPins';
+import { useSessionTabs } from '@/shared/context/SessionTabsContext';
 
 type SidebarRecentConversationsProps = {
   listKind?: 'recent' | 'pinned';
@@ -122,6 +123,7 @@ export default function SidebarRecentConversations({
   }, [canAutoLoadMore, conversationCount]);
 
   const pins = useSessionPins();
+  const hasSessionTabs = useSessionTabs() !== null;
   const isPinnedList = listKind === 'pinned';
   const visibleConversations = isPinnedList || !pins || !excludePinned
     ? conversations
@@ -228,7 +230,7 @@ export default function SidebarRecentConversations({
                 data-testid="recent-conversation-row"
                 className={cn(
                   'flex min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors',
-                  pins ? 'pr-[4.5rem]' : 'pr-11',
+                  pins ? (hasSessionTabs ? 'pr-[6.5rem]' : 'pr-[4.5rem]') : 'pr-11',
                   isSelected
                     ? 'bg-primary/10 text-foreground'
                     : 'text-foreground hover:bg-accent/60',
