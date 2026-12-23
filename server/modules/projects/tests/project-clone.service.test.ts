@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import { startCloneProject } from '@/modules/projects/services/project-clone.service.js';
+import type { GitPlatformId } from '@/modules/git/index.js';
 import { AppError } from '@/shared/utils.js';
 
 type TestDependencies = Parameters<typeof startCloneProject>[2];
@@ -23,6 +24,7 @@ function buildDependencies(overrides: Partial<NonNullable<TestDependencies>> = {
     pathExists: async () => false,
     removePath: async () => undefined,
     getGithubTokenById: async () => ({ github_token: 'token-value' }),
+    getGitlabTokenById: async () => ({ gitlab_token: 'gitlab-token-value' }),
     spawnGitClone: () => {
       throw new Error('spawnGitClone should be overridden in this test');
     },
@@ -257,9 +259,12 @@ type SpawnCall = { cloneUrl: string; clonePath: string; environment: NodeJS.Proc
  * the environment. The token has to reach git through the environment alone.
  */
 async function captureSpawnCall(input: {
+  githubUrl?: string;
+  platform?: GitPlatformId | null;
   githubTokenId?: number;
   newGithubToken?: string;
   storedToken?: string;
+  storedGitlabToken?: string;
 }): Promise<SpawnCall> {
   const gitProcess = createMockGitProcess();
   let spawnCall: SpawnCall | null = null;
@@ -267,7 +272,8 @@ async function captureSpawnCall(input: {
   const operation = await startCloneProject(
     {
       workspacePath: '/workspace/root',
-      githubUrl: 'https://github.com/example/repo.git',
+      githubUrl: input.githubUrl ?? 'https://github.com/example/repo.git',
+      platform: input.platform,
       githubTokenId: input.githubTokenId,
       newGithubToken: input.newGithubToken,
       userId: 1,
@@ -278,6 +284,7 @@ async function captureSpawnCall(input: {
     },
     buildDependencies({
       getGithubTokenById: async () => ({ github_token: input.storedToken ?? 'unused' }),
+      getGitlabTokenById: async () => ({ gitlab_token: input.storedGitlabToken ?? 'unused-gitlab' }),
       spawnGitClone: (cloneUrl, clonePath, environment) => {
         spawnCall = { cloneUrl, clonePath, environment };
         return gitProcess as any;
@@ -332,6 +339,92 @@ test('startCloneProject leaves the credential helper unset when no token was giv
   assert.equal(environment.GIT_TERMINAL_PROMPT, '0');
   assert.equal(environment.GIT_CONFIG_COUNT, undefined);
   assert.equal(environment.CLOUDCLI_GITHUB_TOKEN, undefined);
+});
+
+test('startCloneProject routes a gitlab url to the gitlab credential namespace and helper', async () => {
+  const { cloneUrl, environment } = await captureSpawnCall({
+    githubUrl: 'https://gitlab.example.com/team/app.git',
+    githubTokenId: 9,
+    storedGitlabToken: 'glpat_storedsecret1234567890',
+  });
+
+  assert.equal(cloneUrl, 'https://gitlab.example.com/team/app.git');
+  assert.equal(environment.CLOUDCLI_GITLAB_TOKEN, 'glpat_storedsecret1234567890');
+  assert.equal(environment.CLOUDCLI_GITHUB_TOKEN, undefined);
+  assert.equal(environment.GIT_CONFIG_KEY_1, 'credential.https://gitlab.example.com.helper');
+  assert.match(environment.GIT_CONFIG_VALUE_1 ?? '', /\$CLOUDCLI_GITLAB_TOKEN/);
+  assert.match(environment.GIT_CONFIG_VALUE_1 ?? '', /username=oauth2/);
+
+  for (const [name, value] of Object.entries(environment)) {
+    if (name === 'CLOUDCLI_GITLAB_TOKEN') {
+      continue;
+    }
+    assert.ok(!(value ?? '').includes('glpat_storedsecret1234567890'), `token leaked into ${name}`);
+  }
+});
+
+test('startCloneProject picks the gitlab token id from the gitlab namespace', async () => {
+  const gitProcess = createMockGitProcess();
+  let gitlabLookedUp = false;
+
+  const operation = await startCloneProject(
+    {
+      workspacePath: '/workspace/root',
+      githubUrl: 'https://gitlab.com/group/project.git',
+      githubTokenId: 9,
+      userId: 1,
+    },
+    { onProgress: () => undefined, onComplete: () => undefined },
+    buildDependencies({
+      getGithubTokenById: async () => ({ github_token: 'ghp_wrong-namespace-token' }),
+      getGitlabTokenById: async () => {
+        gitlabLookedUp = true;
+        return { gitlab_token: 'glpat_right-namespace-token' };
+      },
+      spawnGitClone: () => gitProcess as any,
+    }),
+  );
+  gitProcess.emit('close', 0);
+  await operation.waitForCompletion;
+
+  // A GitLab token id answered with the GitHub token once before; the
+  // platform decides which namespace the id names.
+  assert.equal(gitlabLookedUp, true);
+});
+
+test('startCloneProject honours an explicit platform over host detection', async () => {
+  const { environment } = await captureSpawnCall({
+    githubUrl: 'https://git.internal.company.com/team/app.git',
+    newGithubToken: 'glpat_explicit1234567890',
+    platform: 'gitlab',
+  });
+
+  // A self-hosted host without "gitlab" in its name is not detectable; the
+  // explicit field is the only way this URL becomes a GitLab clone.
+  assert.equal(environment.CLOUDCLI_GITLAB_TOKEN, 'glpat_explicit1234567890');
+  assert.equal(environment.GIT_CONFIG_KEY_1, 'credential.https://git.internal.company.com.helper');
+});
+
+test('startCloneProject treats an unknown host as github when no platform is given', async () => {
+  const { environment } = await captureSpawnCall({
+    githubUrl: 'https://bitbucket.org/owner/repo.git',
+    newGithubToken: 'ghp_unknownhost1234567890',
+  });
+
+  assert.equal(environment.CLOUDCLI_GITHUB_TOKEN, 'ghp_unknownhost1234567890');
+  assert.equal(environment.GIT_CONFIG_KEY_1, 'credential.https://github.com.helper');
+  assert.equal(environment.CLOUDCLI_GITLAB_TOKEN, undefined);
+});
+
+test('startCloneProject accepts a gitlab ssh url with no embedded credentials', async () => {
+  const gitProcess = createMockGitProcess();
+  const operation = await startCloneProject(
+    { workspacePath: '/workspace/root', githubUrl: 'git@gitlab.com:group/project.git', userId: 1 },
+    { onProgress: () => undefined, onComplete: () => undefined },
+    buildDependencies({ spawnGitClone: () => gitProcess as never }),
+  );
+  gitProcess.emit('close', 0);
+  await operation.waitForCompletion;
 });
 
 /**

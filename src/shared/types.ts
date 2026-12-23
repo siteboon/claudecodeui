@@ -1396,6 +1396,9 @@ export type WizardStep = 1 | 2;
 /** How the project-creation wizard authenticates a GitHub clone: reuse a 'stored' credential, enter a 'new' token, or use 'none' and rely on public access or an SSH key. */
 export type TokenMode = 'stored' | 'new' | 'none';
 
+/** The git hosting platform a clone URL belongs to; tokens are stored per platform. */
+export type GitPlatformId = 'github' | 'gitlab';
+
 /** One filesystem directory returned by the browse-filesystem endpoint, used to populate workspace-path autocomplete and the folder browser. */
 export type FolderSuggestion = {
   name: string;
