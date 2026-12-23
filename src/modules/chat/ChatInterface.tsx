@@ -587,11 +587,6 @@ function ChatInterface({
     }
   }, [provider, selectProviderEffort]);
 
-  // Mirrors ChatComposer's own visibility check so the message pane can
-  // reserve enough bottom space to keep the floating status tab from
-  // overlapping the last message.
-  const hasActivityIndicator = Boolean(sessionActivity && pendingPermissionRequests.length === 0);
-
   const selectedProviderLabel =
     provider === 'cursor'
       ? t('messageTypes.cursor')
@@ -633,7 +628,6 @@ function ChatInterface({
               onTouchMove={handleScroll}
               isLoadingSessionMessages={isLoadingSessionMessages}
               isProcessing={isProcessing}
-              hasActivityIndicator={hasActivityIndicator}
               chatMessages={chatMessages}
               selectedSession={selectedSession}
               currentSessionId={currentSessionId}

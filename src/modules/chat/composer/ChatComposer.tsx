@@ -303,17 +303,6 @@ export default function ChatComposer({
 
   return (
     <div className="chat-composer-shell relative flex-shrink-0 px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6">
-      {!hasPendingPermissions && (
-        // The outer box is inset by the shell's horizontal padding so it matches the
-        // shell's content box. The input below takes its percentage width from that
-        // content box, so the tabs line up with the input's edges at every pane width.
-        <div className="pointer-events-none absolute inset-x-2 bottom-full z-10 translate-y-px bg-transparent sm:inset-x-4">
-          <div className="chat-content-width mx-auto">
-            <ActivityIndicator activity={activity} onAbort={onAbortSession} isInputFocused={isInputFocused} />
-          </div>
-        </div>
-      )}
-
       {pendingPermissionRequests.length > 0 && (
         <div className="mx-auto mb-3 chat-content-width">
           <PermissionRequestsBanner
@@ -368,6 +357,15 @@ export default function ChatComposer({
           onEdit={onEditQueuedDraft}
           onDelete={onDeleteQueuedDraft}
         />
+      )}
+
+      {!hasPendingPermissions && (
+        // Keep the tabs below follow-up cards and outside the scrollable transcript.
+        <div className="pointer-events-none relative z-10 translate-y-px bg-transparent">
+          <div className="chat-content-width mx-auto">
+            <ActivityIndicator activity={activity} onAbort={onAbortSession} isInputFocused={isInputFocused} />
+          </div>
+        </div>
       )}
 
       {/* The question panel replaces the input, but how to answer often depends on

@@ -22,7 +22,7 @@ export default function QueuedMessageCard({
   const { t } = useTranslation('chat');
 
   return (
-    <div className="settings-content-enter mx-auto mb-2 chat-content-width rounded-xl rounded-t-none border border-dashed border-primary/25 bg-primary/[0.04] px-3 py-2">
+    <div className="settings-content-enter mx-auto mb-2 chat-content-width rounded-xl border border-dashed border-primary/25 bg-primary/[0.04] px-3 py-2">
       <div className="flex items-start gap-2.5">
         <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-primary/60" aria-hidden />
 
@@ -45,7 +45,7 @@ export default function QueuedMessageCard({
           </p>
           {attachmentCount > 0 && (
             <p className="mt-0.5 text-xs text-muted-foreground">
-              {attachmentCount} {attachmentCount === 1 ? 'file' : 'files'} attached
+              {t('input.queue.attachments', { count: attachmentCount })}
             </p>
           )}
         </div>
