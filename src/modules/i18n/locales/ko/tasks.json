@@ -43,7 +43,8 @@
     "willStart": "TaskMaster 초기화가 자동으로 시작됩니다",
     "completed": "TaskMaster 설정이 완료되었습니다! 이제 이 창을 닫아도 됩니다.",
     "closeButton": "닫기",
-    "closeContinueButton": "닫고 계속하기"
+    "closeContinueButton": "닫고 계속하기",
+    "statusUnavailable": "TaskMaster 설치를 확인하지 못했습니다. 페이지를 새로고침한 후 다시 시도하세요."
   },
   "helpGuide": {
     "title": "TaskMaster 시작하기",

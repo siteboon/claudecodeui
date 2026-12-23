@@ -43,7 +43,8 @@
     "willStart": "Inisialisasi TaskMaster akan dimulai secara otomatis",
     "completed": "Penyiapan TaskMaster selesai! Jendela ini sekarang dapat ditutup.",
     "closeButton": "Tutup",
-    "closeContinueButton": "Tutup & Lanjutkan"
+    "closeContinueButton": "Tutup & Lanjutkan",
+    "statusUnavailable": "Tidak dapat memeriksa instalasi TaskMaster. Muat ulang halaman untuk mencoba lagi."
   },
   "helpGuide": {
     "title": "Memulai dengan TaskMaster",
