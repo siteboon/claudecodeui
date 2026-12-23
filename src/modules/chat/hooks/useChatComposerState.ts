@@ -7,6 +7,7 @@ import type {
   KeyboardEvent,
   MouseEvent,
   SetStateAction,
+  SyntheticEvent,
   TouchEvent,
 } from 'react';
 import { useDropzone } from 'react-dropzone';
@@ -19,7 +20,7 @@ import {
   PROVIDER_PERMISSION_PREFERENCE_KEYS,
 } from '@/shared/constants';
 import { readUserPreference } from '@/shared/userSettings';
-import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
+import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand,ProviderModelsDefinition } from '@/shared/types';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
 import { uploadAttachmentFiles } from '@/modules/chat/utils/uploadAttachmentFiles';
 import {
@@ -37,6 +38,8 @@ import { useFileMentions } from '@/modules/chat/hooks/useFileMentions';
 import { useInputHistory } from '@/modules/chat/hooks/useInputHistory';
 import { useSlashCommands } from '@/modules/chat/hooks/useSlashCommands';
 import { useAskSideQuestion } from '@/modules/chat/hooks/useSideQuestions';
+import { usePluginInputCompletions } from '@/modules/chat/hooks/usePluginInputCompletions';
+import { matchPluginInputCompletion, useOptionalPlugins } from '@/modules/plugins';
 
 type UseChatComposerStateArgs = {
   selectedProject: Project | null;
@@ -94,12 +97,16 @@ type UseChatComposerStateArgs = {
   setPendingPermissionRequests: Dispatch<SetStateAction<PendingPermissionRequest[]>>;
   /** From the capability matrix, exactly like `supportsSessionForking`; false until it has loaded. Gates the `/btw` branch. */
   supportsSideQuestions?: boolean;
+  /** Already-loaded provider model definitions exposed to plugin completion hosts. */
+  providerModelCatalog?: Partial<Record<LLMProvider, ProviderModelsDefinition>>;
 };
 
 type MentionableFile = {
   name: string;
   path: string;
 };
+
+const EMPTY_PROVIDER_MODEL_CATALOG: Partial<Record<LLMProvider, ProviderModelsDefinition>> = {};
 
 type CommandExecutionResult = {
   type: 'builtin' | 'custom';
@@ -262,6 +269,7 @@ export function useChatComposerState({
   sendMessage,
   isConnected = true,
   supportsSideQuestions = false,
+  providerModelCatalog = EMPTY_PROVIDER_MODEL_CATALOG,
   sendByCtrlEnter,
   supportsSteering = false,
   onSessionProcessing,
@@ -701,12 +709,19 @@ export function useChatComposerState({
     onExecuteCommand: executeCommand,
   });
 
+  const plugins = useOptionalPlugins();
+  const isPluginTokenActive = useCallback(
+    (textBeforeCursor: string) => matchPluginInputCompletion(plugins, textBeforeCursor) !== null,
+    [plugins],
+  );
+
   const {
     showFileDropdown,
     filteredFiles,
     selectedFileIndex,
     renderInputWithMentions,
     selectFile,
+    cursorPosition,
     setCursorPosition,
     handleFileMentionsKeyDown,
   } = useFileMentions({
@@ -714,6 +729,26 @@ export function useChatComposerState({
     input,
     setInput,
     textareaRef,
+    isTokenOwnedElsewhere: isPluginTokenActive,
+  });
+
+  const {
+    pluginCompletionItems,
+    selectedPluginCompletionIndex,
+    showPluginCompletions,
+    selectPluginCompletion,
+    handlePluginCompletionKeyDown,
+  } = usePluginInputCompletions({
+    input,
+    cursorPosition,
+    setCursorPosition,
+    setInput,
+    textareaRef,
+    selectedProject,
+    sessionId: selectedSession?.id || currentSessionId,
+    provider,
+    providerModelCatalog,
+    isCommandMenuOpen: showCommandMenu,
   });
 
   const syncInputOverlayScroll = useCallback((target: HTMLTextAreaElement) => {
@@ -1839,11 +1874,15 @@ export function useChatComposerState({
         return;
       }
 
+      if (handlePluginCompletionKeyDown(event)) {
+        return;
+      }
+
       if (handleHistoryKeyDown(event)) {
         return;
       }
 
-      if (event.key === 'Tab' && !showFileDropdown && !showCommandMenu) {
+      if (event.key === 'Tab' && !showFileDropdown && !showCommandMenu && !showPluginCompletions) {
         event.preventDefault();
         cyclePermissionMode();
         return;
@@ -1873,17 +1912,26 @@ export function useChatComposerState({
       cyclePermissionMode,
       handleCommandMenuKeyDown,
       handleFileMentionsKeyDown,
+      handlePluginCompletionKeyDown,
       handleHistoryKeyDown,
       handleSubmit,
       sendByCtrlEnter,
       sessionKey,
       showCommandMenu,
       showFileDropdown,
+      showPluginCompletions,
     ],
   );
 
   const handleTextareaClick = useCallback(
     (event: MouseEvent<HTMLTextAreaElement>) => {
+      setCursorPosition(event.currentTarget.selectionStart);
+    },
+    [setCursorPosition],
+  );
+
+  const handleTextareaSelect = useCallback(
+    (event: SyntheticEvent<HTMLTextAreaElement>) => {
       setCursorPosition(event.currentTarget.selectionStart);
     },
     [setCursorPosition],
@@ -2018,6 +2066,10 @@ export function useChatComposerState({
     resetCommandMenuState,
     handleCommandSelect,
     handleToggleCommandMenu,
+    pluginCompletionItems,
+    selectedPluginCompletionIndex,
+    showPluginCompletions,
+    selectPluginCompletion,
     showFileDropdown,
     filteredFiles: filteredFiles as MentionableFile[],
     selectedFileIndex,
@@ -2045,6 +2097,7 @@ export function useChatComposerState({
     handleKeyDown,
     handlePaste,
     handleTextareaClick,
+    handleTextareaSelect,
     handleTextareaInput,
     syncInputOverlayScroll,
     handleClearInput,

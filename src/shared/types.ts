@@ -1343,6 +1343,12 @@ type McpImportMode = 'form' | 'json';
 
 //----------------- PLUGINS ------------
 
+/** Declares a punctuation trigger whose composer completions are supplied by a plugin module. */
+export type PluginInputCompletionDeclaration = {
+  trigger: string;
+  position: 'line-start' | 'anywhere';
+};
+
 /** An installed CloudCLI plugin's manifest and runtime status (entry point, slot, permissions, enabled and server-running flags); always import this type explicitly from `@/shared/types`, because `Plugin` is also a DOM global and an unimported reference silently resolves to that instead. */
 export type Plugin = {
   name: string;
@@ -1358,6 +1364,8 @@ export type Plugin = {
   permissions: string[];
   /** Tool names, or prefixes ending in `*`, whose chat rows this plugin renders via its module's `renderTool`. */
   toolRenderers?: string[];
+  /** Composer completion triggers implemented by the module's `getInputCompletions` export. */
+  inputCompletions?: PluginInputCompletionDeclaration[];
   enabled: boolean;
   serverRunning: boolean;
   dirName: string;
