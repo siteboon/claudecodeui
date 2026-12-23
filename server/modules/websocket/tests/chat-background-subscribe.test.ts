@@ -99,9 +99,10 @@ test('a tab that subscribes during background work receives the run\'s later eve
   });
 });
 
-test('a tab that subscribes to an idle session is not attached to its old run', async () => {
+test('a tab that subscribes after background work clears still attaches for a follow-up turn without replaying when lastSeq is 0', async () => {
   await withIsolatedDatabase(async () => {
     const run = startAndCompleteRun(createFakeSocket());
+    run.writer.send({ kind: 'task_status', provider: 'claude', sessionId: 'native-1', event: 'notification', taskId: 't1', status: 'completed' } as never);
 
     const newTab = createFakeSocket();
     handleChatConnection(
@@ -112,8 +113,129 @@ test('a tab that subscribes to an idle session is not attached to its old run', 
     newTab.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: SESSION_ID, lastSeq: 0 }] }));
     await settle();
 
+    // Fresh page load (lastSeq: 0) relies on REST history: ack only, no replay of past events.
+    assert.equal(newTab.frames.length, 1);
+    assert.equal(newTab.frames[0]?.kind, 'chat_subscribed');
+    assert.equal(newTab.frames[0]?.isProcessing, false);
+
+    // A follow-up turn pushed through the same writer after hasBackgroundWork turned false still reaches the tab.
+    run.writer.send({ kind: 'text', provider: 'claude', sessionId: 'native-1', role: 'assistant', content: 'AGENT FINISHED' } as never);
+    assert.ok(
+      newTab.frames.some((frame) => frame.kind === 'text' && frame.content === 'AGENT FINISHED'),
+      'follow-up turn frames must reach the attached tab even after hasBackgroundWork turns false',
+    );
+  });
+});
+
+test('a reconnecting tab with lastSeq > 0 replays missed post-complete events and receives follow-up turns', async () => {
+  await withIsolatedDatabase(async () => {
+    const firstTab = createFakeSocket();
+    const run = startAndCompleteRun(firstTab);
+    // Client saw complete (seq 1) before disconnecting.
+    const seenSeq = Number(firstTab.frames.at(-1)?.seq);
+    assert.equal(seenSeq, 1);
+
+    // While disconnected, the background agent notifies (seq 2) and starts a follow-up turn (seq 3).
+    firstTab.readyState = 3;
     run.writer.send({ kind: 'task_status', provider: 'claude', sessionId: 'native-1', event: 'notification', taskId: 't1', status: 'completed' } as never);
-    assert.ok(!newTab.frames.some((frame) => frame.kind === 'task_status'));
+    run.writer.send({ kind: 'stream_delta', provider: 'claude', sessionId: 'native-1', content: 'AGENT ' } as never);
+
+    const reconnectedTab = createFakeSocket();
+    handleChatConnection(
+      reconnectedTab as never,
+      { user: { id: 1 } } as never,
+      { runtime: { hasBackgroundWork: () => false, getPendingApprovalsForSession: () => [] } as never },
+    );
+    reconnectedTab.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: SESSION_ID, lastSeq: seenSeq }] }));
+    await settle();
+
+    // Ack first, then strictly seq > seenSeq replayed in order.
+    assert.equal(reconnectedTab.frames[0]?.kind, 'chat_subscribed');
+    assert.equal(reconnectedTab.frames[0]?.isProcessing, false);
+    assert.equal(reconnectedTab.frames[0]?.lastSeq, 3);
+    assert.deepEqual(
+      reconnectedTab.frames.slice(1).map((frame) => [frame.seq, frame.kind]),
+      [
+        [2, 'task_status'],
+        [3, 'stream_delta'],
+      ],
+    );
+
+    // Live follow-up events arriving after reconnect (including permission prompts) are delivered too.
+    run.writer.send({ kind: 'permission_request', provider: 'claude', sessionId: 'native-1', requestId: 'req-1', toolName: 'AskUserQuestion' } as never);
+    assert.ok(
+      reconnectedTab.frames.some((frame) => frame.kind === 'permission_request' && frame.requestId === 'req-1'),
+      'live follow-up permission_request must reach the reconnected socket',
+    );
+  });
+});
+
+test('a reconnecting tab with lastSeq > 0 replays missed events while background work is still running', async () => {
+  await withIsolatedDatabase(async () => {
+    const firstTab = createFakeSocket();
+    const run = startAndCompleteRun(firstTab);
+    const seenSeq = Number(firstTab.frames.at(-1)?.seq);
+
+    firstTab.readyState = 3;
+    run.writer.send({ kind: 'task_status', provider: 'claude', sessionId: 'native-1', event: 'notification', taskId: 't-sub', status: 'completed' } as never);
+
+    const reconnectedTab = createFakeSocket();
+    handleChatConnection(
+      reconnectedTab as never,
+      { user: { id: 1 } } as never,
+      { runtime: { hasBackgroundWork: (sessionId: string) => sessionId === SESSION_ID, getPendingApprovalsForSession: () => [] } as never },
+    );
+    reconnectedTab.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: SESSION_ID, lastSeq: seenSeq }] }));
+    await settle();
+
+    assert.equal(reconnectedTab.frames[0]?.kind, 'chat_subscribed');
+    assert.deepEqual(
+      reconnectedTab.frames.slice(1).map((frame) => [frame.seq, frame.kind]),
+      [[2, 'task_status']],
+    );
+  });
+});
+
+test('replaying a completed run omits already-settled permission_request events while keeping unresolved ones deliverable', async () => {
+  await withIsolatedDatabase(async () => {
+    const firstTab = createFakeSocket();
+    const run = startAndCompleteRun(firstTab);
+    const seenSeq = Number(firstTab.frames.at(-1)?.seq);
+
+    // While disconnected, follow-up turn asks for permission req-settled and resolves it,
+    // cancels req-cancelled, and opens req-open which is still awaiting an answer.
+    firstTab.readyState = 3;
+    run.writer.send({ kind: 'permission_request', provider: 'claude', sessionId: 'native-1', requestId: 'req-settled', toolName: 'Bash' } as never);
+    run.writer.send({ kind: 'permission_resolved', provider: 'claude', sessionId: 'native-1', requestId: 'req-settled' } as never);
+    run.writer.send({ kind: 'permission_request', provider: 'claude', sessionId: 'native-1', requestId: 'req-cancelled', toolName: 'Bash' } as never);
+    run.writer.send({ kind: 'permission_cancelled', provider: 'claude', sessionId: 'native-1', requestId: 'req-cancelled', reason: 'timeout' } as never);
+    run.writer.send({ kind: 'permission_request', provider: 'claude', sessionId: 'native-1', requestId: 'req-open', toolName: 'AskUserQuestion' } as never);
+
+    const reconnectedTab = createFakeSocket();
+    handleChatConnection(
+      reconnectedTab as never,
+      { user: { id: 1 } } as never,
+      { runtime: { hasBackgroundWork: () => false, getPendingApprovalsForSession: () => [] } as never },
+    );
+    reconnectedTab.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: SESSION_ID, lastSeq: seenSeq }] }));
+    await settle();
+
+    const replayed = reconnectedTab.frames.slice(1);
+    assert.equal(
+      replayed.some((frame) => frame.kind === 'permission_request' && frame.requestId === 'req-settled'),
+      false,
+      'already-resolved permission_request must not be replayed on a completed run',
+    );
+    assert.equal(
+      replayed.some((frame) => frame.kind === 'permission_request' && frame.requestId === 'req-cancelled'),
+      false,
+      'already-cancelled permission_request must not be replayed on a completed run',
+    );
+    assert.equal(
+      replayed.some((frame) => frame.kind === 'permission_request' && frame.requestId === 'req-open'),
+      true,
+      'unresolved permission_request must remain deliverable on replay',
+    );
   });
 });
 
