@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 
-import { act, renderHook } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
-import type { Project, ProjectSession } from '@/shared/types';
+import { ChatActivityGroup } from '@/modules/chat/transcript/ChatActivityGroup';
+import type { ChatMessage, Project, ProjectSession } from '@/shared/types';
 
 /**
  * The background-tasks strip reveals a task's row by widening the visible
@@ -122,4 +123,27 @@ test('the last attempt settles for the nearest row, for a hit collapsed inside a
     await act(async () => { frames.shift()?.(0); });
   }
   assert.equal((group.scrollIntoView as ReturnType<typeof vi.fn>).mock.calls.length, 1);
+});
+
+test('revealing a folded step opens its activity group before scrolling to the exact row', async () => {
+  const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
+  const hook = renderHook(() => useChatSessionState({
+    isActive: true, selectedProject: project, selectedSession: session,
+    ws: null, sendMessage: vi.fn(), resetStreamingState: vi.fn(),
+    statusCheckSentAtRef: { current: new Map() }, lastSeqRef: { current: new Map() }, sessionStore: store as never,
+  }));
+  const target: ChatMessage = { type: 'assistant', content: 'Intermediate update', timestamp: '2026-08-21T10:32:10.000Z' };
+  const earlier = { ...target, timestamp: '2026-08-21T10:31:10.000Z' };
+  const view = render(<ChatActivityGroup steps={[earlier, target]} renderSteps={() => (
+    <div data-message-timestamp={target.timestamp}>{target.content}</div>
+  )} />);
+  assert.ok(view.container instanceof HTMLDivElement);
+  (hook.result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = view.container;
+  frames.length = 0;
+  act(() => hook.result.current.revealMessage(target));
+  act(() => frames.shift()?.(0));
+  const revealed = await waitFor(() => view.getByText('Intermediate update'));
+  revealed.scrollIntoView = vi.fn();
+  act(() => frames.shift()?.(0));
+  assert.equal((revealed.scrollIntoView as ReturnType<typeof vi.fn>).mock.calls.length, 1);
 });
