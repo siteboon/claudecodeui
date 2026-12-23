@@ -54,13 +54,16 @@
     "sections": {
       "appearance": "Внешний вид",
       "toolDisplay": "Отображение инструментов",
-      "inputSettings": "Настройки ввода"
+      "inputSettings": "Настройки ввода",
+      "sessions": "Сессии"
     },
     "darkMode": "Темная тема",
     "showRawParameters": "Показывать сырые параметры",
     "showThinking": "Показывать размышления",
     "sendByCtrlEnter": "Отправка по Ctrl+Enter",
     "sendByCtrlEnterDescription": "Когда включено, нажатие Ctrl+Enter будет отправлять сообщение вместо просто Enter. Это полезно для пользователей IME, чтобы избежать случайной отправки.",
+    "idleCompaction": "Сжимать простаивающие чаты",
+    "idleCompactionDescription": "Чат Claude от 200 тыс. токенов, простоявший около 54 минут, сжимается незадолго до истечения часового кэша промптов, как это делает Claude Code в терминале. Если сжатие при простое выключено для Claude Code (idleCompaction: false в его настройках), здесь оно тоже выключено.",
     "dragHandle": {
       "dragging": "Перетаскивание ручки",
       "closePanel": "Закрыть панель настроек",

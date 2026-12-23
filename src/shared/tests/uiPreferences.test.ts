@@ -39,6 +39,7 @@ test('a fresh install gets the documented defaults', () => {
     keepProjectsExpanded: false,
     voiceEnabled: false,
     speakSessionNames: false,
+    idleCompaction: true,
   });
 });
 
@@ -110,4 +111,12 @@ test('a cross-tab update with nothing new keeps the same object', () => {
   });
 
   assert.equal(next, state);
+});
+
+test('idle compaction is on unless the user turned it off', () => {
+  assert.equal(baseline().idleCompaction, true);
+  storeUiPreferences({ idleCompaction: false });
+  assert.equal(readStoredUiPreferences().idleCompaction, false);
+  storeUiPreferences({ idleCompaction: 'false' });
+  assert.equal(readStoredUiPreferences().idleCompaction, false);
 });

@@ -373,3 +373,98 @@ test('Codex token usage falls back to the whole file when the tail has no token_
     await rm(tempDirectory, { recursive: true, force: true });
   }
 });
+
+test('the newest main-thread request tells which prompt cache it wrote', () => {
+  const row = (cacheCreation: Record<string, number>, extra: Record<string, unknown> = {}) => ({
+    type: 'assistant',
+    ...extra,
+    message: { usage: { input_tokens: 3, cache_read_input_tokens: 4000, cache_creation_input_tokens: 80, output_tokens: 10, cache_creation: cacheCreation } },
+  });
+  assert.equal(summarizeClaudeTokenUsage([row({ ephemeral_5m_input_tokens: 80, ephemeral_1h_input_tokens: 0 })], '200000').promptCacheTtl, '5m');
+  assert.equal(summarizeClaudeTokenUsage([row({ ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 80 })], '200000').promptCacheTtl, '1h');
+  // A subagent's request does not speak for the main conversation's cache.
+  assert.equal(summarizeClaudeTokenUsage([
+    row({ ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 80 }),
+    row({ ephemeral_5m_input_tokens: 80, ephemeral_1h_input_tokens: 0 }, { isSidechain: true }),
+  ], '200000').promptCacheTtl, '1h');
+  // Nothing written (or no breakdown): unknown.
+  assert.equal(summarizeClaudeTokenUsage([row({ ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 })], '200000').promptCacheTtl, undefined);
+});
+
+test('the newest main-thread request\'s time is reported', () => {
+  const row = (timestamp: string, extra: Record<string, unknown> = {}) => ({
+    type: 'assistant',
+    timestamp,
+    ...extra,
+    message: { usage: { input_tokens: 3, cache_read_input_tokens: 4000, cache_creation_input_tokens: 80, output_tokens: 10 } },
+  });
+  const usage = summarizeClaudeTokenUsage([
+    row('2026-12-18T10:00:00.000Z'),
+    row('2026-12-18T10:30:00.000Z', { isSidechain: true }),
+  ], '200000');
+  assert.equal(usage.lastRequestAt, '2026-12-18T10:00:00.000Z');
+});
+
+test('a newest request that only read the cache keeps the lifetime of the last write', () => {
+  const row = (cacheCreation: Record<string, number> | null, extra: Record<string, unknown> = {}) => ({
+    type: 'assistant',
+    ...extra,
+    message: { usage: {
+      input_tokens: 3, cache_read_input_tokens: 4000, cache_creation_input_tokens: cacheCreation ? 80 : 0, output_tokens: 10,
+      ...(cacheCreation ? { cache_creation: cacheCreation } : {}),
+    } },
+  });
+  const readOnly = row({ ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 });
+  const wrote5m = row({ ephemeral_5m_input_tokens: 80, ephemeral_1h_input_tokens: 0 });
+  const subagent1h = row({ ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 80 }, { isSidechain: true });
+  assert.equal(summarizeClaudeTokenUsage([wrote5m, subagent1h, readOnly], '200000').promptCacheTtl, '5m');
+  // Not across a compaction: the conversation after it has its own cache.
+  const boundary = { type: 'system', subtype: 'compact_boundary' };
+  assert.equal(summarizeClaudeTokenUsage([wrote5m, boundary, readOnly], '200000').promptCacheTtl, undefined);
+});
+
+test('a request before the newest compaction says nothing about the cache after it', () => {
+  const usage = summarizeClaudeTokenUsage([
+    {
+      type: 'assistant',
+      timestamp: '2026-12-18T10:00:00.000Z',
+      message: { usage: { input_tokens: 3, cache_read_input_tokens: 4000, cache_creation_input_tokens: 80, output_tokens: 10, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 80 } } },
+    },
+    { type: 'system', subtype: 'compact_boundary' },
+  ], '200000');
+  assert.equal(usage.lastRequestAt, undefined);
+  assert.equal(usage.promptCacheTtl, undefined);
+  assert.equal(usage.used, 4093, 'the token counter is unchanged');
+});
+
+test('the cache lifetime is looked up past the read tail when asked for', async () => {
+  const tempDirectory = await mkdtemp(path.join(tmpdir(), 'provider-token-usage-claude-ttl-'));
+  const sessionFilePath = path.join(tempDirectory, 'provider-session.jsonl');
+  const row = (cacheCreation: Record<string, number>) => JSON.stringify({
+    type: 'assistant',
+    timestamp: '2026-12-18T10:00:00.000Z',
+    message: { usage: { input_tokens: 3, cache_read_input_tokens: 4000, cache_creation_input_tokens: 0, output_tokens: 10, cache_creation: cacheCreation } },
+  });
+
+  try {
+    await writeFile(sessionFilePath, [
+      row({ ephemeral_5m_input_tokens: 80, ephemeral_1h_input_tokens: 0 }),
+      paddingLines(5 * 1024 * 1024),
+      row({ ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 }),
+    ].join('\n'));
+
+    const counter = createProviderTokenUsageService({
+      getSessionById: () => createSessionRow({ jsonl_path: sessionFilePath }),
+      readTextFile: () => { throw new Error('the token counter must keep reading only the tail'); },
+    });
+    assert.equal((await counter.getSessionTokenUsage('app-session')).promptCacheTtl, undefined);
+
+    const idleCheck = createProviderTokenUsageService({
+      getSessionById: () => createSessionRow({ jsonl_path: sessionFilePath }),
+    });
+    const usage = await idleCheck.getSessionTokenUsage('app-session', { resolvePromptCache: true });
+    assert.equal(usage.promptCacheTtl, '5m');
+  } finally {
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+});
