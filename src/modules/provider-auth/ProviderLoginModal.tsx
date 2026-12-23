@@ -21,6 +21,14 @@ const DEFAULT_PROJECT_FOR_EMPTY_SHELL = {
   path: IS_PLATFORM ? '/workspace' : '',
 };
 
+/**
+ * The CLI's own sign-in command, not `claude /login`: that one opens a full
+ * Claude session, whose transcript then appeared in the sidebar as a new
+ * conversation in the server's working directory. This one only signs in and
+ * exits, which is also what lets the shell report the login as complete.
+ */
+const CLAUDE_LOGIN_COMMAND = 'claude auth login';
+
 type ProviderLoginModalProps = {
   isOpen: boolean;
   onClose: () => void;
@@ -44,7 +52,7 @@ const getProviderCommand = ({
   }
 
   if (provider === 'claude') {
-    return 'claude --dangerously-skip-permissions /login';
+    return CLAUDE_LOGIN_COMMAND;
   }
 
   if (provider === 'cursor') {
@@ -59,7 +67,7 @@ const getProviderCommand = ({
     return 'opencode auth login';
   }
 
-  return 'claude --dangerously-skip-permissions /login';
+  return CLAUDE_LOGIN_COMMAND;
 };
 
 const getProviderTitle = (provider: LLMProvider) => {
