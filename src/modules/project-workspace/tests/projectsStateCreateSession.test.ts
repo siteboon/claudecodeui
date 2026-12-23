@@ -48,6 +48,7 @@ const holdCreate = () => {
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem('user-preferences', JSON.stringify({ uiPreferences: { sessionTabs: true } }));
   mocks.projects.mockReset().mockResolvedValue({ ok: true, json: async () => [project] });
   mocks.createSession.mockReset();
 });
@@ -140,4 +141,15 @@ test('every deleted session is reported until the tab strip has handled it', asy
 
   act(() => { result.current.clearRemovedSessionIds(['a']); });
   assert.deepEqual(result.current.removedSessionIds, ['b']);
+});
+
+test('with session tabs off, a new conversation is the blank view and nothing is created yet', async () => {
+  localStorage.clear();
+  const navigate = vi.fn();
+  const { result } = await renderProjectsState(navigate);
+
+  await act(async () => { await result.current.handleCreateSession(project); });
+
+  assert.equal(mocks.createSession.mock.calls.length, 0);
+  assert.deepEqual(navigate.mock.calls, [['/']]);
 });

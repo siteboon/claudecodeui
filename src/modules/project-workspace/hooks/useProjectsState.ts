@@ -11,6 +11,7 @@ import type { ServerEvent,
   ProjectSession,IsSessionProcessing } from '@/shared/types';
 import { mergeProjectSelectionMetadata } from '@/modules/project-workspace/utils/projectSelectionMetadata';
 import { readSelectedProvider } from '@/shared/selectedProvider';
+import { readStoredUiPreferences } from '@/shared/uiPreferences';
 import { loadNewSessionSelection, withDeadline } from '@/modules/project-workspace/utils/newSessionSelection';
 
 type UseProjectsStateArgs = {
@@ -1142,6 +1143,11 @@ export function useProjectsState({
    */
   const handleCreateSession = useCallback(
     async (project: Project) => {
+      // Without tabs a new conversation is the blank view; its session is made by the first message.
+      if (!readStoredUiPreferences().sessionTabs) {
+        handleNewSession(project);
+        return;
+      }
       if (isCreatingSessionRef.current) {
         return;
       }

@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import { useOpenSessionTabs } from '@/modules/project-workspace/hooks/useOpenSessionTabs';
 import { SessionTabsContext } from '@/shared/context/SessionTabsContext';
+import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
 
 /** Rendered by ProjectWorkspaceShell around the sidebar and the main region so the tab strip and the sidebar's open-as-tab buttons share one list of open tabs. */
 function SessionTabsProvider({ children }: { children: ReactNode }) {
@@ -15,7 +16,9 @@ function SessionTabsProvider({ children }: { children: ReactNode }) {
     removedSessionIds,
     clearRemovedSessionIds,
   } = useProjectMainState();
-  const state = useOpenSessionTabs({ selectedProject, selectedSession, newlyCreatedSessionId });
+  const { sessionTabs: isEnabled } = useUiPreferences();
+  // While tabs are off, looking at a session must not collect one; the tabs kept from before stay as they were.
+  const state = useOpenSessionTabs({ selectedProject, selectedSession: isEnabled ? selectedSession : null, newlyCreatedSessionId });
   const { tabs, permanentSessionIds, pinTab, toggleSessionTab, closeTab, closeTabs, moveTab, setTabTitle } = state;
 
   // Once the created session has its tab the id is spent; closing that tab and looking at the session again must open a preview.
@@ -35,7 +38,8 @@ function SessionTabsProvider({ children }: { children: ReactNode }) {
     [tabs, permanentSessionIds, pinTab, toggleSessionTab, closeTab, closeTabs, moveTab, setTabTitle],
   );
 
-  return <SessionTabsContext.Provider value={value}>{children}</SessionTabsContext.Provider>;
+  // No context is how the tab strip and the sidebar learn that there are no tabs.
+  return <SessionTabsContext.Provider value={isEnabled ? value : null}>{children}</SessionTabsContext.Provider>;
 }
 
 export default memo(SessionTabsProvider);
