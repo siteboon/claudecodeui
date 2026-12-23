@@ -1,9 +1,13 @@
+import type { IncomingHttpHeaders } from 'node:http';
+
 import type { VerifyClientCallbackSync } from 'ws';
 
 import type { AuthenticatedWebSocketRequest } from '@/shared/types.js';
 
 type WebSocketAuthDependencies = {
   isPlatform: boolean;
+  /** Set while login is disabled. Returns why an upgrade is refused, or null. */
+  validateRequestOrigin?: (headers: IncomingHttpHeaders) => string | null;
   authenticateWebSocket: (token: string | null) => {
     id?: string | number;
     userId?: string | number;
@@ -27,6 +31,13 @@ export function verifyWebSocketClient(
   }
 
   console.log('WebSocket connection attempt to:', `${loggedUrl.pathname}${loggedUrl.search}`);
+
+  // Runs for every path, before a connection handler can start a shell or a chat.
+  const rejection = dependencies.validateRequestOrigin?.(request.headers);
+  if (rejection) {
+    console.log('[WARN] WebSocket connection rejected:', rejection);
+    return false;
+  }
 
   // Platform mode: use the first DB user and skip token checks.
   if (dependencies.isPlatform) {
