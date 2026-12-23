@@ -179,12 +179,17 @@ const del = withBody('DELETE');
  */
 export const sessionMessagesUrl = (
   sessionId: string,
-  { limit = null, offset = 0 }: { limit?: number | null; offset?: number } = {},
+  {
+    limit = null,
+    offset = 0,
+    allowEstimatedTotal = false,
+  }: { limit?: number | null; offset?: number; allowEstimatedTotal?: boolean } = {},
 ): string => {
   const base = `/api/providers/sessions/${encodeURIComponent(sessionId)}/messages`;
-  return limit === null || limit === undefined
-    ? base
-    : `${base}${query({ limit, offset: offset ?? 0 })}`;
+  if (limit === null || limit === undefined) {
+    return base;
+  }
+  return `${base}${query({ limit, offset: offset ?? 0, allowEstimatedTotal: allowEstimatedTotal ? 'true' : undefined })}`;
 };
 
 const fileContentPath = (projectId: string, filePath: string) =>
@@ -460,7 +465,7 @@ export const api = {
     }) => post('/api/providers/sessions', payload),
     sessionMessages: (
       sessionId: string,
-      pagination: { limit?: number | null; offset?: number } = {},
+      pagination: { limit?: number | null; offset?: number; allowEstimatedTotal?: boolean } = {},
       options: ApiRequestOptions = {},
     ) => get(sessionMessagesUrl(sessionId, pagination), options),
     sessionTokenUsage: (sessionId: string) =>

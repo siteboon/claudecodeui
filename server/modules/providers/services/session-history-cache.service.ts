@@ -140,6 +140,30 @@ export function createSessionHistoryCache(
       }
     },
 
+    /**
+     * True when a read would be served without parsing: the entry matches
+     * the file as it is now, or a full load of it is already running. The
+     * sessions service only takes the tail-read fast path when this is false.
+     */
+    async isWarm(sessionId: string, transcriptPath: string | null | undefined): Promise<boolean> {
+      if (!transcriptPath) {
+        return false;
+      }
+      if (pendingLoads.has(sessionId)) {
+        return true;
+      }
+      const cached = entries.get(sessionId);
+      if (!cached || cached.transcriptPath !== transcriptPath) {
+        return false;
+      }
+      try {
+        const stat = await fsp.stat(transcriptPath);
+        return cached.mtimeMs === stat.mtimeMs && cached.size === stat.size;
+      } catch {
+        return false;
+      }
+    },
+
     /** Forgets a session's entry so the next read re-parses its transcript. */
     invalidate(sessionId: string): void {
       entries.delete(sessionId);

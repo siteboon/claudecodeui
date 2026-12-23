@@ -46,6 +46,12 @@ export type SessionSlot = {
   status: SessionStatus;
   fetchedAt: number;
   total: number;
+  /**
+   * True while `total` is the server's guess from the end of the transcript
+   * (first page of a large session). The next latest-page refresh replaces it
+   * with the exact count; until then, callers should not show it as exact.
+   */
+  totalIsEstimate: boolean;
   hasMore: boolean;
   offset: number;
   tokenUsage: unknown;
@@ -64,6 +70,7 @@ function createEmptySlot(): SessionSlot {
     status: 'idle',
     fetchedAt: 0,
     total: 0,
+    totalIsEstimate: false,
     hasMore: false,
     offset: 0,
     // `undefined` means "no page has reported usage for this session yet", and
@@ -82,6 +89,8 @@ type SessionHistoryPage = {
   total: number;
   hasMore: boolean;
   tokenUsage?: unknown;
+  /** The server served this page from the end of the transcript and guessed `total`. */
+  totalIsEstimate?: boolean;
 };
 
 function enqueueHistoryMutation<T>(
@@ -120,6 +129,7 @@ async function requestSessionHistoryPage(
     messages,
     total: typeof data.total === 'number' ? data.total : messages.length,
     hasMore: Boolean(data.hasMore),
+    totalIsEstimate: data.totalIsEstimate === true,
     ...(
       data && typeof data === 'object' && 'tokenUsage' in data
         ? { tokenUsage: data.tokenUsage }
@@ -537,6 +547,7 @@ async function refreshLatestSlotFromServer(
 
   slot.serverMessages = nextServerMessages;
   slot.total = latestPage.total;
+  slot.totalIsEstimate = false;
   slot.offset = nextServerMessages.length;
   slot.hasMore = nextHasMore;
   slot.fetchedAt = Date.now();
@@ -594,6 +605,7 @@ export function useSessionStore() {
     opts: {
       limit?: number | null;
       offset?: number;
+      allowEstimatedTotal?: boolean;
       canRequest?: CanRequestHistory;
     } = {},
   ) => {
@@ -625,6 +637,8 @@ export function useSessionStore() {
         if (data.tokenUsage !== undefined) {
           slot.tokenUsage = data.tokenUsage;
         }
+
+        slot.totalIsEstimate = data.totalIsEstimate === true;
 
         notify(sessionId);
         return slot;

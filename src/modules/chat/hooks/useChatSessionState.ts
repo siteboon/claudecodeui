@@ -804,6 +804,9 @@ export function useChatSessionState({
     sessionStore.fetchFromServer(selectedSessionId, {
       limit: SESSION_MESSAGES_PAGE_SIZE,
       offset: 0,
+      // A large transcript may be answered from its end with a guessed
+      // total; the refresh below swaps in the exact count.
+      allowEstimatedTotal: true,
       canRequest: () => (
         isActiveRef.current
         && activeSessionIdRef.current === selectedSessionId
@@ -815,6 +818,9 @@ export function useChatSessionState({
         messagesOffsetRef.current = slot.offset;
         if (slot.tokenUsage !== undefined) {
           setTokenBudget((slot.tokenUsage as Record<string, unknown> | null) ?? null);
+        }
+        if (slot.totalIsEstimate) {
+          void requestLatestMessages(selectedSessionId);
         }
       }
       setIsLoadingSessionMessages(false);

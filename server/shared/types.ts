@@ -983,6 +983,13 @@ export type FetchHistoryResult = {
   offset: number;
   limit: number | null;
   tokenUsage?: unknown;
+  /**
+   * Set when `total` is an estimate: the page was served from the end of the
+   * transcript without reading all of it. The page itself is exact. Clients
+   * must not compare an estimated total with an exact one to detect changes;
+   * the next read of the session returns the exact total.
+   */
+  totalIsEstimate?: boolean;
 };
 
 // ---------------------------

@@ -34,7 +34,18 @@ const ASK_TOOL_ALIASES = new Set([ASK_TOOL, 'request_user_input']);
  * transcript never states in full, so the list is rebuilt here and every call
  * is replaced by the resulting snapshot.
  */
-const TASK_TOOLS = new Set(['TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']);
+/**
+ * Claude's task-tracker tools. `prepareTranscriptMessages` replays every call
+ * to them, from the start of the transcript, into one checklist, so a row near
+ * the end depends on calls arbitrarily far back.
+ *
+ * Exported for the Claude history reader that serves a page from the last bytes
+ * of a transcript: it searches the skipped bytes for these names and reads more
+ * when it finds one, since a checklist built from part of the calls would be
+ * wrong.
+ */
+export const TASK_TRACKER_TOOL_NAMES: readonly string[] = ['TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet'];
+const TASK_TOOLS = new Set(TASK_TRACKER_TOOL_NAMES);
 
 //----------------- SHARED PAYLOAD READERS ------------
 

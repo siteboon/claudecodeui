@@ -5,6 +5,12 @@ export const SESSION_MESSAGES_PAGE_SIZE = 20;
 export type SessionMessagesRequestOptions = {
   limit?: number | null;
   offset?: number;
+  /**
+   * Lets the server answer the first page of a session from the end of its
+   * transcript, with an estimated total (`totalIsEstimate`). Only for the
+   * request that opens a session: every other request compares totals.
+   */
+  allowEstimatedTotal?: boolean;
 };
 
 export type LatestPageMergeResult = {
