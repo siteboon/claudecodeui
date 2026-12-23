@@ -642,6 +642,25 @@ export function isSubagentPromptEcho(message: AnyRecord | null | undefined) {
   return Boolean(message?.parentToolUseId) && message?.role === 'user' && message?.kind === 'text';
 }
 
+/**
+ * True for the summary the SDK streams right after a compaction.
+ *
+ * The transcript flags this row `isCompactSummary`, but the live stream yields
+ * it as a plain synthetic user message, so it rendered as a large user bubble
+ * until the page was reloaded from history. Used by the runtime loop below and
+ * pinned by the providers module's tests.
+ * @param {Object} sdkMessage - SDK stream message
+ * @returns {boolean}
+ */
+export function isLiveCompactSummary(sdkMessage: AnyRecord | null | undefined) {
+  const content = sdkMessage?.message?.content;
+  return sdkMessage?.type === 'user'
+    && sdkMessage.isSynthetic === true
+    && !sdkMessage.parent_tool_use_id
+    && typeof content === 'string'
+    && content.startsWith('This session is being continued from a previous conversation');
+}
+
 function readNumber(value: unknown) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -1678,6 +1697,10 @@ async function queryClaudeSDK(
           }
         }
         continue;
+      }
+
+      if (isLiveCompactSummary(message)) {
+        message.isCompactSummary = true;
       }
 
       // Transform and normalize message via adapter
