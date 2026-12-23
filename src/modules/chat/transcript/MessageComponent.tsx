@@ -526,7 +526,10 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                     copy and speak it is not gated on the copy control, and an
                     exported transcript keeps it wherever the footer renders. */}
                 <MessageModelLabel model={message.model} />
-                {!isGrouped && <span>{formattedTime}</span>}
+                {/* Every reply carries its time, grouped or not: tool calls,
+                    reasoning and replies are all assistant rows, so a reply
+                    that follows a tool card used to show none. */}
+                <span>{formattedTime}</span>
               </div>
             )}
           </div>
