@@ -52,7 +52,11 @@ export default defineConfig(({ mode }) => {
       host,
       port: parseInt(env.VITE_PORT) || 5173,
       proxy: {
-        '/api': `http://${proxyHost}:${serverPort}`,
+        // The object form keeps the browser's Host header. The string shorthand
+        // rewrites it, and DISABLE_AUTH requires Origin and Host to match.
+        '/api': {
+          target: `http://${proxyHost}:${serverPort}`
+        },
         '/ws': {
           target: `ws://${proxyHost}:${serverPort}`,
           ws: true

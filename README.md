@@ -134,7 +134,10 @@ then stop the server. After the upstream login is enforced, update `.env`:
 HOST=127.0.0.1
 DISABLE_AUTH=true
 VITE_DISABLE_AUTH=true
+DISABLE_AUTH_ALLOWED_HOSTS=cloudcli.example.com
 ```
+
+Replace `cloudcli.example.com` with the hostname your proxy publishes.
 
 Rebuild and start from the same checkout:
 
@@ -159,6 +162,21 @@ otherwise private interface), point `cloudflared` at that private origin, and do
 not expose the CloudCLI port publicly. The Access application must cover the
 whole hostname, including `/api`, `/ws`, and `/shell`. Otherwise a direct or
 uncovered request would be accepted without CloudCLI credentials.
+
+Binding to `127.0.0.1` does not keep out websites open in your own browser, so
+this mode also checks where each HTTP request and WebSocket upgrade comes from:
+
+- `Host` must be `localhost`, `127.0.0.1`, `[::1]` or a name listed in
+  `DISABLE_AUTH_ALLOWED_HOSTS`. The list is comma-separated hostnames without a
+  scheme, port or wildcard. Changing it needs a restart, not a rebuild.
+- `Origin`, when present, must have the same host and port as `Host`. Requests
+  without `Origin`, such as those from command-line clients, still need an
+  allowed `Host`.
+
+Other requests get a 403 response, and rejected WebSocket upgrades never reach
+the shell. The proxy must pass the original `Host` header through.
+`cloudflared` does this unless `httpHostHeader` is set. For nginx, use
+`proxy_set_header Host $http_host;`.
 
 #### Docker Sandboxes (Experimental)
 

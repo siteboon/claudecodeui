@@ -9,7 +9,7 @@ import http from 'http';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 
-import { AUTH_MODE, TRUST_LOCAL_AUTH_BYPASS } from '@/shared/index.js';
+import { AUTH_MODE, DISABLE_AUTH, TRUST_LOCAL_AUTH_BYPASS } from '@/shared/index.js';
 import { AppError, findApplicationRoot, getModuleDirectory, IS_PLATFORM, terminalTextStyles } from '@/shared/utils.js';
 import {
     closeSessionsWatcher,
@@ -26,6 +26,8 @@ import {
     authenticateToken,
     authenticateWebSocket,
     authRoutes,
+    createRequestOriginMiddleware,
+    createRequestOriginValidator,
     validateApiKey,
     validateFrontendAuthMode,
 } from './modules/auth/index.js';
@@ -106,8 +108,15 @@ const agentRoutes = createAgentModule({
 // (agents, workflows, backgrounded commands) is still reporting through it.
 chatRunRegistry.setRetentionGuard((sessionId) => providerRuntimeService.hasBackgroundWork(sessionId));
 
+// Without a login, Host and Origin are what separate CloudCLI's own pages from
+// any other website open in the same browser.
+const validateRequestOrigin = DISABLE_AUTH
+    ? createRequestOriginValidator(process.env.DISABLE_AUTH_ALLOWED_HOSTS)
+    : undefined;
+
 createWebSocketServer(server, {
     verifyClient: {
+        validateRequestOrigin,
         isPlatform: TRUST_LOCAL_AUTH_BYPASS,
         authenticateWebSocket,
     },
@@ -127,7 +136,12 @@ createWebSocketServer(server, {
     getPluginPort,
 });
 
-app.use(cors({ exposedHeaders: ['X-Refreshed-Token', 'X-Auth-Error'] }));
+if (validateRequestOrigin) {
+    // Only same-origin pages are accepted in this mode, so no CORS headers are sent.
+    app.use(createRequestOriginMiddleware(validateRequestOrigin));
+} else {
+    app.use(cors({ exposedHeaders: ['X-Refreshed-Token', 'X-Auth-Error'] }));
+}
 
 function createBodyParsers(limit: string) {
     return [

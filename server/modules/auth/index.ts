@@ -10,3 +10,9 @@ export { validateApiKey } from './auth.middleware.js';
 
 // Used by server startup to reject a frontend built with a different auth mode.
 export { validateFrontendAuthMode } from './services/auth-config.service.js';
+
+// Used by server startup to check Host and Origin on HTTP and WebSocket requests while login is disabled.
+export {
+  createRequestOriginMiddleware,
+  createRequestOriginValidator,
+} from './services/request-origin.service.js';
