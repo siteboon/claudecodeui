@@ -28,6 +28,9 @@
     "views": "תצוגות סביבת העבודה"
   },
   "status": {
+    "configured": "הוגדר",
+    "bedrockAccessUnverified": "{{provider}} (הגישה ל-AWS לא אומתה)",
+    "unknown": "לא ידוע",
     "loading": "טוען…",
     "success": "הצלחה",
     "error": "שגיאה",

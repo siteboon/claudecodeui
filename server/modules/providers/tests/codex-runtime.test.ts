@@ -36,13 +36,15 @@ for (const resumed of [false, true]) {
       const context: ProviderRuntimeContext = {
         resolveProviderSessionId: () => resumed ? 'native-thread' : null,
         resolveResumeModel: async () => 'test-model',
-        getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'test-model' }),
+        getProviderModels: async () => { throw new Error('Model catalog unavailable'); },
         normalizeMessage: () => [],
         isProviderInstalled: async () => true,
       };
 
       await codexRuntime.run('hey there', {
         sessionId: resumed ? 'app-session' : undefined,
+        model: 'test-model',
+        effort: resumed ? 'default' : undefined,
         permissionMode,
         cwd: process.cwd(),
       }, { isWebSocketWriter: true, send: (message) => messages.push(message) }, context);

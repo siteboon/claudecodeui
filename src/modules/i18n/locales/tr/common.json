@@ -27,6 +27,9 @@
     "computer": "Bilgisayar"
   },
   "status": {
+    "configured": "Yapılandırıldı",
+    "bedrockAccessUnverified": "{{provider}} (AWS erişimi doğrulanmadı)",
+    "unknown": "Bilinmiyor",
     "loading": "Yükleniyor...",
     "success": "Başarılı",
     "error": "Hata",

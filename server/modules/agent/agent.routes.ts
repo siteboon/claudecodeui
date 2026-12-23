@@ -1103,7 +1103,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
       // first custom model while the provider lists only custom models.
       // Only the four runnable providers have a catalog: a continued legacy
       // session whose provider is no longer registered must not fail here.
-      const providerModels = AGENT_RUN_PROVIDERS.includes(provider)
+      const providerModels = !model && AGENT_RUN_PROVIDERS.includes(provider)
         ? await providerModelsService.getProviderModels(provider)
         : null;
       // Cursor otherwise leaves the choice to its CLI, so it only takes the

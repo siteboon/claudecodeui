@@ -177,6 +177,7 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
               <AgentConnectionsStep
                 providerStatuses={providerAuthStatus}
                 onOpenProviderLogin={handleProviderLoginOpen}
+                onRetryProviderStatus={checkProviderAuthStatus}
               />
             )}
 

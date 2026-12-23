@@ -28,6 +28,9 @@
     "views": "작업 공간 보기"
   },
   "status": {
+    "configured": "구성됨",
+    "bedrockAccessUnverified": "{{provider}} (AWS 액세스 미확인)",
+    "unknown": "알 수 없음",
     "loading": "로딩 중...",
     "success": "성공",
     "error": "오류",

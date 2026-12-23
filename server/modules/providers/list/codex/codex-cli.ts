@@ -23,6 +23,20 @@ import { isNewerVersion, probeCliVersion } from '@/shared/utils.js';
 
 const CODEX_PACKAGE_NAME = '@openai/codex';
 
+/** Codex auth and model lookups share the Windows system config path reported by the CLI. */
+export function createCodexSystemConfigPathResolver(platform: NodeJS.Platform, readWindowsConfigPath: () => Promise<string>) {
+  let windowsPath: Promise<string> | undefined;
+  return async () => {
+    if (platform !== 'win32') return '/etc/codex/config.toml';
+    windowsPath ??= readWindowsConfigPath().catch((cause: unknown) => {
+      windowsPath = undefined;
+      // Protocol errors can quote config file contents. Only expose the lookup that failed.
+      throw new Error('Codex could not locate its Windows system configuration. Check that the Codex CLI can load its config.', { cause });
+    });
+    return windowsPath;
+  };
+}
+
 /** Native target triple and npm platform package per platform and CPU, as the official launcher and SDK map them. */
 const CODEX_TARGETS: Record<string, { triple: string; platformPackage: string }> = {
   'linux-x64': { triple: 'x86_64-unknown-linux-musl', platformPackage: '@openai/codex-linux-x64' },
@@ -177,7 +191,8 @@ function findCodexOnPath(env: NodeJS.ProcessEnv): string | null {
       continue;
     }
     for (const name of names) {
-      const candidate = path.join(directory, name);
+      // User-config commands launch from the drive root, including the Node launcher behind codex.cmd.
+      const candidate = path.resolve(directory, name);
       if (isExecutableFile(candidate)) {
         return candidate;
       }

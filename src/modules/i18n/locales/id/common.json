@@ -27,6 +27,9 @@
     "computer": "Komputer"
   },
   "status": {
+    "configured": "Dikonfigurasi",
+    "bedrockAccessUnverified": "{{provider}} (akses AWS belum diverifikasi)",
+    "unknown": "Tidak diketahui",
     "loading": "Memuat...",
     "success": "Berhasil",
     "error": "Kesalahan",

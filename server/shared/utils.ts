@@ -1665,6 +1665,22 @@ export function findApplicationRoot(startDirectory: string): string {
     : parentDirectory;
 }
 
+/**
+ * The Codex catalog and config writer operate on user settings. Launch them
+ * outside the caller's project so its .codex/config.toml cannot affect startup.
+ * Resolve the binary and any relative storage paths before changing directory.
+ */
+export function resolveCodexUserConfigCommand(command: string, sourceEnv: NodeJS.ProcessEnv) {
+  const env = { ...sourceEnv };
+  if (env.CODEX_HOME && !path.isAbsolute(env.CODEX_HOME)) {
+    env.CODEX_HOME = fs.realpathSync.native(env.CODEX_HOME);
+  }
+  if (env.CODEX_SQLITE_HOME && !path.isAbsolute(env.CODEX_SQLITE_HOME)) {
+    env.CODEX_SQLITE_HOME = path.resolve(env.CODEX_SQLITE_HOME);
+  }
+  return { command: path.resolve(command), cwd: path.parse(process.cwd()).root, env };
+}
+
 // ---------------------------
 //----------------- SIDE-QUESTION ID VALIDATION ------------
 /**

@@ -28,6 +28,9 @@
     "views": "ワークスペースのビュー"
   },
   "status": {
+    "configured": "設定済み",
+    "bedrockAccessUnverified": "{{provider}}（AWS へのアクセスは未確認）",
+    "unknown": "不明",
     "loading": "読み込み中...",
     "success": "成功",
     "error": "エラー",
