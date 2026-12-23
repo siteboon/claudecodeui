@@ -528,12 +528,23 @@ const OPENCODE_PREDEFINED_OPTIONS_BY_VALUE = new Map(
   OPENCODE_PREDEFINED_MODELS.OPTIONS.map((option) => [option.value, option]),
 );
 
+/**
+ * Zen models that run without a login or API key. `opencode models` lists them
+ * on every install, so filtering the listing by connected providers must not
+ * drop them. They are matched by name because the free lineup changes more
+ * often than the curated catalog.
+ */
+const isKeylessZenModel = (model: string): boolean =>
+  model === 'opencode/big-pickle' || /^opencode\/.+-free$/.test(model);
+
 const createDiscoveredOpenCodeModels = (
   modelReferences: string[],
   connectedProviderIds: Set<string> | null,
 ): ProviderModelsDefinition | null => {
+  const isConnected = (model: string): boolean =>
+    !connectedProviderIds || connectedProviderIds.has(model.split('/')[0]);
   const options = modelReferences
-    .filter((model) => !connectedProviderIds || connectedProviderIds.has(model.split('/')[0]))
+    .filter((model) => isConnected(model) || isKeylessZenModel(model))
     .map((value) => {
       const predefined = OPENCODE_PREDEFINED_OPTIONS_BY_VALUE.get(value);
       if (predefined) {
@@ -549,7 +560,8 @@ const createDiscoveredOpenCodeModels = (
     });
 
   return options.length > 0
-    ? { OPTIONS: options, DEFAULT: options[0].value }
+    // Free Zen models can be listed first, but must not replace the user's own default.
+    ? { OPTIONS: options, DEFAULT: modelReferences.find(isConnected) ?? options[0].value }
     : null;
 };
 
