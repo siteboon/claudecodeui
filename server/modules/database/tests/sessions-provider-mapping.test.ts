@@ -107,3 +107,12 @@ test('legacy provider-keyed rows stay resolvable through both lookups', async ()
     assert.equal(sessionsDb.getSessionByProviderSessionId('legacy-1')?.session_id, 'legacy-1');
   });
 });
+
+test('a restart leaves a session whose first turn has not run unmapped', async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession('app-id-pending', 'claude', '/workspace/demo', 'Not sent yet');
+    // Migrations run on every server start.
+    await initializeDatabase();
+    assert.equal(sessionsDb.getSessionById('app-id-pending')?.provider_session_id, null);
+  });
+});
