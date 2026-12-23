@@ -163,7 +163,7 @@
     "loading": "Yükleniyor…"
   },
   "input": {
-    "placeholder": "Komutlar için /, dosyalar için @ yaz ya da {{provider}}'a her şeyi sor...",
+    "placeholder": "{{provider}}'a sor… (/ komutlar, @ dosyalar)",
     "placeholderDefault": "Mesajını yaz...",
     "disabled": "Girdi devre dışı",
     "attachFiles": "Dosya ekle",

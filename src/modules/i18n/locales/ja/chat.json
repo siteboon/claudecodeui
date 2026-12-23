@@ -165,7 +165,7 @@
     "loading": "読み込み中…"
   },
   "input": {
-    "placeholder": "/ でコマンド、@ でファイル指定、または {{provider}} に何でも聞いてください...",
+    "placeholder": "{{provider}} に質問…（/ コマンド、@ ファイル）",
     "placeholderDefault": "メッセージを入力...",
     "disabled": "入力無効",
     "attachFiles": "ファイルを添付",

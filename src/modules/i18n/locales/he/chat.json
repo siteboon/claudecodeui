@@ -124,7 +124,7 @@
     "loading": "טוען…"
   },
   "input": {
-    "placeholder": "/ לפקודות, @ לקבצים, או כל שאלה ל-{{provider}}…",
+    "placeholder": "שאלו את {{provider}}… (/ לפקודות, @ לקבצים)",
     "placeholderDefault": "הקלדת הודעה…",
     "disabled": "הקלט מושבת",
     "attachFiles": "צירוף קבצים",

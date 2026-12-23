@@ -124,7 +124,7 @@
     "technicalDetails": "Technische Details"
   },
   "input": {
-    "placeholder": "/ für Befehle, @ für Dateien eingeben oder {{provider}} etwas fragen...",
+    "placeholder": "Frag {{provider}}… (/ Befehle, @ Dateien)",
     "placeholderDefault": "Nachricht eingeben...",
     "disabled": "Eingabe deaktiviert",
     "attachFiles": "Dateien anhängen",

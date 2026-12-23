@@ -146,7 +146,7 @@
     "loading": "Carregando…"
   },
   "input": {
-    "placeholder": "Digite / para comandos, @ para arquivos, ou pergunte ao {{provider}} qualquer coisa...",
+    "placeholder": "Pergunte ao {{provider}}… (/ comandos, @ arquivos)",
     "placeholderDefault": "Digite sua mensagem...",
     "disabled": "Entrada desabilitada",
     "attachFiles": "Anexar arquivos",
