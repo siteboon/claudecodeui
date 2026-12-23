@@ -233,6 +233,37 @@ test('OpenCode discovers only models available through connected providers', asy
   );
 });
 
+test('OpenCode keeps keyless Zen models next to a configured custom provider', async () => {
+  // Zen serves its free models without a login, so `opencode models` lists them
+  // even on an install whose only configured provider is a local server.
+  // Filtering the listing by connected providers hid every Zen model.
+  await withOpenCodeHome(
+    async (homeDir) => {
+      await writeOpenCodeConfigFile(
+        homeDir,
+        'opencode.json',
+        JSON.stringify({ provider: { local: { options: { baseURL: 'http://127.0.0.1:11434/v1' } } } }),
+      );
+    },
+    async (adapter) => {
+      const catalog = await adapter.getSupportedModels();
+
+      assert.deepEqual(catalog.OPTIONS.map((option) => option.value), [
+        'opencode/big-pickle',
+        'opencode/not-in-catalog-free',
+        'local/llama',
+      ]);
+      assert.equal(catalog.DEFAULT, 'local/llama');
+    },
+    async () => [
+      'opencode/big-pickle',
+      'opencode/not-in-catalog-free',
+      'opencode/gpt-5.6-terra',
+      'local/llama',
+    ],
+  );
+});
+
 test('OpenCode uses discovered GitHub Copilot models and never falls back to foreign providers', async () => {
   await withOpenCodeHome(
     (homeDir) => writeOpenCodeAuth(homeDir, { 'github-copilot': { type: 'oauth' } }),
