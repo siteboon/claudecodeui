@@ -325,12 +325,12 @@ for (const [label, input, token] of [
   });
 }
 
-test('startCloneProject leaves the credential helper unset when no token was given', async () => {
+test('startCloneProject preserves the existing Git config when no token was given', async () => {
   const { cloneUrl, environment } = await captureSpawnCall({});
 
   assert.equal(cloneUrl, 'https://github.com/example/repo.git');
   assert.equal(environment.GIT_TERMINAL_PROMPT, '0');
-  assert.equal(environment.GIT_CONFIG_COUNT, undefined);
+  assert.equal(environment.GIT_CONFIG_COUNT, process.env.GIT_CONFIG_COUNT);
   assert.equal(environment.CLOUDCLI_GITHUB_TOKEN, undefined);
 });
 
@@ -557,3 +557,182 @@ test('startCloneProject offers the GitHub token to no host but github.com', asyn
   }
 });
 
+
+test('startCloneProject clones multiple repositories sequentially and registers the parent workspace', async () => {
+  const spawned: Array<{ url: string; clonePath: string }> = [];
+  const registered: Array<{ projectPath: string; customName: string }> = [];
+  const progressMessages: string[] = [];
+  let completedPayload: { project: Record<string, unknown>; message: string } | null = null;
+
+  const operation = await startCloneProject(
+    {
+      workspacePath: '/workspace/root',
+      githubUrls: [
+        'https://github.com/example/frontend.git',
+        'https://github.com/example/backend.git',
+      ],
+      userId: 1,
+    },
+    {
+      onProgress: (message) => {
+        progressMessages.push(message);
+      },
+      onComplete: (payload) => {
+        completedPayload = payload;
+      },
+    },
+    buildDependencies({
+      spawnGitClone: (url, clonePath) => {
+        spawned.push({ url, clonePath });
+        const proc = createMockGitProcess();
+        queueMicrotask(() => {
+          proc.emit('close', 0);
+        });
+        return proc;
+      },
+      registerProject: async (projectPath, customName) => {
+        registered.push({ projectPath, customName });
+        return { project: { projectId: 'multi-project-1' } };
+      },
+    }),
+  );
+
+  await operation.waitForCompletion;
+
+  assert.deepEqual(spawned, [
+    { url: 'https://github.com/example/frontend.git', clonePath: path.join('/workspace/root', 'frontend') },
+    { url: 'https://github.com/example/backend.git', clonePath: path.join('/workspace/root', 'backend') },
+  ]);
+  assert.deepEqual(registered, [
+    { projectPath: '/workspace/root', customName: 'root' },
+  ]);
+  assert.ok(progressMessages.some((msg) => msg.includes("[1/2] Cloning into 'frontend'...")));
+  assert.ok(progressMessages.some((msg) => msg.includes("[2/2] Cloning into 'backend'...")));
+  assert.deepEqual(completedPayload, {
+    project: { projectId: 'multi-project-1' },
+    message: '2 repositories cloned successfully',
+  });
+});
+
+test('startCloneProject preserves a destination created during an earlier clone and cleans up cloned repositories', async () => {
+  const existingPaths = new Set<string>();
+  const removedPaths: string[] = [];
+
+  const operation = await startCloneProject(
+    {
+      workspacePath: '/workspace/root',
+      githubUrls: [
+        'https://github.com/example/frontend.git',
+        'https://github.com/example/backend.git',
+      ],
+      userId: 1,
+    },
+    {
+      onProgress: () => undefined,
+      onComplete: () => undefined,
+    },
+    buildDependencies({
+      pathExists: async (targetPath) => existingPaths.has(targetPath),
+      removePath: async (targetPath) => {
+        removedPaths.push(targetPath);
+        existingPaths.delete(targetPath);
+      },
+      spawnGitClone: (_url, clonePath) => {
+        existingPaths.add(clonePath);
+        existingPaths.add(path.join('/workspace/root', 'backend'));
+        const proc = createMockGitProcess();
+        queueMicrotask(() => {
+          proc.emit('close', 0);
+        });
+        return proc;
+      },
+    }),
+  );
+
+  await assert.rejects(operation.waitForCompletion, (error: unknown) => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.code, 'CLONE_TARGET_ALREADY_EXISTS');
+    assert.equal(error.statusCode, 409);
+    return true;
+  });
+
+  assert.deepEqual(removedPaths, [path.join('/workspace/root', 'frontend')]);
+  assert.equal(existingPaths.has(path.join('/workspace/root', 'frontend')), false);
+  assert.equal(existingPaths.has(path.join('/workspace/root', 'backend')), true);
+});
+
+test('startCloneProject rejects duplicate repository names in a multi-repo request before spawning git', async () => {
+  await assert.rejects(
+    async () =>
+      startCloneProject(
+        {
+          workspacePath: '/workspace/root',
+          githubUrls: [
+            'https://github.com/org-a/app.git',
+            'https://github.com/org-b/app.git',
+          ],
+          userId: 1,
+        },
+        {
+          onProgress: () => undefined,
+          onComplete: () => undefined,
+        },
+        buildDependencies(),
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'DUPLICATE_CLONE_TARGET');
+      return true;
+    },
+  );
+});
+
+test('startCloneProject cleans up earlier cloned repositories if a subsequent repo fails', async () => {
+  const removedPaths: string[] = [];
+  let cloneIndex = 0;
+
+  const operation = await startCloneProject(
+    {
+      workspacePath: '/workspace/root',
+      githubUrls: [
+        'https://github.com/example/frontend.git',
+        'https://github.com/example/backend.git',
+      ],
+      userId: 1,
+    },
+    {
+      onProgress: () => undefined,
+      onComplete: () => undefined,
+    },
+    buildDependencies({
+      removePath: async (targetPath) => {
+        removedPaths.push(targetPath);
+      },
+      spawnGitClone: () => {
+        const currentIndex = cloneIndex;
+        cloneIndex += 1;
+        const proc = createMockGitProcess();
+        queueMicrotask(() => {
+          if (currentIndex === 0) {
+            proc.emit('close', 0);
+          } else {
+            proc.stderr.write('fatal: Repository not found.');
+            proc.emit('close', 128);
+          }
+        });
+        return proc;
+      },
+    }),
+  );
+
+  await assert.rejects(operation.waitForCompletion, (error: unknown) => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.code, 'GIT_CLONE_FAILED');
+    return true;
+  });
+
+  assert.deepEqual(removedPaths, [
+    path.join('/workspace/root', 'frontend'),
+    path.join('/workspace/root', 'backend'),
+  ]);
+});

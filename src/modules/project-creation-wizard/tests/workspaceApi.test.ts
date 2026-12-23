@@ -122,3 +122,37 @@ test('cloneWorkspaceWithProgress rejects with the server error and never opens a
   );
   assert.equal(FakeEventSource.opened.length, 0);
 });
+
+test('cloneWorkspaceWithProgress sends githubUrls array when cloning multiple repositories', async () => {
+  respondToStart(200, { cloneId: 'clone-multi' });
+
+  const pending = cloneWorkspaceWithProgress(
+    {
+      workspacePath: '/workspace/root',
+      githubUrls: [
+        'https://github.com/example/frontend.git',
+        '  https://github.com/example/backend.git  ',
+        '',
+      ],
+      tokenMode: 'stored',
+      selectedGithubToken: '',
+      newGithubToken: '',
+    },
+    { onProgress: () => undefined },
+  );
+
+  await vi.waitFor(() => assert.equal(FakeEventSource.opened.length, 1));
+
+  assert.deepEqual(JSON.parse(String(requests[0]?.init?.body)), {
+    path: '/workspace/root',
+    githubUrls: [
+      'https://github.com/example/frontend.git',
+      'https://github.com/example/backend.git',
+    ],
+    githubTokenId: null,
+    newGithubToken: null,
+  });
+
+  FakeEventSource.opened[0]!.emit({ type: 'complete', project: { projectId: 'multi-1' } });
+  assert.deepEqual(await pending, { projectId: 'multi-1' });
+});
