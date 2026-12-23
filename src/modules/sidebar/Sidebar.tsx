@@ -88,6 +88,7 @@ function Sidebar({
     initialSessionsLoaded,
     currentTime,
     isRefreshing,
+    moveProject,
     searchFilter,
     searchMode,
     setSearchMode,
@@ -196,6 +197,7 @@ function Sidebar({
   );
 
   const projectListProps: SidebarProjectListProps = {
+    onMoveProject: moveProject,
     projects,
     filteredProjects,
     selectedProject,
