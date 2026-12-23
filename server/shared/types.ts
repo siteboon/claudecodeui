@@ -1727,11 +1727,39 @@ export type FileTreeLogger = {
 };
 
 /**
+ * Outcome of asking the host to open a directory in its file manager.
+ *
+ * `confirmed` is true when the launcher reported a clean exit before the
+ * deadline (or, on Windows, spawned successfully). It is false when the
+ * launcher was still running at the deadline: the request has to end so the
+ * caller is not left waiting, but a launcher that has not exited has not proven
+ * that it opened anything, so callers must not present that as a confirmed
+ * success.
+ */
+export type FileTreeDirectoryOpenResult = {
+  confirmed: boolean;
+};
+
+/**
+ * Host-shell boundary used to open a folder in the operating system's file
+ * manager.
+ *
+ * Production delegates to the platform command that opens the folder (Explorer
+ * on Windows, Finder on macOS, the desktop file manager on Linux). The file
+ * manager that opens belongs to the server host, so the action is only
+ * meaningful when the browser and server run on the same computer. Unit tests
+ * record the requested path instead of launching a shell.
+ */
+export type FileTreeFileManager = {
+  openDirectory(targetPath: string): Promise<FileTreeDirectoryOpenResult>;
+};
+
+/**
  * Required production dependencies for the File Tree application service.
  *
  * Filesystem, project lookup, workspace policy, MIME detection, concurrency,
- * and logging are all explicit so service construction has no hidden process,
- * repository, or machine-wide defaults.
+ * file-manager access, and logging are all explicit so service construction has
+ * no hidden process, repository, or machine-wide defaults.
  */
 export type FileTreeServiceDependencies = {
   fileSystem: FileTreeFileSystem;
@@ -1739,6 +1767,7 @@ export type FileTreeServiceDependencies = {
   workspace: FileTreeWorkspaceGateway;
   resolveMimeType(filePath: string): string;
   fileSystemConcurrency: number;
+  fileManager: FileTreeFileManager;
   logger: FileTreeLogger;
 };
 
@@ -1757,6 +1786,12 @@ export type FileTreeServices = {
   createWorkspaceFolder(folderPath: string): Promise<{ success: true; path: string }>;
   readTextFile(projectId: string, filePath: string): Promise<{ content: string; path: string }>;
   openFile(projectId: string, filePath: string): Promise<{ contentType: string; stream: Readable }>;
+  /**
+   * Opens the project's root folder in the server host's file manager.
+   * `confirmed` is false when the launcher had not exited by the deadline, so
+   * the caller can report the unconfirmed launch instead of claiming success.
+   */
+  openProjectDirectory(projectId: string): Promise<{ success: true; path: string; confirmed: boolean }>;
   saveTextFile(projectId: string, filePath: string, content: string): Promise<{
     success: true;
     path: string;

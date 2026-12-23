@@ -130,6 +130,12 @@ export function createFileTreeRouter(
     response.json(await services.readTextFile(readProjectId(request), filePath));
   }, logger));
 
+  // Opens the project's root folder in the host file manager. Used by the
+  // sidebar's project row, which is about the project itself rather than a file.
+  router.post('/projects/:projectId/open-directory', createRouteHandler(async (request, response) => {
+    response.json(await services.openProjectDirectory(readProjectId(request)));
+  }, logger));
+
   router.get('/projects/:projectId/files/content', createRouteHandler(async (request, response) => {
     const filePath = readRequiredString(request.query.path, 'path', 'Invalid file path');
     const file = await services.openFile(readProjectId(request), filePath);

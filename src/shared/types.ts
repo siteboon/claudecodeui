@@ -1726,6 +1726,8 @@ export type SidebarProjectListProps = SessionRowActions & {
   onStartEditingProject: (project: Project) => void;
   onCancelEditingProject: () => void;
   onSaveProjectName: (projectId: string, nextName: string) => void;
+  /** Opens the project's root folder in the file manager of the machine running CloudCLI. */
+  onOpenProjectDirectory: (projectId: string) => void;
   onDeleteProject: (project: Project) => void;
   onSessionSelect: (session: SessionWithProvider, projectName: string) => void;
   onNewSession: (project: Project) => void;
