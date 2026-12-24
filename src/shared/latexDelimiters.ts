@@ -16,7 +16,9 @@
  *
  * Code is never rewritten: fenced blocks, indented blocks and inline code spans
  * are masked out before any delimiter is matched, so LaTeX quoted as an example
- * stays literal.
+ * stays literal. Neither is math that is already written with `$$`: a `\(`
+ * inside it (`$$\text{\(x\)}$$`) belongs to that formula, and rewriting it
+ * would put a `$$` in the middle and break the formula in two.
  */
 
 /** An opening or closing code fence, per CommonMark: up to 3 spaces of indent. */
@@ -59,7 +61,8 @@ type DelimiterEdit = { start: number; end: number; value: string };
 
 /**
  * Used by chat's <Markdown> on every message body, after
- * normalizeInlineCodeFences has settled the code spans this reads.
+ * normalizeInlineCodeFences has settled the code spans this reads, and by the
+ * code-editor module's MarkdownPreview on the file it previews.
  */
 export function normalizeLatexDelimiters(text: string): string {
   if (!text || typeof text !== 'string' || !LATEX_OPENER_PATTERN.test(text)) {
@@ -67,7 +70,7 @@ export function normalizeLatexDelimiters(text: string): string {
   }
   try {
     const codeMask = buildCodeMask(text);
-    const edits = planDelimiterEdits(text, codeMask);
+    const edits = planDelimiterEdits(text, codeMask, buildDollarMathMask(text, codeMask));
     if (edits.length === 0) {
       return text;
     }
@@ -188,12 +191,54 @@ function findBacktickRun(text: string, from: number, length: number, mask: Uint8
   return -1;
 }
 
-/** Pairs the delimiters left outside code and turns each pair into `$$` edits. */
-function planDelimiterEdits(text: string, mask: Uint8Array): DelimiterEdit[] {
+/**
+ * Marks every `$$…$$` formula the text already holds, so no delimiter inside
+ * one is rewritten. Returns null when there is none, which is most messages.
+ *
+ * A `$$` that starts its line opens a display block, which runs to the next
+ * `$$` or, left open, to the end. Any other `$$` opens inline math, which has
+ * to close inside its paragraph; one that does not is ordinary text.
+ */
+function buildDollarMathMask(text: string, codeMask: Uint8Array): Uint8Array | null {
+  let mathMask: Uint8Array | null = null;
+  let from = 0;
+  for (;;) {
+    const open = nextDollarRun(text, from, codeMask);
+    if (open < 0) {
+      return mathMask;
+    }
+    const close = nextDollarRun(text, open + 2, codeMask);
+    const isDisplayBlock = startsLine(text, open);
+    if (close < 0 && !isDisplayBlock) {
+      return mathMask;
+    }
+    if (!isDisplayBlock && BLANK_LINE_PATTERN.test(text.slice(open + 2, close))) {
+      // Not a pair: the second `$$` may open a formula of its own.
+      from = open + 2;
+      continue;
+    }
+    const end = close < 0 ? text.length : close + 2;
+    mathMask ??= new Uint8Array(text.length);
+    mathMask.fill(1, open, end);
+    from = end;
+  }
+}
+
+/** The next `$$` outside code at or after `from`, or -1. */
+function nextDollarRun(text: string, from: number, codeMask: Uint8Array): number {
+  let index = text.indexOf('$$', from);
+  while (index >= 0 && codeMask[index]) {
+    index = text.indexOf('$$', index + 2);
+  }
+  return index;
+}
+
+/** Pairs the delimiters left outside code and existing math, and turns each pair into `$$` edits. */
+function planDelimiterEdits(text: string, mask: Uint8Array, mathMask: Uint8Array | null): DelimiterEdit[] {
   const delimiters: LatexDelimiter[] = [];
   LATEX_DELIMITER_PATTERN.lastIndex = 0;
   for (let match = LATEX_DELIMITER_PATTERN.exec(text); match; match = LATEX_DELIMITER_PATTERN.exec(text)) {
-    if (match[0] !== '\\\\' && !mask[match.index]) {
+    if (match[0] !== '\\\\' && !mask[match.index] && !mathMask?.[match.index]) {
       delimiters.push({ index: match.index, bracket: match[0][1] as LatexDelimiter['bracket'] });
     }
   }

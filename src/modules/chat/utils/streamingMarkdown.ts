@@ -20,7 +20,7 @@
 import {
   LATEX_DISPLAY_CLOSE_PATTERN,
   LATEX_DISPLAY_OPEN_PATTERN,
-} from '@/modules/chat/utils/latexDelimiters';
+} from '@/shared/latexDelimiters';
 
 /** An opening or closing code fence, per CommonMark: up to 3 spaces of indent. */
 const FENCE_PATTERN = /^ {0,3}(`{3,}|~{3,})/;

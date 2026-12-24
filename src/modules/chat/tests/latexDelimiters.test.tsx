@@ -5,7 +5,7 @@ import { test, vi } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { normalizeLatexDelimiters } from '@/modules/chat/utils/latexDelimiters';
+import { normalizeLatexDelimiters } from '@/shared/latexDelimiters';
 import { splitStreamingMarkdown } from '@/modules/chat/utils/streamingMarkdown';
 
 /**
@@ -84,6 +84,35 @@ test('dollar amounts and $$ math keep the behaviour singleDollarTextMath was tur
 
   const displayDollars = renderChatMarkdown('Energy:\n\n$$\nE = mc^2\n$$\n');
   assert.equal(displayDollars.querySelectorAll('.katex-display').length, 1);
+});
+
+test('TeX delimiters inside math already written with $$ are left alone', () => {
+  // Rewritten, the inner pair would put a `$$` in the middle of the formula
+  // and split it in two, each half an error.
+  const inline = String.raw`Inline $$\text{\(x\)}$$ after.`;
+  assert.equal(normalizeLatexDelimiters(inline), inline);
+  const display = ['$$', String.raw`\text{\(x\)} + \text{\[y\]}`, '$$'].join('\n');
+  assert.equal(normalizeLatexDelimiters(display), display);
+  // A display block that is still streaming in has no closing fence yet.
+  const open = ['$$', String.raw`\text{\(x\)}`].join('\n');
+  assert.equal(normalizeLatexDelimiters(open), open);
+
+  // A pair outside the formula is still rewritten, before it and after it.
+  assert.equal(
+    normalizeLatexDelimiters(String.raw`\(a\) and $$\text{\(x\)}$$ and \(b\)`),
+    String.raw`$$ a $$ and $$\text{\(x\)}$$ and $$ b $$`,
+  );
+  // Two `$$` in different paragraphs are not a formula, so nothing is held back.
+  assert.equal(
+    normalizeLatexDelimiters(String.raw`costs $$ here` + '\n\n' + String.raw`\(a\) and $$ there`),
+    String.raw`costs $$ here` + '\n\n' + String.raw`$$ a $$ and $$ there`,
+  );
+  // `$$` shown as code is not math either.
+  assert.equal(normalizeLatexDelimiters('use `$$` then ' + String.raw`\(a\)` + ' and `$$`'), 'use `$$` then $$ a $$ and `$$`');
+
+  const rendered = renderChatMarkdown(inline);
+  assert.equal(rendered.querySelectorAll('.katex-error').length, 0);
+  assert.equal(rendered.querySelectorAll('.katex').length, 1);
 });
 
 test('an escaped backslash does not open math and an unmatched opener stays text', () => {
