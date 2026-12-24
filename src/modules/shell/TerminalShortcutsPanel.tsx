@@ -1,6 +1,8 @@
 import { type MutableRefObject, useCallback, useState } from 'react';
 import {
   Clipboard,
+  CornerDownLeft,
+  X,
   ArrowDownToLine,
   ArrowUp,
   ArrowDown,
@@ -63,6 +65,14 @@ export default function TerminalShortcutsPanel({
   const { t } = useTranslation('settings');
   const [ctrlActive, setCtrlActive] = useState(false);
   const [altActive, setAltActive] = useState(false);
+  // Whether the paste field is shown. A browser can refuse to hand the
+  // clipboard to the page: there is no Clipboard API on plain HTTP, and a
+  // phone asks first and the answer can be no. The field is then the place
+  // where the system's own Paste can put the text.
+  const [pasteFieldOpen, setPasteFieldOpen] = useState(false);
+  // Text that reached the paste field without a paste event (a keyboard's
+  // clipboard strip types it in), kept until Send passes it to the terminal.
+  const [pasteFieldText, setPasteFieldText] = useState('');
 
   const sendInput = useCallback(
     (data: string) => {
@@ -77,6 +87,8 @@ export default function TerminalShortcutsPanel({
 
   const pasteFromClipboard = useCallback(async () => {
     if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+      // The button used to do nothing here, with no word of why.
+      setPasteFieldOpen(true);
       return;
     }
 
@@ -88,9 +100,27 @@ export default function TerminalShortcutsPanel({
         terminalRef.current?.paste(text);
       }
     } catch {
-      // Ignore clipboard permission errors.
+      // The browser refused the read, or the prompt it showed was dismissed.
+      setPasteFieldOpen(true);
     }
   }, [terminalRef]);
+
+  const closePasteField = useCallback(() => {
+    setPasteFieldOpen(false);
+    setPasteFieldText('');
+  }, []);
+
+  const sendPastedText = useCallback(
+    (text: string) => {
+      if (text.length > 0) {
+        terminalRef.current?.paste(text);
+      }
+      closePasteField();
+      // Back to the terminal, so typing goes on where it was.
+      terminalRef.current?.focus();
+    },
+    [closePasteField, terminalRef],
+  );
 
   const handleKeyPress = useCallback(
     (seq: string) => {
@@ -113,6 +143,47 @@ export default function TerminalShortcutsPanel({
 
   return (
     <div className={`pointer-events-none fixed inset-x-0 ${bottomOffset} z-20 px-2 md:hidden`}>
+      {pasteFieldOpen && (
+        <div className="pointer-events-auto mb-1 flex items-center gap-1 rounded-lg border border-border bg-card/95 px-1.5 py-1.5 shadow-lg backdrop-blur-sm">
+          <textarea
+            autoFocus
+            rows={1}
+            value={pasteFieldText}
+            onChange={(event) => setPasteFieldText(event.target.value)}
+            onPaste={(event) => {
+              const text = event.clipboardData.getData('text');
+              if (text.length > 0) {
+                // Straight to the terminal: no second tap after Paste.
+                event.preventDefault();
+                sendPastedText(text);
+              }
+            }}
+            placeholder={t('terminalShortcuts.pasteField')}
+            aria-label={t('terminalShortcuts.pasteField')}
+            // 16px keeps iOS from zooming the page when the field takes focus.
+            className="min-w-0 flex-1 resize-none rounded-md border border-border bg-background px-2 py-1.5 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+          <button
+            type="button"
+            onClick={() => sendPastedText(pasteFieldText)}
+            disabled={!isConnected || pasteFieldText.length === 0}
+            className={ICON_BTN}
+            title={t('terminalShortcuts.pasteSend')}
+            aria-label={t('terminalShortcuts.pasteSend')}
+          >
+            <CornerDownLeft className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={closePasteField}
+            className={ICON_BTN}
+            title={t('terminalShortcuts.pasteClose')}
+            aria-label={t('terminalShortcuts.pasteClose')}
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
       <div className="pointer-events-auto flex items-center gap-1 overflow-x-auto rounded-lg border border-border bg-card/95 px-1.5 py-1.5 shadow-lg backdrop-blur-sm [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <button
           type="button"

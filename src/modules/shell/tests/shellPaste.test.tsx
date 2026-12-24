@@ -131,8 +131,7 @@ describe('pasting with the keyboard', () => {
 });
 
 describe('the Paste button of the mobile key bar', () => {
-  it('sends several lines as one paste too', async () => {
-    setClipboard(async () => PASTED);
+  const openPanel = async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const terminal = new Terminal({ allowProposedApi: true });
@@ -149,10 +148,72 @@ describe('the Paste button of the mobile key bar', () => {
         isConnected
       />,
     );
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
-    });
+    return { socket };
+  };
+
+  const tapPaste = () => act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
+  });
+
+  const pasteField = () => screen.queryByRole('textbox', { name: 'Press and hold here, then choose Paste' });
+
+  it('sends several lines as one paste too', async () => {
+    setClipboard(async () => PASTED);
+    const { socket } = await openPanel();
+
+    await tapPaste();
 
     expect(socket.inputs()).toEqual([AS_ONE_PASTE]);
+    expect(pasteField()).toBeNull();
+  });
+
+  // #2073: on a phone the button did nothing at all in these two cases.
+  it('opens a field for the system Paste when the page cannot read the clipboard', async () => {
+    // A page served over plain HTTP has no navigator.clipboard.
+    setClipboard(null);
+    const { socket } = await openPanel();
+
+    await tapPaste();
+
+    const field = pasteField();
+    expect(field).not.toBeNull();
+    expect(socket.inputs()).toEqual([]);
+
+    // The Paste the phone offers after a long press on the field.
+    fireEvent.paste(field!, { clipboardData: { getData: () => PASTED } });
+
+    expect(socket.inputs()).toEqual([AS_ONE_PASTE]);
+    expect(pasteField()).toBeNull();
+  });
+
+  it('opens the field when the browser refuses the read', async () => {
+    // What a dismissed permission prompt on a phone ends in.
+    setClipboard(() => Promise.reject(new DOMException('Read permission denied.', 'NotAllowedError')));
+    await openPanel();
+
+    await tapPaste();
+
+    expect(pasteField()).not.toBeNull();
+  });
+
+  it('sends text a keyboard typed into the field, and closes without sending on Close', async () => {
+    setClipboard(null);
+    const { socket } = await openPanel();
+
+    // A keyboard's clipboard strip inserts the text with no paste event.
+    await tapPaste();
+    expect((screen.getByRole('button', { name: 'Send to the terminal' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(pasteField()!, { target: { value: PASTED } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send to the terminal' }));
+
+    expect(socket.inputs()).toEqual([AS_ONE_PASTE]);
+    expect(pasteField()).toBeNull();
+
+    await tapPaste();
+    fireEvent.change(pasteField()!, { target: { value: 'not wanted' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    expect(socket.inputs()).toEqual([AS_ONE_PASTE]);
+    expect(pasteField()).toBeNull();
   });
 });

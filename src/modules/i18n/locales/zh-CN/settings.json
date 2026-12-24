@@ -117,6 +117,9 @@
     "arrowUp": "上箭头",
     "arrowDown": "下箭头",
     "scrollDown": "滚动到底部",
+    "pasteField": "长按此处，然后选择“粘贴”",
+    "pasteSend": "发送到终端",
+    "pasteClose": "关闭",
     "handle": {
       "closePanel": "关闭快捷键面板",
       "openPanel": "打开快捷键面板"
