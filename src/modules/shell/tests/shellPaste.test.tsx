@@ -1,4 +1,4 @@
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import type { MutableRefObject } from 'react';
 import type { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
@@ -131,8 +131,7 @@ describe('pasting with the keyboard', () => {
 });
 
 describe('the Paste button of the mobile key bar', () => {
-  it('sends several lines as one paste too', async () => {
-    setClipboard(async () => PASTED);
+  const openPanel = async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const terminal = new Terminal({ allowProposedApi: true });
@@ -142,17 +141,105 @@ describe('the Paste button of the mobile key bar', () => {
     const socket = new FakeSocket();
     terminal.onData((data) => socket.send(JSON.stringify({ type: 'input', data })));
 
-    render(
+    const panel = (isConnected: boolean) => (
       <TerminalShortcutsPanel
         wsRef={{ current: socket as unknown as WebSocket }}
         terminalRef={{ current: terminal }}
-        isConnected
-      />,
+        isConnected={isConnected}
+      />
     );
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
-    });
+    const view = render(panel(true));
+    return { socket, setConnected: (isConnected: boolean) => view.rerender(panel(isConnected)) };
+  };
+
+  const tapPaste = () => act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
+  });
+
+  const pasteField = () => screen.queryByRole('textbox', { name: 'Press and hold here, then choose Paste' });
+
+  it('sends several lines as one paste too', async () => {
+    setClipboard(async () => PASTED);
+    const { socket } = await openPanel();
+
+    await tapPaste();
 
     expect(socket.inputs()).toEqual([AS_ONE_PASTE]);
+    expect(pasteField()).toBeNull();
+  });
+
+  // #2073: on a phone the button did nothing at all in these two cases.
+  it('opens a field for the system Paste when the page cannot read the clipboard', async () => {
+    // A page served over plain HTTP has no navigator.clipboard.
+    setClipboard(null);
+    const { socket } = await openPanel();
+
+    await tapPaste();
+
+    const field = pasteField();
+    expect(field).not.toBeNull();
+    expect(socket.inputs()).toEqual([]);
+
+    // The Paste the phone offers after a long press on the field.
+    fireEvent.paste(field!, { clipboardData: { getData: () => PASTED } });
+
+    expect(socket.inputs()).toEqual([AS_ONE_PASTE]);
+    expect(pasteField()).toBeNull();
+  });
+
+  it('opens the field when the browser refuses the read', async () => {
+    // What a dismissed permission prompt on a phone ends in.
+    setClipboard(() => Promise.reject(new DOMException('Read permission denied.', 'NotAllowedError')));
+    await openPanel();
+
+    await tapPaste();
+
+    expect(pasteField()).not.toBeNull();
+  });
+
+  it('keeps pasted text in the field while the shell is disconnected', async () => {
+    setClipboard(null);
+    const { socket, setConnected } = await openPanel();
+    await tapPaste();
+
+    // The connection drops with the field open.
+    setConnected(false);
+    const paste = createEvent.paste(pasteField()!, { clipboardData: { getData: () => PASTED } });
+    fireEvent(pasteField()!, paste);
+
+    // Left to the browser, which puts the text into the field; nothing is
+    // handed to a terminal that could only drop it.
+    expect(paste.defaultPrevented).toBe(false);
+    expect(socket.inputs()).toEqual([]);
+    expect(pasteField()).not.toBeNull();
+    expect((screen.getByRole('button', { name: 'Send to the terminal' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // What the browser's own paste leaves in the field, sent once connected again.
+    fireEvent.change(pasteField()!, { target: { value: PASTED } });
+    setConnected(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Send to the terminal' }));
+
+    expect(socket.inputs()).toEqual([AS_ONE_PASTE]);
+  });
+
+  it('sends text a keyboard typed into the field, and closes without sending on Close', async () => {
+    setClipboard(null);
+    const { socket } = await openPanel();
+
+    // A keyboard's clipboard strip inserts the text with no paste event.
+    await tapPaste();
+    expect((screen.getByRole('button', { name: 'Send to the terminal' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(pasteField()!, { target: { value: PASTED } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send to the terminal' }));
+
+    expect(socket.inputs()).toEqual([AS_ONE_PASTE]);
+    expect(pasteField()).toBeNull();
+
+    await tapPaste();
+    fireEvent.change(pasteField()!, { target: { value: 'not wanted' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    expect(socket.inputs()).toEqual([AS_ONE_PASTE]);
+    expect(pasteField()).toBeNull();
   });
 });
