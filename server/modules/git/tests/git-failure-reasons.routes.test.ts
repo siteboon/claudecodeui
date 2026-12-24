@@ -110,6 +110,12 @@ const cases: { name: string; route: string; git: string; answer: GitAnswer; erro
     error: 'Branches have diverged', details: /Merge or rebase/,
   },
   {
+    name: 'pull whose remote mentions a conflict is not taken for a conflict',
+    route: 'pull', git: 'pull',
+    answer: { stderr: 'remote: CONFLICT policy: see the wiki\nfatal: Need to specify how to reconcile divergent branches.\n' },
+    error: 'Branches have diverged', details: /Merge or rebase/,
+  },
+  {
     name: 'fetch over https without a network',
     route: 'fetch', git: 'fetch',
     answer: { stderr: "fatal: unable to access 'https://example.com/x.git/': Could not resolve host: example.com\n" },

@@ -1423,7 +1423,8 @@ router.post('/pull', async (req, res) => {
     const gitOutput = getGitErrorDetails(error);
     let details = describeGitFailure(error);
     
-    if (gitOutput.includes('CONFLICT')) {
+    // Git lists its own conflicts on stdout; stderr also carries text sent by the remote.
+    if (error.stdout?.includes('CONFLICT')) {
       errorMessage = 'Merge conflicts detected';
       // With `pull.rebase` git stops in the middle of a rebase, which a commit does not finish.
       details = gitOutput.includes('could not apply')
