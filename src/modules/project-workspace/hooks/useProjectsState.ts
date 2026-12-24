@@ -3,6 +3,7 @@ import type { NavigateFunction } from 'react-router-dom';
 
 import { api } from '@/shared/api';
 import { setProjectsForSpokenNames } from '@/shared/spokenSessionNames';
+import { NEW_SESSION_ROUTE } from '@/shared/constants';
 import type { ServerEvent,
   AppTab,
   LLMProvider,
@@ -10,6 +11,11 @@ import type { ServerEvent,
   Project,
   ProjectSession,IsSessionProcessing } from '@/shared/types';
 import { mergeProjectSelectionMetadata } from '@/modules/project-workspace/utils/projectSelectionMetadata';
+import {
+  forgetLastOpenedSession,
+  readLastOpenedSession,
+  rememberLastOpenedSession,
+} from '@/modules/project-workspace/utils/lastSession';
 import { readSelectedProvider } from '@/shared/selectedProvider';
 
 type UseProjectsStateArgs = {
@@ -19,6 +25,8 @@ type UseProjectsStateArgs = {
   subscribe: (listener: (event: ServerEvent) => void) => () => void;
   isMobile: boolean;
   isSessionProcessing: IsSessionProcessing;
+  /** True on `NEW_SESSION_ROUTE`: the user asked for a new chat, so do not reopen the last one. */
+  isNewSessionRoute?: boolean;
 };
 
 /**
@@ -402,6 +410,7 @@ export function useProjectsState({
   subscribe,
   isMobile,
   isSessionProcessing,
+  isNewSessionRoute = false,
 }: UseProjectsStateArgs) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
@@ -917,6 +926,118 @@ export function useProjectsState({
     clearSessionAttention(selectedSession?.id ?? sessionId ?? null);
   }, [clearSessionAttention, selectedSession?.id, sessionId]);
 
+  // Remember the conversation that is on screen. The root path reopens it, so a
+  // reload or a tab reopened from the background does not land on a blank new
+  // chat and turn the next message into a second session.
+  useEffect(() => {
+    const openSessionId = selectedSession?.id ?? sessionId ?? null;
+    if (!openSessionId) {
+      return;
+    }
+
+    rememberLastOpenedSession(
+      openSessionId,
+      selectedSession?.__projectId ?? selectedProject?.projectId ?? null,
+    );
+  }, [selectedProject?.projectId, selectedSession?.__projectId, selectedSession?.id, sessionId]);
+
+  // Entering `/new` from an existing conversation (browser Back, or a notification
+  // without a session id) reuses the mounted provider, so clear the selected
+  // conversation and reset chat state on entry — only on the transition into
+  // `/new`, never continuously, so first-message session allocation can bind
+  // `selectedSession` before the URL updates.
+  const wasNewSessionRouteRef = useRef(isNewSessionRoute);
+  useEffect(() => {
+    const enteredNewSessionRoute = isNewSessionRoute && !wasNewSessionRouteRef.current;
+    wasNewSessionRouteRef.current = isNewSessionRoute;
+    if (!enteredNewSessionRoute) {
+      return;
+    }
+
+    setSelectedSession(null);
+    setActiveTab('chat');
+    setNewSessionTrigger((previous) => previous + 1);
+    // `/new` is an explicit request to start fresh. Forgetting the conversation
+    // left behind here keeps a later visit to the root from reopening it. The
+    // transition guard above still lets the new chat record the session it gets
+    // allocated while the URL stays on `/new`.
+    forgetLastOpenedSession();
+  }, [isNewSessionRoute]);
+
+  /**
+   * Reopen the remembered conversation when the route names none and the user
+   * did not ask for a new chat.
+   *
+   * Runs once, after the first project fetch, because the recorded id has to be
+   * checked against the backend before navigating: project payloads are
+   * paginated, so a session missing from them is not proof that it is gone, and
+   * navigating to a deleted one would open an empty placeholder instead.
+   */
+  // 根路由的旧会话还在核实时，主区域保持加载态，避免空白输入框误建新会话。
+  const [restoreFinished, setRestoreFinished] = useState(false);
+  // 记住恢复请求即将跳转的会话，让加载提示覆盖路由切换和会话绑定之间的间隔。
+  const [restoringSessionId, setRestoringSessionId] = useState<string | null>(null);
+  const isLookingUpLastSession = !sessionId && !isNewSessionRoute && !restoreFinished;
+  const isRestoringLastSession = isLookingUpLastSession || Boolean(
+    restoringSessionId && sessionId === restoringSessionId && selectedSession?.id !== restoringSessionId,
+  );
+  useEffect(() => {
+    if (!isLookingUpLastSession || isLoadingProjects) {
+      return;
+    }
+
+    const lastSession = readLastOpenedSession();
+    if (!lastSession) {
+      setRestoreFinished(true);
+      return;
+    }
+
+    // The lookup outlives a click: if the user opens another chat or asks for a
+    // new one while it is in flight, that choice wins and this attempt must no
+    // longer redirect, nor forget the record the newer chat wrote.
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const response = await api.sessionDetails(lastSession.sessionId);
+        if (cancelled) {
+          return;
+        }
+        if (!response.ok) {
+          // Only a definitive "no such session" clears the record. A 5xx or a
+          // gateway hiccup says nothing about the session, and forgetting it
+          // here would silently disable recovery until the user opens something
+          // else. The network-error branch below already keeps the record.
+          if (response.status === 404) {
+            forgetLastOpenedSession();
+          }
+          setRestoreFinished(true);
+          return;
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error(`Error restoring the last opened session ${lastSession.sessionId}:`, error);
+          setRestoreFinished(true);
+        }
+        return;
+      }
+
+      setRestoringSessionId(lastSession.sessionId);
+      navigate(`/session/${lastSession.sessionId}`, { replace: true });
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoadingProjects, isLookingUpLastSession, navigate]);
+
+  useEffect(() => {
+    if (restoringSessionId && !isLookingUpLastSession
+      && (sessionId !== restoringSessionId || selectedSession?.id === restoringSessionId)) {
+      setRestoringSessionId(null);
+    }
+  }, [isLookingUpLastSession, restoringSessionId, selectedSession?.id, sessionId]);
+
   useEffect(() => {
     if (!sessionId) {
       return;
@@ -980,6 +1101,7 @@ export function useProjectsState({
         // `currentSessionId` and stops reading the session store).
         const fallbackProject = selectedProjectRef.current;
         if (!fallbackProject || selectedSessionRef.current?.id === sessionId) {
+          setRestoringSessionId((pending) => pending === sessionId ? null : pending);
           return;
         }
 
@@ -1051,7 +1173,8 @@ export function useProjectsState({
     (project: Project) => {
       setSelectedProject(project);
       setSelectedSession(null);
-      navigate('/');
+      forgetLastOpenedSession();
+      navigate(NEW_SESSION_ROUTE);
 
       if (isMobile) {
         setSidebarOpen(false);
@@ -1093,7 +1216,8 @@ export function useProjectsState({
       setSelectedSession(null);
       setActiveTab('chat');
       setNewSessionTrigger((previous) => previous + 1);
-      navigate('/');
+      forgetLastOpenedSession();
+      navigate(NEW_SESSION_ROUTE);
 
       if (isMobile) {
         setSidebarOpen(false);
@@ -1108,7 +1232,8 @@ export function useProjectsState({
 
       if (selectedSessionRef.current?.id === sessionIdToDelete) {
         setSelectedSession(null);
-        navigate('/');
+        forgetLastOpenedSession();
+        navigate(NEW_SESSION_ROUTE);
       }
 
       setProjects((prevProjects) =>
@@ -1270,7 +1395,8 @@ export function useProjectsState({
       if (selectedProjectRef.current?.projectId === projectId) {
         setSelectedProject(null);
         setSelectedSession(null);
-        navigate('/');
+        forgetLastOpenedSession();
+        navigate(NEW_SESSION_ROUTE);
       }
 
       setProjects((prevProjects) => prevProjects.filter((project) => project.projectId !== projectId));
@@ -1326,6 +1452,7 @@ export function useProjectsState({
     activeTab,
     sidebarOpen,
     isLoadingProjects,
+    isRestoringLastSession,
     loadingProgress,
     showSettings,
     settingsInitialTab,
