@@ -1355,30 +1355,40 @@ export async function readFileTimestamps(
  */
 export async function* readNewlineDelimitedLines(input: AsyncIterable<Buffer | string>): AsyncGenerator<string> {
   const decoder = new StringDecoder('utf8');
-  let pending = '';
+  // The pieces of the row being read, one per chunk it has arrived in so far.
+  // They are joined once, when the row ends: adding each chunk to one growing
+  // string and searching that made a row of several megabytes be copied again
+  // for every chunk, which is quadratic in the size of the row.
+  let fragments: string[] = [];
+
+  const takeLine = (lastPiece: string): string => {
+    const line = fragments.length === 0 ? lastPiece : fragments.join('') + lastPiece;
+    fragments = [];
+    // Looked for on the whole line: the `\r` of a `\r\n` can end one chunk
+    // and the `\n` start the next.
+    return line.endsWith('\r') ? line.slice(0, -1) : line;
+  };
 
   for await (const chunk of input) {
-    // Only the new text can hold the next newline, so a row of several
-    // megabytes is not searched again from its start for every chunk.
-    const searchFrom = pending.length;
-    pending += typeof chunk === 'string' ? chunk : decoder.write(chunk);
+    const text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
 
     let lineStart = 0;
-    let lineEnd = pending.indexOf('\n', searchFrom);
+    let lineEnd = text.indexOf('\n');
     while (lineEnd !== -1) {
-      const hasCarriageReturn = lineEnd > lineStart && pending.charCodeAt(lineEnd - 1) === 13;
-      yield pending.slice(lineStart, hasCarriageReturn ? lineEnd - 1 : lineEnd);
+      yield takeLine(text.slice(lineStart, lineEnd));
       lineStart = lineEnd + 1;
-      lineEnd = pending.indexOf('\n', lineStart);
+      lineEnd = text.indexOf('\n', lineStart);
     }
-    if (lineStart > 0) {
-      pending = pending.slice(lineStart);
+    if (lineStart < text.length) {
+      fragments.push(lineStart === 0 ? text : text.slice(lineStart));
     }
   }
 
-  pending += decoder.end();
-  if (pending.length > 0) {
-    yield pending.endsWith('\r') ? pending.slice(0, -1) : pending;
+  // A last line needs no newline, but nothing at all after the last newline
+  // is not a line.
+  const tail = decoder.end();
+  if (fragments.length > 0 || tail.length > 0) {
+    yield takeLine(tail);
   }
 }
 

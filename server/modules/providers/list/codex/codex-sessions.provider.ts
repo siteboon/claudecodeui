@@ -1077,82 +1077,90 @@ async function readCodexSubagentTranscript(filePath: string): Promise<CodexSubag
     return transcript;
   }
 
-  for await (const line of readNewlineDelimitedLines(fileStream)) {
-    if (!line.trim()) {
-      continue;
-    }
-
-    let entry: AnyRecord;
-    try {
-      entry = JSON.parse(line) as AnyRecord;
-    } catch {
-      continue;
-    }
-
-    const payload = readObjectRecord(entry.payload);
-    if (!payload) {
-      continue;
-    }
-
-    if (entry.type === 'session_meta') {
-      // A resumed rollout writes a second, sparser session_meta; assigning
-      // unconditionally would erase the identity the first one carried.
-      transcript.nickname = readNonEmptyString(payload.agent_nickname) ?? transcript.nickname;
-      transcript.agentPath = readNonEmptyString(payload.agent_path) ?? transcript.agentPath;
-      continue;
-    }
-
-    if (entry.type === 'turn_context') {
-      transcript.model = readNonEmptyString(payload.model) ?? transcript.model;
-      continue;
-    }
-
-    if (entry.type !== 'response_item') {
-      continue;
-    }
-
-    const timestamp = typeof entry.timestamp === 'string' ? entry.timestamp : undefined;
-
-    if (payload.type === 'message' && payload.role === 'assistant') {
-      const content = extractCodexTextContent(payload.content).trim();
-      if (content) {
-        activity.push({ kind: 'text', content, timestamp });
-      }
-      continue;
-    }
-
-    if (payload.type === 'reasoning') {
-      const summary = Array.isArray(payload.summary)
-        ? payload.summary.map((item: AnyRecord) => item?.text).filter(Boolean).join('\n')
-        : '';
-      if (summary.trim()) {
-        activity.push({ kind: 'thinking', content: summary, timestamp });
-      }
-      continue;
-    }
-
-    if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
-      const callId = readNonEmptyString(payload.call_id) ?? generateMessageId('codex-subagent-call');
-      for (const child of translateCodexToolCall(payload, callId)) {
-        const record: SubagentActivity = { ...child, timestamp };
-        activity.push(record);
-        pendingResults.set(callId, record);
-      }
-      continue;
-    }
-
-    if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
-      const callId = readNonEmptyString(payload.call_id);
-      const target = callId ? pendingResults.get(callId) : undefined;
-      if (!target) {
+  // The file can go away, or stop being readable, after it was found. That
+  // is reported by the stream while it is read, not when it is opened. The
+  // agent's panel then shows what was read so far; thrown from here, the
+  // error would empty the history of the whole parent session.
+  try {
+    for await (const line of readNewlineDelimitedLines(fileStream)) {
+      if (!line.trim()) {
         continue;
       }
-      const cleaned = cleanCodexShellOutput(extractCodexToolOutput(payload.output));
-      target.toolResult = {
-        content: cleaned.output,
-        isError: cleaned.exitCode !== undefined && cleaned.exitCode !== 0,
-      };
+
+      let entry: AnyRecord;
+      try {
+        entry = JSON.parse(line) as AnyRecord;
+      } catch {
+        continue;
+      }
+
+      const payload = readObjectRecord(entry.payload);
+      if (!payload) {
+        continue;
+      }
+
+      if (entry.type === 'session_meta') {
+        // A resumed rollout writes a second, sparser session_meta; assigning
+        // unconditionally would erase the identity the first one carried.
+        transcript.nickname = readNonEmptyString(payload.agent_nickname) ?? transcript.nickname;
+        transcript.agentPath = readNonEmptyString(payload.agent_path) ?? transcript.agentPath;
+        continue;
+      }
+
+      if (entry.type === 'turn_context') {
+        transcript.model = readNonEmptyString(payload.model) ?? transcript.model;
+        continue;
+      }
+
+      if (entry.type !== 'response_item') {
+        continue;
+      }
+
+      const timestamp = typeof entry.timestamp === 'string' ? entry.timestamp : undefined;
+
+      if (payload.type === 'message' && payload.role === 'assistant') {
+        const content = extractCodexTextContent(payload.content).trim();
+        if (content) {
+          activity.push({ kind: 'text', content, timestamp });
+        }
+        continue;
+      }
+
+      if (payload.type === 'reasoning') {
+        const summary = Array.isArray(payload.summary)
+          ? payload.summary.map((item: AnyRecord) => item?.text).filter(Boolean).join('\n')
+          : '';
+        if (summary.trim()) {
+          activity.push({ kind: 'thinking', content: summary, timestamp });
+        }
+        continue;
+      }
+
+      if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
+        const callId = readNonEmptyString(payload.call_id) ?? generateMessageId('codex-subagent-call');
+        for (const child of translateCodexToolCall(payload, callId)) {
+          const record: SubagentActivity = { ...child, timestamp };
+          activity.push(record);
+          pendingResults.set(callId, record);
+        }
+        continue;
+      }
+
+      if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
+        const callId = readNonEmptyString(payload.call_id);
+        const target = callId ? pendingResults.get(callId) : undefined;
+        if (!target) {
+          continue;
+        }
+        const cleaned = cleanCodexShellOutput(extractCodexToolOutput(payload.output));
+        target.toolResult = {
+          content: cleaned.output,
+          isError: cleaned.exitCode !== undefined && cleaned.exitCode !== 0,
+        };
+      }
     }
+  } catch (error) {
+    console.warn(`Error reading Codex subagent rollout ${filePath}:`, error instanceof Error ? error.message : String(error));
   }
 
   return transcript;

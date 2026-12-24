@@ -57,6 +57,39 @@ test('a row is put back together when the file arrives in small pieces', async (
   });
 });
 
+async function collectFromChunks(chunks: string[]): Promise<string[]> {
+  async function* feed() {
+    yield* chunks;
+  }
+  const lines: string[] = [];
+  for await (const line of readNewlineDelimitedLines(feed())) {
+    lines.push(line);
+  }
+  return lines;
+}
+
+test('a CRLF cut between two chunks still ends one line, and a lone CR at the end is dropped', async () => {
+  assert.deepEqual(await collectFromChunks(['{"a":1}\r', '\n{"b":2}\r', '\n', '{"c":3}\r']), ['{"a":1}', '{"b":2}', '{"c":3}']);
+  // Nothing after the last newline is not a line; a blank line before it is.
+  assert.deepEqual(await collectFromChunks(['one\n', '\n', 'two\n']), ['one', '', 'two']);
+  assert.deepEqual(await collectFromChunks([]), []);
+});
+
+test('a row of many megabytes that arrives in many chunks comes back whole', async () => {
+  // A tool result with an image in it is one row of this size. Each chunk used
+  // to be added to one growing string that was then searched, which copied the
+  // row again per chunk: 16 MiB took close to a second, against a few
+  // milliseconds now.
+  const chunk = 'x'.repeat(64 * 1024);
+  const chunkCount = 256;
+
+  const lines = await collectFromChunks([...Array.from({ length: chunkCount }, () => chunk), '\n{"last":true}\n']);
+
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].length, chunk.length * chunkCount);
+  assert.equal(lines[1], '{"last":true}');
+});
+
 test('a missing file is reported to the caller', async () => {
   await assert.rejects(collectLines(path.join(os.tmpdir(), 'no-such-directory', 'rows.jsonl')), { code: 'ENOENT' });
 });

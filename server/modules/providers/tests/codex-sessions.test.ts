@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -359,6 +359,54 @@ test('Codex history renders one file row per patched file, from the applied diff
       for (const edit of edits) {
         assert.equal(edit.toolResult?.isError, false, 'a successful patch must resolve its row');
       }
+    });
+  } finally {
+    restoreHomeDir();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('Codex history still loads when a spawned agent\'s transcript cannot be read', { concurrency: false, skip: process.getuid?.() === 0 ? 'root reads any file' : false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'codex-subagent-unreadable-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tempRoot);
+
+  try {
+    const providerSessionId = 'codex-parent-unreadable';
+    const agentThreadId = 'codex-agent-thread-unreadable';
+    const transcriptPath = await writeCodexTranscript(tempRoot, providerSessionId, workspacePath);
+
+    await writeFile(transcriptPath, `${[
+      JSON.stringify({ type: 'session_meta', payload: { id: providerSessionId, cwd: workspacePath } }),
+      JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'ask an agent to look' } }),
+      JSON.stringify({
+        type: 'response_item',
+        payload: { type: 'function_call', name: 'spawn_agent', call_id: 'spawn-1', arguments: JSON.stringify({ task_name: 'test_agent_1' }) },
+      }),
+      JSON.stringify({
+        type: 'event_msg',
+        payload: { type: 'sub_agent_activity', kind: 'started', event_id: 'spawn-1', agent_thread_id: agentThreadId, agent_path: '/root/test_agent_1' },
+      }),
+    ].join('\n')}\n`, 'utf8');
+
+    // Found by its name, then not readable: the error only comes while reading.
+    const agentRolloutPath = path.join(path.dirname(transcriptPath), `rollout-2026-07-07T00-00-00-${agentThreadId}.jsonl`);
+    await writeFile(agentRolloutPath, `${JSON.stringify({ type: 'session_meta', payload: { id: agentThreadId, cwd: workspacePath, thread_source: 'subagent' } })}\n`, 'utf8');
+    await chmod(agentRolloutPath, 0o000);
+
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createAppSession('app-parent-unreadable', 'codex', workspacePath);
+      sessionsDb.assignProviderSessionId('app-parent-unreadable', providerSessionId);
+      await new CodexSessionSynchronizer().synchronize();
+
+      const history = await new CodexSessionsProvider().fetchHistory('app-parent-unreadable');
+
+      assert.ok(
+        history.messages.some((message) => message.kind === 'text' && message.content === 'ask an agent to look'),
+        'the parent conversation must still be there',
+      );
+      assert.ok(history.messages.some((message) => message.kind === 'tool_use' && message.toolName === 'Task'));
     });
   } finally {
     restoreHomeDir();
