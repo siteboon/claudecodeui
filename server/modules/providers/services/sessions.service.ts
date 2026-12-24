@@ -105,20 +105,46 @@ const MAX_CLOUDCLI_SESSION_NAME_WORDS = 4;
 // Chinese, Japanese or Korean character takes two, so the limit is twenty of
 // those or forty Latin letters: about the same room on screen either way.
 const MAX_CLOUDCLI_SESSION_NAME_COLUMNS = 40;
+// What takes two columns: the East Asian wide and fullwidth ranges (with the
+// kana, Tangut and Nushu blocks beyond the basic plane), pictographs, flags
+// (a pair of regional indicators) and keycaps (a digit with U+20E3).
 const WIDE_CHARACTER_PATTERN =
-  /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{20000}-\u{3FFFD}]|\p{Extended_Pictographic}/u;
+  /[\u1100-\u115F\u2E80-\uA4CF\uA960-\uA97F\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{16FE0}-\u{18CFF}\u{1AFF0}-\u{1B2FF}\u{1F200}-\u{1F2FF}\u{20000}-\u{3FFFD}]|\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u;
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+// No name needs more of a word than this. Forty columns are at most forty
+// characters, and even a family emoji is under thirty code units.
+const MAX_MEASURED_WORD_LENGTH = 2_000;
 
-/** The characters of a text as a reader sees them, each with the columns it takes. */
-function readCharacterWidths(text: string): Array<{ character: string; columns: number }> {
-  return Array.from(graphemeSegmenter.segment(text), ({ segment }) => ({
-    character: segment,
-    columns: WIDE_CHARACTER_PATTERN.test(segment) ? 2 : 1,
-  }));
-}
+/**
+ * The start of a word that fits in `maxColumns`, cut between characters as a
+ * reader sees them, so an emoji or a flag is never split.
+ *
+ * Stops at the first character that does not fit. The first message can be
+ * megabytes of pasted text without a space, and this runs while the session is
+ * created: walking all of it, character by character, held the server up for
+ * seconds.
+ */
+function fitWordToColumns(word: string, maxColumns: number): { fitted: string; columns: number; isWhole: boolean } {
+  const isShortened = word.length > MAX_MEASURED_WORD_LENGTH;
+  const measured = isShortened ? word.slice(0, MAX_MEASURED_WORD_LENGTH) : word;
 
-function measureColumns(text: string): number {
-  return readCharacterWidths(text).reduce((total, { columns }) => total + columns, 0);
+  let columns = 0;
+  let lastCharacterStart = 0;
+  for (const { segment, index } of graphemeSegmenter.segment(measured)) {
+    const characterColumns = WIDE_CHARACTER_PATTERN.test(segment) ? 2 : 1;
+    if (columns + characterColumns > maxColumns) {
+      return { fitted: measured.slice(0, index), columns, isWhole: false };
+    }
+    columns += characterColumns;
+    lastCharacterStart = index;
+  }
+
+  if (!isShortened) {
+    return { fitted: word, columns, isWhole: true };
+  }
+  // Everything measured fits, which takes characters of a hundred code units
+  // each. The last of them may have been cut in two, so it is left off.
+  return { fitted: measured.slice(0, lastCharacterStart), columns, isWhole: false };
 }
 
 /**
@@ -132,27 +158,31 @@ function measureColumns(text: string): number {
  * than the limit is cut, with an ellipsis to say so.
  */
 function buildCloudCliSessionName(initialMessage: string): string {
-  const words = initialMessage.trim().split(/\s+/).filter(Boolean).slice(0, MAX_CLOUDCLI_SESSION_NAME_WORDS);
-  while (words.length > 1 && measureColumns(words.join(' ')) > MAX_CLOUDCLI_SESSION_NAME_COLUMNS) {
-    words.pop();
-  }
+  let name = '';
+  let columnsLeft = MAX_CLOUDCLI_SESSION_NAME_COLUMNS;
+  let wordCount = 0;
 
-  const name = words.join(' ');
-  if (measureColumns(name) <= MAX_CLOUDCLI_SESSION_NAME_COLUMNS) {
-    return name || 'Untitled Session';
-  }
+  // Only the first words are read; the rest of the message is never split up.
+  for (const [word] of initialMessage.matchAll(/\S+/g)) {
+    const separatorColumns = name ? 1 : 0;
+    const { columns, isWhole } = fitWordToColumns(word, columnsLeft - separatorColumns);
+    if (!isWhole) {
+      if (name) {
+        break;
+      }
+      // One unbroken run wider than the limit. The ellipsis takes a column itself.
+      return `${fitWordToColumns(word, MAX_CLOUDCLI_SESSION_NAME_COLUMNS - 1).fitted}…`;
+    }
 
-  // One unbroken run wider than the limit. The ellipsis takes a column itself.
-  let kept = '';
-  let columnsLeft = MAX_CLOUDCLI_SESSION_NAME_COLUMNS - 1;
-  for (const { character, columns } of readCharacterWidths(name)) {
-    if (columns > columnsLeft) {
+    name = name ? `${name} ${word}` : word;
+    columnsLeft -= separatorColumns + columns;
+    wordCount += 1;
+    if (wordCount === MAX_CLOUDCLI_SESSION_NAME_WORDS) {
       break;
     }
-    kept += character;
-    columnsLeft -= columns;
   }
-  return `${kept}…`;
+
+  return name || 'Untitled Session';
 }
 
 /**

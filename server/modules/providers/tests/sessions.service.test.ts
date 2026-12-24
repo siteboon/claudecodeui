@@ -70,11 +70,52 @@ test('a prompt written without spaces does not become the whole session name', {
     assert.ok(chinese.startsWith(chineseName.slice(0, -1)));
 
     assert.equal(nameFor('ログイン画面のバグを修正して、テストも追加してからコミットしてください'), 'ログイン画面のバグを修正して、テストも…');
-    // Twenty wide characters fit exactly, so nothing is cut and nothing is marked.
+    // Nineteen wide characters take 38 columns, so nothing is cut and nothing is marked.
     assert.equal(nameFor('帮我修复登录页面的错误并添加单元测试吧'), '帮我修复登录页面的错误并添加单元测试吧');
+    // Twenty take exactly the 40 there are, and stay whole; one more does not fit.
+    assert.equal(nameFor('错'.repeat(20)), '错'.repeat(20));
+    assert.equal(nameFor('错'.repeat(21)), `${'错'.repeat(19)}…`);
+    assert.equal(nameFor('x'.repeat(40)), 'x'.repeat(40));
+    assert.equal(nameFor('x'.repeat(41)), `${'x'.repeat(39)}…`);
 
     const stored = sessionsService.createAppSession('claude', '/tmp/session-name-project', '错'.repeat(3000));
     assert.equal(sessionsDb.getSessionById(stored.sessionId)?.custom_name, `${'错'.repeat(19)}…`);
+  });
+});
+
+test('flags, keycaps and kana beyond the basic plane count as two columns', { concurrency: false }, async () => {
+  await withIsolatedDatabase(() => {
+    // 39 letters and one of these is 41 columns, one too many for the name.
+    assert.equal(nameFor(`${'x'.repeat(39)}🇺🇸`), `${'x'.repeat(39)}…`);
+    assert.equal(nameFor(`${'x'.repeat(39)}1️⃣`), `${'x'.repeat(39)}…`);
+    assert.equal(nameFor('𛀀'.repeat(21)), `${'𛀀'.repeat(19)}…`);
+    // 38 letters and one of them is exactly 40, and fits.
+    assert.equal(nameFor(`${'x'.repeat(38)}🇺🇸`), `${'x'.repeat(38)}🇺🇸`);
+    // A flag is two code points and is never cut in half.
+    assert.equal(nameFor('🇺🇸'.repeat(30)), `${'🇺🇸'.repeat(19)}…`);
+    assert.equal(nameFor('👨‍👩‍👧'.repeat(30)), `${'👨‍👩‍👧'.repeat(19)}…`);
+  });
+});
+
+test('a first message of megabytes without a space is named without reading all of it', { concurrency: false }, async () => {
+  await withIsolatedDatabase(() => {
+    // Pasted encoded data or a minified file. Every character of it used to be
+    // walked several times while the session was created, which took seconds
+    // here and held up every other request. Now it takes a few milliseconds;
+    // the limit below is far above that and far below what it took before.
+    const word = 'a'.repeat(4 * 1024 * 1024);
+    const startedAt = performance.now();
+
+    assert.equal(nameFor(`${word} and three more`), `${'a'.repeat(39)}…`);
+    assert.equal(nameFor(`fix ${word}`), 'fix');
+    assert.ok(performance.now() - startedAt < 1_000, 'naming must not depend on the length of the message');
+
+    // A word of very long characters: what was measured may end inside one.
+    const stacked = `e${'\u0301'.repeat(150)}`;
+    const stackedName = nameFor(stacked.repeat(30));
+    assert.ok(stackedName.endsWith('…'));
+    // 13 of them are whole in the 2,000 code units that are measured; the 14th is cut and left off.
+    assert.equal(stackedName.slice(0, -1), stacked.repeat(13));
   });
 });
 
