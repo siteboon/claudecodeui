@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import '@/modules/i18n';
 import type { PendingPermissionRequest } from '@/shared/types';
@@ -75,6 +75,35 @@ describe('denying a tool with a reason', () => {
     expect(decisions.map((entry) => entry.decision.message)).toEqual([
       'User denied tool use and said: use the staging database',
     ]);
+  });
+
+  it('does not deny on the Enter that picks an IME candidate', () => {
+    const now = vi.spyOn(performance, 'now');
+    try {
+      const decisions = renderBanner([claudeRequest], 'Claude');
+      const field = screen.getByLabelText(REASON_FIELD);
+      fireEvent.change(field, { target: { value: 'ステージングを使って' } });
+
+      // Chrome and Firefox: the confirming Enter arrives while composing.
+      now.mockReturnValue(1_000);
+      fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+      expect(decisions).toEqual([]);
+
+      // Safari: the composition has ended by the time that Enter arrives.
+      fireEvent.compositionEnd(field);
+      now.mockReturnValue(1_002);
+      fireEvent.keyDown(field, { key: 'Enter' });
+      expect(decisions).toEqual([]);
+
+      // An Enter of its own, pressed afterwards, is the decision.
+      now.mockReturnValue(1_400);
+      fireEvent.keyDown(field, { key: 'Enter' });
+      expect(decisions.map((entry) => entry.decision.message)).toEqual([
+        'User denied tool use and said: ステージングを使って',
+      ]);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('keeps the plain denial when nothing was typed', () => {

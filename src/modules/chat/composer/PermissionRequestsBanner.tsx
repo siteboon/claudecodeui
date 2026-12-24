@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ShieldAlertIcon } from 'lucide-react';
 
@@ -8,7 +8,7 @@ import { getClaudeSettings } from '@/modules/chat/utils/chatStorage';
 import { getPermissionPanel, registerPermissionPanel } from '@/modules/chat/tools/configs/permissionPanelRegistry';
 import { AskUserQuestionPanel } from '@/modules/chat/tools/InteractiveRenderers/AskUserQuestionPanel';
 import { McpElicitationPanel } from '@/modules/chat/tools/InteractiveRenderers/McpElicitationPanel';
-import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
+import { MCP_ELICITATION_TOOL_NAME, SAFARI_IME_RACE_WINDOW_MS } from '@/shared/constants';
 import {
   Confirmation,
   ConfirmationAction,
@@ -64,6 +64,10 @@ function ToolPermissionRequest({
   const { t } = useTranslation();
   // What the user typed for the agent to do instead; sent with Deny only.
   const [denyReason, setDenyReason] = useState('');
+  // When the reason field last finished an IME composition. Safari ends the
+  // composition before the Enter that confirmed the candidate reaches keydown,
+  // so that Enter has to be told apart by how soon it follows.
+  const lastCompositionEndAtRef = useRef(0);
 
   const rawInput = formatToolInputForDisplay(request.input);
   const alwaysPatterns = readContextPatterns(request.context, 'always');
@@ -147,10 +151,20 @@ function ToolPermissionRequest({
           type="text"
           value={denyReason}
           onChange={(event) => setDenyReason(event.target.value)}
+          onCompositionEnd={() => {
+            lastCompositionEndAtRef.current = performance.now();
+          }}
           onKeyDown={(event) => {
+            if (event.key !== 'Enter') {
+              return;
+            }
+            // An Enter that picks an IME candidate is part of typing the
+            // reason, not the decision.
+            const confirmsCandidate = event.nativeEvent.isComposing
+              || performance.now() - lastCompositionEndAtRef.current < SAFARI_IME_RACE_WINDOW_MS;
             // Enter in the field denies with what was typed. Nothing else in a
             // prompt is typed into, so an empty Enter is left alone.
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing && denyReason.trim()) {
+            if (!confirmsCandidate && denyReason.trim()) {
               event.preventDefault();
               deny();
             }
