@@ -1,4 +1,4 @@
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import type { MutableRefObject } from 'react';
 import type { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
@@ -141,14 +141,15 @@ describe('the Paste button of the mobile key bar', () => {
     const socket = new FakeSocket();
     terminal.onData((data) => socket.send(JSON.stringify({ type: 'input', data })));
 
-    render(
+    const panel = (isConnected: boolean) => (
       <TerminalShortcutsPanel
         wsRef={{ current: socket as unknown as WebSocket }}
         terminalRef={{ current: terminal }}
-        isConnected
-      />,
+        isConnected={isConnected}
+      />
     );
-    return { socket };
+    const view = render(panel(true));
+    return { socket, setConnected: (isConnected: boolean) => view.rerender(panel(isConnected)) };
   };
 
   const tapPaste = () => act(async () => {
@@ -194,6 +195,31 @@ describe('the Paste button of the mobile key bar', () => {
     await tapPaste();
 
     expect(pasteField()).not.toBeNull();
+  });
+
+  it('keeps pasted text in the field while the shell is disconnected', async () => {
+    setClipboard(null);
+    const { socket, setConnected } = await openPanel();
+    await tapPaste();
+
+    // The connection drops with the field open.
+    setConnected(false);
+    const paste = createEvent.paste(pasteField()!, { clipboardData: { getData: () => PASTED } });
+    fireEvent(pasteField()!, paste);
+
+    // Left to the browser, which puts the text into the field; nothing is
+    // handed to a terminal that could only drop it.
+    expect(paste.defaultPrevented).toBe(false);
+    expect(socket.inputs()).toEqual([]);
+    expect(pasteField()).not.toBeNull();
+    expect((screen.getByRole('button', { name: 'Send to the terminal' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // What the browser's own paste leaves in the field, sent once connected again.
+    fireEvent.change(pasteField()!, { target: { value: PASTED } });
+    setConnected(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Send to the terminal' }));
+
+    expect(socket.inputs()).toEqual([AS_ONE_PASTE]);
   });
 
   it('sends text a keyboard typed into the field, and closes without sending on Close', async () => {

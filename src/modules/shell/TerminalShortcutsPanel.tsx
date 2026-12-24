@@ -151,6 +151,11 @@ export default function TerminalShortcutsPanel({
             value={pasteFieldText}
             onChange={(event) => setPasteFieldText(event.target.value)}
             onPaste={(event) => {
+              // Not connected: the terminal would drop the text. Left to the
+              // field, it is still there for Send once the shell is back.
+              if (!isConnected) {
+                return;
+              }
               const text = event.clipboardData.getData('text');
               if (text.length > 0) {
                 // Straight to the terminal: no second tap after Paste.
