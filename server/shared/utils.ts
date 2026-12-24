@@ -241,6 +241,19 @@ export function getGitErrorDetails(error: unknown): string {
 }
 
 /**
+ * The server's environment with git's messages in English.
+ *
+ * Used by the Git routes, the plugin git service and the agent routes for every
+ * git process whose output they match against English text, because git
+ * translates that output to the user's language. gettext reads `LANGUAGE` before
+ * `LC_ALL` and `LANG`, so those keep their values and the character encoding of
+ * git and its hooks does not change.
+ */
+export function getEnglishGitEnv(): NodeJS.ProcessEnv {
+  return { ...process.env, LANGUAGE: 'en' };
+}
+
+/**
  * Extracts a human-readable message from any thrown value.
  *
  * Used by the provider runtime service and the Claude side-question provider

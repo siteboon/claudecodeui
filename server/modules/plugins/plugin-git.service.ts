@@ -1,6 +1,6 @@
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 
-import { AppError } from '@/shared/utils.js';
+import { AppError, getEnglishGitEnv } from '@/shared/utils.js';
 
 /** What the registry was doing when git failed: an install runs `git clone`, an update `git pull`. */
 type PluginGitAction = 'install' | 'update';
@@ -159,11 +159,12 @@ function summarizeGitOutput(gitOutput: string): string | null {
  * keeps the server user's own setup (credential helpers, ~/.git-credentials,
  * GIT_ASKPASS, SSH keys and agent), but must fail instead of prompting on the
  * server's terminal: GIT_TERMINAL_PROMPT=0 for git, and on POSIX no
- * controlling terminal at all for git and the ssh it starts.
+ * controlling terminal at all for git and the ssh it starts. Its messages are
+ * in English, which the failure patterns above match.
  */
 export function getPluginGitSpawnOptions(): Pick<SpawnOptions, 'env' | 'detached'> {
   return {
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    env: { ...getEnglishGitEnv(), GIT_TERMINAL_PROMPT: '0' },
     detached: RUN_GIT_WITHOUT_TERMINAL,
   };
 }
