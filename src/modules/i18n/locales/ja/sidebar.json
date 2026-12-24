@@ -162,6 +162,10 @@
     "runningPlaceholder": "実行中のセッションを検索..."
   },
   "recent": {
+    "newSession": "新しいセッション",
+    "newSessionIn": "{{project}} で新しいセッション",
+    "newSessionChooseProject": "別のプロジェクトで新しいセッション",
+    "newSessionAllProjects": "すべてのプロジェクト",
     "title": "最近の会話",
     "emptyTitle": "会話はまだありません",
     "emptyDescription": "最近更新された会話がここに表示されます。",

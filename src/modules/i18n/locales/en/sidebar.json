@@ -160,6 +160,10 @@
     "runningPlaceholder": "Search running sessions..."
   },
   "recent": {
+    "newSession": "New Session",
+    "newSessionIn": "New Session in {{project}}",
+    "newSessionChooseProject": "New Session in another project",
+    "newSessionAllProjects": "All projects",
     "title": "Recent conversations",
     "emptyTitle": "No conversations yet",
     "emptyDescription": "Your most recently updated conversations will appear here.",

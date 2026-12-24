@@ -184,6 +184,10 @@
     "deleteSessionNotice": "세션과 대화 기록이 삭제됩니다. 이 작업은 되돌릴 수 없습니다."
   },
   "recent": {
+    "newSession": "새 세션",
+    "newSessionIn": "{{project}}에서 새 세션",
+    "newSessionChooseProject": "다른 프로젝트에서 새 세션",
+    "newSessionAllProjects": "모든 프로젝트",
     "title": "최근 대화",
     "emptyTitle": "아직 대화가 없습니다",
     "emptyDescription": "최근에 업데이트된 대화가 여기에 표시됩니다.",
