@@ -190,13 +190,19 @@ const task = (overrides: Partial<BackgroundTaskSummary> = {}): BackgroundTaskSum
 });
 
 /** Starts a fork run against a fresh script; `now` sits 42 s after the default task's start. */
-function startFork(options: { request?: Partial<SideQuestionRequest>; liveTasks?: BackgroundTaskSummary[] } = {}) {
+function startFork(options: {
+  request?: Partial<SideQuestionRequest>;
+  liveTasks?: BackgroundTaskSummary[];
+  readConfiguredModel?: (cwd: string | undefined) => Promise<string | undefined>;
+} = {}) {
   const { createQuery, script } = createScriptedQuery();
   const { deltas, sink } = createSink();
   const outcome = askClaudeSideQuestion(createRequest(options.request), sink, {
     createQuery,
     liveTasks: options.liveTasks ?? [],
     now: () => 1_042_000,
+    // Never the settings of the machine the tests run on.
+    readConfiguredModel: options.readConfiguredModel ?? (async () => undefined),
   });
   return { script, deltas, outcome };
 }
@@ -239,6 +245,49 @@ test('the fork leaves the model to the SDK when the request names none', { timeo
   script.emit(assistantText('ok'));
   script.emit(result('success', 'ok'));
   await outcome;
+});
+
+test('"Default" puts the fork on the model set in Claude settings, like the turn beside it', { timeout: 5000 }, async () => {
+  const lookedUpIn: Array<string | undefined> = [];
+  const { script, outcome } = startFork({
+    request: { model: 'default' },
+    readConfiguredModel: async (cwd) => {
+      lookedUpIn.push(cwd);
+      return 'haiku';
+    },
+  });
+  await waitFor(() => script.calls.length === 1);
+
+  assert.equal(script.calls[0]!.options.model, 'haiku');
+  // Read for the session's project: its own settings files count too.
+  assert.deepEqual(lookedUpIn, ['/tmp/side-question-project']);
+  script.emit(assistantText('ok'));
+  script.emit(result('success', 'ok'));
+  await outcome;
+});
+
+test('"Default" stays the alias when nothing is configured, and a picked model is never looked up', { timeout: 5000 }, async () => {
+  const unset = startFork({ request: { model: 'default' } });
+  await waitFor(() => unset.script.calls.length === 1);
+  assert.equal(unset.script.calls[0]!.options.model, 'default');
+  unset.script.emit(assistantText('ok'));
+  unset.script.emit(result('success', 'ok'));
+  await unset.outcome;
+
+  let lookups = 0;
+  const picked = startFork({
+    request: { model: 'claude-opus-5' },
+    readConfiguredModel: async () => {
+      lookups += 1;
+      return 'haiku';
+    },
+  });
+  await waitFor(() => picked.script.calls.length === 1);
+  assert.equal(picked.script.calls[0]!.options.model, 'claude-opus-5');
+  assert.equal(lookups, 0);
+  picked.script.emit(assistantText('ok'));
+  picked.script.emit(result('success', 'ok'));
+  await picked.outcome;
 });
 
 test('aborting the request aborts the fork controller and ends with an error outcome', { timeout: 5000 }, async () => {
