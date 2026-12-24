@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -366,6 +366,54 @@ test('Codex history renders one file row per patched file, from the applied diff
   }
 });
 
+test('Codex history still loads when a spawned agent\'s transcript cannot be read', { concurrency: false, skip: process.getuid?.() === 0 ? 'root reads any file' : false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'codex-subagent-unreadable-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tempRoot);
+
+  try {
+    const providerSessionId = 'codex-parent-unreadable';
+    const agentThreadId = 'codex-agent-thread-unreadable';
+    const transcriptPath = await writeCodexTranscript(tempRoot, providerSessionId, workspacePath);
+
+    await writeFile(transcriptPath, `${[
+      JSON.stringify({ type: 'session_meta', payload: { id: providerSessionId, cwd: workspacePath } }),
+      JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'ask an agent to look' } }),
+      JSON.stringify({
+        type: 'response_item',
+        payload: { type: 'function_call', name: 'spawn_agent', call_id: 'spawn-1', arguments: JSON.stringify({ task_name: 'test_agent_1' }) },
+      }),
+      JSON.stringify({
+        type: 'event_msg',
+        payload: { type: 'sub_agent_activity', kind: 'started', event_id: 'spawn-1', agent_thread_id: agentThreadId, agent_path: '/root/test_agent_1' },
+      }),
+    ].join('\n')}\n`, 'utf8');
+
+    // Found by its name, then not readable: the error only comes while reading.
+    const agentRolloutPath = path.join(path.dirname(transcriptPath), `rollout-2026-07-07T00-00-00-${agentThreadId}.jsonl`);
+    await writeFile(agentRolloutPath, `${JSON.stringify({ type: 'session_meta', payload: { id: agentThreadId, cwd: workspacePath, thread_source: 'subagent' } })}\n`, 'utf8');
+    await chmod(agentRolloutPath, 0o000);
+
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createAppSession('app-parent-unreadable', 'codex', workspacePath);
+      sessionsDb.assignProviderSessionId('app-parent-unreadable', providerSessionId);
+      await new CodexSessionSynchronizer().synchronize();
+
+      const history = await new CodexSessionsProvider().fetchHistory('app-parent-unreadable');
+
+      assert.ok(
+        history.messages.some((message) => message.kind === 'text' && message.content === 'ask an agent to look'),
+        'the parent conversation must still be there',
+      );
+      assert.ok(history.messages.some((message) => message.kind === 'tool_use' && message.toolName === 'Task'));
+    });
+  } finally {
+    restoreHomeDir();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
 test('Codex history attaches a spawned agent\'s own transcript to the Task row', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'codex-subagent-history-'));
   const workspacePath = path.join(tempRoot, 'workspace');
@@ -604,6 +652,51 @@ test('Codex history restores user prompts from typed item_completed rows', { con
       assert.equal(users.length, 1, 'the wire user echo must not duplicate the typed prompt');
       assert.equal(users[0]?.content, prompt);
       assert.equal(images?.[0]?.path, '/tmp/prompt-picture.png');
+    });
+  } finally {
+    restoreHomeDir();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('Codex history keeps a prompt that holds a Unicode line separator', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'codex-line-separator-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tempRoot);
+
+  try {
+    const providerSessionId = 'codex-separator-1';
+    // U+2028 arrives in pasted text and is written raw into the rollout file.
+    const prompt = 'first paragraph\u2028second paragraph';
+    const transcriptPath = path.join(tempRoot, '.codex', 'sessions', '2026', '07', '07', 'rollout-' + providerSessionId + '.jsonl');
+    await mkdir(path.dirname(transcriptPath), { recursive: true });
+    const lineEnd = String.fromCharCode(10);
+    const promptLine = JSON.stringify({
+      timestamp: '2026-09-07T17:59:17.000Z',
+      type: 'event_msg',
+      payload: {
+        type: 'item_completed',
+        turn_id: 'separator-turn-1',
+        item: { type: 'UserMessage', id: 'item-user-1', content: [{ type: 'text', text: prompt, text_elements: [] }] },
+      },
+    });
+    await writeFile(
+      transcriptPath,
+      [JSON.stringify({ type: 'session_meta', payload: { id: providerSessionId, cwd: workspacePath } }), promptLine].join(lineEnd) + lineEnd,
+      'utf8',
+    );
+
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createAppSession('app-separator-1', 'codex', workspacePath);
+      sessionsDb.assignProviderSessionId('app-separator-1', providerSessionId);
+      await new CodexSessionSynchronizer().synchronize();
+
+      const history = await new CodexSessionsProvider().fetchHistory('app-separator-1');
+      const users = history.messages.filter((message) => message.role === 'user');
+
+      assert.equal(users.length, 1, 'the prompt must not be lost with its row');
+      assert.equal(users[0]?.content, prompt);
     });
   } finally {
     restoreHomeDir();
