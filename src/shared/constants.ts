@@ -228,6 +228,26 @@ export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Record<LLMProvider, UserPrefer
 
 // ---------------------------
 
+//----------------- TEXT INPUT COMPOSITION ------------
+
+/**
+ * How long after an IME composition ends an Enter still belongs to it, in
+ * milliseconds.
+ *
+ * An Enter that confirms an IME candidate must not also submit.
+ * `event.isComposing` alone is not enough: Safari fires `compositionend`
+ * BEFORE the confirming Enter's `keydown`, so the flag is already `false` when
+ * the handler runs. Chrome and Firefox fire it after, which is why the naive
+ * guard looks correct on those two. That Safari sequence is synchronous
+ * (microseconds), while a person pressing Enter a second time takes at least
+ * 100ms and never lands inside this window. Used by the chat composer and by
+ * the deny-reason field of a permission prompt: compare it with the time since
+ * the field's last `compositionend`.
+ */
+export const SAFARI_IME_RACE_WINDOW_MS = 30;
+
+// ---------------------------
+
 //----------------- KEYBOARD ESCAPE LAYERS ------------
 
 /**
