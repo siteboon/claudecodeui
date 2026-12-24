@@ -323,6 +323,18 @@ async function readWorkflowJournal(transcriptDir: string): Promise<WorkflowAgent
  */
 type ClaudeBackgroundLaunch = 'agent' | 'workflow' | 'bash';
 
+/**
+ * A tool result's content as the text the transcript shows.
+ *
+ * A screenshot comes back as an `image` part holding base64, or as a `data:`
+ * URL in a plain string. Either is replaced by a note of its size first, so
+ * the image data never becomes text. Parts are kept as JSON, as before.
+ */
+function readToolResultText(content: unknown): string {
+  const cleaned = omitEncodedData(content);
+  return typeof cleaned === 'string' ? cleaned : JSON.stringify(cleaned);
+}
+
 function readBackgroundLaunch(toolUseResult: unknown): ClaudeBackgroundLaunch | null {
   const result = readObjectRecord(toolUseResult);
   if (!result) {
@@ -1407,9 +1419,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
               provider: PROVIDER,
               kind: 'tool_result',
               toolId: part.tool_use_id,
-              // A screenshot comes back as an `image` part holding base64. It is
-              // replaced by a note of its size before the parts become text.
-              content: typeof part.content === 'string' ? part.content : JSON.stringify(omitEncodedData(part.content)),
+              content: readToolResultText(part.content),
               isError: Boolean(part.is_error),
               // `toolUseResult` on disk, `tool_use_result` on the live SDK
               // stream. Reading only the transcript key meant a live agent
@@ -1852,9 +1862,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
         }
 
         msg.toolResult = {
-          content: typeof toolResult.content === 'string'
-            ? toolResult.content
-            : JSON.stringify(omitEncodedData(toolResult.content)),
+          content: readToolResultText(toolResult.content),
           isError: toolResult.isError,
           toolUseResult: toolResult.toolUseResult,
         };

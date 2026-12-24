@@ -700,6 +700,32 @@ test('a live tool result with a screenshot is sent without the image data', () =
   assert.equal(structured[1].source?.data, '[encoded data omitted: 88 KB]');
 });
 
+test('a tool result that is a data URL in a plain string is sent as a note too', () => {
+  const dataUrl = `data:image/png;base64,${SCREENSHOT_BASE64}`;
+  const [normalized] = new ClaudeSessionsProvider().normalizeMessage({
+    type: 'user',
+    session_id: SESSION_ID,
+    parent_tool_use_id: null,
+    uuid: 'data-url-result-live',
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 'toolu_screenshot', content: dataUrl }],
+    },
+  }, SESSION_ID);
+
+  assert.equal(normalized?.content, '[image/png data omitted: 88 KB]');
+
+  // Ordinary text is passed on as it is.
+  const [plain] = new ClaudeSessionsProvider().normalizeMessage({
+    type: 'user',
+    session_id: SESSION_ID,
+    parent_tool_use_id: null,
+    uuid: 'plain-result-live',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_read', content: 'The file has been updated.' }] },
+  }, SESSION_ID);
+  assert.equal(plain?.content, 'The file has been updated.');
+});
+
 test('Claude history shows a screenshot result as its text and a note, not as cut-off image data', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-screenshot-'));
 
