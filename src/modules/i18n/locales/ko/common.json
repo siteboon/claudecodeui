@@ -427,6 +427,8 @@
     "backgroundCommand": "명령",
     "backgroundMonitor": "모니터",
     "stopTask": "중지",
+    "stopAllTasks": "모두 중지",
+    "stopAllTasksConfirm": "{{count}}개 모두 중지할까요?",
     "taskRowNotLoaded": "이 대화의 앞부분에서 시작되었습니다. 클릭하여 불러오세요.",
     "taskOfAgent": "이 세션의 에이전트가 시작했습니다."
   },
