@@ -988,8 +988,19 @@ function unwrapPastedContent(text: string): string {
   return result.replace(/^[\r\n]+|[\r\n]+$/g, '');
 }
 
+/**
+ * After an image is read, the CLI adds a user turn telling the model where the
+ * image came from and how it was scaled, e.g. `[Image: original 1200x3000,
+ * displayed at 1030x2576. Multiply coordinates by 1.17 to map to original
+ * image.]`. Like skill bodies, it is `isMeta` on disk but untagged live. The
+ * whole text must be such notes, so a prompt that merely quotes one is kept.
+ */
+const IMAGE_NOTE_ONLY =
+  /^\s*(?:\[Image: (?:source: [^\]\n]+|original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by [\d.]+ to map to original image\.)\]\s*)+$/;
+
 function isInternalContent(content: string): boolean {
-  return INTERNAL_CONTENT_PREFIXES.some((prefix) => content.startsWith(prefix));
+  return INTERNAL_CONTENT_PREFIXES.some((prefix) => content.startsWith(prefix))
+    || IMAGE_NOTE_ONLY.test(content);
 }
 
 /**
