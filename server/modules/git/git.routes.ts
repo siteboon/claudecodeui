@@ -208,6 +208,15 @@ async function validateGitRepository(projectPath) {
   }
 }
 
+/**
+ * What git itself said about a failure. A failed `spawnAsync` has only the
+ * command line in `message`; git explains itself on stderr, or on stdout for
+ * merge conflicts and an empty commit.
+ */
+function describeGitFailure(error) {
+  return error.stderr?.trim() || error.stdout?.trim() || error.message;
+}
+
 function isMissingHeadRevisionError(error) {
   const errorDetails = getGitErrorDetails(error).toLowerCase();
   return errorDetails.includes('unknown revision')
@@ -600,14 +609,14 @@ router.post('/initial-commit', async (req, res) => {
     console.error('Git initial commit error:', error);
 
     // Handle the case where there's nothing to commit
-    if (error.message.includes('nothing to commit')) {
+    if (getGitErrorDetails(error).includes('nothing to commit')) {
       return res.status(400).json({
         error: 'Nothing to commit',
         details: 'No files found in the repository. Add some files first.'
       });
     }
 
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: 'Initial commit failed', details: describeGitFailure(error) });
   }
 });
 
@@ -638,7 +647,7 @@ router.post('/commit', async (req, res) => {
     res.json({ success: true, output: stdout });
   } catch (error) {
     console.error('Git commit error:', error);
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: 'Commit failed', details: describeGitFailure(error) });
   }
 });
 
@@ -1357,13 +1366,14 @@ router.post('/fetch', async (req, res) => {
     res.json({ success: true, output: stdout || 'Fetch completed successfully', remoteName });
   } catch (error) {
     console.error('Git fetch error:', error);
+    const gitOutput = getGitErrorDetails(error);
     res.status(500).json({ 
       error: 'Fetch failed', 
-      details: error.message.includes('Could not resolve hostname') 
+      details: gitOutput.includes('Could not resolve host')
         ? 'Unable to connect to remote repository. Check your internet connection.'
-        : error.message.includes('fatal: \'origin\' does not appear to be a git repository')
+        : gitOutput.includes('fatal: \'origin\' does not appear to be a git repository')
         ? 'No remote repository configured. Add a remote with: git remote add origin <url>'
-        : error.message
+        : describeGitFailure(error)
     });
   }
 });
@@ -1410,23 +1420,24 @@ router.post('/pull', async (req, res) => {
 
     // Enhanced error handling for common pull scenarios
     let errorMessage = 'Pull failed';
-    let details = error.message;
+    const gitOutput = getGitErrorDetails(error);
+    let details = describeGitFailure(error);
     
-    if (error.message.includes('CONFLICT')) {
+    if (gitOutput.includes('CONFLICT')) {
       errorMessage = 'Merge conflicts detected';
       details = 'Pull created merge conflicts. Please resolve conflicts manually in the editor, then commit the changes.';
-    } else if (error.message.includes('Please commit your changes or stash them')) {
+    } else if (gitOutput.includes('Please commit your changes or stash them')) {
       errorMessage = 'Uncommitted changes detected';  
       details = 'Please commit or stash your local changes before pulling.';
-    } else if (error.message.includes('Could not resolve hostname')) {
+    } else if (gitOutput.includes('Could not resolve host')) {
       errorMessage = 'Network error';
       details = 'Unable to connect to remote repository. Check your internet connection.';
-    } else if (error.message.includes('fatal: \'origin\' does not appear to be a git repository')) {
+    } else if (gitOutput.includes('fatal: \'origin\' does not appear to be a git repository')) {
       errorMessage = 'Remote not configured';
       details = 'No remote repository configured. Add a remote with: git remote add origin <url>';
-    } else if (error.message.includes('diverged')) {
+    } else if (/divergent branches|Diverging branches/.test(gitOutput)) {
       errorMessage = 'Branches have diverged';
-      details = 'Your local branch and remote branch have diverged. Consider fetching first to review changes.';
+      details = 'Your branch and the remote branch both have new commits. Merge or rebase them in the terminal, then push.';
     }
     
     res.status(500).json({ 
@@ -1478,24 +1489,26 @@ router.post('/push', async (req, res) => {
     
     // Enhanced error handling for common push scenarios
     let errorMessage = 'Push failed';
-    let details = error.message;
+    const gitOutput = getGitErrorDetails(error);
+    let details = describeGitFailure(error);
     
-    if (error.message.includes('rejected')) {
+    // "[remote rejected]" is a server hook or a protected branch, which a pull does not fix.
+    if (gitOutput.includes('[rejected]')) {
       errorMessage = 'Push rejected';
       details = 'The remote has newer commits. Pull first to merge changes before pushing.';
-    } else if (error.message.includes('non-fast-forward')) {
+    } else if (gitOutput.includes('non-fast-forward')) {
       errorMessage = 'Non-fast-forward push';
       details = 'Your branch is behind the remote. Pull the latest changes first.';
-    } else if (error.message.includes('Could not resolve hostname')) {
+    } else if (gitOutput.includes('Could not resolve host')) {
       errorMessage = 'Network error';
       details = 'Unable to connect to remote repository. Check your internet connection.';
-    } else if (error.message.includes('fatal: \'origin\' does not appear to be a git repository')) {
+    } else if (gitOutput.includes('fatal: \'origin\' does not appear to be a git repository')) {
       errorMessage = 'Remote not configured';
       details = 'No remote repository configured. Add a remote with: git remote add origin <url>';
-    } else if (error.message.includes('Permission denied')) {
+    } else if (gitOutput.includes('Permission denied')) {
       errorMessage = 'Authentication failed';
       details = 'Permission denied. Check your credentials or SSH keys.';
-    } else if (error.message.includes('no upstream branch')) {
+    } else if (gitOutput.includes('no upstream branch')) {
       errorMessage = 'No upstream branch';
       details = 'No upstream branch configured. Use: git push --set-upstream origin <branch>';
     }
@@ -1563,18 +1576,20 @@ router.post('/publish', async (req, res) => {
     
     // Enhanced error handling for common publish scenarios
     let errorMessage = 'Publish failed';
-    let details = error.message;
+    const gitOutput = getGitErrorDetails(error);
+    let details = describeGitFailure(error);
     
-    if (error.message.includes('rejected')) {
+    // "[remote rejected]" is a server hook or a protected branch, which a pull does not fix.
+    if (gitOutput.includes('[rejected]')) {
       errorMessage = 'Publish rejected';
       details = 'The remote branch already exists and has different commits. Use push instead.';
-    } else if (error.message.includes('Could not resolve hostname')) {
+    } else if (gitOutput.includes('Could not resolve host')) {
       errorMessage = 'Network error';
       details = 'Unable to connect to remote repository. Check your internet connection.';
-    } else if (error.message.includes('Permission denied')) {
+    } else if (gitOutput.includes('Permission denied')) {
       errorMessage = 'Authentication failed';
       details = 'Permission denied. Check your credentials or SSH keys.';
-    } else if (error.message.includes('fatal:') && error.message.includes('does not appear to be a git repository')) {
+    } else if (gitOutput.includes('fatal:') && gitOutput.includes('does not appear to be a git repository')) {
       errorMessage = 'Remote not configured';
       details = 'Remote repository not properly configured. Check your remote URL.';
     }

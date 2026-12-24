@@ -73,6 +73,12 @@ type GitGenerateMessageResponse = GitApiErrorResponse & {
   message?: string;
 };
 
+/** The banner text for a failed git operation: what failed, then the reason the server gave. */
+const describeOperationFailure = (data: GitApiErrorResponse, fallback: string): string => {
+  const message = data.error || fallback;
+  return data.details ? `${message}: ${data.details}` : message;
+};
+
 type GitFileWithDiffResponse = GitApiErrorResponse & {
   oldContent?: string;
   currentContent?: string;
@@ -375,6 +381,7 @@ export function useGitPanelController({
     }
 
     setIsFetching(true);
+    setOperationError(null);
     try {
       const response = await api.git.fetch(selectedProject.projectId);
 
@@ -386,7 +393,7 @@ export function useGitPanelController({
         return;
       }
 
-      setOperationError(data.error ?? 'Fetch failed');
+      setOperationError(describeOperationFailure(data, 'Fetch failed'));
     } catch (error) {
       setOperationError(error instanceof Error ? error.message : 'Fetch failed');
     } finally {
@@ -400,6 +407,7 @@ export function useGitPanelController({
     }
 
     setIsPulling(true);
+    setOperationError(null);
     try {
       const response = await api.git.pull(selectedProject.projectId);
 
@@ -410,7 +418,7 @@ export function useGitPanelController({
         return;
       }
 
-      setOperationError(data.error ?? 'Pull failed');
+      setOperationError(describeOperationFailure(data, 'Pull failed'));
     } catch (error) {
       setOperationError(error instanceof Error ? error.message : 'Pull failed');
     } finally {
@@ -424,6 +432,7 @@ export function useGitPanelController({
     }
 
     setIsPushing(true);
+    setOperationError(null);
     try {
       const response = await api.git.push(selectedProject.projectId);
 
@@ -434,7 +443,7 @@ export function useGitPanelController({
         return;
       }
 
-      setOperationError(data.error ?? 'Push failed');
+      setOperationError(describeOperationFailure(data, 'Push failed'));
     } catch (error) {
       setOperationError(error instanceof Error ? error.message : 'Push failed');
     } finally {
@@ -448,6 +457,7 @@ export function useGitPanelController({
     }
 
     setIsPublishing(true);
+    setOperationError(null);
     try {
       const response = await api.git.publish(selectedProject.projectId, currentBranch);
 
@@ -458,9 +468,9 @@ export function useGitPanelController({
         return;
       }
 
-      console.error('Publish failed:', data.error);
+      setOperationError(describeOperationFailure(data, 'Publish failed'));
     } catch (error) {
-      console.error('Error publishing branch:', error);
+      setOperationError(error instanceof Error ? error.message : 'Publish failed');
     } finally {
       setIsPublishing(false);
     }
@@ -649,6 +659,7 @@ export function useGitPanelController({
         return false;
       }
 
+      setOperationError(null);
       try {
         const response = await api.git.commit(selectedProject.projectId, message, files);
 
@@ -659,10 +670,10 @@ export function useGitPanelController({
           return true;
         }
 
-        console.error('Commit failed:', data.error);
+        setOperationError(describeOperationFailure(data, 'Commit failed'));
         return false;
       } catch (error) {
-        console.error('Error committing changes:', error);
+        setOperationError(error instanceof Error ? error.message : 'Commit failed');
         return false;
       }
     },
@@ -675,6 +686,7 @@ export function useGitPanelController({
     }
 
     setIsCreatingInitialCommit(true);
+    setOperationError(null);
     try {
       const response = await api.git.initialCommit(selectedProject.projectId);
 
@@ -685,10 +697,11 @@ export function useGitPanelController({
         return true;
       }
 
-      throw new Error(data.error || 'Failed to create initial commit');
+      setOperationError(describeOperationFailure(data, 'Failed to create initial commit'));
+      return false;
     } catch (error) {
-      console.error('Error creating initial commit:', error);
-      throw error;
+      setOperationError(error instanceof Error ? error.message : 'Failed to create initial commit');
+      return false;
     } finally {
       setIsCreatingInitialCommit(false);
     }
