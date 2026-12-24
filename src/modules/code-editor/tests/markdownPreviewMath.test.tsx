@@ -33,6 +33,13 @@ describe('MarkdownPreview math delimiters', () => {
     assert.equal(container.querySelectorAll('.katex').length, 1);
   });
 
+  it('leaves a formula written with $$ whole when it holds \\(…\\) itself', () => {
+    const { container } = render(<MarkdownPreview content={String.raw`Inline $$\text{\(x\)}$$ after.`} />);
+
+    assert.equal(container.querySelectorAll('.katex-error').length, 0, 'the formula must not be split');
+    assert.equal(container.querySelectorAll('.katex').length, 1);
+  });
+
   it('leaves the delimiters alone inside code', () => {
     const source = ['Write `\\(x\\)` for inline math:', '', '```tex', String.raw`\[ x^2 \]`, '```'].join('\n');
     // Code blocks read the theme for their colours.
