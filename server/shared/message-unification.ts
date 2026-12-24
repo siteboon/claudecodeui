@@ -314,21 +314,72 @@ function truncateOutput(value: string): string {
   return `${value.slice(0, MAX_TOOL_RESULT_CONTENT)}\n… ${omitted} more characters`;
 }
 
+// Where a tool result holds an encoded file: `source.data` of an image part,
+// `file.base64` of a file that was read, or a `data:` URL anywhere. Only a long
+// run of base64 under one of these counts, so a file body or a log that merely
+// has no spaces in it is never taken for one.
+const ENCODED_DATA_KEYS = new Set(['data', 'base64']);
+const MIN_ENCODED_DATA_LENGTH = 2_000;
+const ENCODED_DATA_PATTERN = /^[A-Za-z0-9+/_-]+={0,2}$/;
+const ENCODED_DATA_URL_PATTERN = /^data:([\w.+-]+\/[\w.+-]+);base64,[A-Za-z0-9+/_-]+={0,2}$/;
+
+function omitEncodedString(value: string, key: string | undefined): string {
+  if (value.length < MIN_ENCODED_DATA_LENGTH) {
+    return value;
+  }
+
+  const mediaType = ENCODED_DATA_URL_PATTERN.exec(value)?.[1];
+  if (!mediaType && !(key !== undefined && ENCODED_DATA_KEYS.has(key) && ENCODED_DATA_PATTERN.test(value))) {
+    return value;
+  }
+
+  const kilobytes = Math.max(1, Math.round((value.length * 3) / 4 / 1024));
+  return `[${mediaType ?? 'encoded'} data omitted: ${kilobytes} KB]`;
+}
+
 /**
- * Applies the same cap to every string inside a provider's structured result.
+ * Replaces every encoded file inside a tool result with a short note of its
+ * size, keeping the structure and all other text.
  *
- * The structure is preserved rather than dropped wholesale because the
- * transcript reads small fields out of it (a search's file list, for one), and
- * only a single oversized string — a file body or an encoded image — is ever
- * the thing making it large.
+ * A browser or design tool answers with a screenshot as base64. The transcript
+ * has no view for it, so it was shown as text: one unbroken word of tens of
+ * thousands of characters per screenshot, cut off in the middle by the size
+ * cap in history and sent whole on the live stream. That is the row Safari
+ * stops responding on, and it is weight every phone downloads for nothing.
+ *
+ * `key` is the property the value was found under, when it has one.
+ *
+ * Used by the Claude sessions provider for the content of a tool result, and
+ * by `truncateNestedOutput` below for its structured output.
  */
-export function truncateNestedOutput(value: unknown): unknown {
+export function omitEncodedData(value: unknown, key?: string): unknown {
+  if (typeof value === 'string') {
+    return omitEncodedString(value, key);
+  }
+
+  if (Array.isArray(value)) {
+    return value.map((entry) => omitEncodedData(entry, key));
+  }
+
+  const record = readObjectRecord(value);
+  if (!record) {
+    return value;
+  }
+
+  const cleaned: AnyRecord = {};
+  for (const [entryKey, entry] of Object.entries(record)) {
+    cleaned[entryKey] = omitEncodedData(entry, entryKey);
+  }
+  return cleaned;
+}
+
+function capNestedStrings(value: unknown): unknown {
   if (typeof value === 'string') {
     return truncateOutput(value);
   }
 
   if (Array.isArray(value)) {
-    return value.map(truncateNestedOutput);
+    return value.map(capNestedStrings);
   }
 
   const record = readObjectRecord(value);
@@ -338,9 +389,22 @@ export function truncateNestedOutput(value: unknown): unknown {
 
   const truncated: AnyRecord = {};
   for (const [key, entry] of Object.entries(record)) {
-    truncated[key] = truncateNestedOutput(entry);
+    truncated[key] = capNestedStrings(entry);
   }
   return truncated;
+}
+
+/**
+ * Applies the same cap to every string inside a provider's structured result.
+ *
+ * The structure is preserved rather than dropped wholesale because the
+ * transcript reads small fields out of it (a search's file list, for one), and
+ * only a single oversized string — a file body or an encoded image — is ever
+ * the thing making it large. An encoded image is replaced by a note of its
+ * size instead of being cut: the first part of one is of no use to anyone.
+ */
+export function truncateNestedOutput(value: unknown): unknown {
+  return capNestedStrings(omitEncodedData(value));
 }
 
 function capToolResult(message: NormalizedMessage): void {

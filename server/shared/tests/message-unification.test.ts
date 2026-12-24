@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { prepareTranscriptMessages } from '@/shared/message-unification.js';
+import { omitEncodedData, prepareTranscriptMessages, truncateNestedOutput } from '@/shared/message-unification.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
 let nextId = 0;
@@ -196,8 +196,10 @@ test('a huge tool output is capped, and says how much it dropped', () => {
   const content = String(unified.toolResult?.content);
   assert.ok(content.length < body.length / 2, 'the output must not survive at full size');
   assert.match(content, /… 80000 more characters$/);
+  // The structured copy of an image that was read is encoded data: the start
+  // of it is of no use, so it is replaced by a note instead of being cut.
   const nested = (unified.toolResult?.toolUseResult as { file: { base64: string } }).file.base64;
-  assert.equal(nested, content, 'the structured copy is capped the same way');
+  assert.equal(nested, '[encoded data omitted: 88 KB]');
 });
 
 test('a search result keeps every file it found', () => {
@@ -215,4 +217,39 @@ test('a search result keeps every file it found', () => {
   const result = unified.toolResult?.toolUseResult as { filenames: string[]; numFiles: number };
   assert.equal(result.numFiles, 900);
   assert.deepEqual(result.filenames, filenames);
+});
+
+test('an encoded file inside a tool result becomes a note of its size', () => {
+  const encoded = 'QUJD'.repeat(10_000);
+
+  assert.deepEqual(
+    omitEncodedData([
+      { type: 'text', text: 'Took a screenshot' },
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: encoded } },
+    ]),
+    [
+      { type: 'text', text: 'Took a screenshot' },
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: '[encoded data omitted: 29 KB]' } },
+    ],
+  );
+  assert.deepEqual(
+    omitEncodedData({ type: 'image', file: { base64: encoded, type: 'image/jpeg' } }),
+    { type: 'image', file: { base64: '[encoded data omitted: 29 KB]', type: 'image/jpeg' } },
+  );
+  assert.equal(omitEncodedData(`data:image/png;base64,${encoded}`), '[image/png data omitted: 29 KB]');
+  // The structured output is capped string by string; an image is noted, not cut.
+  assert.deepEqual(truncateNestedOutput({ data: encoded }), { data: '[encoded data omitted: 29 KB]' });
+});
+
+test('text is never taken for an encoded file', () => {
+  const unbroken = 'x'.repeat(50_000);
+  const longText = 'The quick brown fox jumps over the lazy dog. '.repeat(200);
+
+  // Without a key that names encoded data, even a long unbroken run is text.
+  assert.equal(omitEncodedData(unbroken), unbroken);
+  assert.deepEqual(omitEncodedData({ originalFile: unbroken }), { originalFile: unbroken });
+  // Under such a key, text with spaces or a short value is still left alone.
+  assert.deepEqual(omitEncodedData({ data: longText, base64: 'QUJD' }), { data: longText, base64: 'QUJD' });
+  assert.equal(omitEncodedData(42), 42);
+  assert.equal(omitEncodedData(null), null);
 });

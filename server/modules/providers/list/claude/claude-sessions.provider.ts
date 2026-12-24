@@ -19,7 +19,7 @@ import type {
   WorkflowInfo,
 } from '@/shared/types.js';
 import { parseFilesInputTag } from '@/shared/image-attachments.js';
-import { prepareTranscriptMessages, truncateNestedOutput } from '@/shared/message-unification.js';
+import { omitEncodedData, prepareTranscriptMessages, truncateNestedOutput } from '@/shared/message-unification.js';
 import {
   createNormalizedMessage,
   generateMessageId,
@@ -1407,7 +1407,9 @@ export class ClaudeSessionsProvider implements IProviderSessions {
               provider: PROVIDER,
               kind: 'tool_result',
               toolId: part.tool_use_id,
-              content: typeof part.content === 'string' ? part.content : JSON.stringify(part.content),
+              // A screenshot comes back as an `image` part holding base64. It is
+              // replaced by a note of its size before the parts become text.
+              content: typeof part.content === 'string' ? part.content : JSON.stringify(omitEncodedData(part.content)),
               isError: Boolean(part.is_error),
               // `toolUseResult` on disk, `tool_use_result` on the live SDK
               // stream. Reading only the transcript key meant a live agent
@@ -1852,7 +1854,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
         msg.toolResult = {
           content: typeof toolResult.content === 'string'
             ? toolResult.content
-            : JSON.stringify(toolResult.content),
+            : JSON.stringify(omitEncodedData(toolResult.content)),
           isError: toolResult.isError,
           toolUseResult: toolResult.toolUseResult,
         };
