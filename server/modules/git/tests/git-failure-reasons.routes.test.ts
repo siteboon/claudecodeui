@@ -98,6 +98,12 @@ const cases: { name: string; route: string; git: string; answer: GitAnswer; erro
     error: 'Merge conflicts detected', details: /resolve conflicts/,
   },
   {
+    name: 'pull that rebases into conflicts says how to finish the rebase',
+    route: 'pull', git: 'pull',
+    answer: { stdout: 'CONFLICT (content): Merge conflict in a.txt\n', stderr: 'Rebasing (1/1)error: could not apply 64378bd... change\n' },
+    error: 'Merge conflicts detected', details: /git rebase --continue/,
+  },
+  {
     name: 'pull of a branch that went another way',
     route: 'pull', git: 'pull',
     answer: { stderr: 'fatal: Need to specify how to reconcile divergent branches.\n' },

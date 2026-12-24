@@ -1425,7 +1425,10 @@ router.post('/pull', async (req, res) => {
     
     if (gitOutput.includes('CONFLICT')) {
       errorMessage = 'Merge conflicts detected';
-      details = 'Pull created merge conflicts. Please resolve conflicts manually in the editor, then commit the changes.';
+      // With `pull.rebase` git stops in the middle of a rebase, which a commit does not finish.
+      details = gitOutput.includes('could not apply')
+        ? 'Pull stopped on conflicts during a rebase. Resolve them in the editor, stage the files, then run "git rebase --continue" in the terminal.'
+        : 'Pull created merge conflicts. Please resolve conflicts manually in the editor, then commit the changes.';
     } else if (gitOutput.includes('Please commit your changes or stash them')) {
       errorMessage = 'Uncommitted changes detected';  
       details = 'Please commit or stash your local changes before pulling.';
