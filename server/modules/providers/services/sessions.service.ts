@@ -101,10 +101,58 @@ type SessionDetails = {
 };
 
 const MAX_CLOUDCLI_SESSION_NAME_WORDS = 4;
+// Room a name may take, counted in the columns of a fixed-width font. A
+// Chinese, Japanese or Korean character takes two, so the limit is twenty of
+// those or forty Latin letters: about the same room on screen either way.
+const MAX_CLOUDCLI_SESSION_NAME_COLUMNS = 40;
+const WIDE_CHARACTER_PATTERN =
+  /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{20000}-\u{3FFFD}]|\p{Extended_Pictographic}/u;
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
+/** The characters of a text as a reader sees them, each with the columns it takes. */
+function readCharacterWidths(text: string): Array<{ character: string; columns: number }> {
+  return Array.from(graphemeSegmenter.segment(text), ({ segment }) => ({
+    character: segment,
+    columns: WIDE_CHARACTER_PATTERN.test(segment) ? 2 : 1,
+  }));
+}
+
+function measureColumns(text: string): number {
+  return readCharacterWidths(text).reduce((total, { columns }) => total + columns, 0);
+}
+
+/**
+ * Names a new session after the first words of its first message.
+ *
+ * Four words is the rule, and it only means something where words are
+ * separated by spaces. Chinese and Japanese are written without them, so a
+ * whole prompt was one "word" and became the name, however long it was; the
+ * same went for a pasted link or path. The name therefore also has a width
+ * limit: words that do not fit are left off whole, and a single word wider
+ * than the limit is cut, with an ellipsis to say so.
+ */
 function buildCloudCliSessionName(initialMessage: string): string {
-  const words = initialMessage.trim().split(/\s+/).filter(Boolean);
-  return words.slice(0, MAX_CLOUDCLI_SESSION_NAME_WORDS).join(' ') || 'Untitled Session';
+  const words = initialMessage.trim().split(/\s+/).filter(Boolean).slice(0, MAX_CLOUDCLI_SESSION_NAME_WORDS);
+  while (words.length > 1 && measureColumns(words.join(' ')) > MAX_CLOUDCLI_SESSION_NAME_COLUMNS) {
+    words.pop();
+  }
+
+  const name = words.join(' ');
+  if (measureColumns(name) <= MAX_CLOUDCLI_SESSION_NAME_COLUMNS) {
+    return name || 'Untitled Session';
+  }
+
+  // One unbroken run wider than the limit. The ellipsis takes a column itself.
+  let kept = '';
+  let columnsLeft = MAX_CLOUDCLI_SESSION_NAME_COLUMNS - 1;
+  for (const { character, columns } of readCharacterWidths(name)) {
+    if (columns > columnsLeft) {
+      break;
+    }
+    kept += character;
+    columnsLeft -= columns;
+  }
+  return `${kept}…`;
 }
 
 /**
@@ -458,7 +506,7 @@ export const sessionsService = {
    * for the lifetime of the conversation. The provider-native id is mapped to
    * this row later, when the provider runtime announces it mid-run. Its title
    * comes directly from the first visible CloudCLI message and is limited to
-   * four whole words before any provider-owned storage exists.
+   * four whole words, and to a width, before any provider-owned storage exists.
    */
   createAppSession(
     provider: LLMProvider,
