@@ -610,3 +610,48 @@ test('Codex history restores user prompts from typed item_completed rows', { con
     await rm(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('Codex history keeps a prompt that holds a Unicode line separator', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'codex-line-separator-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tempRoot);
+
+  try {
+    const providerSessionId = 'codex-separator-1';
+    // U+2028 arrives in pasted text and is written raw into the rollout file.
+    const prompt = 'first paragraph\u2028second paragraph';
+    const transcriptPath = path.join(tempRoot, '.codex', 'sessions', '2026', '07', '07', 'rollout-' + providerSessionId + '.jsonl');
+    await mkdir(path.dirname(transcriptPath), { recursive: true });
+    const lineEnd = String.fromCharCode(10);
+    const promptLine = JSON.stringify({
+      timestamp: '2026-09-07T17:59:17.000Z',
+      type: 'event_msg',
+      payload: {
+        type: 'item_completed',
+        turn_id: 'separator-turn-1',
+        item: { type: 'UserMessage', id: 'item-user-1', content: [{ type: 'text', text: prompt, text_elements: [] }] },
+      },
+    });
+    await writeFile(
+      transcriptPath,
+      [JSON.stringify({ type: 'session_meta', payload: { id: providerSessionId, cwd: workspacePath } }), promptLine].join(lineEnd) + lineEnd,
+      'utf8',
+    );
+
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createAppSession('app-separator-1', 'codex', workspacePath);
+      sessionsDb.assignProviderSessionId('app-separator-1', providerSessionId);
+      await new CodexSessionSynchronizer().synchronize();
+
+      const history = await new CodexSessionsProvider().fetchHistory('app-separator-1');
+      const users = history.messages.filter((message) => message.role === 'user');
+
+      assert.equal(users.length, 1, 'the prompt must not be lost with its row');
+      assert.equal(users[0]?.content, prompt);
+    });
+  } finally {
+    restoreHomeDir();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});

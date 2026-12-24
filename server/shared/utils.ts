@@ -13,7 +13,7 @@ import {
 } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline';
+import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 
 import spawn from 'cross-spawn';
@@ -1339,6 +1339,50 @@ export async function readFileTimestamps(
 // ---------------------------
 //----------------- SESSION SYNCHRONIZER JSONL PARSING HELPERS ------------
 /**
+ * Yields the lines of a newline-delimited stream, such as a JSONL transcript.
+ *
+ * Lines end at `\n` (or `\r\n`) and nowhere else. `node:readline` also ends a
+ * line at U+2028 and U+2029, which are legal unescaped inside a JSON string and
+ * arrive in pasted text. A row holding one was cut in two there, neither half
+ * parsed, and the row was dropped: the message vanished from the transcript.
+ *
+ * Read errors (a missing file, for one) are thrown from the loop, as readline
+ * threw them. Leaving the loop early closes the stream. A last line without a
+ * newline is still yielded; blank lines are yielded as empty strings.
+ *
+ * Used by every reader of provider transcript files: the session synchronizer
+ * helpers below, the Claude and Codex history readers, and conversation search.
+ */
+export async function* readNewlineDelimitedLines(input: AsyncIterable<Buffer | string>): AsyncGenerator<string> {
+  const decoder = new StringDecoder('utf8');
+  let pending = '';
+
+  for await (const chunk of input) {
+    // Only the new text can hold the next newline, so a row of several
+    // megabytes is not searched again from its start for every chunk.
+    const searchFrom = pending.length;
+    pending += typeof chunk === 'string' ? chunk : decoder.write(chunk);
+
+    let lineStart = 0;
+    let lineEnd = pending.indexOf('\n', searchFrom);
+    while (lineEnd !== -1) {
+      const hasCarriageReturn = lineEnd > lineStart && pending.charCodeAt(lineEnd - 1) === 13;
+      yield pending.slice(lineStart, hasCarriageReturn ? lineEnd - 1 : lineEnd);
+      lineStart = lineEnd + 1;
+      lineEnd = pending.indexOf('\n', lineStart);
+    }
+    if (lineStart > 0) {
+      pending = pending.slice(lineStart);
+    }
+  }
+
+  pending += decoder.end();
+  if (pending.length > 0) {
+    yield pending.endsWith('\r') ? pending.slice(0, -1) : pending;
+  }
+}
+
+/**
  * Builds a first-seen key/value lookup map from a JSONL file.
  *
  * Use this for provider index files where session id -> display name metadata
@@ -1353,10 +1397,7 @@ export async function buildLookupMap(
   const lookup = new Map<string, string>();
 
   try {
-    const fileStream = fs.createReadStream(filePath);
-    const lineReader = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
-
-    for await (const line of lineReader) {
+    for await (const line of readNewlineDelimitedLines(fs.createReadStream(filePath))) {
       const trimmed = line.trim();
       if (!trimmed) {
         continue;
@@ -1397,10 +1438,9 @@ export async function extractFirstValidJsonlData<T>(
   extractor: (parsedJson: unknown) => T | null | undefined
 ): Promise<T | null> {
   const fileStream = fs.createReadStream(filePath);
-  const lineReader = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
 
   try {
-    for await (const line of lineReader) {
+    for await (const line of readNewlineDelimitedLines(fileStream)) {
       const trimmed = line.trim();
       if (!trimmed) {
         continue;
@@ -1425,7 +1465,6 @@ export async function extractFirstValidJsonlData<T>(
   } finally {
     // Close on every exit (match, no match, or stream error) so a malformed
     // artifact cannot leak the file descriptor across repeated watcher scans.
-    lineReader.close();
     fileStream.close();
   }
 

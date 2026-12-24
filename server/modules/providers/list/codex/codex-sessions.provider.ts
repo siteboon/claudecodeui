@@ -1,7 +1,6 @@
 import fsSync from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import readline from 'node:readline';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
@@ -21,6 +20,7 @@ import {
   AppError,
   createNormalizedMessage,
   generateMessageId,
+  readNewlineDelimitedLines,
   readObjectRecord,
   sliceTailPage,
   truncateSubagentActivity,
@@ -213,7 +213,7 @@ async function* readCodexRolloutLines(
   const stream = fsSync.createReadStream(canonicalPath, {
     ...(endByteOffset !== undefined ? { end: endByteOffset - 1 } : {}),
   });
-  const lines = readline.createInterface({ input: stream, crlfDelay: Infinity });
+  const lines = readNewlineDelimitedLines(stream);
   let readMetadata = false;
   try {
     for await (const line of lines) {
@@ -246,7 +246,6 @@ async function* readCodexRolloutLines(
       yield line;
     }
   } finally {
-    lines.close();
     stream.destroy();
   }
 }
@@ -1078,9 +1077,7 @@ async function readCodexSubagentTranscript(filePath: string): Promise<CodexSubag
     return transcript;
   }
 
-  const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
-
-  for await (const line of rl) {
+  for await (const line of readNewlineDelimitedLines(fileStream)) {
     if (!line.trim()) {
       continue;
     }
