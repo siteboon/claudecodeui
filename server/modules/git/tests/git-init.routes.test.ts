@@ -51,6 +51,45 @@ test('git init does not run when repository validation fails for an execution er
   assert.deepEqual(commands, [['rev-parse', '--is-inside-work-tree']]);
 });
 
+test('status recognises a folder without a repository when git speaks another language', async () => {
+  // Git translates its messages; `LANGUAGE` wins over `LANG` and `LC_ALL` in gettext.
+  const spawnProcess = ((_command: string, _args: string[], options?: { env?: NodeJS.ProcessEnv }) => {
+    const child = new EventEmitter() as EventEmitter & { stdout: PassThrough; stderr: PassThrough };
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    process.nextTick(() => {
+      child.stderr.write(options?.env?.LANGUAGE === 'en'
+        ? 'fatal: not a git repository (or any of the parent directories): .git\n'
+        : 'onulmaz: bir git deposu (veya üst dizinlerinden birisi) değil: .git\n');
+      child.stdout.end();
+      child.stderr.end();
+      child.emit('close', 128);
+    });
+    return child;
+  }) as Parameters<typeof createGitRouter>[0]['spawnProcess'];
+  const unexpectedProvider = async (): Promise<never> => { throw new Error('unexpected provider call'); };
+  const router = createGitRouter({
+    fileSystem: { access: async () => undefined } as unknown as Parameters<typeof createGitRouter>[0]['fileSystem'],
+    spawnProcess,
+    resolveProjectPathById: () => '/workspace/folder',
+    queryClaude: unexpectedProvider,
+    queryCursor: unexpectedProvider,
+  });
+  const app = express();
+  app.use('/api/git', router);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  try {
+    const address = server.address() as AddressInfo;
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/git/status?project=project-1`);
+    const body = await response.json() as { notGitRepository: boolean };
+    assert.equal(body.notGitRepository, true);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 test('delete branch parses force and uses Git force deletion', async () => {
   const commands: string[][] = [];
   const spawnProcess = ((_command: string, args: string[]) => {
