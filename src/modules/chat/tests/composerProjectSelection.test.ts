@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import type { Project, ProjectSession } from '@/shared/types';
-import { resetUserPreferences } from '@/shared/userSettings';
+import { resetUserPreferences, writeUserPreference } from '@/shared/userSettings';
 
 /**
  * A new chat starts from the selection of its project's latest session, an
@@ -653,4 +653,168 @@ test('a send that answers after an existing session was opened leaves that sessi
   assert.equal(result.current.currentProviderModel, 'opus');
   assert.equal(result.current.currentProviderEffort, 'low');
   assert.equal(result.current.permissionMode, 'plan');
+});
+
+// ---------------------------------------------------------------------------
+// The permission mode saved in Settings (only Codex's settings carry one)
+// ---------------------------------------------------------------------------
+
+/**
+ * Saves a preference while a hook is mounted. The hook is imported anew for
+ * every test, so it listens to its own copy of the preference store, not to
+ * the one this file imported at the top.
+ */
+const saveWhileOpen = async (value: unknown) => {
+  const live = await import('@/shared/userSettings');
+  act(() => {
+    live.writeUserPreference('codexPermissions', value);
+  });
+};
+
+/** A new chat with Codex selected, the way the provider picker leaves it. */
+const renderCodexChat = async (initialSession: ProjectSession | null = null) => {
+  const rendered = await renderProviderState(initialSession);
+  if (!initialSession) {
+    act(() => {
+      rendered.result.current.setProvider('codex');
+    });
+  }
+  return rendered;
+};
+
+test('a new Codex chat starts in the mode saved in Settings', async () => {
+  writeUserPreference('codexPermissions', { permissionMode: 'bypassPermissions' });
+  backend.project = null;
+  const { result } = await renderCodexChat();
+
+  await waitFor(() => {
+    assert.equal(result.current.permissionMode, 'bypassPermissions');
+  });
+});
+
+test('the Settings mode wins over the project\'s latest session and an older pick', async () => {
+  writeUserPreference('codexPermissions', { permissionMode: 'bypassPermissions' });
+  localStorage.setItem('permissionMode-last-codex', 'default');
+  // backend.project asks for acceptEdits.
+  const { result } = await renderCodexChat();
+
+  await waitFor(() => {
+    assert.equal(result.current.providerModelsLoading, false);
+  });
+  assert.equal(result.current.permissionMode, 'bypassPermissions');
+});
+
+test('a mode picked in the new chat wins over the Settings mode', async () => {
+  writeUserPreference('codexPermissions', { permissionMode: 'bypassPermissions' });
+  const { result } = await renderCodexChat();
+  await waitFor(() => {
+    assert.equal(result.current.permissionMode, 'bypassPermissions');
+  });
+
+  act(() => {
+    result.current.selectPermissionMode('default');
+  });
+
+  assert.equal(result.current.permissionMode, 'default');
+  // Another mode saved in Settings re-runs the restore: the pick stays.
+  await saveWhileOpen({ permissionMode: 'acceptEdits' });
+  assert.equal(result.current.permissionMode, 'default');
+});
+
+test('a mode picked in another tab does not replace the pick made in this chat', async () => {
+  writeUserPreference('codexPermissions', { permissionMode: 'bypassPermissions' });
+  const { result } = await renderCodexChat();
+  await waitFor(() => {
+    assert.equal(result.current.permissionMode, 'bypassPermissions');
+  });
+  act(() => {
+    result.current.selectPermissionMode('default');
+  });
+
+  // Another tab of the app picks a mode: it writes the same per-provider key.
+  localStorage.setItem('permissionMode-last-codex', 'bypassPermissions');
+  // Settings saved here re-run the restore, which must not read that key back.
+  await saveWhileOpen({ permissionMode: 'acceptEdits' });
+
+  assert.equal(result.current.permissionMode, 'default');
+});
+
+test('a pick does not follow the user into another project whose selection has not loaded', async () => {
+  writeUserPreference('codexPermissions', { permissionMode: 'acceptEdits' });
+  // No selection for either project, as while it loads or after it failed.
+  backend.project = null;
+  const { result, rerender } = await renderCodexChat();
+  act(() => {
+    result.current.selectPermissionMode('bypassPermissions');
+  });
+  assert.equal(result.current.permissionMode, 'bypassPermissions');
+
+  rerender({ selectedProject: { projectId: 'project-2', displayName: 'other', fullPath: '/other' } as Project });
+
+  await waitFor(() => {
+    assert.equal(result.current.permissionMode, 'acceptEdits');
+  });
+});
+
+test('the Settings mode does not carry a pick into the next new chat', async () => {
+  writeUserPreference('codexPermissions', { permissionMode: 'acceptEdits' });
+  backend.project = null;
+  const { result, rerender } = await renderCodexChat();
+  act(() => {
+    result.current.selectPermissionMode('bypassPermissions');
+  });
+  assert.equal(result.current.permissionMode, 'bypassPermissions');
+
+  rerender({ newSessionTrigger: 1 });
+
+  await waitFor(() => {
+    assert.equal(result.current.permissionMode, 'acceptEdits');
+  });
+});
+
+test('Settings left at Default keep a new chat starting as before', async () => {
+  // Saving any other setting writes this value too, so it is not a choice.
+  writeUserPreference('codexPermissions', { permissionMode: 'default' });
+  const { result } = await renderCodexChat();
+
+  await waitFor(() => {
+    assert.equal(result.current.permissionMode, 'acceptEdits');
+  });
+});
+
+test('a Codex session with its own mode keeps it, and one without starts in the Settings mode', async () => {
+  writeUserPreference('codexPermissions', { permissionMode: 'bypassPermissions' });
+  backend.row = { model: null, effort: null, permissionMode: 'acceptEdits' };
+  const own = await renderCodexChat({ id: 'codex-own', __provider: 'codex' } as ProjectSession);
+  await waitFor(() => {
+    assert.equal(own.result.current.permissionMode, 'acceptEdits');
+  });
+
+  backend.row = { model: null, effort: null, permissionMode: null };
+  const none = await renderCodexChat({ id: 'codex-none', __provider: 'codex' } as ProjectSession);
+  await waitFor(() => {
+    assert.equal(backend.reads, 2);
+  });
+  assert.equal(none.result.current.permissionMode, 'bypassPermissions');
+});
+
+test('a mode saved in Settings while a new Codex chat is open is followed', async () => {
+  backend.project = null;
+  const { result } = await renderCodexChat();
+  assert.equal(result.current.permissionMode, 'default');
+
+  await saveWhileOpen({ permissionMode: 'acceptEdits' });
+
+  assert.equal(result.current.permissionMode, 'acceptEdits');
+});
+
+test('a mode the provider does not offer is not taken from Settings', async () => {
+  writeUserPreference('codexPermissions', { permissionMode: 'plan' });
+  backend.project = null;
+  const { result } = await renderCodexChat();
+
+  await waitFor(() => {
+    assert.equal(result.current.providerModelsLoading, false);
+  });
+  assert.equal(result.current.permissionMode, 'default');
 });

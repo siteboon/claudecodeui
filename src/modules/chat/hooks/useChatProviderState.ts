@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { api } from '@/shared/api';
 import type { PendingPermissionRequest, PermissionMode,
@@ -10,8 +10,9 @@ import type { PendingPermissionRequest, PermissionMode,
   ProviderModelOption,
   ProviderModelsDefinition,
   SessionEstablishedContext } from '@/shared/types';
-import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
+import { DEFAULT_EFFORT_VALUE, PROVIDER_PERMISSION_PREFERENCE_KEYS } from '@/shared/constants';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
+import { readUserPreference, subscribeToUserPreferences } from '@/shared/userSettings';
 
 const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly string[]>> = {
   // Superset used only before the model catalog loads; `ultracode` belongs to the
@@ -173,6 +174,24 @@ const getSessionSelectionKey = (provider: LLMProvider, sessionId: string): strin
   `${provider}:${sessionId}`
 );
 
+/**
+ * The permission mode a provider's Settings ask every chat to start in, or
+ * null when they ask for none.
+ *
+ * Only Codex's settings carry a mode. `default` is what they hold until the
+ * user chooses another one (saving any other setting writes it too), so it
+ * reads as no choice: the chat then starts as it always has, from the
+ * project's latest session or the last pick.
+ */
+const readSettingsPermissionMode = (targetProvider: LLMProvider): string | null => {
+  const settings = readUserPreference<unknown>(PROVIDER_PERMISSION_PREFERENCE_KEYS[targetProvider], null);
+  if (!settings || typeof settings !== 'object') {
+    return null;
+  }
+  const { permissionMode } = settings as { permissionMode?: unknown };
+  return typeof permissionMode === 'string' && permissionMode !== 'default' ? permissionMode : null;
+};
+
 export function useChatProviderState({
   selectedSession,
   selectedProject,
@@ -231,6 +250,12 @@ export function useChatProviderState({
   // `provider:field` pairs the user picked in this new chat, with the picked
   // value (null: cleared), which a project selection arriving afterwards keeps.
   const pickedProjectFieldsRef = useRef(new Map<string, string | null>());
+
+  // The permission mode picked in this new chat, per provider. Kept in this
+  // tab's memory on purpose: the per-provider localStorage key holds the same
+  // pick, but every tab of the app writes it, so reading it back can return a
+  // mode picked somewhere else.
+  const pickedPermissionModesRef = useRef(new Map<LLMProvider, PermissionMode>());
 
   /** Drops one project value once the user picks that field themselves. */
   const clearProjectSelectionField = useCallback((targetProvider: LLMProvider, field: ProjectSelectionField) => {
@@ -655,6 +680,7 @@ export function useChatProviderState({
   // Picks belong to one new chat; a provider switch inside it keeps them.
   useEffect(() => {
     pickedProjectFieldsRef.current = new Map();
+    pickedPermissionModesRef.current = new Map();
   }, [newSessionTrigger, selectedProjectPath, selectedSessionId]);
 
   // A new chat starts from what the project's latest session ran with.
@@ -701,6 +727,13 @@ export function useChatProviderState({
     };
   }, [newSessionTrigger, provider, selectedProjectPath, selectedSessionId]);
 
+  // Read from the preference store, not once on mount: preferences arrive
+  // from the server after login, and Settings can be saved while a chat is open.
+  const settingsPermissionMode = useSyncExternalStore(
+    subscribeToUserPreferences,
+    () => readSettingsPermissionMode(provider),
+  );
+
   useEffect(() => {
     const validModes = getPermissionModesForProvider(provider);
     // The per-session key answers until the backend row has loaded, and for
@@ -713,13 +746,32 @@ export function useChatProviderState({
     // mode chosen beforehand would snap back to the default as soon as the
     // session id appears.
     const providerSavedMode = localStorage.getItem(`permissionMode-last-${provider}`) as PermissionMode | null;
-    const savedMode = [sessionSavedMode, activeProjectSelection?.permissionMode, providerSavedMode].find(
+    // A mode the user picked in this new chat is the one choice here that is
+    // newer than Settings. Read from this tab's memory, not from the
+    // per-provider key, which another tab may have written since.
+    const pickedInThisChat = selectedSessionId ? null : pickedPermissionModesRef.current.get(provider) ?? null;
+    const savedMode = [
+      sessionSavedMode,
+      pickedInThisChat,
+      // Above what the project last ran with and above an older pick: the
+      // mode chosen in Settings is the one every chat is meant to start in.
+      settingsPermissionMode,
+      activeProjectSelection?.permissionMode,
+      providerSavedMode,
+    ].find(
       (mode): mode is PermissionMode => Boolean(mode && validModes.includes(mode as PermissionMode)),
     );
     setPermissionMode(savedMode ?? getDefaultPermissionModeForProvider(provider));
   }, [
     selectedSessionId,
     provider,
+    settingsPermissionMode,
+    // A New Session click ends the chat a pick was made in, and with it the
+    // pick's place above the Settings mode.
+    newSessionTrigger,
+    // So does a switch to another project. Its selection can still be loading
+    // or have failed, and then nothing else here changes with the switch.
+    selectedProjectPath,
     activeSessionSelection?.permissionMode,
     activeProjectSelection?.permissionMode,
     getDefaultPermissionModeForProvider,
@@ -742,6 +794,8 @@ export function useChatProviderState({
     // the real id arrives (and for future sessions of this provider).
     localStorage.setItem(lastModeKey, nextMode);
     clearProjectSelectionField(provider, 'permissionMode');
+    const previousPick = pickedPermissionModesRef.current.get(provider);
+    pickedPermissionModesRef.current.set(provider, nextMode);
     if (!target) {
       return;
     }
@@ -775,6 +829,15 @@ export function useChatProviderState({
           localStorage.removeItem(key);
         } else {
           localStorage.setItem(key, previous);
+        }
+      }
+      // The pick this tab remembers goes back too, or the next restore would
+      // bring the refused mode in again.
+      if (pickedPermissionModesRef.current.get(provider) === nextMode) {
+        if (previousPick) {
+          pickedPermissionModesRef.current.set(provider, previousPick);
+        } else {
+          pickedPermissionModesRef.current.delete(provider);
         }
       }
       setSessionSelection((current) => (
