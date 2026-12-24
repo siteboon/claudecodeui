@@ -996,6 +996,22 @@ function isInternalContent(content: string): boolean {
 }
 
 /**
+ * How the CLI opens the summary it writes when it compacts a conversation. Not
+ * always the first line: a notice about the content summarized can precede it.
+ */
+const COMPACT_SUMMARY_OPENING = /^This session is being continued from a previous conversation/m;
+
+/**
+ * True for the summary a compaction leaves for the next turn to read. The
+ * transcript flags it, but the live stream says only that the CLI wrote the
+ * message, so there the wording has to tell it from other synthetic messages.
+ */
+function isCompactSummaryRow(raw: AnyRecord, text: string): boolean {
+  return raw.isCompactSummary === true
+    || (raw.isSynthetic === true && COMPACT_SUMMARY_OPENING.test(text));
+}
+
+/**
  * Claude wraps local slash-command metadata in lightweight XML-like tags inside
  * a plain string payload. We intentionally parse only the small tag surface we
  * care about instead of introducing a generic XML parser for untrusted history.
@@ -1491,7 +1507,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
          * text; otherwise it is both filtered by the generic internal-prefix
          * check and visually mislabeled as a user message.
          */
-        if (raw.isCompactSummary === true && text.trim()) {
+        if (isCompactSummaryRow(raw, text) && text.trim()) {
           messages.push(createNormalizedMessage({
             id: baseId,
             sessionId,
