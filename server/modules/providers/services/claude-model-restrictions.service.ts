@@ -76,8 +76,19 @@ const versionIsAllowed = (version: string, entryVersion: string, match: 'prefix'
 /** Keys that steer how managed sources combine; a source with nothing else sets no policy. */
 const MANAGED_CONTROL_KEYS = new Set(['managedSourcesBehavior', 'wslInheritsWindowsSettings']);
 
+// A null `availableModels` is the one null that counts: the CLI reads it as a
+// broken allowlist and enforces an empty one, where other null keys are unset.
 const setsPolicy = (settings: AnyRecord): boolean => Object.entries(settings)
-  .some(([key, value]) => value !== null && value !== undefined && !MANAGED_CONTROL_KEYS.has(key));
+  .some(([key, value]) => value !== undefined
+    && (value !== null || key === 'availableModels')
+    && !MANAGED_CONTROL_KEYS.has(key));
+
+/**
+ * Whether a managed `availableModelsMatch` makes matching exact. The CLI reads
+ * a value it does not know as "exact", the stricter of the two; only a missing
+ * or null one leaves the default "prefix".
+ */
+const asksForExactMatch = (value: unknown): boolean => value !== undefined && value !== null && value !== 'prefix';
 
 /**
  * The managed sources the CLI applies, highest precedence first.
@@ -130,9 +141,15 @@ export const claudeModelRestrictionsService = {
     // ignored. Managed settings without an allowlist leave the user's own in
     // force. The other two settings are read from managed settings only; where
     // sources are combined, denied models add up and the strictest match wins.
-    const available = readStringArray(
-      managedSettings.find((settings) => settings.availableModels !== undefined)?.availableModels,
-    ) ?? readStringArray(userFile.settings.availableModels);
+    //
+    // A managed value of the wrong kind is read the way the CLI reads it: an
+    // allowlist that is not a list counts as an empty one, so only the default
+    // model is left and the user's own list stays ignored, while denied models
+    // that are not a list block nothing.
+    const managedAllowlistSource = managedSettings.find((settings) => settings.availableModels !== undefined);
+    const available = managedAllowlistSource
+      ? readStringArray(managedAllowlistSource.availableModels) ?? []
+      : readStringArray(userFile.settings.availableModels);
     const denied = managedSettings.flatMap((settings) => readStringArray(settings.deniedModels) ?? []);
     if (available === undefined && denied.length === 0) {
       return null;
@@ -140,7 +157,7 @@ export const claudeModelRestrictionsService = {
 
     return {
       ...(available ? { available } : {}),
-      match: managedSettings.some((settings) => settings.availableModelsMatch === 'exact') ? 'exact' : 'prefix',
+      match: managedSettings.some((settings) => asksForExactMatch(settings.availableModelsMatch)) ? 'exact' : 'prefix',
       denied,
     };
   },

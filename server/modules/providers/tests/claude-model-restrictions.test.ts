@@ -192,6 +192,41 @@ test('a managed file without an allowlist leaves the one in the user settings in
   );
 });
 
+test('a managed allowlist that is not a list leaves only the default model', async () => {
+  const user = { availableModels: ['opus'] };
+
+  // The CLI enforces an empty allowlist then, and the user's own list stays
+  // ignored. It does the same for a null value.
+  for (const availableModels of ['opus', { opus: true }, null]) {
+    const restrictions = await readRestrictionsFrom({ managed: { availableModels }, user });
+    assert.deepEqual(restrictions, { available: [], match: 'prefix', denied: [] });
+    assert.deepEqual(allowedValues(restrictions), ['default']);
+  }
+  // An entry that is not a model name is dropped and the rest of the list counts.
+  assert.deepEqual(
+    await readRestrictionsFrom({ managed: { availableModels: ['sonnet', 5] }, user }),
+    { available: ['sonnet'], match: 'prefix', denied: [] },
+  );
+});
+
+test('managed matching the CLI does not know counts as exact, and denied models that are not a list block nothing', async () => {
+  const managed = { availableModels: ['claude-opus-5'] };
+
+  for (const availableModelsMatch of ['bogus', 7]) {
+    assert.deepEqual(
+      await readRestrictionsFrom({ managed: { ...managed, availableModelsMatch } }),
+      { available: ['claude-opus-5'], match: 'exact', denied: [] },
+    );
+  }
+  for (const availableModelsMatch of ['prefix', null]) {
+    assert.deepEqual(
+      await readRestrictionsFrom({ managed: { ...managed, availableModelsMatch } }),
+      { available: ['claude-opus-5'], match: 'prefix', denied: [] },
+    );
+  }
+  assert.equal(await readRestrictionsFrom({ managed: { deniedModels: 'claude-sonnet-5-6' } }), null);
+});
+
 test('the user settings set an allowlist when no managed file does, but cannot deny or change matching', async () => {
   assert.deepEqual(
     await readRestrictionsFrom({ user: { availableModels: ['opus'], deniedModels: ['sonnet'], availableModelsMatch: 'exact' } }),
