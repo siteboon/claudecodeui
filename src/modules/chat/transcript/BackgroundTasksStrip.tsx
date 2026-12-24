@@ -41,6 +41,11 @@ type BackgroundTasksStripProps = {
 
 // How long "Stop all" waits for its second press before it stops asking.
 const STOP_ALL_CONFIRM_MS = 4_000;
+// How long "Stop all" stays off after it was sent. A stop that worked takes
+// its task off the strip within a moment; tasks still listed after this long
+// mean the request was dropped (no connection) or refused, and the button has
+// to be there to try again.
+const STOP_ALL_RETRY_MS = 10_000;
 
 /** The one-line description the launch was given, as the card reads it. */
 function readLaunchDescription(message: ChatMessage): string {
@@ -119,24 +124,38 @@ export const BackgroundTasksStrip = memo(({ messages, tasks, sessionId, sendMess
   );
   const fromMap = ownBackgroundTasks(tasks ?? []).filter((task) => !settledToolIds.has(task.toolUseId));
 
-  // Every task the strip can stop: the ones with a ✕ of their own.
+  // Every task the strip can stop: the ones with a ✕ of their own. Each once,
+  // since a resumed agent names its task on more than one running row.
   const stoppableTaskIds = sessionId
-    ? [
+    ? [...new Set([
       ...running.map((message) => readBackgroundTaskId(message)).filter((taskId): taskId is string => Boolean(taskId)),
       ...fromMap.map((task) => task.taskId),
-    ]
+    ])]
     : [];
-  const stoppableKey = stoppableTaskIds.join('|');
+  // Names the set, not the order it is drawn in: loading a task's row moves
+  // its chip to the front, and that is still the same set of tasks.
+  const stoppableKey = [...stoppableTaskIds].sort().join('|');
 
   // "Stop all" ends work that cannot be brought back, so its first press only
   // asks. Holds the set of tasks the question was asked about: a set that has
   // changed since is a different question, and the button asks again.
   const [armedFor, setArmedFor] = useState<string | null>(null);
-  // The set of tasks "Stop all" was last sent for. Until one of them is gone
-  // the button stays off, so a second press cannot stop a task twice and come
-  // back as an error for work that is already ending.
+  // The set of tasks "Stop all" was last sent for. Until one of them is gone,
+  // or STOP_ALL_RETRY_MS has passed, the button stays off, so a second press
+  // cannot stop a task twice and come back as an error for work that is
+  // already ending.
   const [stopSentFor, setStopSentFor] = useState<string | null>(null);
   const isArmed = armedFor === stoppableKey;
+
+  // Nothing tells the strip that a stop was dropped or refused; the tasks
+  // just stay. The button comes back after a while so it can be tried again.
+  useEffect(() => {
+    if (stopSentFor === null) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setStopSentFor(null), STOP_ALL_RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [stopSentFor]);
 
   // A question nobody answers goes away instead of waiting for a stray click.
   useEffect(() => {

@@ -6,7 +6,7 @@ import '@/modules/i18n';
 import { BackgroundTasksStrip } from '@/modules/chat/transcript/BackgroundTasksStrip';
 import { visibleCountToReveal } from '@/modules/chat/hooks/useChatSessionState';
 import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
-import type { ChatMessage } from '@/shared/types';
+import type { BackgroundTaskSummary, ChatMessage } from '@/shared/types';
 
 const toolRow = (overrides: Partial<ChatMessage>): ChatMessage => ({
   type: 'assistant',
@@ -324,7 +324,7 @@ describe('stopping all of a session\'s background work at once', () => {
   });
   const mapTask = { taskId: 'wxkj4kcvd', toolUseId: 'toolu_workflow_1', taskType: 'local_workflow', description: 'Audit the frontend', workflowName: 'audit', startedAt: 1 };
 
-  const renderStrip = (messages: ChatMessage[], tasks = [mapTask]) => {
+  const renderStrip = (messages: ChatMessage[], tasks: BackgroundTaskSummary[] = [mapTask]) => {
     const sendMessage = vi.fn();
     const view = render(
       <BackgroundTasksStrip sessionId="session-1" sendMessage={sendMessage} onReveal={() => {}} onLoadAll={() => {}} messages={messages} tasks={tasks} />,
@@ -366,6 +366,61 @@ describe('stopping all of a session\'s background work at once', () => {
     // One agent ended; two tasks are still running and can be stopped again.
     rerender([agentRow('a2', 'Read the tests')]);
     expect((screen.getByRole('button', { name: 'Stop all' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('counts and stops a task once when more than one running row names it', () => {
+    // A resumed agent: its first launch row and the row that resumed it.
+    const resumedRow = { ...agentRow('a1', 'Survey the repo, resumed'), toolId: 'toolu_a1_resumed' };
+    const { sendMessage } = renderStrip([agentRow('a1', 'Survey the repo'), resumedRow, agentRow('a2', 'Read the tests')]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop all' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop all 3?' }));
+
+    expect(sendMessage.mock.calls.map(([frame]) => frame.taskId)).toEqual(['a1', 'a2', 'wxkj4kcvd']);
+  });
+
+  it('stays off when loading a task\'s row changes the order of the same tasks', () => {
+    const earlierAgent: BackgroundTaskSummary = { taskId: 'a0', toolUseId: 'toolu_a0', taskType: 'local_agent', description: 'Map the modules', startedAt: 1 };
+    // a2's row is loaded; a0 is only known from the activity map, so it is drawn last.
+    const { sendMessage, rerender } = renderStrip([agentRow('a2', 'Read the tests')], [earlierAgent]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop all' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop all 2?' }));
+    expect(sendMessage.mock.calls.map(([frame]) => frame.taskId)).toEqual(['a2', 'a0']);
+
+    // The transcript loads a0's row, which puts it first. No task has gone.
+    rerender([agentRow('a0', 'Map the modules'), agentRow('a2', 'Read the tests')], [earlierAgent]);
+
+    expect((screen.getByRole('button', { name: 'Stop all' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('can be tried again when the tasks are still there after a while', () => {
+    vi.useFakeTimers();
+    try {
+      // A stop sent while disconnected is dropped, and a refused one only
+      // adds an error row: either way the same tasks keep running.
+      const { sendMessage } = renderStrip([agentRow('a1', 'Survey the repo')]);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Stop all' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Stop all 2?' }));
+      expect(sendMessage).toHaveBeenCalledTimes(2);
+
+      act(() => {
+        vi.advanceTimersByTime(9_000);
+      });
+      expect((screen.getByRole('button', { name: 'Stop all' }) as HTMLButtonElement).disabled).toBe(true);
+
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect((screen.getByRole('button', { name: 'Stop all' }) as HTMLButtonElement).disabled).toBe(false);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Stop all' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Stop all 2?' }));
+      expect(sendMessage).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('stops asking when the question is left alone', () => {
