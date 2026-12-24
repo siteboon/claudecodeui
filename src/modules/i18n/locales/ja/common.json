@@ -428,6 +428,8 @@
     "backgroundCommand": "コマンド",
     "backgroundMonitor": "モニター",
     "stopTask": "停止",
+    "stopAllTasks": "すべて停止",
+    "stopAllTasksConfirm": "{{count}} 件すべて停止しますか？",
     "taskRowNotLoaded": "この会話の前半で起動されました。クリックして読み込みます",
     "taskOfAgent": "このセッションのエージェントによって起動されました"
   },

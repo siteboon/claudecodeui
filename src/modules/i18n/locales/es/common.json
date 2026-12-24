@@ -444,6 +444,8 @@
     "backgroundCommand": "Comando",
     "backgroundMonitor": "Monitor",
     "stopTask": "Detener",
+    "stopAllTasks": "Detener todo",
+    "stopAllTasksConfirm": "¿Detener las {{count}}?",
     "taskRowNotLoaded": "Se lanzó antes en esta conversación; haz clic para cargarla",
     "taskOfAgent": "Lanzada por uno de los agentes de esta sesión"
   },

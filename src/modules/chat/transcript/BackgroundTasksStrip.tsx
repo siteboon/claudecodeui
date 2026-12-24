@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { X } from 'lucide-react';
@@ -38,6 +38,9 @@ type BackgroundTasksStripProps = {
   /** Loads the rest of the transcript, for a task whose launch row is not loaded yet. */
   onLoadAll: () => void;
 };
+
+// How long "Stop all" waits for its second press before it stops asking.
+const STOP_ALL_CONFIRM_MS = 4_000;
 
 /** The one-line description the launch was given, as the card reads it. */
 function readLaunchDescription(message: ChatMessage): string {
@@ -100,8 +103,9 @@ function describeTask(message: ChatMessage, t: TFunction) {
 /**
  * Rendered by chat's ChatMessagesPane above the transcript: one chip per
  * background task — workflow, agent or command — that is still running, each
- * scrolling to its card when clicked and stoppable from its ✕. Renders
- * nothing while nothing runs, which is most of the time.
+ * scrolling to its card when clicked and stoppable from its ✕, and with
+ * several of them one "Stop all". Renders nothing while nothing runs, which
+ * is most of the time.
  */
 export const BackgroundTasksStrip = memo(({ messages, tasks, sessionId, sendMessage, onReveal, onLoadAll }: BackgroundTasksStripProps) => {
   const { t } = useTranslation();
@@ -115,9 +119,49 @@ export const BackgroundTasksStrip = memo(({ messages, tasks, sessionId, sendMess
   );
   const fromMap = ownBackgroundTasks(tasks ?? []).filter((task) => !settledToolIds.has(task.toolUseId));
 
+  // Every task the strip can stop: the ones with a ✕ of their own.
+  const stoppableTaskIds = sessionId
+    ? [
+      ...running.map((message) => readBackgroundTaskId(message)).filter((taskId): taskId is string => Boolean(taskId)),
+      ...fromMap.map((task) => task.taskId),
+    ]
+    : [];
+  const stoppableKey = stoppableTaskIds.join('|');
+
+  // "Stop all" ends work that cannot be brought back, so its first press only
+  // asks. Holds the set of tasks the question was asked about: a set that has
+  // changed since is a different question, and the button asks again.
+  const [armedFor, setArmedFor] = useState<string | null>(null);
+  // The set of tasks "Stop all" was last sent for. Until one of them is gone
+  // the button stays off, so a second press cannot stop a task twice and come
+  // back as an error for work that is already ending.
+  const [stopSentFor, setStopSentFor] = useState<string | null>(null);
+  const isArmed = armedFor === stoppableKey;
+
+  // A question nobody answers goes away instead of waiting for a stray click.
+  useEffect(() => {
+    if (armedFor === null) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setArmedFor(null), STOP_ALL_CONFIRM_MS);
+    return () => window.clearTimeout(timer);
+  }, [armedFor]);
+
   if (running.length === 0 && fromMap.length === 0) {
     return null;
   }
+
+  const stopAll = () => {
+    if (!isArmed) {
+      setArmedFor(stoppableKey);
+      return;
+    }
+    for (const taskId of stoppableTaskIds) {
+      sendMessage({ type: 'chat.stop-task', sessionId, taskId });
+    }
+    setArmedFor(null);
+    setStopSentFor(stoppableKey);
+  };
 
   return (
     <div
@@ -205,6 +249,23 @@ export const BackgroundTasksStrip = memo(({ messages, tasks, sessionId, sendMess
           </span>
         );
       })}
+      {stoppableTaskIds.length > 1 && (
+        // One task has its own ✕ right beside it; this is for the hunt
+        // through several agents or a long workflow's chips.
+        <button
+          type="button"
+          onClick={stopAll}
+          onBlur={() => setArmedFor(null)}
+          disabled={stopSentFor === stoppableKey}
+          className={`ml-auto flex-shrink-0 rounded px-1.5 py-0.5 font-medium disabled:cursor-not-allowed disabled:opacity-50 ${isArmed
+            ? 'bg-destructive text-destructive-foreground'
+            : 'text-muted-foreground hover:bg-muted hover:text-destructive'}`}
+        >
+          {isArmed
+            ? t('workflow.stopAllTasksConfirm', { count: stoppableTaskIds.length, defaultValue: 'Stop all {{count}}?' })
+            : t('workflow.stopAllTasks', 'Stop all')}
+        </button>
+      )}
     </div>
   );
 });

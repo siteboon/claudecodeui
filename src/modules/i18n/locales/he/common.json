@@ -452,6 +452,8 @@
     "backgroundCommand": "פקודה",
     "backgroundMonitor": "מוניטור",
     "stopTask": "עצירה",
+    "stopAllTasks": "עצירת הכול",
+    "stopAllTasksConfirm": "לעצור את כל ה-{{count}}?",
     "taskRowNotLoaded": "הופעלה מוקדם יותר בשיחה הזו; לחיצה לטעינה",
     "taskOfAgent": "הופעלה על ידי אחד הסוכנים של הסשן הזה"
   },

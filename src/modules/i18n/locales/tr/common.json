@@ -391,6 +391,8 @@
     "backgroundAgent": "Ajan",
     "backgroundCommand": "Komut",
     "stopTask": "Durdur",
+    "stopAllTasks": "Tümünü durdur",
+    "stopAllTasksConfirm": "{{count}} görevin tümü durdurulsun mu?",
     "taskRowNotLoaded": "Bu konuşmada daha önce başlatıldı; yüklemek için tıklayın",
     "taskOfAgent": "Bu oturumun ajanlarından biri tarafından başlatıldı"
   },
