@@ -992,15 +992,29 @@ function unwrapPastedContent(text: string): string {
  * After an image is read, the CLI adds a user turn telling the model where the
  * image came from and how it was scaled, e.g. `[Image: original 1200x3000,
  * displayed at 1030x2576. Multiply coordinates by 1.17 to map to original
- * image.]`. Like skill bodies, it is `isMeta` on disk but untagged live. The
- * whole text must be such notes, so a prompt that merely quotes one is kept.
+ * image.]`.
  */
 const IMAGE_NOTE_ONLY =
   /^\s*(?:\[Image: (?:source: [^\]\n]+|original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by [\d.]+ to map to original image\.)\]\s*)+$/;
 
+/**
+ * Whether a live row is nothing but image notes from the CLI. The transcript
+ * tags these `isMeta`; the live stream says only `isSynthetic`, which other
+ * CLI-written rows may carry too, so the text has to match as well. A prompt the
+ * user sent is not synthetic, so it is kept even if it repeats a note verbatim.
+ */
+function isInjectedImageNote(raw: AnyRecord): boolean {
+  if (raw.isSynthetic !== true) return false;
+
+  const content = raw.message?.content;
+  if (typeof content === 'string') return IMAGE_NOTE_ONLY.test(content);
+  return Array.isArray(content)
+    && content.length > 0
+    && content.every((part: AnyRecord) => part?.type === 'text' && IMAGE_NOTE_ONLY.test(part.text ?? ''));
+}
+
 function isInternalContent(content: string): boolean {
-  return INTERNAL_CONTENT_PREFIXES.some((prefix) => content.startsWith(prefix))
-    || IMAGE_NOTE_ONLY.test(content);
+  return INTERNAL_CONTENT_PREFIXES.some((prefix) => content.startsWith(prefix));
 }
 
 /**
@@ -1391,6 +1405,10 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       }
 
       return [];
+    }
+
+    if (isInjectedImageNote(raw)) {
+      return messages;
     }
 
     if (raw.message?.role === 'user' && raw.message?.content && raw.isMeta !== true) {
