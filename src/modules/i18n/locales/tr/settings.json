@@ -120,7 +120,8 @@
     "handle": {
       "closePanel": "Kısayol panelini kapat",
       "openPanel": "Kısayol panelini aç"
-    }
+    },
+    "paste": "Yapıştır"
   },
   "mainTabs": {
     "label": "Ayarlar",
@@ -133,8 +134,7 @@
     "browser": "Tarayıcı",
     "notifications": "Bildirimler",
     "plugins": "Eklentiler",
-    "about": "Hakkında",
-    "computer": "Bilgisayar Kullanımı"
+    "about": "Hakkında"
   },
   "notifications": {
     "title": "Bildirimler",
@@ -159,7 +159,10 @@
       "title": "Ses",
       "description": "Sohbet çalışması tamamlandığında kısa bir ton çal.",
       "enabled": "Etkin",
-      "test": "Sesi test et"
+      "test": "Sesi test et",
+      "speech": "Proje ve oturum adını söyle",
+      "speechHint": "Sesin ardından tarayıcın hangi oturum olduğunu söyler. Böylece çok sayıda oturum çalışırken nereye bakacağını bilirsin.",
+      "speechSample": "projem, Giriş hatasını düzelt"
     },
     "events": {
       "title": "Etkinlik Türleri",
@@ -275,6 +278,12 @@
       "section": "Kenar çubuğu",
       "label": "Projeleri açık tut",
       "description": "Birden fazla projeyi aynı anda açın ve sayfa yenilendikten sonra da hatırlansın."
+    },
+    "chatFont": {
+      "section": "Sohbet",
+      "label": "Mesaj yazı tipi",
+      "description": "Bu cihazda yüklü bir yazı tipi, örneğin \"Microsoft YaHei\". Yedek yazı tiplerini virgülle ayırarak ekle. Varsayılan için boş bırak. Kodlar eş aralıklı yazı tipinde kalır.",
+      "placeholder": "Varsayılan"
     }
   },
   "mcpForm": {

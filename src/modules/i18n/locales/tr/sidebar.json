@@ -1,4 +1,10 @@
 {
+  "pinned": {
+    "title": "Sabitlenmiş oturumlar",
+    "pin": "Oturumu sabitle",
+    "unpin": "Oturumun sabitlemesini kaldır",
+    "error": "Oturum sabitlemeleri yüklenemedi veya kaydedilemedi. Lütfen tekrar dene."
+  },
   "projects": {
     "title": "Projeler",
     "newProject": "Yeni Proje",
@@ -59,7 +65,8 @@
     "clearSearch": "Aramayı temizle",
     "openCommandPalette": "Komut paletini aç",
     "attentionRequiredIndicator": "Oturum ilgi bekliyor",
-    "backgroundWorkIndicator": "Arka planda çalışan iş var"
+    "backgroundWorkIndicator": "Arka planda çalışan iş var",
+    "processingSessionIndicator": "Oturum işleniyor"
   },
   "navigation": {
     "chat": "Sohbet",
@@ -146,7 +153,11 @@
     "matches_one": "{{count}} eşleşme",
     "matches_other": "{{count}} eşleşme",
     "projectsScanned_one": "{{count}} proje tarandı",
-    "projectsScanned_other": "{{count}} proje tarandı"
+    "projectsScanned_other": "{{count}} proje tarandı",
+    "runningTooltip": "Çalışan oturumlar",
+    "archiveOnlyTooltip": "Yalnızca arşiv",
+    "archivedPlaceholder": "Arşivlenmiş oturumlarda ara...",
+    "runningPlaceholder": "Çalışan oturumlarda ara..."
   },
   "recent": {
     "title": "Son konuşmalar",
@@ -179,5 +190,27 @@
     "archiveSessions_other": "{{count}} oturumu arşivle",
     "archiveSessionsNotice_one": "Arşivleme, oturumu etkin listeden çıkarır ancak geçmişini korur.",
     "archiveSessionsNotice_other": "Arşivleme, oturumları etkin listeden çıkarır ancak geçmişlerini korur."
+  },
+  "running": {
+    "emptyTitle": "Çalışan oturum yok",
+    "noMatchingSessions": "Bu aramayla eşleşen çalışan oturum yok.",
+    "emptyDescription": "Bir sağlayıcı işlem yaparken etkin işler burada görünür.",
+    "title": "Şu anda çalışanlar"
+  },
+  "archived": {
+    "loadingTitle": "Arşiv yükleniyor...",
+    "loadingDescription": "Daha sonra geri yükleyebileceğin gizli çalışma alanları ve oturumlar getiriliyor.",
+    "noMatchingSessions": "Eşleşen arşiv öğesi yok",
+    "emptyTitle": "Arşivlenmiş öğe yok",
+    "tryDifferentSearch": "Farklı bir arama terimi dene.",
+    "emptyDescription": "Etkin listeden gizlediğin çalışma alanları ve oturumlar burada görünür.",
+    "title": "Arşiv",
+    "restoreHint": "Öğeleri istediğin zaman geri yükle",
+    "collapseProject": "{{project}} projesini daralt",
+    "expandProject": "{{project}} projesini genişlet",
+    "restoreProject": "Çalışma alanını geri yükle",
+    "restoreAction": "Geri yükle",
+    "restore": "Oturumu geri yükle",
+    "deletePermanently": "Kalıcı olarak sil"
   }
 }

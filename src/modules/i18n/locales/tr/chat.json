@@ -9,7 +9,9 @@
     "copied": "Mesaj kopyalandı",
     "selectFormat": "Kopyalama biçimini seç",
     "copyAsMarkdown": "Markdown olarak kopyala",
-    "copyAsText": "Metin olarak kopyala"
+    "copyAsText": "Metin olarak kopyala",
+    "markdownShort": "MD",
+    "textShort": "TXT"
   },
   "messageTypes": {
     "user": "S",
@@ -167,6 +169,13 @@
     "placeholderDefault": "Mesajını yaz...",
     "disabled": "Girdi devre dışı",
     "attachFiles": "Dosya ekle",
+    "attachmentRejected": {
+      "title_one": "{{count}} dosya eklenemedi",
+      "title_other": "{{count}} dosya eklenemedi",
+      "tooLarge": "{{maxSize}} MB sınırını aşıyor",
+      "tooMany": "{{maxCount}} dosya sınırını aşıyor",
+      "dismiss": "Kapat"
+    },
     "attachImages": "Resim ekle",
     "send": "Gönder",
     "stop": "Durdur",
@@ -211,6 +220,15 @@
       "title": "Önceki bir mesaj değiştiriliyor",
       "filesNotReverted": "zaten değiştirilen dosyalar geri alınmaz",
       "cancel": "İptal"
+    },
+    "commands": {
+      "help": "Claude Code yardım belgelerini göster",
+      "models": "Geçerli sağlayıcının kullanılabilir modellerini gör",
+      "clear": "Bu oturumun bağlamını temizle, geçmişini koru",
+      "cost": "Token kullanım bilgilerini göster",
+      "memory": "CLAUDE.md hafıza dosyasını düzenlemek için aç",
+      "config": "Ayarları ve yapılandırmayı aç",
+      "status": "Sistem durumunu ve sürüm bilgilerini göster"
     }
   },
   "providerSelection": {
@@ -470,6 +488,13 @@
     "tokensUsed_one": "{{count}} token kullanıldı",
     "tokensUsed_other": "{{count}} token kullanıldı",
     "compacted": "Özetlendi",
+    "contextCleared": "Bağlam temizlendi",
+    "clearContext": "Bağlamı temizle",
+    "clearContextConfirm": "Bu oturumun bağlamı temizlensin mi? Konuşma burada kalır ama sonraki mesaj sıfırdan başlar.",
+    "clearContextEmpty": "Bağlam zaten temiz.",
+    "clearContextFailed": "Bağlam temizlenemedi: {{message}}",
+    "forkFailed": "Bu mesajdan çatallanamadı: {{message}}",
+    "clearContextUnsupported": "Bu sağlayıcıda bağlam temizlenemiyor.",
     "compactionSummary": "tam özet",
     "expandImage": "{{name}} görselini büyüt",
     "tokensLabel_one": "token",
@@ -484,6 +509,12 @@
     "customModelsOnly": "Yalnızca kendi modellerimi kullan",
     "customModelsOnlyHint": "Yerleşik {{provider}} modellerini tüm model seçicilerde gizler ve ilk modelinizi varsayılan yapar. Bir model ekleyene kadar yerleşik modeller listede kalır.",
     "builtInModelsHidden": "“Yalnızca kendi modellerimi kullan” açıkken model seçicilerde gizlenir.",
-    "customModelsOnlyFailed": "Bu ayar değiştirilemedi."
+    "customModelsOnlyFailed": "Bu ayar değiştirilemedi.",
+    "bedrockSource": "Amazon Bedrock, {{region}}",
+    "bedrockListedAt": "Listelenme zamanı: {{time}}",
+    "bedrockNotListed": "Henüz listelenmedi",
+    "bedrockRefresh": "Yenile",
+    "bedrockRefreshFailed": "Model listesi yenilenemedi.",
+    "bedrockModelsHint": "Amazon Bedrock'tan listelenir, salt okunurdur"
   }
 }
