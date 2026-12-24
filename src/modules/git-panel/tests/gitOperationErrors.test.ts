@@ -91,3 +91,35 @@ test('a commit that fails after a project change does not reach the other projec
   });
   assert.equal(result.current.operationError, null);
 });
+
+test('an operation of the previous project leaves the banner of the next one alone', async () => {
+  const { useGitPanelController } = await import('@/modules/git-panel/hooks/useGitPanelController');
+  const { result, rerender } = renderHook(
+    ({ selectedProject }) => useGitPanelController({ selectedProject, activeView: 'changes' }),
+    { initialProps: { selectedProject: project } },
+  );
+  // What an open confirmation dialog still holds after the project changed.
+  const previous = result.current;
+  rerender({ selectedProject: { projectId: 'project-2' } as Project });
+
+  answer = { error: 'Push failed', details: 'remote: not allowed' };
+  await act(async () => {
+    await result.current.handlePush();
+  });
+  await waitFor(() => assert.equal(result.current.operationError, 'Push failed: remote: not allowed'));
+
+  answer = { success: true };
+  for (const operation of [
+    previous.handleFetch,
+    previous.handlePull,
+    previous.handlePush,
+    previous.handlePublish,
+    previous.createInitialCommit,
+    () => previous.commitChanges('message', ['a.txt']),
+  ]) {
+    await act(async () => {
+      await operation();
+    });
+    assert.equal(result.current.operationError, 'Push failed: remote: not allowed');
+  }
+});

@@ -145,8 +145,8 @@ export function useGitPanelController({
     selectedProjectIdRef.current = selectedProject?.projectId ?? null;
   }, [selectedProject]);
 
-  // The answer can arrive after the user moved to another project, whose banner it must not reach.
-  const reportOperationError = useCallback((projectId: string, message: string) => {
+  // An operation can start or end after the user moved to another project, whose banner it must not touch.
+  const reportOperationError = useCallback((projectId: string, message: string | null) => {
     if (selectedProjectIdRef.current === projectId) {
       setOperationError(message);
     }
@@ -388,7 +388,7 @@ export function useGitPanelController({
     }
 
     setIsFetching(true);
-    setOperationError(null);
+    reportOperationError(selectedProject.projectId, null);
     try {
       const response = await api.git.fetch(selectedProject.projectId);
 
@@ -414,7 +414,7 @@ export function useGitPanelController({
     }
 
     setIsPulling(true);
-    setOperationError(null);
+    reportOperationError(selectedProject.projectId, null);
     try {
       const response = await api.git.pull(selectedProject.projectId);
 
@@ -439,7 +439,7 @@ export function useGitPanelController({
     }
 
     setIsPushing(true);
-    setOperationError(null);
+    reportOperationError(selectedProject.projectId, null);
     try {
       const response = await api.git.push(selectedProject.projectId);
 
@@ -464,7 +464,7 @@ export function useGitPanelController({
     }
 
     setIsPublishing(true);
-    setOperationError(null);
+    reportOperationError(selectedProject.projectId, null);
     try {
       const response = await api.git.publish(selectedProject.projectId, currentBranch);
 
@@ -666,7 +666,7 @@ export function useGitPanelController({
         return false;
       }
 
-      setOperationError(null);
+      reportOperationError(selectedProject.projectId, null);
       try {
         const response = await api.git.commit(selectedProject.projectId, message, files);
 
@@ -693,7 +693,7 @@ export function useGitPanelController({
     }
 
     setIsCreatingInitialCommit(true);
-    setOperationError(null);
+    reportOperationError(selectedProject.projectId, null);
     try {
       const response = await api.git.initialCommit(selectedProject.projectId);
 
