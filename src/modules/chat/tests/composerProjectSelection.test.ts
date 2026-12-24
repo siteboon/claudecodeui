@@ -721,6 +721,41 @@ test('a mode picked in the new chat wins over the Settings mode', async () => {
   assert.equal(result.current.permissionMode, 'default');
 });
 
+test('a mode picked in another tab does not replace the pick made in this chat', async () => {
+  writeUserPreference('codexPermissions', { permissionMode: 'bypassPermissions' });
+  const { result } = await renderCodexChat();
+  await waitFor(() => {
+    assert.equal(result.current.permissionMode, 'bypassPermissions');
+  });
+  act(() => {
+    result.current.selectPermissionMode('default');
+  });
+
+  // Another tab of the app picks a mode: it writes the same per-provider key.
+  localStorage.setItem('permissionMode-last-codex', 'bypassPermissions');
+  // Settings saved here re-run the restore, which must not read that key back.
+  await saveWhileOpen({ permissionMode: 'acceptEdits' });
+
+  assert.equal(result.current.permissionMode, 'default');
+});
+
+test('a pick does not follow the user into another project whose selection has not loaded', async () => {
+  writeUserPreference('codexPermissions', { permissionMode: 'acceptEdits' });
+  // No selection for either project, as while it loads or after it failed.
+  backend.project = null;
+  const { result, rerender } = await renderCodexChat();
+  act(() => {
+    result.current.selectPermissionMode('bypassPermissions');
+  });
+  assert.equal(result.current.permissionMode, 'bypassPermissions');
+
+  rerender({ selectedProject: { projectId: 'project-2', displayName: 'other', fullPath: '/other' } as Project });
+
+  await waitFor(() => {
+    assert.equal(result.current.permissionMode, 'acceptEdits');
+  });
+});
+
 test('the Settings mode does not carry a pick into the next new chat', async () => {
   writeUserPreference('codexPermissions', { permissionMode: 'acceptEdits' });
   backend.project = null;
