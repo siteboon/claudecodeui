@@ -191,7 +191,8 @@ test('migrations add effort columns to an existing provider model table and keep
   const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'provider-model-effort-migration-'));
   const databasePath = path.join(tempDirectory, 'auth.db');
 
-  // The table as it shipped before effort metadata existed, with one user row.
+  // The table as it shipped before effort metadata existed (and before the
+  // Kilo provider widened the provider CHECK), with one user row.
   const legacyDb = new Database(databasePath);
   legacyDb.exec(`
     CREATE TABLE provider_models (
@@ -226,6 +227,70 @@ test('migrations add effort columns to an existing provider model table and keep
     // Running the migrations again is a no-op.
     runMigrations(getConnection());
     assert.equal(providerModelsDb.listCustomProviderModels('codex')[0]?.effort, null);
+  } finally {
+    closeConnection();
+    if (previousDatabasePath === undefined) {
+      delete process.env.DATABASE_PATH;
+    } else {
+      process.env.DATABASE_PATH = previousDatabasePath;
+    }
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+});
+
+test('migrations widen the provider_models provider CHECK to accept kilo and keep existing rows', async () => {
+  const previousDatabasePath = process.env.DATABASE_PATH;
+  const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'provider-model-kilo-migration-'));
+  const databasePath = path.join(tempDirectory, 'auth.db');
+
+  // The table as it shipped before the Kilo provider existed, effort metadata
+  // included, with one row each from two providers.
+  const legacyDb = new Database(databasePath);
+  legacyDb.exec(`
+    CREATE TABLE provider_models (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      provider TEXT NOT NULL CHECK (provider IN ('claude', 'cursor', 'codex', 'opencode')),
+      model_id TEXT NOT NULL,
+      model_name TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      effort_values TEXT DEFAULT NULL,
+      effort_default TEXT DEFAULT NULL,
+      UNIQUE(provider, model_id)
+    );
+    INSERT INTO provider_models (provider, model_id, model_name, sort_order, effort_values, effort_default)
+    VALUES ('opencode', 'legacy-model', 'Legacy Model', 3, '["low"]', 'low');
+  `);
+  const legacyRowId = legacyDb.prepare('SELECT id FROM provider_models').get() as { id: number };
+  legacyDb.close();
+
+  closeConnection();
+  process.env.DATABASE_PATH = databasePath;
+  await initializeDatabase();
+
+  try {
+    // SQLite cannot alter a CHECK in place, so the widened constraint is only
+    // reachable through the rebuild; a kilo row proves it is in effect.
+    providerModelsDb.createCustomProviderModel('kilo', {
+      model: 'Kilo Model',
+      id: 'kilo/model',
+    });
+
+    const [legacy] = providerModelsDb.listCustomProviderModels('opencode');
+    assert.equal(legacy?.recordId, legacyRowId.id, 'the rebuild kept the row and its id');
+    assert.equal(legacy?.modelId, 'legacy-model');
+    assert.deepEqual(legacy?.effort, { values: ['low'], default: 'low' });
+
+    const indexedColumns = (getConnection()
+      .prepare('PRAGMA index_info(idx_provider_models_provider_order)')
+      .all() as Array<{ name: string }>)
+      .map((column) => column.name);
+    assert.deepEqual(indexedColumns, ['provider', 'sort_order', 'id'], 'the rebuilt table carries the provider-order index again');
+
+    // Running the migrations again is a no-op.
+    runMigrations(getConnection());
+    assert.equal(providerModelsDb.listCustomProviderModels('kilo')[0]?.modelId, 'kilo/model');
   } finally {
     closeConnection();
     if (previousDatabasePath === undefined) {

@@ -599,7 +599,9 @@ function ChatInterface({
         ? t('messageTypes.codex')
         : provider === 'opencode'
             ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
-          : t('messageTypes.claude');
+          : provider === 'kilo'
+              ? t('messageTypes.kilo', { defaultValue: 'Kilo' })
+            : t('messageTypes.claude');
 
   if (!selectedProject) {
     return (

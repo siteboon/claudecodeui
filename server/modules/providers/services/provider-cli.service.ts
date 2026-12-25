@@ -94,6 +94,10 @@ const CLI_UPDATERS: Partial<Record<LLMProvider, CliUpdater>> = {
     resolveUpdate: () => ({ command: 'cursor-agent', args: ['update'] }),
     npmPackage: null,
   },
+  kilo: {
+    resolveUpdate: () => ({ command: 'kilo', args: ['upgrade'] }),
+    npmPackage: '@kilocode/cli',
+  },
   opencode: {
     resolveUpdate: () => ({ command: 'opencode', args: ['upgrade'] }),
     npmPackage: 'opencode-ai',
@@ -192,6 +196,7 @@ function getProviderLabel(provider: LLMProvider): string {
     claude: 'Claude Code',
     codex: 'Codex',
     cursor: 'Cursor CLI',
+    kilo: 'Kilo',
     opencode: 'OpenCode',
   };
   return labels[provider];

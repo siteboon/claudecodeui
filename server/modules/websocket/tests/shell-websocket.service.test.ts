@@ -234,13 +234,19 @@ type SpawnCall = { shell: string; args: string[]; command: string; env: Record<s
 /**
  * Records every pty spawn. `codexCommandLine` stands in for the Codex install
  * resolver, so no test depends on the Codex installed on this machine; null
- * (no Codex found) launches a bare `codex`.
+ * (no Codex found) launches a bare `codex`. `kiloCommandLine` does the same
+ * for the Kilo install resolver.
  */
-function spawnRecorder(resumeSessionId: string | null = null, codexCommandLine: string[] | null = null) {
+function spawnRecorder(
+  resumeSessionId: string | null = null,
+  codexCommandLine: string[] | null = null,
+  kiloCommandLine: string[] | null = null,
+) {
   const calls: SpawnCall[] = [];
   const dependencies = {
     resolveProviderSessionId: () => resumeSessionId,
     resolveCodexCommandLine: () => codexCommandLine,
+    resolveKiloCommandLine: () => kiloCommandLine,
     spawnPty: (shell: string, args: string | string[], options?: { env?: Record<string, string | undefined> }) => {
       calls.push({
         shell,
@@ -666,6 +672,49 @@ test('codex launches the resolved install by path, quoted for bash and for Power
       `${powerShell} resume "codex-thread-1"; if ($LASTEXITCODE -ne 0) { ${powerShell} }`,
     ],
   ]);
+});
+
+// Kilo's installer puts the binary in ~/.kilo/bin, which a fresh
+// non-interactive shell does not have on its PATH even when the user's
+// .bashrc adds it there — a bare `kilo` login would exit 127 (command not
+// found). The Shell runs the resolved install instead, and rewrites the
+// leading bare `kilo` of the login modal's `kilo auth login` the same way.
+test('kilo launches the resolved install by path, including the login command', (t) => {
+  if (os.platform() === 'win32') {
+    t.skip('asserts the bash launch first');
+    return;
+  }
+  const { calls, dependencies } = spawnRecorder('kilo-session-1', null, ['/opt/kilo bin/kilo']);
+
+  launch(dependencies, { provider: 'kilo' });
+  launch(dependencies, { provider: 'kilo', hasSession: true });
+  launch(dependencies, { provider: 'kilo', initialCommand: 'kilo account logout; kilo account login' });
+  launch(dependencies, { provider: 'kilo', initialCommand: 'echo hello' });
+  // The login modal reports every plain shell as provider `plain-shell`, so
+  // the rewrite must key off the command, not the provider field.
+  launch(dependencies, { provider: 'plain-shell', initialCommand: 'kilo auth login' });
+  t.mock.method(os, 'platform', () => 'win32');
+  launch(dependencies, { provider: 'kilo', initialCommand: 'kilo account logout; kilo account login' });
+
+  const bash = `'/opt/kilo bin/kilo'`;
+  const powerShell = `& '/opt/kilo bin/kilo'`;
+  assert.deepEqual(calls.map((call) => [call.shell, ...call.args]), [
+    ['bash', '-c', bash],
+    ['bash', '-c', `${bash} --session "kilo-session-1"`],
+    ['bash', '-c', `${bash} account logout; ${bash} account login`],
+    ['bash', '-c', 'echo hello'],
+    ['bash', '-c', `${bash} auth login`],
+    ['powershell.exe', '-Command', `${powerShell} account logout; ${powerShell} account login`],
+  ]);
+});
+
+test('kilo without a resolved install falls back to the bare command', () => {
+  const { calls, dependencies } = spawnRecorder(null, null, null);
+
+  launch(dependencies, { provider: 'kilo' });
+  launch(dependencies, { provider: 'kilo', initialCommand: 'kilo auth login' });
+
+  assert.deepEqual(calls.map((call) => call.command), ['kilo', 'kilo auth login']);
 });
 
 test('a settings file that cannot be written drops the flag, logs once and still launches', (t) => {

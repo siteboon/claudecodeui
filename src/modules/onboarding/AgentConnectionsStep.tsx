@@ -37,6 +37,13 @@ const providerCards = [
     iconContainerClassName: 'bg-zinc-100 dark:bg-zinc-800',
     loginButtonClassName: 'bg-zinc-800 hover:bg-zinc-900 dark:bg-zinc-700 dark:hover:bg-zinc-600',
   },
+  {
+    provider: 'kilo' as const,
+    title: 'Kilo',
+    connectedClassName: 'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-700',
+    iconContainerClassName: 'bg-amber-100 dark:bg-amber-900/30',
+    loginButtonClassName: 'bg-amber-600 hover:bg-amber-700',
+  },
 ];
 
 /** Rendered by Onboarding as its second step, listing every CLI provider the user can log into. */

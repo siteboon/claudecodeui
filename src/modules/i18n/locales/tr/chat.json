@@ -18,7 +18,8 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
-    "opencode": "OpenCode"
+    "opencode": "OpenCode",
+    "kilo": "Kilo"
   },
   "tools": {
     "settings": "Araç Ayarları",
@@ -228,6 +229,7 @@
       "cursor": "Cursor'ı {{model}} ile kullanmaya hazır. Mesajını aşağıya yazmaya başla.",
       "codex": "Codex'i {{model}} ile kullanmaya hazır. Mesajını aşağıya yazmaya başla.",
       "opencode": "OpenCode {{model}} ile kullanıma hazır. Mesajınızı aşağıya yazmaya başlayın.",
+      "kilo": "Kilo {{model}} ile kullanıma hazır. Mesajınızı aşağıya yazmaya başlayın.",
       "default": "Başlamak için yukarıdan bir sağlayıcı seç"
     },
     "pressToSearch": "Oturumlarda, dosyalarda ve commit'lerde arama yapmak için <kbd>{{shortcut}}</kbd> tuşlarına bas",

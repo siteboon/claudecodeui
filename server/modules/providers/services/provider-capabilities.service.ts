@@ -130,6 +130,27 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsSteering: false,
     supportsContextClearing: false,
   },
+  kilo: {
+    provider: 'kilo',
+    // Mapped onto Kilo's permission replies the same way OpenCode's modes are,
+    // Kilo being a fork of the same OpenCode generation. See
+    // resolveAutomaticPermissionReply in the Kilo runtime adapter.
+    permissionModes: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
+    defaultPermissionMode: 'default',
+    supportsImages: true,
+    supportsFiles: true,
+    supportsAbort: true,
+    supportsPermissionRequests: true,
+    supportsTokenUsage: true,
+    supportsEffort: true,
+    // Passed on as Kilo's model `variant`, like OpenCode's.
+    effortLevels: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'thinking'],
+    supportsMessageEditing: false,
+    supportsSessionForking: false,
+    supportsSideQuestions: true,
+    supportsSteering: false,
+    supportsContextClearing: false,
+  },
   opencode: {
     provider: 'opencode',
     // Mapped by the runtime onto OpenCode's controls: the `plan` agent (plan),

@@ -6,8 +6,8 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 
 import { sessionsDb } from '@/modules/database/index.js';
-import type { AnyRecord } from '@/shared/types.js';
-import { AppError, getOpenCodeDatabasePath } from '@/shared/utils.js';
+import type { AnyRecord, LLMProvider } from '@/shared/types.js';
+import { AppError, getKiloDatabasePath, getOpenCodeDatabasePath } from '@/shared/utils.js';
 
 type SessionRow = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 
@@ -20,6 +20,7 @@ type FileTail = {
 type ProviderTokenUsageServiceDependencies = {
   getSessionById: (sessionId: string) => SessionRow | null | undefined;
   getHomeDirectory: () => string;
+  getKiloDatabasePath: () => string;
   getOpenCodeDatabasePath: () => string;
   fileExists: (filePath: string) => boolean;
   readDirectory: (directoryPath: string) => Promise<Dirent[]>;
@@ -48,7 +49,8 @@ type TokenUsageResult = {
   message?: string;
 };
 
-type OpenCodeTokenRow = {
+/** One `session` row's usage columns, shared by the Kilo and OpenCode schemas. */
+type SqliteSessionTokenRow = {
   inputTokens: number | null;
   outputTokens: number | null;
   reasoningTokens: number | null;
@@ -67,6 +69,7 @@ const TOKEN_USAGE_TAIL_BYTES = 4 * 1024 * 1024;
 const defaultDependencies: ProviderTokenUsageServiceDependencies = {
   getSessionById: (sessionId) => sessionsDb.getSessionById(sessionId),
   getHomeDirectory: () => os.homedir(),
+  getKiloDatabasePath,
   getOpenCodeDatabasePath,
   fileExists: (filePath) => fsSync.existsSync(filePath),
   readDirectory: (directoryPath) => fsp.readdir(directoryPath, { withFileTypes: true }),
@@ -334,7 +337,20 @@ function claudeEntriesHaveUsage(entries: AnyRecord[]): boolean {
   return entries.some((entry) => entry?.type === 'assistant' && entry.message?.usage);
 }
 
-function readOpenCodeTokenUsage(databasePath: string, providerSessionId: string): TokenUsageResult {
+/**
+ * Reads a session's token usage from one of the shared-schema SQLite databases.
+ *
+ * Kilo is a fork of the OpenCode generation that keeps the same `session` table
+ * (see `getKiloDatabasePath`), so both providers read through this one reader;
+ * only the unsupported-schema message and the missing-session error name the
+ * provider the session row points at.
+ */
+function readSharedSchemaTokenUsage(
+  provider: Extract<LLMProvider, 'kilo' | 'opencode'>,
+  databasePath: string,
+  providerSessionId: string,
+): TokenUsageResult {
+  const providerLabel = provider === 'kilo' ? 'Kilo' : 'OpenCode';
   const database = new Database(databasePath, { readonly: true, fileMustExist: true });
   try {
     const columns = database.prepare('PRAGMA table_info(session)').all() as Array<{ name: string }>;
@@ -354,7 +370,7 @@ function readOpenCodeTokenUsage(databasePath: string, providerSessionId: string)
         outputTokens: 0,
         breakdown: { input: 0, output: 0 },
         unsupported: true,
-        message: 'Token usage tracking is not available in this OpenCode database schema',
+        message: `Token usage tracking is not available in this ${providerLabel} database schema`,
       };
     }
 
@@ -367,11 +383,11 @@ function readOpenCodeTokenUsage(databasePath: string, providerSessionId: string)
         tokens_cache_write AS cacheWriteTokens
       FROM session
       WHERE id = ?
-    `).get(providerSessionId) as OpenCodeTokenRow | undefined;
+    `).get(providerSessionId) as SqliteSessionTokenRow | undefined;
 
     if (!row) {
-      throw new AppError('OpenCode session was not found.', {
-        code: 'OPENCODE_SESSION_NOT_FOUND',
+      throw new AppError(`${providerLabel} session was not found.`, {
+        code: provider === 'kilo' ? 'KILO_SESSION_NOT_FOUND' : 'OPENCODE_SESSION_NOT_FOUND',
         statusCode: 404,
       });
     }
@@ -456,6 +472,18 @@ export function createProviderTokenUsageService(
         };
       }
 
+      if (session.provider === 'kilo') {
+        const databasePath = dependencies.getKiloDatabasePath();
+        if (!dependencies.fileExists(databasePath)) {
+          throw new AppError('Kilo database was not found.', {
+            code: 'KILO_DATABASE_NOT_FOUND',
+            statusCode: 404,
+          });
+        }
+
+        return readSharedSchemaTokenUsage('kilo', databasePath, providerSessionId);
+      }
+
       if (session.provider === 'opencode') {
         const databasePath = dependencies.getOpenCodeDatabasePath();
         if (!dependencies.fileExists(databasePath)) {
@@ -465,7 +493,7 @@ export function createProviderTokenUsageService(
           });
         }
 
-        return readOpenCodeTokenUsage(databasePath, providerSessionId);
+        return readSharedSchemaTokenUsage('opencode', databasePath, providerSessionId);
       }
 
       if (session.provider === 'codex') {

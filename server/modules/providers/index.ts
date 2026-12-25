@@ -15,9 +15,17 @@ export { sessionsService } from './services/sessions.service.js';
 // OpenCode turn servers a killed CloudCLI process left running.
 export { reapOrphanedOpenCodeServers } from './list/opencode/opencode-runtime.provider.js';
 
+// reapOrphanedKiloServers: used by the server entrypoint at startup to stop
+// Kilo turn servers a killed CloudCLI process left running.
+export { reapOrphanedKiloServers } from './list/kilo/kilo-runtime.provider.js';
+
 // resolveCodexCommandLine: used by the websocket module's Shell tab to start
 // the same Codex install that chats run.
 export { resolveCodexCommandLine } from './list/codex/codex-cli.js';
+
+// resolveKiloCommandLine: used by the websocket module's Shell tab to run Kilo
+// logins and sessions through the same install that chats resolve.
+export { resolveKiloCommandLine } from './list/kilo/kilo-cli.js';
 
 export { initializeSessionsWatcher } from './services/sessions-watcher.service.js';
 export { closeSessionsWatcher } from './services/sessions-watcher.service.js';

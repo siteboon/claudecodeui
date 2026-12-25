@@ -242,7 +242,8 @@ function readVerifiedAttachments(clientOptions: AnyRecord): ChatAttachmentDescri
  * `--cd` for Codex), and none of them names the folder when it is missing.
  * Node reports a missing spawn cwd as ENOENT, the same code as a missing
  * executable, so the Claude SDK says "Claude Code native binary not found" (or
- * "exists but failed to launch"). OpenCode shows "spawn opencode ENOENT", Codex
+ * "exists but failed to launch"). OpenCode shows "spawn opencode ENOENT" and
+ * Kilo "spawn kilo ENOENT", Codex
  * "No such file or directory", and Cursor exits with no message at all. Users
  * then reinstall a CLI that is fine. The real cause is a session whose folder
  * only exists somewhere else (created inside WSL or on another computer) or

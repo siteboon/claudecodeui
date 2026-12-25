@@ -14,6 +14,7 @@ import {
     closeSessionsWatcher,
     initializeSessionsWatcher,
     providerRuntimeService,
+    reapOrphanedKiloServers,
     reapOrphanedOpenCodeServers,
 } from '@/modules/providers/index.js';
 import { chatRunRegistry, createWebSocketServer } from '@/modules/websocket/index.js';
@@ -409,6 +410,17 @@ async function startServer() {
                 })
                 .catch((error) => {
                     console.warn('[WARN] Could not check for leftover OpenCode servers:', getErrorMessage(error));
+                });
+
+            // The same for Kilo turn servers.
+            void reapOrphanedKiloServers()
+                .then((count) => {
+                    if (count > 0) {
+                        console.log(`${terminalTextStyles.info('[INFO]')} Stopped ${count} Kilo server(s) left running by an earlier CloudCLI process`);
+                    }
+                })
+                .catch((error) => {
+                    console.warn('[WARN] Could not check for leftover Kilo servers:', getErrorMessage(error));
                 });
 
             // Start watching the projects folder for changes

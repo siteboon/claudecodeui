@@ -59,6 +59,14 @@ const getProviderCommand = ({
     return 'opencode auth login';
   }
 
+  if (provider === 'kilo') {
+    // Gateway sign-in is the managed account (`kilo auth login` is for BYOK
+    // provider credentials and rejects the gateway with "Kilo sign-in uses
+    // the managed account"), and Kilo refuses a second login while a grant
+    // exists, so refresh means logout first.
+    return 'kilo account logout; kilo account login';
+  }
+
   return 'claude --dangerously-skip-permissions /login';
 };
 
@@ -67,6 +75,7 @@ const getProviderTitle = (provider: LLMProvider) => {
   if (provider === 'cursor') return 'Cursor CLI Login';
   if (provider === 'codex') return 'Codex CLI Login';
   if (provider === 'opencode') return 'OpenCode CLI Login';
+  if (provider === 'kilo') return 'Kilo CLI Login';
   return 'Claude CLI Login';
 };
 

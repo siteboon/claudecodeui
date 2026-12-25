@@ -5,7 +5,7 @@ import path from 'node:path';
 import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
-import { resolveCodexCommandLine } from '@/modules/providers/index.js';
+import { resolveCodexCommandLine, resolveKiloCommandLine } from '@/modules/providers/index.js';
 import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
 
 type ShellIncomingMessage = {
@@ -128,6 +128,8 @@ type ShellWebSocketDependencies = {
   spawnPty?: typeof pty.spawn;
   /** Program and arguments that start Codex; tests replace the real resolver. */
   resolveCodexCommandLine?: () => string[] | null;
+  /** Program and arguments that start Kilo; tests replace the real resolver. */
+  resolveKiloCommandLine?: () => string[] | null;
 };
 
 /**
@@ -231,6 +233,22 @@ function buildShellCommand(
   const otherProgram = (command: string): ShellLaunch => ({ command, claudeFollowsAppTheme: false });
 
   if (isPlainShell) {
+    // The login modal sends `kilo account logout; kilo account login` as a
+    // plain-shell command (the frontend reports every plain shell as provider
+    // `plain-shell`), and a user typing `kilo …` in a plain shell tab hits
+    // the same problem: a fresh non-interactive shell does not have
+    // ~/.kilo/bin on its PATH, so every standalone bare `kilo` token points
+    // at the resolved install instead.
+    if (/(^|\s)kilo(?=\s|$)/.test(initialCommand)) {
+      const commandLine = (dependencies.resolveKiloCommandLine ?? resolveKiloCommandLine)();
+      if (commandLine) {
+        let kilo = commandLine.map(quoteShellArgument).join(' ');
+        if (os.platform() === 'win32') {
+          kilo = `& ${kilo}`;
+        }
+        return otherProgram(initialCommand.replace(/(^|\s)kilo(?=\s|$)/g, `$1${kilo}`));
+      }
+    }
     return otherProgram(initialCommand);
   }
 
@@ -258,6 +276,27 @@ function buildShellCommand(
       return otherProgram(`${codex} resume "${resumeSessionId}" || ${codex}`);
     }
     return otherProgram(codex);
+  }
+
+  if (provider === 'kilo') {
+    // The install chats resolve, by path: Kilo's installer puts the binary in
+    // ~/.kilo/bin, which a fresh non-interactive shell does not have on its
+    // PATH even when the user's .bashrc adds it there.
+    const commandLine = (dependencies.resolveKiloCommandLine ?? resolveKiloCommandLine)();
+    let kilo = commandLine ? commandLine.map(quoteShellArgument).join(' ') : 'kilo';
+    if (os.platform() === 'win32' && commandLine) {
+      // PowerShell runs a quoted program only through the call operator.
+      kilo = `& ${kilo}`;
+    }
+    if (resumeSessionId) {
+      return otherProgram(`${kilo} --session "${resumeSessionId}"`);
+    }
+    if (initialCommand && /^\s*kilo(?=\s|$)/.test(initialCommand)) {
+      // The login modal sends `kilo auth login` as the initial command: point
+      // its leading bare `kilo` at the resolved install.
+      return otherProgram(initialCommand.replace(/^(\s*)kilo(?=\s|$)/, kilo));
+    }
+    return otherProgram(initialCommand || kilo);
   }
 
   if (provider === 'opencode') {
@@ -847,9 +886,11 @@ export function handleShellConnection(
               ? 'Cursor'
               : provider === 'codex'
                 ? 'Codex'
-                : provider === 'opencode'
-                    ? 'OpenCode'
-                  : 'Claude';
+                : provider === 'kilo'
+                    ? 'Kilo'
+                  : provider === 'opencode'
+                      ? 'OpenCode'
+                    : 'Claude';
           welcomeMsg = hasSession && resumeSessionId
             ? `\x1b[36mResuming ${providerName} session ${resumeSessionId} in: ${projectPath}\x1b[0m\r\n`
             : `\x1b[36mStarting new ${providerName} session in: ${projectPath}\x1b[0m\r\n`;

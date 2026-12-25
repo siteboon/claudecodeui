@@ -467,6 +467,79 @@ test('providerSkillsService lists opencode project and user compatibility skills
 });
 
 /**
+ * This test covers Kilo skill lookup across cwd-to-git-root project folders
+ * plus the global Kilo/Claude/Agents compatibility locations.
+ */
+test('providerSkillsService lists kilo project and user compatibility skills', { concurrency: false }, async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-skills-kilo-'));
+  const repoRoot = path.join(tempRoot, 'repo');
+  const workspacePath = path.join(repoRoot, 'packages', 'app');
+  await fs.mkdir(path.join(repoRoot, '.git'), { recursive: true });
+  await fs.mkdir(workspacePath, { recursive: true });
+
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  try {
+    await writeSkill(
+      path.join(workspacePath, '.kilo', 'skills'),
+      'kilo-cwd-dir',
+      'kilo-cwd',
+      'Kilo cwd skill',
+    );
+    await writeSkill(
+      path.join(workspacePath, '.kilo', 'skill'),
+      'kilo-singular-dir',
+      'kilo-singular',
+      'Kilo singular-dir skill',
+    );
+    await writeSkill(
+      path.join(repoRoot, 'packages', '.claude', 'skills'),
+      'kilo-claude-parent-dir',
+      'kilo-claude-parent',
+      'Kilo Claude parent skill',
+    );
+    await writeSkill(
+      path.join(repoRoot, '.agents', 'skills'),
+      'kilo-agents-root-dir',
+      'kilo-agents-root',
+      'Kilo Agents root skill',
+    );
+    await writeSkill(
+      path.join(tempRoot, '.config', 'kilo', 'skills'),
+      'kilo-user-dir',
+      'kilo-user',
+      'Kilo user skill',
+    );
+    await writeSkill(
+      path.join(tempRoot, '.claude', 'skills'),
+      'kilo-claude-user-dir',
+      'kilo-claude-user',
+      'Kilo Claude user skill',
+    );
+    await writeSkill(
+      path.join(tempRoot, '.agents', 'skills'),
+      'kilo-agents-user-dir',
+      'kilo-agents-user',
+      'Kilo Agents user skill',
+    );
+
+    const skills = await providerSkillsService.listProviderSkills('kilo', { workspacePath });
+    const byName = new Map(skills.map((skill) => [skill.name, skill]));
+
+    assert.equal(byName.get('kilo-cwd')?.scope, 'project');
+    assert.equal(byName.get('kilo-singular')?.scope, 'project');
+    assert.equal(byName.get('kilo-claude-parent')?.scope, 'project');
+    assert.equal(byName.get('kilo-agents-root')?.scope, 'project');
+    assert.equal(byName.get('kilo-user')?.scope, 'user');
+    assert.equal(byName.get('kilo-claude-user')?.scope, 'user');
+    assert.equal(byName.get('kilo-agents-user')?.scope, 'user');
+    assert.equal(byName.get('kilo-cwd')?.command, '/kilo-cwd');
+  } finally {
+    restoreHomeDir();
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+/**
  * This test covers Cursor skill directory rules, including shared
  * `.agents/skills` project support.
  */
@@ -702,6 +775,31 @@ test('providerSkillsService rejects managed skill creation for opencode', { conc
   await assert.rejects(
     providerSkillsService.removeProviderSkill('opencode', {
       directoryName: 'opencode-global-dir',
+    }),
+    /does not support managed global skills/i,
+  );
+});
+
+/**
+ * Kilo also reuses other providers' skill folders, so it should not accept
+ * direct skill writes through the managed provider endpoint either.
+ */
+test('providerSkillsService rejects managed skill creation for kilo', { concurrency: false }, async () => {
+  await assert.rejects(
+    providerSkillsService.addProviderSkills('kilo', {
+      entries: [
+        {
+          directoryName: 'kilo-global-dir',
+          content: '---\nname: kilo-global\ndescription: Unsupported skill\n---\n\nKilo body.\n',
+        },
+      ],
+    }),
+    /does not support managed global skills/i,
+  );
+
+  await assert.rejects(
+    providerSkillsService.removeProviderSkill('kilo', {
+      directoryName: 'kilo-global-dir',
     }),
     /does not support managed global skills/i,
   );

@@ -26,6 +26,7 @@ import {
 } from '@/modules/providers/list/claude/claude-runtime.provider.js';
 import { codexRuntime } from '@/modules/providers/list/codex/codex-runtime.provider.js';
 import { cursorRuntime } from '@/modules/providers/list/cursor/cursor-runtime.provider.js';
+import { kiloRuntime } from '@/modules/providers/list/kilo/kilo-runtime.provider.js';
 import { opencodeRuntime } from '@/modules/providers/list/opencode/opencode-runtime.provider.js';
 import type { ProviderRuntimeContext } from '@/shared/index.js';
 
@@ -256,6 +257,100 @@ test('opencode: a turn whose server dies is still reported as failed', async () 
     const writer = createWriter(userId);
 
     await assert.rejects(opencodeRuntime.run('hello', { sessionId: 'opencode-fail-session', cwd: binDir }, writer, runtimeContext));
+
+    assert.deepEqual(payloads.map((payload) => payload.data.code), ['run.failed']);
+  }));
+});
+
+const FAKE_KILO_SERVE = fileURLToPath(new URL('./fixtures/fake-kilo-serve.ts', import.meta.url));
+
+/**
+ * Puts the fake `kilo serve` the Kilo runtime tests use
+ * (tests/fixtures/fake-kilo-serve.ts) on PATH, scripted with `scenario`, so a
+ * turn goes through the real SDK runtime. HOME points into the temp dir
+ * because a finished turn reads its token usage from ~/.local/share/kilo.
+ * Returns the path of the fake's request log.
+ */
+async function installFakeKilo(binDir: string, scenario: object): Promise<string> {
+  const tsxLoader = import.meta.resolve('tsx/esm');
+  if (process.platform === 'win32') {
+    await writeFile(
+      path.join(binDir, 'kilo.cmd'),
+      `@echo off\r\n"${process.execPath}" --import "${tsxLoader}" "${FAKE_KILO_SERVE}" %*\r\n`,
+      'utf8',
+    );
+  } else {
+    const commandPath = path.join(binDir, 'kilo');
+    await writeFile(commandPath, `#!/bin/sh\nexec "${process.execPath}" --import "${tsxLoader}" "${FAKE_KILO_SERVE}" "$@"\n`, 'utf8');
+    await chmod(commandPath, 0o755);
+  }
+  const logPath = path.join(binDir, 'fake-kilo.jsonl');
+  process.env.FAKE_KILO_SCENARIO = JSON.stringify(scenario);
+  process.env.FAKE_KILO_LOG = logPath;
+  process.env.HOME = binDir;
+  process.env.USERPROFILE = binDir;
+  // The override would point the resolver away from the fake on PATH.
+  delete process.env.KILO_CLI_PATH;
+  return logPath;
+}
+
+/** Runs `runTest` with the environment the fake Kilo needs, restoring it afterwards. */
+async function withKiloEnvironment(runTest: () => Promise<void>): Promise<void> {
+  const names = ['FAKE_KILO_SCENARIO', 'FAKE_KILO_LOG', 'HOME', 'USERPROFILE', 'KILO_CLI_PATH', 'KILO_SERVER_PASSWORD'];
+  const saved = new Map(names.map((name) => [name, process.env[name]]));
+  try {
+    await runTest();
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    }
+  }
+}
+
+/** Waits until the fake Kilo server has received the turn's prompt, so the turn is running. */
+async function waitForKiloPrompt(logPath: string): Promise<void> {
+  const startedAt = Date.now();
+  for (;;) {
+    const logged = await readFile(logPath, 'utf8').catch(() => '');
+    if (logged.split('\n').some((line) => line.includes('"path":"/session/') && line.includes('/prompt_async"'))) {
+      return;
+    }
+    if (Date.now() - startedAt > 30_000) {
+      throw new Error('Timed out waiting for kilo to send the prompt');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+test('kilo: a stopped turn is reported as stopped/aborted', async () => {
+  await withKiloEnvironment(() => withDesktopListener(async ({ userId, payloads, binDir }) => {
+    // The turn runs until it is stopped.
+    const logPath = await installFakeKilo(binDir, { newSessionId: 'ses_abort', steps: [{ type: 'hang' }] });
+    const sessionId = 'kilo-abort-session';
+    const writer = createWriter(userId);
+
+    const run = kiloRuntime.run('hello', { sessionId, cwd: binDir }, writer, runtimeContext);
+    await waitForKiloPrompt(logPath);
+
+    assert.equal(await kiloRuntime.abort(sessionId), true);
+    await run;
+
+    assert.deepEqual(payloads.map((payload) => payload.data.code), ['run.stopped'], `notifications sent: ${JSON.stringify(payloads)}`);
+    assert.match(payloads[0].body, /aborted$/);
+    assert.equal(payloads[0].data.sessionId, sessionId);
+  }));
+});
+
+test('kilo: a turn whose server dies is still reported as failed', async () => {
+  await withKiloEnvironment(() => withDesktopListener(async ({ userId, payloads, binDir }) => {
+    await installFakeKilo(binDir, { newSessionId: 'ses_crash', steps: [{ type: 'crash' }] });
+    const writer = createWriter(userId);
+
+    await assert.rejects(kiloRuntime.run('hello', { sessionId: 'kilo-fail-session', cwd: binDir }, writer, runtimeContext));
 
     assert.deepEqual(payloads.map((payload) => payload.data.code), ['run.failed']);
   }));

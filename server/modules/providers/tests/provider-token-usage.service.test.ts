@@ -166,6 +166,67 @@ test('OpenCode token usage resolves its provider-native id from the session row'
   }
 });
 
+test('Kilo token usage reads the same session schema from its own database', async () => {
+  const tempDirectory = await mkdtemp(path.join(tmpdir(), 'provider-token-usage-kilo-'));
+  const databasePath = path.join(tempDirectory, 'kilo.db');
+  const database = new Database(databasePath);
+
+  try {
+    database.exec(`
+      CREATE TABLE session (
+        id TEXT PRIMARY KEY,
+        tokens_input INTEGER,
+        tokens_output INTEGER,
+        tokens_reasoning INTEGER,
+        tokens_cache_read INTEGER,
+        tokens_cache_write INTEGER
+      )
+    `);
+    database.prepare(`
+      INSERT INTO session (
+        id,
+        tokens_input,
+        tokens_output,
+        tokens_reasoning,
+        tokens_cache_read,
+        tokens_cache_write
+      ) VALUES (?, ?, ?, ?, ?, ?)
+    `).run('provider-session', 12, 7, 3, 5, 2);
+  } finally {
+    database.close();
+  }
+
+  try {
+    const service = createProviderTokenUsageService({
+      getSessionById: () => createSessionRow({ provider: 'kilo' }),
+      getKiloDatabasePath: () => databasePath,
+    });
+
+    assert.deepEqual(await service.getSessionTokenUsage('app-session'), {
+      used: 29,
+      inputTokens: 17,
+      outputTokens: 7,
+      breakdown: { input: 17, output: 7 },
+    });
+
+    // A session the database does not know about is reported as missing, not
+    // as empty usage.
+    await assert.rejects(
+      createProviderTokenUsageService({
+        getSessionById: () => createSessionRow({ provider: 'kilo', provider_session_id: 'other-session' }),
+        getKiloDatabasePath: () => databasePath,
+      }).getSessionTokenUsage('app-session'),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError, `expected an AppError, got ${String(error)}`);
+        assert.equal(error.code, 'KILO_SESSION_NOT_FOUND');
+        return true;
+      },
+    );
+  } finally {
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+});
+
 test('Cursor returns an explicit unsupported token usage result', async () => {
   const service = createProviderTokenUsageService({
     getSessionById: () => createSessionRow({ provider: 'cursor' }),
