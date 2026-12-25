@@ -130,7 +130,7 @@
     "choose": "اختيار…",
     "required": "مطلوب",
     "notANumber": "أدخل رقمًا",
-    "notAnInteger": "أدخل رقمًا صحيحًا",
+    "notAnInteger": "أدخل عددًا صحيحًا",
     "tooSmall": "الحد الأدنى {{value}}",
     "tooLarge": "الحد الأقصى {{value}}",
     "tooShort": "الحد الأدنى لعدد الأحرف: {{count}}",
@@ -208,10 +208,10 @@
     "send": "إرسال",
     "stop": "إيقاف",
     "hintText": {
-      "ctrlEnter": "Ctrl+Enter للإرسال • Shift+Enter لسطر جديد • Tab لتغيير الوضع • / لأوامر الشرطة المائلة",
-      "enter": "Enter للإرسال • Shift+Enter لسطر جديد • Tab لتغيير الوضع • / لأوامر الشرطة المائلة",
-      "queue": "Enter لوضع رسالتك التالية في قائمة الانتظار",
-      "appendQueued": "Enter للإضافة إلى الرسالة المنتظرة"
+      "ctrlEnter": "اضغط Ctrl+Enter للإرسال • Shift+Enter لسطر جديد • Tab لتغيير الوضع • / لأوامر الشرطة المائلة",
+      "enter": "اضغط Enter للإرسال • Shift+Enter لسطر جديد • Tab لتغيير الوضع • / لأوامر الشرطة المائلة",
+      "queue": "اضغط Enter لوضع رسالتك التالية في قائمة الانتظار",
+      "appendQueued": "اضغط Enter للإضافة إلى الرسالة المنتظرة"
     },
     "clickToChangeMode": "انقر لتغيير وضع الصلاحية (أو اضغط Tab في حقل الإدخال)",
     "showAllCommands": "عرض جميع الأوامر",
@@ -250,7 +250,7 @@
     "permissionTriggerLabel": "{{mode}}: {{heading}}",
     "editing": {
       "title": "استبدال رسالة سابقة",
-      "filesNotReverted": "لن تُستعاد الملفات التي غيّرها الوكيل بالفعل",
+      "filesNotReverted": "لن يُتراجع عن التغييرات التي أجراها الوكيل على الملفات",
       "cancel": "إلغاء"
     },
     "commands": {
@@ -313,10 +313,10 @@
   },
   "sideQuestion": {
     "label": "سؤال جانبي · ليس جزءًا من الجلسة",
-    "pending": "جارٍ الإجابة على السؤال الجانبي",
+    "pending": "جارٍ الإجابة عن السؤال الجانبي",
     "failed": "تعذّر الحصول على إجابة السؤال الجانبي.",
     "dismiss": "إغلاق",
-    "unsupported": "لا يمكن لهذا المزوّد الإجابة على الأسئلة الجانبية.",
+    "unsupported": "لا يمكن لهذا المزوّد الإجابة عن الأسئلة الجانبية.",
     "noSession": "تحتاج الأسئلة الجانبية إلى محادثة قائمة، وهذه المحادثة لم تبدأ بعد."
   },
   "sendMenu": {
@@ -336,11 +336,11 @@
     },
     "stop": {
       "label": "إيقاف",
-      "description": "إنهاء الرد الجارٍ كتابته"
+      "description": "إنهاء الرد الجاري كتابته"
     },
     "sendAnyway": {
       "label": "إرسال على أي حال",
-      "description": "الإرسال الآن، وسيوقف هذا العمل في الخلفية"
+      "description": "الإرسال الآن، وسيؤدي ذلك إلى إيقاف العمل في الخلفية"
     }
   },
   "shell": {
@@ -440,7 +440,7 @@
     "heading": "التصدير بتنسيق",
     "untitled": "المحادثة",
     "html": {
-      "label": "صفحة ويب (.html)",
+      "label": "صفحة ويب (‎.html)",
       "description": "صفحة مستقلة تشبه التطبيق، ويمكن طباعتها إلى PDF."
     },
     "markdown": {
@@ -529,6 +529,7 @@
     "clearContextConfirm": "هل تريد مسح سياق هذه الجلسة؟ ستبقى المحادثة هنا، لكن الرسالة التالية ستبدأ من جديد.",
     "clearContextEmpty": "السياق فارغ بالفعل.",
     "clearContextFailed": "تعذّر مسح السياق: {{message}}",
+    "forkFailed": "تعذّر التفرع من هذه الرسالة: {{message}}",
     "clearContextUnsupported": "مسح السياق غير متاح لهذا المزوّد.",
     "compactionSummary": "ملخص كامل",
     "expandImage": "توسيع {{name}}",
@@ -551,7 +552,7 @@
     "customModelsOnlyFailed": "تعذّر تغيير هذا الإعداد.",
     "bedrockSource": "Amazon Bedrock، {{region}}",
     "bedrockListedAt": "أُدرجت {{time}}",
-    "bedrockNotListed": "غير مدرج بعد",
+    "bedrockNotListed": "لم تُدرج بعد",
     "bedrockRefresh": "تحديث",
     "bedrockRefreshFailed": "تعذّر تحديث قائمة النماذج.",
     "bedrockModelsHint": "مُدرجة من Amazon Bedrock وللقراءة فقط"

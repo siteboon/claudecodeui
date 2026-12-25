@@ -198,12 +198,12 @@
       "newPath": "مسار مساحة العمل",
       "existingPlaceholder": "/path/to/existing/workspace",
       "newPlaceholder": "/path/to/new/workspace",
-      "existingHelp": "المسار الكامل لمجلد مساحة العمل الحالية",
+      "existingHelp": "المسار الكامل لمجلد مساحة العمل الموجودة",
       "newHelp": "المسار الكامل لمجلد مساحة العمل",
       "githubUrl": "رابط GitHub (اختياري)",
       "githubPlaceholder": "https://github.com/username/repository",
       "githubHelp": "اختياري: أدخل رابط GitHub لاستنساخ مستودع",
-      "githubAuth": "مصادقة GitHub (اختياري)",
+      "githubAuth": "مصادقة GitHub (اختيارية)",
       "githubAuthHelp": "مطلوبة للمستودعات الخاصة فقط. يمكن استنساخ المستودعات العامة دون مصادقة.",
       "loadingTokens": "جارٍ تحميل رموز الوصول المحفوظة...",
       "storedToken": "رمز وصول محفوظ",
@@ -220,7 +220,7 @@
     },
     "step3": {
       "reviewConfig": "راجع التهيئة",
-      "existingWorkspace": "مساحة عمل حالية",
+      "existingWorkspace": "مساحة عمل موجودة",
       "newWorkspace": "مساحة عمل جديدة",
       "path": "المسار:",
       "cloneFrom": "استنساخ من:",
@@ -269,7 +269,7 @@
           "body": "السبب: {{reason}}"
         },
         "failed": {
-          "title": "تعذّر التشغيل"
+          "title": "فشل التشغيل"
         }
       },
       "agent": {

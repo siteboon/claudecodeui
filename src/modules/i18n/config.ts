@@ -395,6 +395,14 @@ git: enGit,
     },
   });
 
+// Expose the active language on <html> so styles can use :lang(); see the
+// Arabic text rules in index.css.
+const syncDocumentLanguage = (lng: string) => {
+  document.documentElement.lang = lng;
+};
+syncDocumentLanguage(i18n.language);
+i18n.on('languageChanged', syncDocumentLanguage);
+
 // Save language preference when it changes
 i18n.on('languageChanged', (lng: string) => {
   writeUserPreference('userLanguage', lng);

@@ -14,7 +14,7 @@
     "modified": "معدّل",
     "added": "مضاف",
     "deleted": "محذوف",
-    "renamed": "معاد تسميته",
+    "renamed": "أُعيدت تسميته",
     "untracked": "غير متتبَّع"
   },
   "confirm": {
@@ -138,9 +138,9 @@
     "refresh": "تحديث المقارنة",
     "noChanges": "لا توجد اختلافات عن {{base}}",
     "noCommonHistory": "لا يشترك \"{{base}}\" في أي سجل مع الفرع الحالي، لذا لا يوجد ما يمكن مقارنته.",
-    "loadError": "تعذّر المقارنة مع \"{{base}}\"",
-    "renamedFrom": "أُعيد تسميته من {{path}}",
-    "renameOnly": "أُعيد تسميته دون تغيير المحتوى",
+    "loadError": "تعذّرت المقارنة مع \"{{base}}\"",
+    "renamedFrom": "أُعيدت تسميته من {{path}}",
+    "renameOnly": "أُعيدت تسميته دون تغيير المحتوى",
     "fileLoadError": "تعذّر تحميل هذه الفروقات."
   },
   "composer": {
@@ -243,20 +243,20 @@
     "branchLabel": "الفرع",
     "existingBranchNote": "فرع موجود، سيُستخرج كما هو.",
     "createFromLabel": "إنشاء من",
-    "willBeCreatedIn": "سيُنشأ في",
+    "willBeCreatedIn": "ستُنشأ في",
     "openAfterCreate": "التبديل إلى شجرة العمل بعد إنشائها",
     "creating": "جارٍ الإنشاء...",
     "create": "إنشاء شجرة عمل"
   },
   "remove": {
     "title": "إزالة شجرة العمل",
-    "detachedHead": "HEAD منفصل",
+    "detachedHead": "مؤشر HEAD منفصل",
     "uncommittedWarning_zero": "لا توجد في شجرة العمل هذه تغييرات غير مودعة.",
     "uncommittedWarning_one": "في شجرة العمل هذه تغيير واحد غير مودع سيُفقد.",
     "uncommittedWarning_two": "في شجرة العمل هذه تغييران غير مودعين سيُفقدان.",
     "uncommittedWarning_few": "في شجرة العمل هذه {{count}} تغييرات غير مودعة ستُفقد.",
-    "uncommittedWarning_many": "في شجرة العمل هذه {{count}} تغييرًا غير مودع ستُفقد.",
-    "uncommittedWarning_other": "في شجرة العمل هذه {{count}} تغيير غير مودع ستُفقد.",
+    "uncommittedWarning_many": "في شجرة العمل هذه {{count}} تغييرًا غير مودع سيُفقد.",
+    "uncommittedWarning_other": "في شجرة العمل هذه {{count}} تغيير غير مودع سيُفقد.",
     "alsoDeleteBranch": "حذف الفرع أيضًا",
     "discardChanges": "تجاهل التغييرات غير المودعة",
     "removing": "جارٍ الإزالة...",
@@ -266,7 +266,7 @@
   "worktrees": {
     "detachedAt": "منفصل عند {{sha}}",
     "detached": "منفصل",
-    "current": "الحالي",
+    "current": "الحالية",
     "mainWorktree": "شجرة العمل الرئيسية",
     "locked": "مقفلة",
     "changeCount_zero": "● لا تغييرات",

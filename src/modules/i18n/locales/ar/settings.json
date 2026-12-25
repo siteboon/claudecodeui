@@ -104,7 +104,7 @@
         "custom": "مخصصة",
         "skills": "المهارات"
       },
-      "insertTitle": "إدراج {{command}} في المحادثة"
+      "insertTitle": "إدراج ‎{{command}} في المحادثة"
     }
   },
   "terminalShortcuts": {
@@ -128,7 +128,7 @@
     "agents": "الوكلاء",
     "appearance": "المظهر",
     "git": "Git",
-    "apiTokens": "API ورموز الوصول",
+    "apiTokens": "مفاتيح API ورموز الوصول",
     "voice": "الصوت",
     "tasks": "المهام",
     "browser": "المتصفح",
@@ -145,8 +145,8 @@
       "disable": "تعطيل الإشعارات",
       "enabled": "الإشعارات مفعّلة لهذا المتصفح",
       "loading": "جارٍ التحديث...",
-      "unsupported": "إشعارات الدفع غير مدعومة في هذا المتصفح.",
-      "denied": "إشعارات الدفع محظورة. يرجى السماح بها في إعدادات المتصفح."
+      "unsupported": "الإشعارات الفورية غير مدعومة في هذا المتصفح.",
+      "denied": "الإشعارات الفورية محظورة. يرجى السماح بها في إعدادات المتصفح."
     },
     "desktop": {
       "title": "إشعارات تطبيق سطح المكتب هذا",
@@ -168,7 +168,7 @@
       "title": "أنواع الأحداث",
       "actionRequired": "مطلوب إجراء",
       "stop": "توقّف التشغيل",
-      "error": "تعذّر التشغيل"
+      "error": "فشل التشغيل"
     },
     "webhook": {
       "title": "Webhook",
@@ -183,7 +183,7 @@
       "remove": "إزالة",
       "confirmRemove": "هل تريد إزالة Webhook هذا؟ سيُحذف عنوان URL ومفتاح التوقيع السري الخاص به.",
       "payloadNote": "لا يحمل كل حدث إلا نوعه والمزوّد ومعرّف الجلسة والنتيجة. لا تُرسل الموجّهات ولا الرسائل ولا المخرجات أبدًا.",
-      "eventsNote": "تتبع Webhooks خياري \"توقّف التشغيل\" و \"تعذّر التشغيل\" ضمن أنواع الأحداث.",
+      "eventsNote": "تتبع Webhooks خياري \"توقّف التشغيل\" و \"فشل التشغيل\" ضمن أنواع الأحداث.",
       "secret": {
         "title": "مفتاح التوقيع السري",
         "description": "يتيح للمستقبِل التحقق من كل طلب (توقيع Standard Webhooks).",
@@ -222,9 +222,16 @@
         "insecureUrl": "تحتاج روابط http:// العادية إلى تفعيل \"السماح بـ HTTP العادي\".",
         "blockedAddress": "لا يمكن أن يكون هذا العنوان وجهة Webhook (عنوان link-local، أو بيانات تعريف السحابة، أو بث متعدد، أو عنوان محجوز).",
         "notConfigured": "احفظ رابط Webhook أولًا.",
-        "requestFailed": "تعذّر إرسال الطلب. يرجى المحاولة مرة أخرى."
+        "requestFailed": "تعذّر تنفيذ الطلب. يرجى المحاولة مرة أخرى."
       }
     }
+  },
+  "keepAwake": {
+    "title": "إبقاء حاسوب CloudCLI نشطًا أثناء عمل الوكلاء",
+    "description": "يمنع الحاسوب الذي يشغّل CloudCLI من الدخول في وضع السكون تلقائيًا أثناء عمل أحد الوكلاء، بما في ذلك أثناء انتظار إجابتك أو موافقتك على أداة، حتى لا تنقطع عمليات التشغيل الطويلة. قد يؤدي إغلاق غطاء الحاسوب المحمول إلى دخوله في وضع السكون رغم ذلك.",
+    "unsupported": "غير متاح على الحاسوب الذي يشغّل CloudCLI. يتطلب Linux وجود systemd (systemd-inhibit)، و WSL غير مدعوم.",
+    "loadFailed": "تعذّر تحميل هذا الإعداد.",
+    "saveFailed": "تعذّر حفظ هذا الإعداد. يرجى المحاولة مرة أخرى."
   },
   "appearanceSettings": {
     "darkMode": {
@@ -256,7 +263,7 @@
       },
       "showMinimap": {
         "label": "إظهار الخريطة المصغرة",
-        "description": "عرض خريطة مصغرة لتسهيل التنقل في عرض الاختلافات"
+        "description": "عرض خريطة مصغرة لتسهيل التنقل في عرض الفروقات"
       },
       "lineNumbers": {
         "label": "إظهار أرقام الأسطر",
@@ -271,6 +278,12 @@
       "section": "الشريط الجانبي",
       "label": "إبقاء المشاريع موسعة",
       "description": "إبقاء عدة مشاريع مفتوحة معًا وتذكّرها بعد إعادة التحميل."
+    },
+    "chatFont": {
+      "section": "المحادثة",
+      "label": "خط الرسائل",
+      "description": "خط مثبّت على هذا الجهاز، مثل \"Microsoft YaHei\". أضف خطوطًا بديلة مفصولة بالفاصلة اللاتينية (,). اتركه فارغًا لاستخدام الخط الافتراضي. يحتفظ الكود بخطه ثابت العرض.",
+      "placeholder": "افتراضي"
     }
   },
   "mcpForm": {
@@ -314,7 +327,7 @@
       "jsonExampleHttp": "• http/sse: {\"type\":\"http\",\"url\":\"https://api.example.com/mcp\"}"
     },
     "configDetails": "تفاصيل التهيئة (من {{configFile}})",
-    "projectPath": "المسار: {{path}}",
+    "projectPath": "المسار: ‎{{path}}",
     "actions": {
       "cancel": "إلغاء",
       "saving": "جارٍ الحفظ...",
@@ -324,7 +337,7 @@
     "scopes": {
       "userGlobal": "المستخدم (شامل)",
       "userAllProviders": "المستخدم (جميع المزوّدين)",
-      "local": "Claude محلي",
+      "local": "Claude (محلي)",
       "project": "المشروع",
       "projectAllProviders": "المشروع (جميع المزوّدين)",
       "userGlobalDesc": "متاح عبر جميع المشاريع على جهازك",
@@ -350,7 +363,7 @@
   },
   "git": {
     "title": "تهيئة Git",
-    "description": "هيّئ هوية Git للإيداعات. ستُطبَّق هذه الإعدادات على مستوى النظام عبر git config --global",
+    "description": "هيّئ هوية Git للإيداعات. ستُطبَّق هذه الإعدادات على مستوى المستخدم عبر git config --global",
     "name": {
       "label": "الاسم في Git",
       "help": "اسمك في إيداعات Git"
@@ -422,7 +435,7 @@
   "tasks": {
     "checking": "جارٍ التحقق من تثبيت TaskMaster...",
     "notInstalled": {
-      "title": "TaskMaster AI CLI غير مثبّت",
+      "title": "أداة TaskMaster AI CLI غير مثبّتة",
       "description": "يلزم تثبيت TaskMaster CLI لاستخدام ميزات إدارة المهام. ثبّته للبدء:",
       "installCommand": "npm install -g task-master-ai",
       "viewOnGitHub": "عرض على GitHub",
@@ -503,7 +516,7 @@
         "settings_file": "~/.claude/settings.json"
       },
       "fix": {
-        "process_env": "لاستخدام الاشتراك، ألغِ ضبط {{variable}} حيث يبدأ تشغيل الخادم (.env، أو ملف إعداد الصدفة، أو وحدة الخدمة) ثم أعد تشغيل الخادم.",
+        "process_env": "لاستخدام الاشتراك، ألغِ ضبط {{variable}} حيث يبدأ تشغيل الخادم (‎.env، أو ملف إعداد الصدفة، أو وحدة الخدمة) ثم أعد تشغيل الخادم.",
         "settings_file": "لاستخدام الاشتراك، أزل {{variable}} من كتلة \"env\" في ~/.claude/settings.json."
       }
     },
@@ -522,7 +535,7 @@
     "skipPermissions": {
       "label": "تخطي طلبات الصلاحيات (استخدمه بحذر)",
       "claudeDescription": "يعادل الخيار --dangerously-skip-permissions",
-      "cursorDescription": "يعادل الخيار -f في Cursor CLI"
+      "cursorDescription": "يعادل الخيار ‎-f في Cursor CLI"
     },
     "allowedTools": {
       "title": "الأدوات المسموح بها",
@@ -554,7 +567,7 @@
       "empty": "لا توجد قواعد صلاحيات في هذا الملف.",
       "loading": "جارٍ تحميل القواعد…",
       "loadFailed": "تعذّر تحميل القواعد من ملفات إعدادات Claude.",
-      "projectNote": "ينطبق أيضًا ملفا .claude/settings.json و .claude/settings.local.json الخاصان بالمشروع على المحادثات في ذلك المشروع. يتجاهل Claude CLI قواعد السماح في .claude/settings.json حتى يصبح المجلد موثوقًا: شغّل Claude Code تفاعليًا هناك مرة واحدة واقبل مربع حوار الثقة."
+      "projectNote": "ينطبق أيضًا ملفا ‎.claude/settings.json و ‎.claude/settings.local.json الخاصان بالمشروع على المحادثات في ذلك المشروع. يتجاهل Claude CLI قواعد السماح في ‎.claude/settings.json حتى يصبح المجلد موثوقًا: شغّل Claude Code تفاعليًا هناك مرة واحدة واقبل مربع حوار الثقة."
     },
     "allowedCommands": {
       "title": "أوامر الصدفة المسموح بها",
@@ -581,7 +594,7 @@
       "ls": "- السماح بأمر ls",
       "gitStatus": "- السماح بـ git status",
       "npmInstall": "- السماح بـ npm install",
-      "rmRf": "- حظر الحذف المتكرر"
+      "rmRf": "- حظر الحذف التعاودي (المجلد بكل محتوياته)"
     },
     "codex": {
       "permissionMode": "وضع الصلاحية",
@@ -602,9 +615,9 @@
       },
       "technicalDetails": "التفاصيل التقنية",
       "technicalInfo": {
-        "default": "sandboxMode=workspace-write, approvalPolicy=on-request. تُنفَّذ الأوامر داخل بيئة معزولة خاصة بمساحة العمل. يقرر Codex متى تلزم الموافقة، ولا يمكن الموافقة على الطلبات في هذا التكامل غير التفاعلي.",
-        "acceptEdits": "sandboxMode=workspace-write, approvalPolicy=never. تُنفَّذ جميع الأوامر تلقائيًا داخل مجلد المشروع.",
-        "bypassPermissions": "sandboxMode=danger-full-access, approvalPolicy=never. وصول كامل إلى النظام، فلا تستخدمه إلا في بيئات موثوقة.",
+        "default": "الإعدادات: sandboxMode=workspace-write, approvalPolicy=on-request. تُنفَّذ الأوامر داخل بيئة معزولة خاصة بمساحة العمل. يقرر Codex متى تلزم الموافقة، ولا يمكن الموافقة على الطلبات في هذا التكامل غير التفاعلي.",
+        "acceptEdits": "الإعدادات: sandboxMode=workspace-write, approvalPolicy=never. تُنفَّذ جميع الأوامر تلقائيًا داخل مجلد المشروع.",
+        "bypassPermissions": "الإعدادات: sandboxMode=danger-full-access, approvalPolicy=never. وصول كامل إلى النظام، فلا تستخدمه إلا في بيئات موثوقة.",
         "overrideNote": "يمكنك تغيير هذا لكل جلسة من زر الوضع في واجهة المحادثة."
       }
     },
@@ -653,7 +666,7 @@
   },
   "pluginSettings": {
     "title": "الإضافات",
-    "description": "وسّع الواجهة بإضافات مخصصة. ثبّتها من git أو ضع مجلدًا في ~/.claude-code-ui/plugins/",
+    "description": "وسّع الواجهة بإضافات مخصصة. ثبّتها من git أو ضع مجلدًا في ‎~/.claude-code-ui/plugins/‎",
     "installPlaceholder": "https://github.com/user/my-plugin",
     "installButton": "تثبيت",
     "installing": "جارٍ التثبيت…",
@@ -678,7 +691,7 @@
       "officialTitle": "الإضافات الرسمية",
       "officialDescription": "يصونها فريق CloudCLI، وهي جاهزة للتثبيت المباشر.",
       "unofficialTitle": "إضافات أخرى",
-      "unofficialDescription": "إضافات وتكاملات غير رسمية من مستخدمين آخرين. راجع الكود المصدرية قبل التثبيت."
+      "unofficialDescription": "إضافات وتكاملات غير رسمية من مستخدمين آخرين. راجع الكود المصدري قبل التثبيت."
     },
     "starterPlugin": {
       "name": "إحصائيات المشروع",
@@ -713,7 +726,7 @@
     "tokenCostCalculatorPlugin": {
       "name": "حاسبة تكلفة الرموز",
       "badge": "غير رسمية",
-      "description": "احسب تكاليف واجهة برمجة التطبيقات من أسعار النماذج واستخدام الرموز، مع دعم أسعار النماذج المحددة مسبقًا.",
+      "description": "احسب تكاليف API من أسعار النماذج واستخدام الرموز، مع دعم أسعار النماذج المحددة مسبقًا.",
       "install": "تثبيت"
     },
     "taskQueuePlugin": {
@@ -725,7 +738,7 @@
     "githubIssuesBoardPlugin": {
       "name": "لوحة مشكلات GitHub",
       "badge": "غير رسمية",
-      "description": "لوحة كانبان لمشكلات GitHub مع مزامنة ثنائية الاتجاه مع TaskMaster وتثبيت تلقائي للمهارة /github-task في CLI",
+      "description": "لوحة كانبان لمشكلات GitHub مع مزامنة ثنائية الاتجاه مع TaskMaster وتثبيت تلقائي للمهارة ‎/github-task في CLI",
       "install": "تثبيت"
     },
     "claudeUsagePlugin": {
@@ -766,7 +779,7 @@
     "clearSearch": "مسح بحث المهارات",
     "addSkill": "إضافة مهارة",
     "refresh": "تحديث",
-    "scanningProjectSkills": "فحص مهارات المشروع...",
+    "scanningProjectSkills": "جارٍ فحص مهارات المشروع...",
     "addDialogTitle": "إضافة مهارة {{provider}}",
     "addDialogDescription": "رفع ملف SKILL.md أو مجلد مهارة كامل.",
     "closeDialog": "إغلاق مربع حوار إضافة المهارة",
@@ -849,7 +862,7 @@
     "inputHint": "انقر على لقطة الشاشة للنقر في الصفحة، أو ركّز عليها واستخدم مفاتيح الأسهم (Shift لخطوات أكبر) ثم Enter أو Space.",
     "surfaceAriaLabel": "لقطة شاشة المتصفح. استخدم مفاتيح الأسهم لتحريك المؤشر، Enter أو Space للنقر.",
     "requestFailed": "تعذّر تنفيذ الطلب ({{status}})",
-    "never": "أبدًا",
+    "never": "لا يوجد",
     "unknown": "غير معروف",
     "justNow": "الآن",
     "secondsAgo": "منذ {{n}} ث",
@@ -862,9 +875,9 @@
     "emptyTitleDisabled": "المتصفح معطّل",
     "emptyDescEnabled": "تظهر هنا جلسات متصفح الوكلاء أثناء استخدام مهمة ذكاء اصطناعي للمتصفح.",
     "emptyDescDisabled": "فعّل المتصفح من الإعدادات للسماح للوكلاء بفتح جلسات متصفح مراقَبة.",
-    "runtimeSetupTitle": "مطلوب إعداد وقت التشغيل",
+    "runtimeSetupTitle": "مطلوب إعداد بيئة التشغيل",
     "installing": "جارٍ التثبيت...",
-    "installRuntime": "تثبيت وقت التشغيل",
+    "installRuntime": "تثبيت بيئة التشغيل",
     "promptLabel": "الموجّه",
     "prompt1": "استخدم المتصفح لفحص مسار إتمام الشراء والإبلاغ عن أي حالات معطّلة في الواجهة.",
     "prompt2": "افتح <url> باستخدام المتصفح، وتفاعل مع الصفحة، ولخّص ما تغيّر بعد كل خطوة.",
@@ -873,14 +886,14 @@
     "waitingScreenshotHint": "ستظهر لقطة المتصفح التالية للوكيل هنا.",
     "activeCount": "النشطة: {{n}}",
     "totalCount": "الإجمالي: {{n}}",
-    "updated": "آخر تحديث {{time}}",
+    "updated": "آخر تحديث: {{time}}",
     "statusEmpty": "فارغ",
     "fullScreen": "ملء الشاشة",
     "stopSession": "إيقاف الجلسة",
     "deleteSession": "حذف الجلسة",
     "sessions": "الجلسات",
     "noSessions": "لا توجد جلسات متصفح للوكيل.",
-    "selected": "محدد",
+    "selected": "المحددة",
     "statusLabel": "الحالة",
     "none": "لا شيء",
     "lastAction": "آخر إجراء",
@@ -890,14 +903,14 @@
     "delete": "حذف",
     "sessionFallback": "جلسة متصفح",
     "close": "إغلاق",
-    "statusReadySession": "جاهز",
-    "statusStoppedSession": "متوقف",
-    "statusUnavailableSession": "غير متاح",
-    "installFailed": "تعذّر تثبيت وقت تشغيل المتصفح"
+    "statusReadySession": "جاهزة",
+    "statusStoppedSession": "متوقفة",
+    "statusUnavailableSession": "غير متاحة",
+    "installFailed": "تعذّر تثبيت بيئة تشغيل المتصفح"
   },
   "browserUseSettings": {
     "sectionTitle": "المتصفح",
-    "sectionDescription": "اسمح للوكلاء بإنشاء جلسات متصفح Playwright محمية يمكنك مراقبتها من تبويب المتصفح.",
+    "sectionDescription": "اسمح للوكلاء بإنشاء جلسات متصفح Playwright محمية يمكنك مراقبتها من علامة تبويب المتصفح.",
     "enableLabel": "تفعيل المتصفح",
     "enableDescription": "يسجّل المتصفح لدى الوكلاء المدعومين. يمكن للوكلاء إنشاء جلسات متصفح، ويمكنك مشاهدتها وإيقافها وحذفها.",
     "enableAriaLabel": "تفعيل المتصفح",
@@ -910,14 +923,14 @@
     "ready": "جاهز",
     "setupRequired": "يلزم الإعداد",
     "disabled": "معطّل",
-    "runtimeRequiredTitle": "مطلوب وقت تشغيل المتصفح",
-    "runtimeRequiredFallback": "ثبّت وقت تشغيل المتصفح أولًا حتى يتمكن الوكلاء من إنشاء جلسات المتصفح.",
+    "runtimeRequiredTitle": "بيئة تشغيل المتصفح مطلوبة",
+    "runtimeRequiredFallback": "ثبّت بيئة تشغيل المتصفح أولًا حتى يتمكن الوكلاء من إنشاء جلسات المتصفح.",
     "installing": "جارٍ التثبيت...",
-    "installRuntime": "تثبيت وقت التشغيل",
+    "installRuntime": "تثبيت بيئة التشغيل",
     "loadSettingsFailed": "تعذّر تحميل إعدادات المتصفح",
     "loadStatusFailed": "تعذّر تحميل حالة المتصفح",
     "saveFailed": "تعذّر حفظ إعدادات المتصفح",
-    "installFailed": "تعذّر تثبيت وقت تشغيل المتصفح"
+    "installFailed": "تعذّر تثبيت بيئة تشغيل المتصفح"
   },
   "mcpServersAdd": {
     "menuLabel": "إضافة خادم MCP",

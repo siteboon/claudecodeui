@@ -196,7 +196,7 @@
     "removeFromSidebar": "الإزالة من الشريط الجانبي فقط",
     "archiveProject": "أرشفة المشروع",
     "deleteSessionPermanently": "حذف نهائي",
-    "confirmDeleteSession": "حذف نهائي",
+    "confirmDeleteSession": "هل تريد الحذف النهائي للجلسة",
     "deleteSessionNotice": "ستُحذف الجلسة وسجلها. لا يمكن التراجع عن ذلك.",
     "deleteAllData": "حذف جميع البيانات نهائيًا",
     "allConversationsDeleted": "ستتم إزالة المشروع من الشريط الجانبي، مع الاحتفاظ بملفاتك والذاكرة وبيانات الجلسات.",
@@ -230,7 +230,7 @@
   "running": {
     "emptyTitle": "لا توجد جلسات قيد التشغيل",
     "noMatchingSessions": "لا توجد جلسات قيد التشغيل تطابق هذا البحث.",
-    "emptyDescription": "سيظهر هنا العمل النشط أثناء معالجة المزوّد.",
+    "emptyDescription": "سيظهر هنا العمل النشط بينما يعالج المزوّد الطلبات.",
     "title": "قيد التشغيل الآن"
   },
   "archived": {
