@@ -471,7 +471,12 @@ test('listProjectFiles applies nested gitignore files the way git does', async (
       'packages/web/debug.log', 'packages/web/src/local.env',
       'odd [1]/skip.tmp', 'odd [1]/keep.ts', 'odd 1/skip.tmp',
       '#drafts/skip.tmp', '#drafts/keep.ts', '!archive/skip.tmp', '!archive/keep.ts',
+      'bom/skip.bin', 'bom/keep.ts', 'linked/note.txt',
     ];
+    // A backslash is a path separator on Windows, so it cannot be in a name there.
+    const backslashFiles: Record<string, string> = process.platform === 'win32'
+      ? {}
+      : { 'tail\\/.gitignore': '*.tmp\n', 'tail\\/skip.tmp': '', 'tail\\/keep.ts': '' };
     await writeProjectFiles(projectRoot, {
       ...Object.fromEntries(emptyFiles.map((filePath) => [filePath, ''])),
       '.gitignore': '*.log\n',
@@ -481,8 +486,16 @@ test('listProjectFiles applies nested gitignore files the way git does', async (
       'odd [1]/.gitignore': '*.tmp\n',
       '#drafts/.gitignore': '*.tmp\n',
       '!archive/.gitignore': '*.tmp\n',
+      'bom/.gitignore': '\uFEFF*.bin\n',
+      'linked-rules': '*.txt\n',
+      ...backslashFiles,
     });
-    execFileSync('git', ['init', '--quiet'], { cwd: projectRoot });
+    await fsPromises.symlink(
+      path.join('..', 'linked-rules'),
+      path.join(projectRoot, 'linked', '.gitignore'),
+    );
+    // Without a template, so no inherited `info/exclude` changes what git lists.
+    execFileSync('git', ['init', '--quiet', '--template='], { cwd: projectRoot });
     const gitFiles = execFileSync(
       'git',
       ['-c', 'core.excludesFile=', 'ls-files', '--others', '--exclude-standard', '-z'],
