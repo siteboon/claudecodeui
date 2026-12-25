@@ -534,6 +534,35 @@ test('listProjectFiles does not count files ignored by a nested gitignore agains
   assert.deepEqual(tree[0]?.children, []);
 });
 
+test('listProjectFiles never reads a gitignore that is a symbolic link', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const dataDirectory = path.join(projectRoot, 'data');
+  const readFiles: string[] = [];
+  const fileSystem = createFakeFileSystem({
+    access: async () => undefined,
+    readTextFile: async (filePath) => {
+      readFiles.push(filePath);
+      return '*.txt';
+    },
+    openDirectory: createDirectoryReader((directoryPath) => directoryPath === projectRoot
+      ? [createDirectoryEntry('data', true)]
+      : [createDirectoryEntry('note.txt', false)]),
+    lstat: async (candidatePath) => ({
+      ...createStats(candidatePath === dataDirectory, 0o644),
+      isSymbolicLink: () => path.basename(candidatePath) === '.gitignore',
+    }),
+  });
+  const service = createFileTreeService({
+    ...createDependencies(fileSystem, projectRoot),
+    fileSystemConcurrency: 1,
+  });
+
+  const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
+
+  assert.deepEqual(readFiles, []);
+  assert.deepEqual(tree[0]?.children?.map((entry) => entry.name), ['note.txt']);
+});
+
 test('the temp directory can be browsed and read, but never written to', async () => {
   const temporaryDirectory = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'file-tree-tmp-'));
   const projectRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'file-tree-project-'));

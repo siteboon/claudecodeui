@@ -283,27 +283,22 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
     return visibleEntries;
   }
 
-  /** Returns the content of a directory's `.gitignore`, or `null` without one. */
+  /**
+   * Returns the content of a directory's `.gitignore`, or `null` without one.
+   * Git does not follow a `.gitignore` that is a symbolic link, so it is not
+   * read either: its target could be a device or a pipe that never ends.
+   */
   async function readGitignore(directoryPath: string): Promise<string | null> {
+    const gitignorePath = path.join(directoryPath, '.gitignore');
     await acquire();
     try {
-      return await fileSystem.readTextFile(path.join(directoryPath, '.gitignore'));
+      if ((await fileSystem.lstat(gitignorePath)).isSymbolicLink()) return null;
+      return await fileSystem.readTextFile(gitignorePath);
     } catch (error) {
       if (readErrorCode(error) !== 'ENOENT') {
         dependencies.logger.error(`Error reading .gitignore in "${directoryPath}"`, error);
       }
       return null;
-    } finally {
-      release();
-    }
-  }
-
-  async function isSymbolicLink(filePath: string): Promise<boolean> {
-    await acquire();
-    try {
-      return (await fileSystem.lstat(filePath)).isSymbolicLink();
-    } catch {
-      return false;
     } finally {
       release();
     }
@@ -315,8 +310,7 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
     directoryPath: string,
   ): Promise<GitignoreScope> {
     const content = await readGitignore(directoryPath);
-    // Git does not follow a `.gitignore` that is a symbolic link.
-    if (content === null || await isSymbolicLink(path.join(directoryPath, '.gitignore'))) return scope;
+    if (content === null) return scope;
 
     const relativeDirectory = path.relative(scope.projectRoot, directoryPath).split(path.sep).join('/');
     return {
