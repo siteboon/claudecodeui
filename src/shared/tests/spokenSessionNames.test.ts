@@ -29,6 +29,8 @@ const projects: Project[] = [
       { id: 'untitled-2', summary: '' },
       { id: 'same-name', summary: 'VoxKey' },
       { id: 'hebrew', summary: 'תיקון באג' },
+      { id: 'arabic', summary: 'إصلاح خطأ' },
+      { id: 'cyrillic-arabic-digit', summary: 'Исправить ٣' },
       {
         id: 'first-prompt',
         summary: '### Review Pending Pull Requests in CapEvolve Check all open pull requests in the [CapEvolve GitHub repository](https://github.com/x/y)',
@@ -310,11 +312,14 @@ test('stays silent for a session the sidebar has not loaded, or without a sessio
 
 test('picks the voice from the alphabet of the name', async () => {
   void playSessionNotification({ event: 'finished', sessionId: 'hebrew' });
+  void playSessionNotification({ event: 'finished', sessionId: 'arabic' });
+  void playSessionNotification({ event: 'finished', sessionId: 'cyrillic-arabic-digit' });
   void playSessionNotification({ event: 'finished', sessionId: 'paper' });
   await spokenAfterChime();
 
-  // A name in Latin letters leaves the choice to the browser's default voice.
-  assert.deepEqual(heard.map((utterance) => utterance.lang), ['he', '']);
+  // An Arabic-Indic digit alone does not make a name Arabic; a name in Latin letters
+  // leaves the choice to the browser's default voice.
+  assert.deepEqual(heard.map((utterance) => utterance.lang), ['he', 'ar', 'ru', '']);
 });
 
 test('reads Chinese characters in the UI language when that language writes them', async () => {
