@@ -80,9 +80,15 @@ const CLAUDE_PINNED_MODEL_OPTIONS: ProviderModelOption[] = [
     effort: buildPinnedModelEffort('high', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
   },
   {
+    value: 'claude-opus-5-6',
+    label: 'Opus 5.6',
+    description: 'Pinned to Opus 5.6, the current Opus release.',
+    effort: buildPinnedModelEffort('medium', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
+  },
+  {
     value: 'claude-opus-5-5',
     label: 'Opus 5.5',
-    description: 'Pinned to Opus 5.5, the current Opus release.',
+    description: 'Pinned to Opus 5.5.',
     effort: buildPinnedModelEffort('medium', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
   },
   {
@@ -110,9 +116,15 @@ const CLAUDE_PINNED_MODEL_OPTIONS: ProviderModelOption[] = [
     effort: buildPinnedModelEffort('high', EFFORT_LEVELS_WITHOUT_XHIGH, { ultracode: false }),
   },
   {
+    value: 'claude-sonnet-5-6',
+    label: 'Sonnet 5.6',
+    description: 'Pinned to Sonnet 5.6, the current Sonnet release.',
+    effort: buildPinnedModelEffort('medium', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
+  },
+  {
     value: 'claude-sonnet-5-5',
     label: 'Sonnet 5.5',
-    description: 'Pinned to Sonnet 5.5, the current Sonnet release.',
+    description: 'Pinned to Sonnet 5.5.',
     effort: buildPinnedModelEffort('medium', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
   },
   {

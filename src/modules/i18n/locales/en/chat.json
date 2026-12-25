@@ -493,6 +493,7 @@
     "clearContextConfirm": "Clear this session's context? The conversation stays here, but the next message starts fresh.",
     "clearContextEmpty": "The context is already clear.",
     "clearContextFailed": "Could not clear the context: {{message}}",
+    "forkFailed": "Could not fork from this message: {{message}}",
     "clearContextUnsupported": "Clearing context is not available for this provider.",
     "compactionSummary": "full summary",
     "expandImage": "Expand {{name}}",
