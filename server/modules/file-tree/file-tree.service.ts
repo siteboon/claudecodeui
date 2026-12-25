@@ -285,14 +285,15 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
 
   /**
    * Returns the content of a directory's `.gitignore`, or `null` without one.
-   * Git does not follow a `.gitignore` that is a symbolic link, so it is not
-   * read either: its target could be a device or a pipe that never ends.
+   * Only a regular file is read. Git does not follow a symbolic link, and
+   * reading a device or a pipe could wait forever or never end.
    */
   async function readGitignore(directoryPath: string): Promise<string | null> {
     const gitignorePath = path.join(directoryPath, '.gitignore');
     await acquire();
     try {
-      if ((await fileSystem.lstat(gitignorePath)).isSymbolicLink()) return null;
+      // `lstat` does not follow links, so a symbolic link is not a file here.
+      if (!(await fileSystem.lstat(gitignorePath)).isFile()) return null;
       return await fileSystem.readTextFile(gitignorePath);
     } catch (error) {
       if (readErrorCode(error) !== 'ENOENT') {

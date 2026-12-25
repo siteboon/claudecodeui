@@ -45,6 +45,7 @@ function createStats(directory: boolean, mode: number): FileTreeStats {
     size: directory ? 0 : 24,
     mtime: new Date('2026-01-02T03:04:05.000Z'),
     mode,
+    isFile: () => !directory,
     isDirectory: () => directory,
     isSymbolicLink: () => false,
   };
@@ -534,7 +535,7 @@ test('listProjectFiles does not count files ignored by a nested gitignore agains
   assert.deepEqual(tree[0]?.children, []);
 });
 
-test('listProjectFiles never reads a gitignore that is a symbolic link', async () => {
+test('listProjectFiles only reads a gitignore that is a regular file', async () => {
   const projectRoot = path.resolve('file-tree-test-project');
   const dataDirectory = path.join(projectRoot, 'data');
   const readFiles: string[] = [];
@@ -547,9 +548,11 @@ test('listProjectFiles never reads a gitignore that is a symbolic link', async (
     openDirectory: createDirectoryReader((directoryPath) => directoryPath === projectRoot
       ? [createDirectoryEntry('data', true)]
       : [createDirectoryEntry('note.txt', false)]),
+    // The root `.gitignore` is a symbolic link and the nested one is a pipe.
     lstat: async (candidatePath) => ({
       ...createStats(candidatePath === dataDirectory, 0o644),
-      isSymbolicLink: () => path.basename(candidatePath) === '.gitignore',
+      isFile: () => path.basename(candidatePath) !== '.gitignore',
+      isSymbolicLink: () => candidatePath === path.join(projectRoot, '.gitignore'),
     }),
   });
   const service = createFileTreeService({
