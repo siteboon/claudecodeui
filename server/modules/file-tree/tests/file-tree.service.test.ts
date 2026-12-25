@@ -11,6 +11,7 @@ import { createFileTreeService } from '@/modules/file-tree/file-tree.service.js'
 import type {
   FileTreeDirectoryEntry,
   FileTreeFileSystem,
+  FileTreeNode,
   FileTreeServiceDependencies,
   FileTreeServices,
   FileTreeStats,
@@ -95,6 +96,78 @@ function createDependencies(
   };
 }
 
+function createMissingFileError(): Error {
+  return Object.assign(new Error('missing'), { code: 'ENOENT' });
+}
+
+/**
+ * Builds a read-only filesystem from POSIX paths relative to `rootPath`, each
+ * mapped to its file content. Parent directories are implied, and a path that
+ * ends in `/` is an empty directory, such as a `.git` marker.
+ */
+function createFileSystemFromFiles(
+  rootPath: string,
+  files: Record<string, string>,
+): FileTreeFileSystem {
+  const fileContents = new Map<string, string>();
+  const directoryChildren = new Map<string, Map<string, boolean>>([[rootPath, new Map()]]);
+
+  for (const [relativePath, content] of Object.entries(files)) {
+    const isDirectoryMarker = relativePath.endsWith('/');
+    const segments = relativePath.split('/').filter(Boolean);
+    let parentPath = rootPath;
+    segments.forEach((segment, index) => {
+      const entryPath = path.join(parentPath, segment);
+      const isDirectory = index < segments.length - 1 || isDirectoryMarker;
+      directoryChildren.get(parentPath)?.set(segment, isDirectory);
+      if (isDirectory && !directoryChildren.has(entryPath)) {
+        directoryChildren.set(entryPath, new Map());
+      }
+      parentPath = entryPath;
+    });
+    if (!isDirectoryMarker) {
+      fileContents.set(parentPath, content);
+    }
+  }
+
+  const readStats = async (candidatePath: string): Promise<FileTreeStats> => {
+    if (directoryChildren.has(candidatePath)) return createStats(true, 0o755);
+    if (fileContents.has(candidatePath)) return createStats(false, 0o644);
+    throw createMissingFileError();
+  };
+
+  return createFakeFileSystem({
+    access: async (candidatePath) => {
+      await readStats(candidatePath);
+    },
+    stat: readStats,
+    lstat: readStats,
+    openDirectory: createDirectoryReader((directoryPath) => Array.from(
+      directoryChildren.get(directoryPath) ?? [],
+      ([name, isDirectory]) => createDirectoryEntry(name, isDirectory),
+    )),
+    readTextFile: async (filePath) => {
+      const content = fileContents.get(filePath);
+      if (content === undefined) throw createMissingFileError();
+      return content;
+    },
+  });
+}
+
+/** Lists every node of a tree as a POSIX path relative to `rootPath`, sorted. */
+function flattenTreePaths(rootPath: string, nodes: FileTreeNode[]): string[] {
+  const paths: string[] = [];
+  const visit = (children: FileTreeNode[]) => {
+    for (const node of children) {
+      const relativePath = path.relative(rootPath, node.path).split(path.sep).join('/');
+      paths.push(node.type === 'directory' ? `${relativePath}/` : relativePath);
+      visit(node.children ?? []);
+    }
+  };
+  visit(nodes);
+  return paths.sort();
+}
+
 test('listProjectFiles applies gitignore alongside hard directory exclusions', async () => {
   const projectRoot = path.resolve('file-tree-test-project');
   const documentationDirectory = path.join(projectRoot, 'docs');
@@ -106,7 +179,7 @@ test('listProjectFiles applies gitignore alongside hard directory exclusions', a
   const fileSystem = createFakeFileSystem({
     access: async () => undefined,
     readTextFile: async (filePath) => {
-      assert.equal(filePath, path.join(projectRoot, '.gitignore'));
+      if (filePath !== path.join(projectRoot, '.gitignore')) throw createMissingFileError();
       return '*.log';
     },
     openDirectory: createDirectoryReader((directoryPath) => {
@@ -166,7 +239,7 @@ test('listProjectFiles excludes gitignored entries only when requested', async (
   const fileSystem = createFakeFileSystem({
     access: async () => undefined,
     readTextFile: async (filePath) => {
-      assert.equal(filePath, path.join(projectRoot, '.gitignore'));
+      if (filePath !== path.join(projectRoot, '.gitignore')) throw createMissingFileError();
       return ['*.log', '!keep.log', 'cache/', 'src/generated.ts'].join('\n');
     },
     openDirectory: createDirectoryReader((directoryPath) => {
@@ -246,6 +319,146 @@ test('listProjectFiles falls back to conventional directory names when no gitign
   assert.deepEqual(tree[0]?.children?.map((entry) => entry.name), ['guide.md']);
   assert.equal(readDirectories.includes(nodeModulesDirectory), false);
   assert.equal(readDirectories.includes(buildDocumentationDirectory), false);
+});
+
+test('listProjectFiles applies a nested .gitignore relative to its own directory', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const fileSystem = createFileSystemFromFiles(projectRoot, {
+    '.gitignore': '*.log',
+    'packages/app/.gitignore': ['generated/', '/local.json'].join('\n'),
+    'packages/app/generated/client.ts': '',
+    'packages/app/src/generated/types.ts': '',
+    'packages/app/src/local.json': '',
+    'packages/app/local.json': '',
+    'packages/app/debug.log': '',
+    'packages/app/index.ts': '',
+    'packages/web/generated/client.ts': '',
+    'packages/web/local.json': '',
+  });
+  const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
+
+  const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
+
+  assert.deepEqual(flattenTreePaths(projectRoot, tree), [
+    '.gitignore',
+    'packages/',
+    'packages/app/',
+    'packages/app/.gitignore',
+    'packages/app/index.ts',
+    'packages/app/src/',
+    'packages/app/src/local.json',
+    'packages/web/',
+    'packages/web/generated/',
+    'packages/web/generated/client.ts',
+    'packages/web/local.json',
+  ]);
+});
+
+test('listProjectFiles does not charge entries hidden by a nested .gitignore to the entry limit', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const generatedFiles = Object.fromEntries(
+    Array.from({ length: 10_001 }, (_, index) => [`assets/frames/frame-${index}.png`, '']),
+  );
+  const fileSystem = createFileSystemFromFiles(projectRoot, {
+    '.gitignore': 'node_modules/',
+    'assets/.gitignore': ['/*/*', '!/*/README.md'].join('\n'),
+    'assets/frames/README.md': '',
+    ...generatedFiles,
+  });
+  const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
+
+  const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
+
+  assert.deepEqual(flattenTreePaths(projectRoot, tree), [
+    '.gitignore',
+    'assets/',
+    'assets/.gitignore',
+    'assets/frames/',
+    'assets/frames/README.md',
+  ]);
+});
+
+test('listProjectFiles lets a deeper .gitignore override a parent rule, as git does', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const fileSystem = createFileSystemFromFiles(projectRoot, {
+    '.gitignore': ['*.log', 'vendor/bundle/'].join('\n'),
+    'logs/.gitignore': '!keep.log',
+    'logs/keep.log': '',
+    'logs/other.log': '',
+    // The parent file ignores vendor/bundle/, the nearer one re-includes it.
+    // git then lists its files, which `ignore` alone would still hide.
+    'vendor/.gitignore': '!bundle/',
+    'vendor/bundle/lib.js': '',
+  });
+  const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
+
+  const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
+
+  assert.deepEqual(flattenTreePaths(projectRoot, tree), [
+    '.gitignore',
+    'logs/',
+    'logs/.gitignore',
+    'logs/keep.log',
+    'vendor/',
+    'vendor/.gitignore',
+    'vendor/bundle/',
+    'vendor/bundle/lib.js',
+  ]);
+});
+
+test('listProjectFiles opened at a repository subfolder obeys the ignore files above it', async () => {
+  const repositoryRoot = path.resolve('file-tree-test-repository');
+  const projectRoot = path.join(repositoryRoot, 'apps', 'web');
+  const fileSystem = createFileSystemFromFiles(repositoryRoot, {
+    '.git/info/exclude': ['# git ls-files --others --exclude-from=.git/info/exclude', 'notes.txt'].join('\n'),
+    '.gitignore': '*.tmp',
+    'apps/.gitignore': '/web/dist/',
+    'apps/web/dist/bundle.js': '',
+    'apps/web/draft.tmp': '',
+    'apps/web/notes.txt': '',
+    'apps/web/src/index.ts': '',
+  });
+  const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
+
+  const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
+
+  assert.deepEqual(flattenTreePaths(projectRoot, tree), ['src/', 'src/index.ts']);
+});
+
+test('listProjectFiles lets a .gitignore re-include what .git/info/exclude ignores', async () => {
+  const projectRoot = path.resolve('file-tree-test-repository');
+  const fileSystem = createFileSystemFromFiles(projectRoot, {
+    '.git/info/exclude': '*.env',
+    '.gitignore': '!example.env',
+    'example.env': '',
+    'local.env': '',
+  });
+  const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
+
+  const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
+
+  assert.deepEqual(flattenTreePaths(projectRoot, tree), ['.gitignore', 'example.env']);
+});
+
+test('listProjectFiles keeps the conventional exclusions when the project has no root .gitignore', async () => {
+  const projectRoot = path.resolve('file-tree-test-repository');
+  const fileSystem = createFileSystemFromFiles(projectRoot, {
+    '.git/info/exclude': 'notes.txt',
+    'build/output.js': '',
+    'notes.txt': '',
+    'src/.gitignore': '*.ts',
+    'src/index.ts': '',
+  });
+  const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
+
+  const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
+
+  assert.deepEqual(flattenTreePaths(projectRoot, tree), [
+    'notes.txt',
+    'src/',
+    'src/.gitignore',
+    'src/index.ts',
+  ]);
 });
 
 test('listProjectFiles rejects a tree that exceeds the server entry limit', async () => {

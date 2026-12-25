@@ -43,7 +43,29 @@ const COMMON_WORKSPACE_DIRECTORY_NAMES = [
 // server heap before the browser has a chance to switch to a narrower project.
 const MAXIMUM_FILE_TREE_ENTRIES = 10_000;
 
-type FileTreeEntryFilter = (entryPath: string, isDirectory: boolean) => boolean;
+// An ignore file that is absent, or unreadable for these reasons, simply adds
+// no rules. Every directory is probed for a `.gitignore`, so logging these
+// would flood the log; anything else is still reported.
+const EXPECTED_IGNORE_FILE_ERROR_CODES = new Set(['ENOENT', 'ENOTDIR', 'EISDIR', 'EACCES', 'EPERM']);
+
+/**
+ * Decides which entries of one directory the tree shows. The walk asks for the
+ * filter of each subdirectory before descending into it, so rules that live in
+ * that subdirectory, such as its own `.gitignore`, can join in.
+ */
+type FileTreeEntryFilter = {
+  includes(entryPath: string, isDirectory: boolean): boolean;
+  forSubdirectory(directoryPath: string): Promise<FileTreeEntryFilter>;
+};
+
+/**
+ * The patterns of one ignore file, relative to `baseDirectory`: the folder
+ * holding the `.gitignore`, or the repository root for `.git/info/exclude`.
+ */
+type GitignoreLayer = {
+  baseDirectory: string;
+  matcher: ignore.Ignore;
+};
 
 function includeEntryByHardExclusions(entryPath: string, isDirectory: boolean): boolean {
   return !isDirectory || !HARD_EXCLUDED_DIRECTORY_NAMES.has(path.basename(entryPath));
@@ -52,6 +74,65 @@ function includeEntryByHardExclusions(entryPath: string, isDirectory: boolean): 
 function includeEntryByFallbackDirectoryNames(entryPath: string, isDirectory: boolean): boolean {
   return includeEntryByHardExclusions(entryPath, isDirectory)
     && (!isDirectory || !IGNORED_DIRECTORY_NAMES.has(path.basename(entryPath)));
+}
+
+const fallbackEntryFilter: FileTreeEntryFilter = {
+  includes: includeEntryByFallbackDirectoryNames,
+  forSubdirectory: async () => fallbackEntryFilter,
+};
+
+function toGitignorePath(baseDirectory: string, entryPath: string): string {
+  return path.relative(baseDirectory, entryPath).split(path.sep).join('/');
+}
+
+/**
+ * Applies git's precedence: the nearest ignore file that has a say about an
+ * entry decides, and inside one file the last matching pattern wins.
+ * `layers` is ordered from the lowest precedence to the highest.
+ */
+function isIgnoredByGitignoreLayers(
+  layers: GitignoreLayer[],
+  entryPath: string,
+  isDirectory: boolean,
+): boolean {
+  for (let layerIndex = layers.length - 1; layerIndex >= 0; layerIndex -= 1) {
+    const { baseDirectory, matcher } = layers[layerIndex];
+    const relativePath = toGitignorePath(baseDirectory, entryPath);
+    const parentPath = path.posix.dirname(relativePath);
+
+    // `ignore` hands a parent directory's verdict down to everything inside
+    // it. The walk only reaches this entry because its parent is shown, so if
+    // this file ignores the parent, a nearer file re-included it. git then
+    // matches the entry on its own, so this file's inherited verdict is
+    // skipped instead of hiding the entry.
+    if (parentPath !== '.' && matcher.test(`${parentPath}/`).ignored) {
+      continue;
+    }
+
+    const result = matcher.test(isDirectory ? `${relativePath}/` : relativePath);
+    if (result.ignored) return true;
+    if (result.unignored) return false;
+  }
+  return false;
+}
+
+function createGitignoreEntryFilter(
+  layers: GitignoreLayer[],
+  loadDirectoryLayer: (directoryPath: string) => Promise<GitignoreLayer | null>,
+): FileTreeEntryFilter {
+  const entryFilter: FileTreeEntryFilter = {
+    includes(entryPath, isDirectory) {
+      return includeEntryByHardExclusions(entryPath, isDirectory)
+        && !isIgnoredByGitignoreLayers(layers, entryPath, isDirectory);
+    },
+    async forSubdirectory(directoryPath) {
+      const directoryLayer = await loadDirectoryLayer(directoryPath);
+      return directoryLayer
+        ? createGitignoreEntryFilter([...layers, directoryLayer], loadDirectoryLayer)
+        : entryFilter;
+    },
+  };
+  return entryFilter;
 }
 
 function createFileTreeError(message: string, statusCode: number, code: string): AppError {
@@ -157,21 +238,6 @@ function mapFileSystemError(
   throw error;
 }
 
-function createGitignoreEntryFilter(
-  projectRoot: string,
-  gitignoreContent: string,
-): FileTreeEntryFilter {
-  const gitignore = ignore().add(gitignoreContent);
-
-  return (entryPath, isDirectory) => {
-    if (!includeEntryByHardExclusions(entryPath, isDirectory)) return false;
-
-    const relativePath = path.relative(projectRoot, entryPath).split(path.sep).join('/');
-    const matchPath = isDirectory ? `${relativePath}/` : relativePath;
-    return !gitignore.ignores(matchPath);
-  };
-}
-
 /**
  * Creates File Tree workflows for the module composition root and route tests.
  * Every filesystem, project, workspace, environment, and logging dependency is
@@ -202,7 +268,7 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
    */
   async function collectVisibleEntries(
     directoryPath: string,
-    includeEntry: FileTreeEntryFilter,
+    entryFilter: FileTreeEntryFilter,
     remainingEntries: { value: number },
   ): Promise<FileTreeDirectoryEntry[]> {
     const visibleEntries: FileTreeDirectoryEntry[] = [];
@@ -211,7 +277,7 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
     try {
       for await (const entry of fileSystem.openDirectory(directoryPath)) {
         const isDirectory = entry.isDirectory();
-        if (!includeEntry(path.join(directoryPath, entry.name), isDirectory)) {
+        if (!entryFilter.includes(path.join(directoryPath, entry.name), isDirectory)) {
           continue;
         }
 
@@ -245,14 +311,104 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
     return visibleEntries;
   }
 
+  /** Reads one ignore file; a file that is missing or unreadable adds no rules. */
+  async function readIgnoreFile(filePath: string): Promise<string | null> {
+    await acquire();
+    try {
+      return await fileSystem.readTextFile(filePath);
+    } catch (error) {
+      const errorCode = readErrorCode(error);
+      if (!errorCode || !EXPECTED_IGNORE_FILE_ERROR_CODES.has(errorCode)) {
+        dependencies.logger.error(`Error reading ignore file "${filePath}"`, error);
+      }
+      return null;
+    } finally {
+      release();
+    }
+  }
+
+  async function loadGitignoreLayer(directoryPath: string): Promise<GitignoreLayer | null> {
+    const gitignoreContent = await readIgnoreFile(path.join(directoryPath, '.gitignore'));
+    return gitignoreContent === null
+      ? null
+      : { baseDirectory: directoryPath, matcher: ignore().add(gitignoreContent) };
+  }
+
+  /**
+   * Finds the closest directory, the project root or one above it, that holds
+   * `.git`. `hasGitDirectory` is false for a worktree or submodule, whose
+   * `.git` is a file pointing elsewhere.
+   */
+  async function findRepositoryRoot(
+    projectRoot: string,
+  ): Promise<{ repositoryRoot: string; hasGitDirectory: boolean } | null> {
+    let candidateDirectory = projectRoot;
+    for (;;) {
+      await acquire();
+      try {
+        const stats = await fileSystem.stat(path.join(candidateDirectory, '.git'));
+        return { repositoryRoot: candidateDirectory, hasGitDirectory: stats.isDirectory() };
+      } catch {
+        // No `.git` here; keep climbing.
+      } finally {
+        release();
+      }
+
+      const parentDirectory = path.dirname(candidateDirectory);
+      if (parentDirectory === candidateDirectory) return null;
+      candidateDirectory = parentDirectory;
+    }
+  }
+
+  /**
+   * Collects the ignore rules git applies at the project root: every
+   * `.gitignore` from the repository root down to the project root, under
+   * `.git/info/exclude`. Returns null when none of those directories has a
+   * `.gitignore`, so such a project keeps the conventional exclusions.
+   */
+  async function createProjectGitignoreFilter(projectRoot: string): Promise<FileTreeEntryFilter | null> {
+    const resolvedProjectRoot = path.resolve(projectRoot);
+    const repository = await findRepositoryRoot(resolvedProjectRoot);
+
+    // A project opened at a subfolder of a repository still obeys the
+    // `.gitignore` files above it, as git does.
+    const gitignoreDirectories = [resolvedProjectRoot];
+    if (repository) {
+      for (
+        let directoryPath = resolvedProjectRoot;
+        directoryPath !== repository.repositoryRoot;
+      ) {
+        directoryPath = path.dirname(directoryPath);
+        gitignoreDirectories.unshift(directoryPath);
+      }
+    }
+
+    const layers = (await Promise.all(gitignoreDirectories.map(loadGitignoreLayer)))
+      .filter((layer): layer is GitignoreLayer => layer !== null);
+    if (layers.length === 0) {
+      return null;
+    }
+
+    if (repository?.hasGitDirectory) {
+      const excludeContent = await readIgnoreFile(
+        path.join(repository.repositoryRoot, '.git', 'info', 'exclude'),
+      );
+      if (excludeContent !== null) {
+        layers.unshift({ baseDirectory: repository.repositoryRoot, matcher: ignore().add(excludeContent) });
+      }
+    }
+
+    return createGitignoreEntryFilter(layers, loadGitignoreLayer);
+  }
+
   async function buildFileTree(
     directoryPath: string,
     maximumDepth: number,
     currentDepth = 0,
-    includeEntry: FileTreeEntryFilter = includeEntryByFallbackDirectoryNames,
+    entryFilter: FileTreeEntryFilter = fallbackEntryFilter,
     remainingEntries = { value: MAXIMUM_FILE_TREE_ENTRIES },
   ): Promise<FileTreeNode[]> {
-    const visibleEntries = await collectVisibleEntries(directoryPath, includeEntry, remainingEntries);
+    const visibleEntries = await collectVisibleEntries(directoryPath, entryFilter, remainingEntries);
 
     const items = await Promise.all(visibleEntries.map(async (entry): Promise<FileTreeNode> => {
       const itemPath = path.join(directoryPath, entry.name);
@@ -301,7 +457,7 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
           itemPath,
           maximumDepth,
           currentDepth + 1,
-          includeEntry,
+          await entryFilter.forSubdirectory(itemPath),
           remainingEntries,
         );
       }
@@ -515,19 +671,11 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
         throw createFileTreeError(`Project path not found: ${projectRoot}`, 404, 'PROJECT_PATH_NOT_FOUND');
       }
 
-      let includeEntry: FileTreeEntryFilter | undefined;
-      if (options?.respectGitignore) {
-        try {
-          const gitignoreContent = await fileSystem.readTextFile(path.join(projectRoot, '.gitignore'));
-          includeEntry = createGitignoreEntryFilter(projectRoot, gitignoreContent);
-        } catch (error) {
-          if (readErrorCode(error) !== 'ENOENT') {
-            dependencies.logger.error(`Error reading .gitignore in "${projectRoot}"`, error);
-          }
-        }
-      }
+      const entryFilter = options?.respectGitignore
+        ? await createProjectGitignoreFilter(projectRoot)
+        : null;
 
-      return buildFileTree(projectRoot, 10, 0, includeEntry);
+      return buildFileTree(projectRoot, 10, 0, entryFilter ?? fallbackEntryFilter);
     },
 
     async createEntry(input) {
