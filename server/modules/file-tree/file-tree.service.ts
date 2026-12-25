@@ -111,6 +111,14 @@ function createEntryMatcher(layer: GitignoreLayer, directoryPath: string): ignor
     .add(Array.from({ length: directoryDepth }, (_, depthIndex) => `!/${'*/'.repeat(depthIndex + 1)}`));
 }
 
+/** What stays the same for every directory of one gitignore-aware walk. */
+type GitignoreWalkContext = {
+  // Name-based exclusions applied before any ignore file, which cannot
+  // re-include what they drop.
+  includeByDirectoryName: (entryPath: string, isDirectory: boolean) => boolean;
+  loadDirectoryLayer: (directoryPath: string) => Promise<GitignoreLayer | null>;
+};
+
 /**
  * Filters the entries of `directoryPath` with git's precedence: the nearest
  * ignore file that has a say about an entry decides, and inside one file the
@@ -120,7 +128,7 @@ function createEntryMatcher(layer: GitignoreLayer, directoryPath: string): ignor
 function createGitignoreEntryFilter(
   directoryPath: string,
   layers: GitignoreLayer[],
-  loadDirectoryLayer: (directoryPath: string) => Promise<GitignoreLayer | null>,
+  context: GitignoreWalkContext,
 ): FileTreeEntryFilter {
   const nearestFirstMatchers = layers
     .map((layer) => ({ baseDirectory: layer.baseDirectory, matcher: createEntryMatcher(layer, directoryPath) }))
@@ -128,7 +136,7 @@ function createGitignoreEntryFilter(
 
   return {
     includes(entryPath, isDirectory) {
-      if (!includeEntryByHardExclusions(entryPath, isDirectory)) return false;
+      if (!context.includeByDirectoryName(entryPath, isDirectory)) return false;
 
       for (const { baseDirectory, matcher } of nearestFirstMatchers) {
         const relativePath = toGitignorePath(baseDirectory, entryPath);
@@ -139,11 +147,11 @@ function createGitignoreEntryFilter(
       return true;
     },
     async forSubdirectory(subdirectoryPath) {
-      const subdirectoryLayer = await loadDirectoryLayer(subdirectoryPath);
+      const subdirectoryLayer = await context.loadDirectoryLayer(subdirectoryPath);
       return createGitignoreEntryFilter(
         subdirectoryPath,
         subdirectoryLayer ? [...layers, subdirectoryLayer] : layers,
-        loadDirectoryLayer,
+        context,
       );
     },
   };
@@ -377,10 +385,13 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
   /**
    * Collects the ignore rules git applies at the project root: every
    * `.gitignore` from the repository root down to the project root, under
-   * `.git/info/exclude`. Returns null when none of those directories has a
-   * `.gitignore`, so such a project keeps the conventional exclusions.
+   * `.git/info/exclude`. The walk then adds each nested `.gitignore`.
+   *
+   * A project without a `.gitignore` at or above its root keeps the
+   * conventional directory exclusions (`dist`, `build`, …) on top of those
+   * rules, as it did before ignore files were read below the root.
    */
-  async function createProjectGitignoreFilter(projectRoot: string): Promise<FileTreeEntryFilter | null> {
+  async function createProjectGitignoreFilter(projectRoot: string): Promise<FileTreeEntryFilter> {
     const resolvedProjectRoot = path.resolve(projectRoot);
     const repository = await findRepositoryRoot(resolvedProjectRoot);
 
@@ -399,9 +410,9 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
 
     const layers = (await Promise.all(gitignoreDirectories.map(loadGitignoreLayer)))
       .filter((layer): layer is GitignoreLayer => layer !== null);
-    if (layers.length === 0) {
-      return null;
-    }
+    const includeByDirectoryName = layers.length > 0
+      ? includeEntryByHardExclusions
+      : includeEntryByFallbackDirectoryNames;
 
     if (repository?.hasGitDirectory) {
       const excludeContent = await readIgnoreFile(
@@ -412,7 +423,10 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
       }
     }
 
-    return createGitignoreEntryFilter(resolvedProjectRoot, layers, loadGitignoreLayer);
+    return createGitignoreEntryFilter(resolvedProjectRoot, layers, {
+      includeByDirectoryName,
+      loadDirectoryLayer: loadGitignoreLayer,
+    });
   }
 
   async function buildFileTree(
@@ -687,9 +701,9 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
 
       const entryFilter = options?.respectGitignore
         ? await createProjectGitignoreFilter(projectRoot)
-        : null;
+        : fallbackEntryFilter;
 
-      return buildFileTree(projectRoot, 10, 0, entryFilter ?? fallbackEntryFilter);
+      return buildFileTree(projectRoot, 10, 0, entryFilter);
     },
 
     async createEntry(input) {

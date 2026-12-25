@@ -462,24 +462,28 @@ test('listProjectFiles lets a .gitignore re-include what .git/info/exclude ignor
   assert.deepEqual(flattenTreePaths(projectRoot, tree), ['.gitignore', 'example.env']);
 });
 
-test('listProjectFiles keeps the conventional exclusions when the project has no root .gitignore', async () => {
+test('listProjectFiles without a root .gitignore keeps the conventional exclusions and adds the other ignore files', async () => {
   const projectRoot = path.resolve('file-tree-test-repository');
   const fileSystem = createFileSystemFromFiles(projectRoot, {
     '.git/info/exclude': 'notes.txt',
     'build/output.js': '',
     'notes.txt': '',
-    'src/.gitignore': '*.ts',
-    'src/index.ts': '',
+    'packages/app/.gitignore': ['generated/', '!dist/'].join('\n'),
+    'packages/app/dist/bundle.js': '',
+    'packages/app/generated/client.ts': '',
+    'packages/app/index.ts': '',
   });
   const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
 
   const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
 
+  // `build/` and `dist/` stay hidden by the conventional names, which an
+  // ignore file cannot re-include, as before this change.
   assert.deepEqual(flattenTreePaths(projectRoot, tree), [
-    'notes.txt',
-    'src/',
-    'src/.gitignore',
-    'src/index.ts',
+    'packages/',
+    'packages/app/',
+    'packages/app/.gitignore',
+    'packages/app/index.ts',
   ]);
 });
 
