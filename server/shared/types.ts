@@ -1384,6 +1384,8 @@ export type WorktreePorcelainEntry = {
   isDetached: boolean;
   isLocked: boolean;
   isPrunable: boolean;
+  /** Present on the bare repository record, which has no checked-out files. */
+  isBare?: true;
 };
 
 /**
