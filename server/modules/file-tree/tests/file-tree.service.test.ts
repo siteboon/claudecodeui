@@ -386,9 +386,11 @@ test('listProjectFiles lets a deeper .gitignore override a parent rule, as git d
     'logs/keep.log': '',
     'logs/other.log': '',
     // The parent file ignores vendor/bundle/, the nearer one re-includes it.
-    // git then lists its files, which `ignore` alone would still hide.
+    // git then lists its files, which `ignore` alone would still hide, while
+    // the parent file's own patterns, such as *.log, still apply inside it.
     'vendor/.gitignore': '!bundle/',
     'vendor/bundle/lib.js': '',
+    'vendor/bundle/x.log': '',
   });
   const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
 
@@ -423,6 +425,26 @@ test('listProjectFiles opened at a repository subfolder obeys the ignore files a
   const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
 
   assert.deepEqual(flattenTreePaths(projectRoot, tree), ['src/', 'src/index.ts']);
+});
+
+test('listProjectFiles lists a project folder the repository ignores, minus the entries a pattern matches', async () => {
+  const repositoryRoot = path.resolve('file-tree-test-repository');
+  const projectRoot = path.join(repositoryRoot, 'apps', 'web');
+  const fileSystem = createFileSystemFromFiles(repositoryRoot, {
+    '.git/': '',
+    // git would hide the whole opened folder. The tree still shows the folder
+    // the user opened, and only hides what a pattern matches inside it.
+    '.gitignore': ['apps/', '*.log'].join('\n'),
+    'apps/web/debug.log': '',
+    'apps/web/index.ts': '',
+    'apps/web/src/app.ts': '',
+    'apps/web/src/trace.log': '',
+  });
+  const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
+
+  const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
+
+  assert.deepEqual(flattenTreePaths(projectRoot, tree), ['index.ts', 'src/', 'src/app.ts']);
 });
 
 test('listProjectFiles lets a .gitignore re-include what .git/info/exclude ignores', async () => {

@@ -86,53 +86,67 @@ function toGitignorePath(baseDirectory: string, entryPath: string): string {
 }
 
 /**
- * Applies git's precedence: the nearest ignore file that has a say about an
- * entry decides, and inside one file the last matching pattern wins.
- * `layers` is ordered from the lowest precedence to the highest.
+ * Returns the matcher to test the entries of `directoryPath` against one
+ * ignore file, so that only the entries' own paths are matched.
+ *
+ * `ignore` hands a parent directory's verdict down to everything inside it.
+ * The tree lists `directoryPath` either because the walk kept it, which a
+ * nearer `.gitignore` can do by re-including a folder this file ignores, or
+ * because it is the folder the user opened. Either way git, or the user, has
+ * already decided the folder is shown, and its entries should only be hidden
+ * by a pattern that matches them. So when this file ignores the folder, it is
+ * extended with one negation per depth down to the folder: `/*` stops at a
+ * slash, so these re-include the folder and its parents but never an entry
+ * inside it, and the file's own patterns keep applying to those entries.
  */
-function isIgnoredByGitignoreLayers(
-  layers: GitignoreLayer[],
-  entryPath: string,
-  isDirectory: boolean,
-): boolean {
-  for (let layerIndex = layers.length - 1; layerIndex >= 0; layerIndex -= 1) {
-    const { baseDirectory, matcher } = layers[layerIndex];
-    const relativePath = toGitignorePath(baseDirectory, entryPath);
-    const parentPath = path.posix.dirname(relativePath);
-
-    // `ignore` hands a parent directory's verdict down to everything inside
-    // it. The walk only reaches this entry because its parent is shown, so if
-    // this file ignores the parent, a nearer file re-included it. git then
-    // matches the entry on its own, so this file's inherited verdict is
-    // skipped instead of hiding the entry.
-    if (parentPath !== '.' && matcher.test(`${parentPath}/`).ignored) {
-      continue;
-    }
-
-    const result = matcher.test(isDirectory ? `${relativePath}/` : relativePath);
-    if (result.ignored) return true;
-    if (result.unignored) return false;
+function createEntryMatcher(layer: GitignoreLayer, directoryPath: string): ignore.Ignore {
+  const directoryRelativePath = toGitignorePath(layer.baseDirectory, directoryPath);
+  if (!directoryRelativePath || !layer.matcher.test(`${directoryRelativePath}/`).ignored) {
+    return layer.matcher;
   }
-  return false;
+
+  const directoryDepth = directoryRelativePath.split('/').length;
+  return ignore()
+    .add(layer.matcher)
+    .add(Array.from({ length: directoryDepth }, (_, depthIndex) => `!/${'*/'.repeat(depthIndex + 1)}`));
 }
 
+/**
+ * Filters the entries of `directoryPath` with git's precedence: the nearest
+ * ignore file that has a say about an entry decides, and inside one file the
+ * last matching pattern wins. `layers` is ordered from the lowest precedence
+ * to the highest.
+ */
 function createGitignoreEntryFilter(
+  directoryPath: string,
   layers: GitignoreLayer[],
   loadDirectoryLayer: (directoryPath: string) => Promise<GitignoreLayer | null>,
 ): FileTreeEntryFilter {
-  const entryFilter: FileTreeEntryFilter = {
+  const nearestFirstMatchers = layers
+    .map((layer) => ({ baseDirectory: layer.baseDirectory, matcher: createEntryMatcher(layer, directoryPath) }))
+    .reverse();
+
+  return {
     includes(entryPath, isDirectory) {
-      return includeEntryByHardExclusions(entryPath, isDirectory)
-        && !isIgnoredByGitignoreLayers(layers, entryPath, isDirectory);
+      if (!includeEntryByHardExclusions(entryPath, isDirectory)) return false;
+
+      for (const { baseDirectory, matcher } of nearestFirstMatchers) {
+        const relativePath = toGitignorePath(baseDirectory, entryPath);
+        const result = matcher.test(isDirectory ? `${relativePath}/` : relativePath);
+        if (result.ignored) return false;
+        if (result.unignored) return true;
+      }
+      return true;
     },
-    async forSubdirectory(directoryPath) {
-      const directoryLayer = await loadDirectoryLayer(directoryPath);
-      return directoryLayer
-        ? createGitignoreEntryFilter([...layers, directoryLayer], loadDirectoryLayer)
-        : entryFilter;
+    async forSubdirectory(subdirectoryPath) {
+      const subdirectoryLayer = await loadDirectoryLayer(subdirectoryPath);
+      return createGitignoreEntryFilter(
+        subdirectoryPath,
+        subdirectoryLayer ? [...layers, subdirectoryLayer] : layers,
+        loadDirectoryLayer,
+      );
     },
   };
-  return entryFilter;
 }
 
 function createFileTreeError(message: string, statusCode: number, code: string): AppError {
@@ -398,7 +412,7 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
       }
     }
 
-    return createGitignoreEntryFilter(layers, loadGitignoreLayer);
+    return createGitignoreEntryFilter(resolvedProjectRoot, layers, loadGitignoreLayer);
   }
 
   async function buildFileTree(
