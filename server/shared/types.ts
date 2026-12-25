@@ -1645,6 +1645,7 @@ export type FileTreeStats = {
   size: number;
   mtime: Date;
   mode: number;
+  isFile(): boolean;
   isDirectory(): boolean;
   isSymbolicLink(): boolean;
 };
