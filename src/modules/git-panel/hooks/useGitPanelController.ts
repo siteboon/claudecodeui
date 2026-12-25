@@ -73,6 +73,12 @@ type GitGenerateMessageResponse = GitApiErrorResponse & {
   message?: string;
 };
 
+/** The banner text for a failed git operation: what failed, then the reason the server gave. */
+const describeOperationFailure = (data: GitApiErrorResponse, fallback: string): string => {
+  const message = data.error || fallback;
+  return data.details ? `${message}: ${data.details}` : message;
+};
+
 type GitFileWithDiffResponse = GitApiErrorResponse & {
   oldContent?: string;
   currentContent?: string;
@@ -138,6 +144,13 @@ export function useGitPanelController({
   useEffect(() => {
     selectedProjectIdRef.current = selectedProject?.projectId ?? null;
   }, [selectedProject]);
+
+  // An operation can start or end after the user moved to another project, whose banner it must not touch.
+  const reportOperationError = useCallback((projectId: string, message: string | null) => {
+    if (selectedProjectIdRef.current === projectId) {
+      setOperationError(message);
+    }
+  }, []);
 
   const provider = useSelectedProvider();
 
@@ -375,6 +388,7 @@ export function useGitPanelController({
     }
 
     setIsFetching(true);
+    reportOperationError(selectedProject.projectId, null);
     try {
       const response = await api.git.fetch(selectedProject.projectId);
 
@@ -386,13 +400,13 @@ export function useGitPanelController({
         return;
       }
 
-      setOperationError(data.error ?? 'Fetch failed');
+      reportOperationError(selectedProject.projectId, describeOperationFailure(data, 'Fetch failed'));
     } catch (error) {
-      setOperationError(error instanceof Error ? error.message : 'Fetch failed');
+      reportOperationError(selectedProject.projectId, error instanceof Error ? error.message : 'Fetch failed');
     } finally {
       setIsFetching(false);
     }
-  }, [fetchBranches, fetchGitStatus, fetchRemoteStatus, selectedProject]);
+  }, [fetchBranches, fetchGitStatus, fetchRemoteStatus, reportOperationError, selectedProject]);
 
   const handlePull = useCallback(async () => {
     if (!selectedProject) {
@@ -400,6 +414,7 @@ export function useGitPanelController({
     }
 
     setIsPulling(true);
+    reportOperationError(selectedProject.projectId, null);
     try {
       const response = await api.git.pull(selectedProject.projectId);
 
@@ -410,13 +425,13 @@ export function useGitPanelController({
         return;
       }
 
-      setOperationError(data.error ?? 'Pull failed');
+      reportOperationError(selectedProject.projectId, describeOperationFailure(data, 'Pull failed'));
     } catch (error) {
-      setOperationError(error instanceof Error ? error.message : 'Pull failed');
+      reportOperationError(selectedProject.projectId, error instanceof Error ? error.message : 'Pull failed');
     } finally {
       setIsPulling(false);
     }
-  }, [fetchGitStatus, fetchRemoteStatus, selectedProject]);
+  }, [fetchGitStatus, fetchRemoteStatus, reportOperationError, selectedProject]);
 
   const handlePush = useCallback(async () => {
     if (!selectedProject) {
@@ -424,6 +439,7 @@ export function useGitPanelController({
     }
 
     setIsPushing(true);
+    reportOperationError(selectedProject.projectId, null);
     try {
       const response = await api.git.push(selectedProject.projectId);
 
@@ -434,13 +450,13 @@ export function useGitPanelController({
         return;
       }
 
-      setOperationError(data.error ?? 'Push failed');
+      reportOperationError(selectedProject.projectId, describeOperationFailure(data, 'Push failed'));
     } catch (error) {
-      setOperationError(error instanceof Error ? error.message : 'Push failed');
+      reportOperationError(selectedProject.projectId, error instanceof Error ? error.message : 'Push failed');
     } finally {
       setIsPushing(false);
     }
-  }, [fetchGitStatus, fetchRemoteStatus, selectedProject]);
+  }, [fetchGitStatus, fetchRemoteStatus, reportOperationError, selectedProject]);
 
   const handlePublish = useCallback(async () => {
     if (!selectedProject) {
@@ -448,6 +464,7 @@ export function useGitPanelController({
     }
 
     setIsPublishing(true);
+    reportOperationError(selectedProject.projectId, null);
     try {
       const response = await api.git.publish(selectedProject.projectId, currentBranch);
 
@@ -458,13 +475,13 @@ export function useGitPanelController({
         return;
       }
 
-      console.error('Publish failed:', data.error);
+      reportOperationError(selectedProject.projectId, describeOperationFailure(data, 'Publish failed'));
     } catch (error) {
-      console.error('Error publishing branch:', error);
+      reportOperationError(selectedProject.projectId, error instanceof Error ? error.message : 'Publish failed');
     } finally {
       setIsPublishing(false);
     }
-  }, [currentBranch, fetchGitStatus, fetchRemoteStatus, selectedProject]);
+  }, [currentBranch, fetchGitStatus, fetchRemoteStatus, reportOperationError, selectedProject]);
 
   const discardChanges = useCallback(
     async (filePath: string) => {
@@ -649,6 +666,7 @@ export function useGitPanelController({
         return false;
       }
 
+      reportOperationError(selectedProject.projectId, null);
       try {
         const response = await api.git.commit(selectedProject.projectId, message, files);
 
@@ -659,14 +677,14 @@ export function useGitPanelController({
           return true;
         }
 
-        console.error('Commit failed:', data.error);
+        reportOperationError(selectedProject.projectId, describeOperationFailure(data, 'Commit failed'));
         return false;
       } catch (error) {
-        console.error('Error committing changes:', error);
+        reportOperationError(selectedProject.projectId, error instanceof Error ? error.message : 'Commit failed');
         return false;
       }
     },
-    [fetchGitStatus, fetchRemoteStatus, selectedProject],
+    [fetchGitStatus, fetchRemoteStatus, reportOperationError, selectedProject],
   );
 
   const createInitialCommit = useCallback(async () => {
@@ -675,6 +693,7 @@ export function useGitPanelController({
     }
 
     setIsCreatingInitialCommit(true);
+    reportOperationError(selectedProject.projectId, null);
     try {
       const response = await api.git.initialCommit(selectedProject.projectId);
 
@@ -685,14 +704,15 @@ export function useGitPanelController({
         return true;
       }
 
-      throw new Error(data.error || 'Failed to create initial commit');
+      reportOperationError(selectedProject.projectId, describeOperationFailure(data, 'Failed to create initial commit'));
+      return false;
     } catch (error) {
-      console.error('Error creating initial commit:', error);
-      throw error;
+      reportOperationError(selectedProject.projectId, error instanceof Error ? error.message : 'Failed to create initial commit');
+      return false;
     } finally {
       setIsCreatingInitialCommit(false);
     }
-  }, [fetchGitStatus, fetchRemoteStatus, selectedProject]);
+  }, [fetchGitStatus, fetchRemoteStatus, reportOperationError, selectedProject]);
 
   const initRepository = useCallback(async () => {
     if (!selectedProject) {
