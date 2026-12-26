@@ -1,6 +1,6 @@
 import { memo, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Bot, GitBranchIcon, PencilIcon, XIcon } from 'lucide-react';
+import { Bot, GitBranchIcon, Loader2Icon, PencilIcon, XIcon } from 'lucide-react';
 
 import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LLMProvider,DiffLine,Project,QuoteReference } from '@/shared/types';
 import { formatUsageLimitText, stripProposedPlanEnvelope } from '@/modules/chat/utils/chatFormatting';
@@ -40,6 +40,8 @@ type MessageComponentProps = {
    * Absent when the provider cannot copy a transcript prefix.
    */
   onForkFromMessage?: (message: ChatMessage) => void;
+  /** The message a fork is being created from: its button spins, all fork buttons wait. */
+  forkingAnchorId?: string | null;
   /**
    * Goes to the reply a quote in this turn was taken from. The message comes
    * along because the source is looked for among the replies before it.
@@ -68,7 +70,7 @@ function SideQuestionDismissButton({ label, onDismiss }: { label: string; onDism
  * Rendered by chat's ChatMessagesPane and ToolGroupContainer to draw one
  * transcript entry — user turn, assistant turn, or a tool call and its result.
  */
-const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource }: MessageComponentProps) => {
+const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, forkingAnchorId = null, onOpenQuoteSource }: MessageComponentProps) => {
   const { t } = useTranslation('chat');
   // A side question never groups with its neighbours: it is drawn as its own
   // tinted aside regardless of what came before or after it.
@@ -231,11 +233,21 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                     <button
                       type="button"
                       onClick={() => onForkFromMessage(message)}
-                      title={t('message.forkFromHere')}
-                      aria-label={t('message.forkFromHere')}
-                      className="rounded p-1 opacity-0 transition-opacity hover:bg-muted focus-visible:opacity-100 group-hover:opacity-100"
+                      // One fork at a time: it takes a while to create, and
+                      // repeated taps used to create a fork each.
+                      disabled={Boolean(forkingAnchorId)}
+                      aria-busy={forkingAnchorId === message.transcriptAnchorId}
+                      title={forkingAnchorId === message.transcriptAnchorId ? t('message.forking') : t('message.forkFromHere')}
+                      aria-label={forkingAnchorId === message.transcriptAnchorId ? t('message.forking') : t('message.forkFromHere')}
+                      className={`rounded p-1 transition-opacity hover:bg-muted focus-visible:opacity-100 disabled:cursor-wait ${
+                        forkingAnchorId === message.transcriptAnchorId
+                          ? 'opacity-100'
+                          : 'opacity-0 group-hover:opacity-100 disabled:opacity-40'
+                      }`}
                     >
-                      <GitBranchIcon className="h-3.5 w-3.5" />
+                      {forkingAnchorId === message.transcriptAnchorId
+                        ? <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
+                        : <GitBranchIcon className="h-3.5 w-3.5" />}
                     </button>
                   )}
                   {shouldShowUserCopyControl && (
