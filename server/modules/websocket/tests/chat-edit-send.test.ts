@@ -10,6 +10,7 @@ import { sessionsService } from '@/modules/providers/index.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
+import { getGlobalImageAssetsDir } from '@/shared/image-attachments.js';
 
 const SESSION_ID = 'edit-session';
 
@@ -352,4 +353,89 @@ test('a provider that has to branch to rewind is rewound before the run, not dur
     assert.ok(socket.frames.some((frame) => frame.kind === 'history_truncated'));
     assert.equal(truncatedBeforeRewind, true);
   }, CODEX_TRANSCRIPT_ROWS);
+});
+
+test('a Retry from a tab that missed newer turns is refused before anything is cut', async () => {
+  for (const [provider, rows, stale, last] of [
+    ['claude', TRANSCRIPT_ROWS, 'e-u1', 'e-u2'],
+    ['codex', CODEX_TRANSCRIPT_ROWS, 'turn-a', 'turn-b'],
+  ] as const) {
+    await withGateway(provider, async ({ socket, runs }) => {
+      const retry = (anchorId: string, clientRequestId: string) => socket.emit('message', JSON.stringify({
+        type: 'chat.edit-send', sessionId: SESSION_ID, anchorId, onlyIfLast: true, content: 'again', clientRequestId,
+      }));
+      retry(stale, `retry-stale-${provider}`);
+      await settle();
+      assert.equal(runs.length, 0);
+      assert.equal(socket.frames.some((frame) => frame.kind === 'history_truncated'), false);
+      const refusal = socket.frames.find((frame) => frame.kind === 'protocol_error');
+      assert.deepEqual([refusal?.code, refusal?.clientRequestId], ['NOT_LAST_MESSAGE', `retry-stale-${provider}`]);
+      // The refused run is over, so the session takes the next message.
+      assert.notEqual(chatRunRegistry.getRun(SESSION_ID)?.status, 'running');
+
+      if (provider === 'claude') {
+        retry(last, 'retry-last');
+        await settle();
+        assert.equal(runs.length, 1);
+        assert.equal(runs[0].options.resumeAnchorId, 'e-a1');
+      }
+    }, [...rows]);
+  }
+});
+
+test('a replacement that would lose an attachment is refused with the history intact', async () => {
+  await withGateway('claude', async ({ socket, runs }) => {
+    socket.emit('message', JSON.stringify({
+      type: 'chat.edit-send', sessionId: SESSION_ID, anchorId: 'e-u2', content: 'Describe this',
+      clientRequestId: 'retry-image', options: { attachments: [{ data: 'data:image/png;base64,AA==' }] },
+    }));
+    await settle();
+    assert.equal(runs.length, 0);
+    assert.equal(socket.frames.some((frame) => frame.kind === 'history_truncated'), false);
+    assert.ok(socket.frames.some((frame) => frame.code === 'ATTACHMENT_UNAVAILABLE'));
+  });
+});
+
+test('a send repeated under the same id does not run the turn twice', async () => {
+  await withGateway('claude', async ({ socket, runs }) => {
+    const send = () => socket.emit('message', JSON.stringify({
+      type: 'chat.send', sessionId: SESSION_ID, content: 'once', clientRequestId: 'same-send',
+    }));
+    send();
+    await settle();
+    send();
+    await settle();
+    assert.equal(runs.length, 1);
+    const acks = socket.frames.filter((frame) => frame.kind === 'chat_send_received');
+    assert.deepEqual(acks.map((ack) => [ack.duplicate, ack.isProcessing]), [[undefined, undefined], [true, false]]);
+  });
+});
+
+test('an attachment deleted from the store stops a replacement before anything is cut', async () => {
+  await withGateway('claude', async ({ socket, runs }) => {
+    const missing = path.join(getGlobalImageAssetsDir(), 'review-no-such-photo.png');
+    socket.emit('message', JSON.stringify({
+      type: 'chat.edit-send', sessionId: SESSION_ID, anchorId: 'e-u2', onlyIfLast: true,
+      content: 'Describe this', clientRequestId: 'photo', options: { attachments: [{ path: missing }] },
+    }));
+    await settle();
+    assert.ok(socket.frames.some((frame) => frame.code === 'ATTACHMENT_UNAVAILABLE'));
+    assert.equal(socket.frames.some((frame) => frame.kind === 'history_truncated'), false);
+    assert.equal(runs.length, 0);
+  });
+});
+
+test('a replacement refused over a running turn names its send, so the client can tell its echo', async () => {
+  await withGateway('claude', async ({ socket, runs }) => {
+    assert.ok(chatRunRegistry.startRun({
+      appSessionId: SESSION_ID, provider: 'claude', providerSessionId: SESSION_ID, userId: 1, connection: null,
+    }));
+    socket.emit('message', JSON.stringify({
+      type: 'chat.edit-send', sessionId: SESSION_ID, anchorId: 'e-u1', onlyIfLast: true, content: 'first', clientRequestId: 'busy',
+    }));
+    await settle();
+    const refusal = socket.frames.find((frame) => frame.code === 'RUN_IN_PROGRESS');
+    assert.equal(refusal?.clientRequestId, 'busy');
+    assert.equal(runs.length, 0);
+  });
 });

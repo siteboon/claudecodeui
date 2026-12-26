@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
 import type { ServerEvent,MarkSessionIdle,MarkSessionProcessing,PendingPermissionRequest,ProjectSession,LLMProvider,NormalizedMessage,GetSessionActivity,MarkSessionBackground,SideQuestionEvent,SteerOutcome } from '@/shared/types';
@@ -9,6 +10,7 @@ import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
 import { collectRunningBackgroundTasks, listRunningBackgroundLaunches, readBackgroundTaskId, readBackgroundTaskStatus } from '@/modules/chat/utils/backgroundTasks';
+import { confirmSendAck } from '@/modules/chat/utils/sendAcks';
 
 const isActionablePermissionRequest = (request: { toolName?: unknown } | null | undefined): boolean => {
   return request?.toolName !== 'ExitPlanMode' && request?.toolName !== 'exit_plan_mode';
@@ -26,6 +28,11 @@ const hasActionablePermissionRequests = (requests: Array<{ toolName?: unknown }>
  * never emits `stream_end` (Cursor) shows one merged bubble per turn.
  */
 const MESSAGE_BOUNDARY_KINDS = new Set(['text', 'thinking', 'tool_use', 'tool_result']);
+
+/** Refusals given before anything is sent or replaced: the message a Retry repeats still stands. */
+const RETRY_REFUSED_CODES = new Set([
+  'NOT_LAST_MESSAGE', 'RUN_IN_PROGRESS', 'ATTACHMENT_UNAVAILABLE', 'EDIT_NOT_SUPPORTED', 'ANCHOR_LOOKUP_FAILED',
+]);
 
 type UseChatRealtimeHandlersArgs = {
   isActive: boolean;
@@ -123,6 +130,17 @@ export function useChatRealtimeHandlers({
   // notification sound before React finishes a rerender.
   const pendingPermissionRequestsRef = useRef(pendingPermissionRequests);
 
+  // Refusals the reader is expected to act on are worded in their language.
+  const { t } = useTranslation('chat');
+  const describeProtocolErrorRef = useRef((_msg: ServerEvent): string => '');
+  useLayoutEffect(() => {
+    describeProtocolErrorRef.current = (msg) => {
+      if (msg.code === 'NOT_LAST_MESSAGE') return t('input.sendFailed.notLast');
+      if (msg.code === 'ATTACHMENT_UNAVAILABLE') return t('input.sendFailed.attachment');
+      return String(msg.error || 'Request failed');
+    };
+  }, [t]);
+
   useEffect(() => {
     pendingPermissionRequestsRef.current = pendingPermissionRequests;
   }, [pendingPermissionRequests]);
@@ -158,6 +176,17 @@ export function useChatRealtimeHandlers({
 
     const handleEvent = (msg: ServerEvent) => {
       if (!msg.kind) {
+        return;
+      }
+      // The server got a send: the composer stops waiting for it.
+      if (msg.kind === 'chat_send_received') {
+        confirmSendAck((msg as { clientRequestId?: unknown }).clientRequestId);
+        // A repeated send whose first copy had arrived after all: nothing new
+        // was started, so show how the first one stands.
+        if (msg.duplicate === true && typeof msg.sessionId === 'string') {
+          if (!msg.isProcessing) onSessionIdle?.(msg.sessionId);
+          void requestLatestMessages(msg.sessionId, isActiveRef.current);
+        }
         return;
       }
 
@@ -275,6 +304,18 @@ export function useChatRealtimeHandlers({
               return;
             }
           }
+          // Nothing was replaced or sent, so the original stands where the echo
+          // of its Retry would repeat it. Any other echo stays: it is the only
+          // place left with the text.
+          if (sid && RETRY_REFUSED_CODES.has(String(msg.code)) && typeof msg.clientRequestId === 'string') {
+            const isRetry = sessionStore.getMessages(sid)
+              .some((message) => message.isRetry && message.clientRequestId === msg.clientRequestId);
+            if (isRetry || msg.code === 'NOT_LAST_MESSAGE') {
+              sessionStore.removeEcho(sid, msg.clientRequestId);
+              // What it was refused over (a turn from another tab) belongs on screen.
+              void requestLatestMessages(sid, isActiveRef.current);
+            }
+          }
           if (sid) {
             // Surface the failure in the conversation and stop the spinner —
             // the run never started (or was rejected), so no `complete` follows.
@@ -289,7 +330,7 @@ export function useChatRealtimeHandlers({
               timestamp: serverNowIso(),
               provider,
               kind: 'error',
-              content: String(msg.error || 'Request failed'),
+              content: describeProtocolErrorRef.current(msg),
             } as NormalizedMessage);
           }
           return;

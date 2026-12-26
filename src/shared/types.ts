@@ -393,6 +393,10 @@ export type ChatMessage = {
    * already-sent one, naming the anchor it replaces. Local to this client.
    */
   replacesAnchorId?: string;
+  /** Set on the optimistic echo of a send: the id the server confirms it by. Local to this client. */
+  clientRequestId?: string;
+  /** Local echo of a Retry whose original still stands in the chat, so a refused one can go. */
+  isRetry?: boolean;
   /**
    * The model that produced this assistant turn, as the provider reported it
    * on the transcript row. Absent on user turns and on rows the provider
@@ -576,6 +580,10 @@ export type NormalizedMessage = {
    * replacement itself is not one of them.
    */
   replacesAnchorId?: string;
+  /** Set only on the client-side optimistic echo: the id its send is confirmed by. */
+  clientRequestId?: string;
+  /** Local echo of a Retry whose original still stands in the chat, so a refused one can go. */
+  isRetry?: boolean;
   /**
    * How many persisted rows survived the cut this echo was sent for, stamped
    * when the truncation is applied.

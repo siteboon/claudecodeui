@@ -1012,13 +1012,14 @@ export function createBackgroundWorkTracker() {
  * @param {Array} images - Image descriptors ({ path, name?, mimeType? })
  * @param {Array} files - Non-image attachment descriptors
  * @param {string} cwd - Project working directory attachment paths resolve against
+ * @param {boolean} requireImages - Fail when an image cannot be read instead of leaving it out
  * @returns {Promise<Array<Object>>} SDKUserMessage records for the turn
  */
-async function buildPromptMessages(command: string, images: unknown, files: unknown, cwd: string) {
+async function buildPromptMessages(command: string, images: unknown, files: unknown, cwd: string, requireImages = false) {
   const promptWithFiles = appendFilesInputTag(command, files);
   const content = normalizeImageDescriptors(images).length === 0
     ? promptWithFiles
-    : await buildClaudeUserContent(promptWithFiles, images, cwd);
+    : await buildClaudeUserContent(promptWithFiles, images, cwd, requireImages);
 
   return [{
     type: 'user',
@@ -1351,7 +1352,9 @@ async function queryClaudeSDK(
     // Every turn uses streaming input so stdin stays open past the turn's
     // `result`. The message list is reusable, but each query attempt needs its
     // own stream because an async generator cannot be replayed once consumed.
-    const promptMessages = await buildPromptMessages(command, options.images, options.files, options.cwd);
+    const promptMessages = await buildPromptMessages(
+      command, options.images, options.files, options.cwd, options.requireAttachments === true,
+    );
 
     sdkOptions.hooks = {
       Notification: [{

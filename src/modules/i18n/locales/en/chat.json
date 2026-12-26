@@ -205,7 +205,14 @@
       "attachments_one": "{{count}} file attached",
       "attachments_other": "{{count}} files attached"
     },
-    "routeSessionUnresolved": "This conversation is still loading. Please wait a moment, or reopen it from the sidebar, then send again."
+    "routeSessionUnresolved": "This conversation is still loading. Please wait a moment, or reopen it from the sidebar, then send again.",
+    "sendFailed": {
+      "offline": "No connection to the server: the message was not sent and stays in the input. Send it again once the connection is back.",
+      "unconfirmed": "The server did not confirm the message, so it probably did not arrive (the connection may have dropped). The text is back in the input: send it again.",
+      "unconfirmedRetry": "The server did not confirm the message, so it probably did not arrive (the connection may have dropped). To send it again, use Retry under the message.",
+      "notLast": "The chat already has newer messages, so nothing was replaced. The history has been updated: press Retry again to send the request at the end of the chat.",
+      "attachment": "An attachment of this message could not be restored, so it was not sent. Attach the file again and send the request as a new message."
+    }
   },
   "composer": {
     "reasoning": "Reasoning",
@@ -393,7 +400,8 @@
   "message": {
     "editAndResend": "Edit and resend",
     "forkFromHere": "Fork from here",
-    "answeredBy": "Answered by {{model}}"
+    "answeredBy": "Answered by {{model}}",
+    "retry": "Send again"
   },
   "quote": {
     "reply": "Quote in reply",
