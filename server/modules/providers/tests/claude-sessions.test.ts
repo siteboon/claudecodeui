@@ -8,6 +8,7 @@ import test from 'node:test';
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-sessions.provider.js';
 import { ClaudeSessionSynchronizer } from '@/modules/providers/list/claude/claude-session-synchronizer.provider.js';
+import { appendFilesInputTag, MAX_INLINE_IMAGE_BYTES, splitInlineImages } from '@/shared/image-attachments.js';
 import { buildLookupMap, extractFirstValidJsonlData } from '@/shared/utils.js';
 
 async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
@@ -2443,4 +2444,23 @@ test('a title row that starts exactly where the read tail starts is kept', { con
 
     assert.equal(sessionsDb.getSessionById('app-session-1')?.custom_name, 'Issue sweep');
   });
+});
+
+test('a photo sent by path comes back from the history as a file with that path', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'photo-review-'));
+  try {
+    const photo = { path: path.join(root, 'photo.png'), name: 'photo.png' };
+    await writeFile(photo.path, Buffer.alloc(MAX_INLINE_IMAGE_BYTES + 1));
+    const { inline, byPath } = await splitInlineImages([photo], root);
+    assert.deepEqual(inline, []);
+    const content = appendFilesInputTag('describe', byPath);
+    const [row] = new ClaudeSessionsProvider().normalizeMessage({
+      uuid: 'photo', type: 'user', message: { role: 'user', content },
+    }, 'session-1');
+    assert.equal(row.content, 'describe');
+    assert.equal(Array.isArray(row.images) ? row.images.length : 0, 0);
+    assert.deepEqual(row.files, [photo]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
