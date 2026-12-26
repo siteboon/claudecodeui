@@ -154,6 +154,18 @@ describe('the reconnect cursor', () => {
     assert.deepEqual(rows(), ['text:cut off', 'tool_use:Bash']);
   });
 
+  it('keeps a cut-off reply whose text was still waiting to be drawn', () => {
+    const { dispatch, rows } = renderChat();
+    // One dispatch: the next run starts before the flush timer fires.
+    dispatch(
+      event({ kind: 'stream_delta', content: 'cut ', runId: 'run-1', seq: 1 }),
+      event({ kind: 'stream_delta', content: 'off', runId: 'run-1', seq: 2 }),
+      event({ kind: 'tool_use', id: 't1', toolName: 'Bash', toolId: 't1', runId: 'run-2', seq: 1 }),
+    );
+
+    assert.deepEqual(rows(), ['text:cut off', 'tool_use:Bash']);
+  });
+
   it('replaces a cut-off reply with the saved one, loaded before or after the next run starts', async () => {
     const saved = [
       { id: 'u1', role: 'user', content: 'go', timestamp: '2026-08-21T10:32:00.000Z' },

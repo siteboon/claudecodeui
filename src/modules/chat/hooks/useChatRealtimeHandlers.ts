@@ -355,8 +355,13 @@ export function useChatRealtimeHandlers({
         // The buffered row `updateStreaming` writes is per session, so the
         // buffer feeding it is too — and it covers background sessions as
         // well, which is why the raw delta frames are not appended on top.
+        const isFirstDelta = !accumulatedStreamsRef.current.has(sid);
         accumulatedStreamsRef.current.set(sid, (accumulatedStreamsRef.current.get(sid) ?? '') + text);
-        if (!streamTimersRef.current.has(sid)) {
+        if (isFirstDelta) {
+          // Shown at once, so the message has a row with its own time from the
+          // start: a run cut off before the first flush would leave no trace.
+          sessionStore.updateStreaming(sid, text, provider);
+        } else if (!streamTimersRef.current.has(sid)) {
           streamTimersRef.current.set(sid, window.setTimeout(() => {
             streamTimersRef.current.delete(sid);
             sessionStore.updateStreaming(sid, accumulatedStreamsRef.current.get(sid) ?? '', provider);
