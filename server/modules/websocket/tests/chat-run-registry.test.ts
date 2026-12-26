@@ -311,3 +311,41 @@ test('startRun rejects a second concurrent run for the same session', async () =
     assert.ok(third);
   });
 });
+
+test('a run that a newer one replaced stays out of its numbering but still reports on its tasks', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('app-run-late', 'claude', '/workspace/demo');
+    const connection = new FakeConnection();
+    const start = () => chatRunRegistry.startRun({
+      appSessionId: 'app-run-late',
+      provider: 'claude',
+      providerSessionId: 'provider-id-1',
+      connection,
+      userId: 'user-1',
+    });
+    const event = (fields: Record<string, unknown>) => ({ provider: 'claude', sessionId: 'provider-id-1', ...fields });
+
+    const held = start();
+    assert.ok(held);
+    held.writer.send(event({ kind: 'complete', success: true }));
+    // Still the session's run: its background work reports as before.
+    held.writer.send(event({ kind: 'task_status', taskId: 'a', status: 'running' }));
+    assert.deepEqual([connection.frames[1]?.runId, connection.frames[1]?.seq], [held.runId, 2]);
+
+    const next = start();
+    assert.ok(next);
+    next.writer.send(event({ kind: 'stream_delta', content: 'New ' }));
+    held.writer.send(event({ kind: 'stream_delta', content: 'old fragment' }));
+    held.writer.send(event({ kind: 'task_status', taskId: 'a', status: 'stopped' }));
+    next.writer.send(event({ kind: 'stream_delta', content: 'reply' }));
+
+    const late = connection.frames.slice(2);
+    assert.deepEqual(late.map((frame) => [frame.kind, frame.runId, frame.seq]), [
+      ['stream_delta', next.runId, 1],
+      ['task_status', undefined, undefined],
+      ['stream_delta', next.runId, 2],
+    ]);
+    assert.equal(late[1]?.sessionId, 'app-run-late');
+    assert.equal(chatRunRegistry.replayEvents('app-run-late', 0).length, 2);
+  });
+});

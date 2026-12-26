@@ -114,6 +114,7 @@ function evictRunLater(run: ChatRun): void {
  * 2. Assign the next `seq` so clients can detect/replay gaps.
  * 3. Buffer the event for `chat.subscribe` replay.
  * 4. Flip the run to `completed` when the terminal `complete` event passes by.
+ * 5. Keep a run that a newer one replaced out of that newer run's numbering.
  */
 function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): NormalizedMessage | null {
   // Exactly-one-complete contract: when a run is aborted the chat handler
@@ -122,6 +123,20 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
   // Whichever arrives first wins; the duplicate is dropped here.
   if (message.kind === 'complete' && run.status === 'completed') {
     return null;
+  }
+
+  // A finished run whose process was held open for background work can still
+  // send while the run that replaced it is starting. What it says about its
+  // tasks and prompts has to get through (the new turn stops those tasks, and
+  // only their end settles the cards), but it is not part of the current run:
+  // with this run's id and seq it would move the clients' cursors back to a
+  // run that can no longer be replayed. Its text fragments are dropped, as
+  // they would be mixed into the new run's reply; the full message follows.
+  const current = runs.get(run.appSessionId);
+  if (current && current !== run) {
+    return message.kind === 'stream_delta' || message.kind === 'stream_end'
+      ? null
+      : { ...message, sessionId: run.appSessionId };
   }
 
   run.lastSeq += 1;

@@ -6,7 +6,16 @@ import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 
 import { useChatRealtimeHandlers } from '@/modules/chat/hooks/useChatRealtimeHandlers';
 import { useSessionStore } from '@/modules/chat/hooks/useSessionStore';
+import type * as SharedApiModule from '@/shared/api';
 import type { NormalizedMessage, ProjectSession, ServerEvent } from '@/shared/types';
+
+const sessionMessages = vi.fn();
+
+vi.mock('@/shared/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof SharedApiModule>();
+  const providers = { ...actual.api.providers, sessionMessages: (...args: unknown[]) => sessionMessages(...args) };
+  return { ...actual, api: { ...actual.api, providers } };
+});
 
 /**
  * The reconnect cursor. The server numbers a run's live events from 1 and
@@ -75,11 +84,18 @@ const renderChat = () => {
   const rows = () => view.result.current.sessionStore
     .getMessages(VIEWED)
     .map((message: NormalizedMessage) => `${message.kind}:${message.content ?? message.toolName ?? ''}`);
+  const loadHistory = async (messages: unknown[]) => {
+    sessionMessages.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: { messages, total: messages.length, hasMore: false } }),
+    });
+    await act(async () => { await view.result.current.sessionStore.refreshLatestFromServer(VIEWED); });
+  };
   const cursor = () => ({
     runId: view.result.current.lastRunIdRef.current.get(VIEWED),
     lastSeq: view.result.current.lastSeqRef.current.get(VIEWED),
   });
-  return { dispatch, rows, cursor };
+  return { dispatch, rows, cursor, loadHistory };
 };
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -128,5 +144,36 @@ describe('the reconnect cursor', () => {
     );
 
     assert.equal(rows().at(-1), 'text:Fresh.');
+  });
+
+  it('ends the row of a cut-off reply when the next run starts with a tool call', () => {
+    const { dispatch, rows } = renderChat();
+    dispatch(event({ kind: 'stream_delta', content: 'cut off', runId: 'run-1', seq: 1 }));
+    dispatch(event({ kind: 'tool_use', id: 't1', toolName: 'Bash', toolId: 't1', runId: 'run-2', seq: 1 }));
+
+    assert.deepEqual(rows(), ['text:cut off', 'tool_use:Bash']);
+  });
+
+  it('replaces a cut-off reply with the saved one, loaded before or after the next run starts', async () => {
+    const saved = [
+      { id: 'u1', role: 'user', content: 'go', timestamp: '2026-08-21T10:32:00.000Z' },
+      { id: 'a1', role: 'assistant', content: 'cut off no more', timestamp: '2026-08-21T10:32:30.000Z' },
+      { id: 'u2', role: 'user', content: 'again', timestamp: '2026-08-21T10:33:00.000Z' },
+    ].map((row) => ({ sessionId: VIEWED, provider: 'claude', kind: 'text', ...row }));
+    for (const loadedFirst of [true, false]) {
+      vi.setSystemTime(new Date('2026-08-21T10:32:20.000Z'));
+      const { dispatch, rows, loadHistory } = renderChat();
+      dispatch(event({ kind: 'stream_delta', content: 'cut off', runId: 'run-1', seq: 1 }));
+      vi.setSystemTime(new Date('2026-08-21T10:33:10.000Z'));
+      const nextRun = event({ kind: 'tool_use', id: 't1', toolName: 'Bash', toolId: 't1', runId: 'run-2', seq: 1, timestamp: '2026-08-21T10:33:10.000Z' });
+      if (loadedFirst) {
+        await loadHistory(saved);
+        dispatch(nextRun);
+      } else {
+        dispatch(nextRun);
+        await loadHistory(saved);
+      }
+      assert.deepEqual(rows(), ['text:go', 'text:cut off no more', 'text:again', 'tool_use:Bash']);
+    }
   });
 });

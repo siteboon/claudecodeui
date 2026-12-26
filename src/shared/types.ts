@@ -562,6 +562,11 @@ export type SideQuestionEvent = {
 export type NormalizedMessage = {
   id: string;
   /**
+   * Set only on the client, on a streamed reply whose end never arrived: its
+   * text is the beginning of the saved message, not all of it.
+   */
+  isCutOff?: boolean;
+  /**
    * The provider's own id for the transcript row behind this message, when the
    * provider has stable per-row identity (today: Claude). Sent back as the
    * anchor for "edit this message" and "fork from here".

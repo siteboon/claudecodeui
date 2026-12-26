@@ -255,7 +255,9 @@ function isAssistantTextEchoedInSameTurnOnServer(
     .some((serverMessage) =>
       serverMessage.kind === 'text'
       && serverMessage.role === 'assistant'
-      && (serverMessage.content || '').trim() === assistantText,
+      && (message.isCutOff
+        ? (serverMessage.content || '').trim().startsWith(assistantText)
+        : (serverMessage.content || '').trim() === assistantText),
     );
 }
 
@@ -842,8 +844,11 @@ export function useSessionStore() {
   /**
    * Finalize streaming: convert the streaming message to a regular text message.
    * The well-known streaming ID is replaced with a unique text message ID.
+   *
+   * `cutOffText` ends a message whose end never got here. The row keeps its
+   * time, and gives way to the saved message it is the beginning of.
    */
-  const finalizeStreaming = useCallback((sessionId: string) => {
+  const finalizeStreaming = useCallback((sessionId: string, { cutOffText }: { cutOffText?: string } = {}) => {
     const slot = storeRef.current.get(sessionId);
     if (!slot) return;
     const streamId = `__streaming_${sessionId}`;
@@ -853,10 +858,15 @@ export function useSessionStore() {
       slot.realtimeMessages = [...slot.realtimeMessages];
       slot.realtimeMessages[idx] = {
         ...stream,
+        ...(cutOffText ? { content: cutOffText, isCutOff: true } : {}),
         id: `text_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         kind: 'text',
         role: 'assistant',
       };
+      // The history may have been loaded already, as a reconnect does.
+      if (cutOffText) {
+        slot.realtimeMessages = pruneRealtimeSupersededByServer(slot.serverMessages, slot.realtimeMessages);
+      }
       recomputeMergedIfNeeded(slot);
       notify(sessionId);
     }

@@ -185,9 +185,10 @@ export function useChatRealtimeHandlers({
           runs.set(sid, runId);
           lastSeqRef.current.set(sid, msg.seq);
           // Text left from a run whose end never got here is not the start of
-          // this run's reply.
+          // this run's reply: it stays a row of its own, where it was.
           clearTimeout(streamTimersRef.current.get(sid));
           streamTimersRef.current.delete(sid);
+          sessionStore.finalizeStreaming(sid, { cutOffText: accumulatedStreamsRef.current.get(sid) });
           accumulatedStreamsRef.current.delete(sid);
         } else {
           const known = lastSeqRef.current.get(sid) ?? 0;
