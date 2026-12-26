@@ -475,6 +475,20 @@ test('Codex history attaches a spawned agent\'s own transcript to the Task row',
             input: 'await tools.update_plan({plan:[{step:"Inspect workspace",status:"pending"}]});',
           },
         }),
+        // One wrapper that runs a command and then sets the plan.
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'custom_tool_call',
+            name: 'exec',
+            call_id: 'agent-call-3',
+            input: 'await tools.shell_command({ command: "pwd" });\nawait tools.update_plan({plan:[{step:"Report",status:"in_progress"}]});',
+          },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: { type: 'custom_tool_call_output', call_id: 'agent-call-3', output: 'Exit code: 0\nOutput:\n/repo\n' },
+        }),
       ].join('\n')}\n`,
       'utf8',
     );
@@ -495,12 +509,19 @@ test('Codex history attaches a spawned agent\'s own transcript to the Task row',
 
       // The agent's own shell call is translated exactly like the parent's,
       // and so is a plan it sets from a wrapped script.
-      assert.equal(task.subagentTools?.length, 2);
+      assert.equal(task.subagentTools?.length, 4);
       assert.equal(task.subagentTools?.[0].kind, 'tool');
       assert.equal(task.subagentTools?.[0].toolName, 'Bash');
       assert.equal(task.subagentTools?.[0].toolResult?.content, 'README.md\n');
       assert.equal(task.subagentTools?.[1].toolName, 'TodoWrite');
       assert.deepEqual(task.subagentTools?.[1].toolInput, { todos: [{ content: 'Inspect workspace', status: 'pending' }] });
+
+      // In a wrapper that runs a command and sets the plan, the command keeps
+      // the wrapper's output and the plan card is complete on its own.
+      assert.equal(task.subagentTools?.[2].toolName, 'Bash');
+      assert.equal(task.subagentTools?.[2].toolResult?.content, '/repo\n');
+      assert.equal(task.subagentTools?.[3].toolName, 'TodoWrite');
+      assert.deepEqual(task.subagentTools?.[3].toolResult, { content: '', isError: false });
     });
   } finally {
     restoreHomeDir();
