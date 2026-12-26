@@ -249,17 +249,29 @@ export function appendFilesInputTag(prompt: string, files: unknown): string {
   ].join('\n');
 }
 
-// Matches one numbered attachment entry inside the tag body. Works for both
-// the multi-line block and the Windows-flattened single-line form, where the
-// next ` N. ` marker (or the end of the body) delimits each entry.
-const IMAGES_INPUT_ENTRY_PATTERN = /\d+\.\s+(.+?)(?=\s+\d+\.\s+|\s*$)/g;
+// One numbered entry per line in the block the runtime writes.
+const ENTRY_LINE_PATTERN = /^\s*\d+\.\s+(.+?)\s*$/;
+// The Windows-flattened single-line form: an entry starts at ` N. ` followed
+// by a path, so " 2. " inside an original file name does not start one.
+const PATH_START = '(?:[A-Za-z]:[\\\\/]|[\\\\/~])';
+const FLATTENED_ENTRY_PATTERN = new RegExp(`\\d+\\.\\s+(${PATH_START}.+?)(?=\\s+\\d+\\.\\s+${PATH_START}|\\s*$)`, 'g');
 
 const ORIGINAL_NAME_SUFFIX_PATTERN = /\(original name: ([^)]*)\)\s*$/;
 
 function parseNumberedImageEntries(inner: string): ParsedImageAttachment[] {
   const attachments: ParsedImageAttachment[] = [];
-  for (const entryMatch of inner.matchAll(IMAGES_INPUT_ENTRY_PATTERN)) {
-    let entryText = entryMatch[1].trim();
+  // Read line by line when the block has its lines: a name such as
+  // "Отчёт 2. версия.pdf" used to split one entry into several, so a
+  // reloaded message showed more files than were sent (and its live copy
+  // no longer matched, leaving a duplicate).
+  const lineEntries = inner.split(/\r?\n/)
+    .map((line) => ENTRY_LINE_PATTERN.exec(line)?.[1])
+    .filter((entry): entry is string => Boolean(entry));
+  const entries = lineEntries.length > 0
+    ? lineEntries
+    : [...inner.matchAll(FLATTENED_ENTRY_PATTERN)].map((match) => match[1]);
+  for (const entry of entries) {
+    let entryText = entry.trim();
     let name: string | undefined;
 
     const nameMatch = ORIGINAL_NAME_SUFFIX_PATTERN.exec(entryText);
