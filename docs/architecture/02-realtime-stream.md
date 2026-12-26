@@ -158,6 +158,7 @@ reload can make the transcript look completely different from what streamed.
 | `status` with `text: 'token_budget'` | yes | yes | no | yes, once at the end of the turn |
 | `permission_request` / `permission_resolved` / `permission_cancelled` | yes | no | no | yes, from OpenCode's permission and question requests |
 | `complete` | yes, exactly one | yes | yes | yes |
+| `prompt_suggestion` | yes, after `complete`, when the send asked for it | no | no | no |
 
 Two entries deserve the emphasis:
 

@@ -320,7 +320,10 @@ export type MessageKind =
   | 'session_created'
   | 'history_truncated'
   | 'task_notification'
-  | 'task_status';
+  | 'task_status'
+  // Claude's predicted next prompt for the session; arrives after a turn's
+  // `complete` and is never a transcript row.
+  | 'prompt_suggestion';
 
 /**
  * Event kinds added by the chat gateway layer on top of provider message kinds.
@@ -938,6 +941,12 @@ export type ProviderRuntimeContext = {
     interrupt(): Promise<unknown>;
     stopTask?(taskId: string): Promise<void>;
   };
+  /**
+   * How long a run that asked for a prompt suggestion keeps the CLI's stdin
+   * open after `result`, waiting for the suggestion. Production leaves this
+   * unset (the runtime's own default applies); tests shorten it.
+   */
+  promptSuggestionGraceMs?: number;
 };
 
 export type ProviderRunFunction = (

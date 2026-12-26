@@ -33,6 +33,7 @@ import AttachmentRejectionNotice from '@/modules/chat/composer/AttachmentRejecti
 import VoiceInputButton from '@/modules/chat/composer/VoiceInputButton';
 import PermissionRequestsBanner from '@/modules/chat/composer/PermissionRequestsBanner';
 import TokenUsageSummary from '@/modules/chat/composer/TokenUsageSummary';
+import PromptSuggestionChip from '@/modules/chat/composer/PromptSuggestionChip';
 import QueuedMessageCard from '@/modules/chat/composer/QueuedMessageCard';
 import SteeredMessageCard from '@/modules/chat/composer/SteeredMessageCard';
 import BackgroundSendDialog from '@/modules/chat/composer/BackgroundSendDialog';
@@ -130,6 +131,10 @@ type ChatComposerProps = {
   onInputChange: (event: ChangeEvent<HTMLTextAreaElement>) => void;
   onTextareaClick: (event: MouseEvent<HTMLTextAreaElement>) => void;
   onTextareaKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  /** Claude's predicted next prompt for the session, offered above an empty input; null when there is none. */
+  promptSuggestion: string | null;
+  onUsePromptSuggestion: () => void;
+  onDismissPromptSuggestion: () => void;
   onTextareaPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
   onTextareaScrollSync: (target: HTMLTextAreaElement) => void;
   onTextareaInput: (event: FormEvent<HTMLTextAreaElement>) => void;
@@ -212,6 +217,9 @@ export default function ChatComposer({
   onInputChange,
   onTextareaClick,
   onTextareaKeyDown,
+  promptSuggestion,
+  onUsePromptSuggestion,
+  onDismissPromptSuggestion,
   onTextareaPaste,
   onTextareaScrollSync,
   onTextareaInput,
@@ -285,6 +293,7 @@ export default function ChatComposer({
   // Hide the thinking/status bar while any permission request is pending
   const hasPendingPermissions = pendingPermissionRequests.length > 0;
   const hasActivityIndicator = Boolean(activity && !hasPendingPermissions);
+  const visiblePromptSuggestion = !hasQuestionPanel && !input.trim() ? promptSuggestion : null;
 
   const hasQueuedDraft = Boolean(queuedDraft);
   const hasAnyInput = Boolean(input.trim() || attachedFiles.length > 0);
@@ -303,17 +312,6 @@ export default function ChatComposer({
 
   return (
     <div className="chat-composer-shell relative flex-shrink-0 px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6">
-      {!hasPendingPermissions && (
-        // The outer box is inset by the shell's horizontal padding so it matches the
-        // shell's content box. The input below takes its percentage width from that
-        // content box, so the tabs line up with the input's edges at every pane width.
-        <div className="pointer-events-none absolute inset-x-2 bottom-full z-10 translate-y-px bg-transparent sm:inset-x-4">
-          <div className="chat-content-width mx-auto">
-            <ActivityIndicator activity={activity} onAbort={onAbortSession} isInputFocused={isInputFocused} />
-          </div>
-        </div>
-      )}
-
       {pendingPermissionRequests.length > 0 && (
         <div className="mx-auto mb-3 chat-content-width">
           <PermissionRequestsBanner
@@ -375,6 +373,27 @@ export default function ChatComposer({
       {hasQuestionPanel && (
         <div className="mx-auto flex chat-content-width justify-end">
           <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />
+        </div>
+      )}
+
+      {visiblePromptSuggestion && (
+        <PromptSuggestionChip
+          suggestion={visiblePromptSuggestion}
+          onUse={onUsePromptSuggestion}
+          onDismiss={onDismissPromptSuggestion}
+        />
+      )}
+
+      {!hasPendingPermissions && (
+        // Keep the tabs in flow below the chip while the suggested prompt is visible.
+        // Otherwise inset the floating tabs to match the composer's horizontal padding.
+        <div className={[
+          'pointer-events-none z-10 translate-y-px bg-transparent',
+          visiblePromptSuggestion ? 'relative' : 'absolute inset-x-2 bottom-full sm:inset-x-4',
+        ].join(' ')}>
+          <div className="chat-content-width mx-auto">
+            <ActivityIndicator activity={activity} onAbort={onAbortSession} isInputFocused={isInputFocused} />
+          </div>
         </div>
       )}
 

@@ -15,8 +15,8 @@ import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
  * so the usage button must stay on screen, and still open the breakdown, while
  * the question panel is up.
  *
- * Every prop below is a stub of the composer's current interface; only
- * `pendingPermissionRequests`, `tokenBudget` and `onShowTokenUsage` matter here.
+ * The props fixture stubs the full composer so each test can override the
+ * controls and state it exercises.
  */
 
 type Props = ComponentProps<typeof ChatComposer>;
@@ -99,6 +99,9 @@ const props = (overrides: Partial<Props>): Props => ({
   onInputChange: () => undefined,
   onTextareaClick: () => undefined,
   onTextareaKeyDown: () => undefined,
+  promptSuggestion: null,
+  onUsePromptSuggestion: () => undefined,
+  onDismissPromptSuggestion: () => undefined,
   onTextareaPaste: () => undefined,
   onTextareaScrollSync: () => undefined,
   onTextareaInput: () => undefined,
@@ -141,4 +144,26 @@ test('question pending: the input is gone but the token usage stays and opens th
   fireEvent.click(buttons[0]);
 
   assert.equal(onShowTokenUsage.mock.calls.length, 1, 'clicking it opens the token breakdown');
+});
+
+test('a prompt suggestion sits above the activity tabs and the input', () => {
+  const composerProps = props({
+    activity: { statusText: 'Working on it', canInterrupt: true, startedAt: Date.now() },
+    promptSuggestion: 'Run the tests',
+  });
+  const view = render(<UiPreferencesProvider><ChatComposer {...composerProps} /></UiPreferencesProvider>);
+  const suggestion = screen.getByText('Run the tests');
+  const status = screen.getByText('Working on it…');
+  const input = screen.getByPlaceholderText('Message');
+  const tabContainer = status.closest('.pointer-events-none.z-10');
+
+  assert.ok(tabContainer);
+  assert.ok(suggestion.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.ok(status.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.equal(tabContainer.classList.contains('absolute'), false);
+
+  view.rerender(<UiPreferencesProvider><ChatComposer {...composerProps} input="My own draft" /></UiPreferencesProvider>);
+
+  assert.equal(screen.queryByText('Run the tests'), null);
+  assert.equal(tabContainer.classList.contains('absolute'), true);
 });
