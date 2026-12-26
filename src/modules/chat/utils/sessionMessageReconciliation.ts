@@ -6,29 +6,51 @@ const LOCAL_ATTACHMENT_ONLY_DEDUPE_WINDOW_MS = 30_000;
 
 type UserTurnFingerprint = {
   text: string;
-  imageCount: number;
-  fileCount: number;
+  imagePaths: string[];
+  filePaths: string[];
 };
+
+/** The attachments' stored paths; an image the transcript embeds has none and reads as ''. */
+function attachmentPaths(attachments: unknown): string[] {
+  return Array.isArray(attachments)
+    ? attachments.map((attachment: { path?: unknown } | null) => (
+      typeof attachment?.path === 'string' ? attachment.path.replace(/\\/g, '/') : ''
+    ))
+    : [];
+}
 
 function userTurnFingerprint(message: NormalizedMessage): UserTurnFingerprint | null {
   if (message.kind !== 'text' || message.role !== 'user') return null;
 
   const text = (message.content || '').trim();
-  const imageCount = Array.isArray(message.images) ? message.images.length : 0;
-  const fileCount = Array.isArray(message.files) ? message.files.length : 0;
-  if (!text && imageCount === 0 && fileCount === 0) return null;
+  const imagePaths = attachmentPaths(message.images);
+  const filePaths = attachmentPaths(message.files);
+  if (!text && imagePaths.length === 0 && filePaths.length === 0) return null;
 
-  return { text, imageCount, fileCount };
+  return { text, imagePaths, filePaths };
 }
 
+/**
+ * Same text and as many images and files. An image too large to travel inside
+ * the message is sent by path and comes back from the transcript as a file, so
+ * a saved file with the path of one of the sent images counts as that image.
+ */
 function userTurnFingerprintsMatch(
   local: UserTurnFingerprint,
   server: UserTurnFingerprint,
 ): boolean {
+  const sentImages = local.imagePaths.filter(Boolean);
+  let imagesSavedAsFiles = 0;
+  for (const filePath of server.filePaths) {
+    const index = local.filePaths.includes(filePath) ? -1 : sentImages.indexOf(filePath);
+    if (index < 0) continue;
+    sentImages.splice(index, 1);
+    imagesSavedAsFiles += 1;
+  }
   return (
     local.text === server.text
-    && local.imageCount === server.imageCount
-    && local.fileCount === server.fileCount
+    && local.imagePaths.length === server.imagePaths.length + imagesSavedAsFiles
+    && local.filePaths.length === server.filePaths.length - imagesSavedAsFiles
   );
 }
 

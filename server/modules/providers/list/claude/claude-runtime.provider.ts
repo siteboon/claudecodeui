@@ -23,7 +23,8 @@ import type { ElicitationRequest, ElicitationResult, SDKUserMessage } from '@ant
 import {
   appendFilesInputTag,
   buildClaudeUserContent,
-  normalizeImageDescriptors
+  normalizeAttachmentDescriptors,
+  splitInlineImages,
 } from '@/shared/image-attachments.js';
 import {
   CLAUDE_PREDEFINED_MODELS,
@@ -1006,7 +1007,8 @@ export function createBackgroundWorkTracker() {
  * the turn's `result` arrives, which kills the CLI's background tasks. Plain
  * text turns carry string content; turns with image attachments carry the
  * prompt text plus one base64 `image` block per attachment (read from the
- * global `~/.cloudcli/assets` folder).
+ * global `~/.cloudcli/assets` folder). Images too large to travel inline are
+ * listed by path with the other files.
  *
  * @param {string} command - User prompt
  * @param {Array} images - Image descriptors ({ path, name?, mimeType? })
@@ -1015,10 +1017,11 @@ export function createBackgroundWorkTracker() {
  * @returns {Promise<Array<Object>>} SDKUserMessage records for the turn
  */
 async function buildPromptMessages(command: string, images: unknown, files: unknown, cwd: string) {
-  const promptWithFiles = appendFilesInputTag(command, files);
-  const content = normalizeImageDescriptors(images).length === 0
+  const { inline, byPath } = await splitInlineImages(images, cwd);
+  const promptWithFiles = appendFilesInputTag(command, [...normalizeAttachmentDescriptors(files), ...byPath]);
+  const content = inline.length === 0
     ? promptWithFiles
-    : await buildClaudeUserContent(promptWithFiles, images, cwd);
+    : await buildClaudeUserContent(promptWithFiles, inline, cwd);
 
   return [{
     type: 'user',

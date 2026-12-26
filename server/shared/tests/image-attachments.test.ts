@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -10,12 +10,14 @@ import {
   buildClaudeUserContent,
   buildCodexInputItems,
   isImageAttachmentDescriptor,
+  MAX_INLINE_IMAGE_BYTES,
   normalizeAttachmentDescriptors,
   isAllowedImageSourcePath,
   normalizeImageDescriptors,
   parseFilesInputTag,
   parseImagesInputTag,
   resolveImageMediaType,
+  splitInlineImages,
   toImageAttachments,
 } from '@/shared/image-attachments.js';
 
@@ -350,4 +352,25 @@ test('provider builders refuse descriptors outside the allowed roots', async () 
     cwd,
   );
   assert.deepEqual(claudeContent, [{ type: 'text', text: 'prompt' }]);
+});
+
+test('images too large to travel inline are handed over by path', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'inline-images-'));
+  try {
+    const image = async (name: string, bytes: number) => {
+      const file = path.join(directory, name);
+      await writeFile(file, '');
+      await truncate(file, bytes);
+      return { path: file, mimeType: 'image/png' };
+    };
+    const small = await image('small.png', 1024);
+    const large = await image('large.png', MAX_INLINE_IMAGE_BYTES + 1);
+    const many = await Promise.all([1, 2, 3, 4, 5].map((n) => image(`many-${n}.png`, MAX_INLINE_IMAGE_BYTES)));
+
+    assert.deepEqual(await splitInlineImages([small, large], directory), { inline: [small], byPath: [large] });
+    const split = await splitInlineImages(many, directory);
+    assert.deepEqual([split.inline.length, split.byPath.length], [4, 1]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
