@@ -659,6 +659,12 @@ export type NormalizedMessage = {
   /** Stored memory this reply drew on, when the provider reports it. */
   memoryCitations?: MemoryCitation[];
   isFinal?: boolean;
+  /**
+   * Set by the session store on the row a `stream_end` closed. It holds the
+   * streamed text only; the complete reply that follows carries the stable id
+   * and the model, and replaces it.
+   */
+  streamFinalized?: boolean;
   // Cursor-specific ordering
   sequence?: number;
   rowid?: number;

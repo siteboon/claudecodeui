@@ -255,6 +255,9 @@ function isAssistantTextEchoedInSameTurnOnServer(
     .some((serverMessage) =>
       serverMessage.kind === 'text'
       && serverMessage.role === 'assistant'
+      // A subagent saying the same words is not this reply: its rows are not
+      // drawn in the main thread, so the reply would vanish from the screen.
+      && (serverMessage.parentToolUseId ?? null) === (message.parentToolUseId ?? null)
       && (serverMessage.content || '').trim() === assistantText,
     );
 }
@@ -269,8 +272,40 @@ function isAssistantTextEchoedInSameTurnOnServer(
 function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedMessage[] {
   const out: NormalizedMessage[] = [];
   for (const m of merged) {
+    // A background subagent's rows can land between a row `stream_end` closed
+    // and the complete reply that follows it; they are not part of the main
+    // thread, so look past them for the closed row (and leave them in place).
+    if (m.kind === 'text' && m.role === 'assistant' && !m.parentToolUseId && !m.streamFinalized) {
+      let mainIndex = out.length - 1;
+      while (mainIndex >= 0 && out[mainIndex].parentToolUseId) mainIndex -= 1;
+      const closed = mainIndex >= 0 && mainIndex < out.length - 1 ? out[mainIndex] : null;
+      const ms = (m.content || '').trim();
+      if (closed?.streamFinalized && ms.length > 0 && ms === (closed.content || '').trim()) {
+        out[mainIndex] = m;
+        continue;
+      }
+    }
+    // The reverse order: the row `stream_end` closed is stamped when the
+    // client received the deltas, the complete reply when the server wrote
+    // it, so after sorting the closed row can follow the complete reply, with
+    // subagent rows in between. It holds nothing the complete reply lacks.
+    if (m.kind === 'text' && m.role === 'assistant' && !m.parentToolUseId && m.streamFinalized) {
+      let mainIndex = out.length - 1;
+      while (mainIndex >= 0 && out[mainIndex].parentToolUseId) mainIndex -= 1;
+      const complete = mainIndex >= 0 ? out[mainIndex] : null;
+      const ms = (m.content || '').trim();
+      if (
+        complete?.kind === 'text' && complete.role === 'assistant' && !complete.streamFinalized
+        && ms.length > 0 && ms === (complete.content || '').trim()
+      ) {
+        continue;
+      }
+    }
     const prev = out[out.length - 1];
-    if (prev) {
+    // Only rows of one thread are echoes of each other: a subagent can say the
+    // same words as the main agent, and folding across the two would drop the
+    // main reply (or draw it inside the subagent's card).
+    if (prev && (prev.parentToolUseId ?? null) === (m.parentToolUseId ?? null)) {
       if (prev.kind === 'stream_delta' && m.kind === 'text' && m.role === 'assistant') {
         const ps = (prev.content || '').trim();
         const ms = (m.content || '').trim();
@@ -287,6 +322,13 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
       ) {
         const ms = (m.content || '').trim();
         if (ms.length > 0 && ms === (prev.content || '').trim()) {
+          // A row closed by `stream_end` holds only the streamed text; the
+          // complete reply after it carries the stable id and the model.
+          // A subagent row with the same words must not take its place: the
+          // renderer hides subagent text, so the main reply would vanish.
+          if (prev.streamFinalized && !m.streamFinalized && !m.parentToolUseId) {
+            out[out.length - 1] = m;
+          }
           continue;
         }
       }
@@ -856,6 +898,7 @@ export function useSessionStore() {
         id: `text_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         kind: 'text',
         role: 'assistant',
+        streamFinalized: true,
       };
       recomputeMergedIfNeeded(slot);
       notify(sessionId);
