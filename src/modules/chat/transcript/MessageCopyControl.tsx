@@ -28,10 +28,13 @@ const convertMarkdownToPlainText = (markdown: string): string => {
   plainText = plainText.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1');
   plainText = plainText.replace(/^>\s?/gm, '');
   plainText = plainText.replace(/^#{1,6}\s+/gm, '');
-  plainText = plainText.replace(/^[-*+]\s+/gm, '');
-  plainText = plainText.replace(/^\d+\.\s+/gm, '');
-  plainText = plainText.replace(/(\*\*|__)(.*?)\1/g, '$2');
-  plainText = plainText.replace(/(\*|_)(.*?)\1/g, '$2');
+  // A list keeps its markers: dropping "1." lost the numbering a reader
+  // refers to, and bullets become "•" so items stay apart.
+  plainText = plainText.replace(/^(\s*)[-*+]\s+/gm, '$1• ');
+  // Emphasis only around words, never inside one: snake_case_names and
+  // 2*3*4 stay as written.
+  plainText = plainText.replace(/(^|[^\w*])(\*\*|__)(?=\S)([\s\S]*?\S)\2(?![\w*])/g, '$1$3');
+  plainText = plainText.replace(/(^|[^\w*])(\*|_)(?=\S)([^\n]*?\S)\2(?![\w*])/g, '$1$3');
   plainText = plainText.replace(/~~(.*?)~~/g, '$1');
   plainText = plainText.replace(/<\/?[^>]+(>|$)/g, '');
   plainText = plainText.replace(/\n{3,}/g, '\n\n');
@@ -101,11 +104,12 @@ const MessageCopyControl = ({
     : t('copyMessage.textShort', { defaultValue: 'TXT' });
 
   const copyPayload = useMemo(() => {
-    if (selectedFormat === 'markdown') {
+    // The reader's own message is copied exactly as it was typed.
+    if (selectedFormat === 'markdown' || messageType === 'user') {
       return content;
     }
     return convertMarkdownToPlainText(content);
-  }, [content, selectedFormat]);
+  }, [content, messageType, selectedFormat]);
 
   useEffect(() => {
     setSelectedFormat(defaultFormat);
