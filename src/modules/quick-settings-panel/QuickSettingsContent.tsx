@@ -1,5 +1,6 @@
 import {
   Brain,
+  CirclePause,
   Eye,
   Languages,
   Mic,
@@ -46,6 +47,14 @@ const INPUT_SETTING_TOGGLES: PreferenceToggleItem[] = [
     key: 'voiceEnabled',
     labelKey: 'quickSettings.voiceEnabled',
     icon: Mic,
+  },
+];
+
+const SESSION_TOGGLES: PreferenceToggleItem[] = [
+  {
+    key: 'usageLimitPause',
+    labelKey: 'quickSettings.usageLimitPause',
+    icon: CirclePause,
   },
 ];
 
@@ -103,6 +112,13 @@ export default function QuickSettingsContent({
         {renderToggleRows(inputSettingToggles)}
         <p className="ml-3 text-xs text-muted-foreground">
           {t('quickSettings.sendByCtrlEnterDescription')}
+        </p>
+      </QuickSettingsSection>
+
+      <QuickSettingsSection title={t('quickSettings.sections.sessions')}>
+        {renderToggleRows(SESSION_TOGGLES)}
+        <p className="ml-3 text-xs text-muted-foreground">
+          {t('quickSettings.usageLimitPauseDescription')}
         </p>
       </QuickSettingsSection>
     </div>

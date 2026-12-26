@@ -18,6 +18,12 @@ export type UiPreferences = {
   voiceEnabled: boolean;
   /** Says the project and session name after the notification sound. */
   speakSessionNames: boolean;
+  /**
+   * Lets the server stop Claude work shortly before the plan's five-hour limit
+   * and continue it after the reset. Read by the server's usage-limit-pause
+   * module from the stored preference.
+   */
+  usageLimitPause: boolean;
 };
 
 export type UiPreferenceKey = keyof UiPreferences;
@@ -34,6 +40,7 @@ const DEFAULTS: UiPreferences = {
   keepProjectsExpanded: false,
   voiceEnabled: false,
   speakSessionNames: false,
+  usageLimitPause: false,
 };
 
 const PREFERENCE_KEYS = Object.keys(DEFAULTS) as UiPreferenceKey[];
