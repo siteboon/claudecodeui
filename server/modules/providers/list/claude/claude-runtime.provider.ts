@@ -1178,7 +1178,10 @@ async function queryClaudeSDK(
   const { sessionId, sessionSummary } = options;
   // A new turn makes the session's last prompt suggestion stale; a suggestion
   // this run gets later counts only while it is still the newest turn.
-  const suggestionTurn = sessionId ? promptSuggestionsService.startTurn(sessionId) : null;
+  // `/compact` (typed, or run by idle compaction) only shortens the context:
+  // the conversation is where it was, so the suggestion stays.
+  const compactsOnly = /^\/compact(?:\s|$)/.test(command.trim());
+  const suggestionTurn = sessionId && !compactsOnly ? promptSuggestionsService.startTurn(sessionId) : null;
   // Callers pass the stable app session id; the SDK only understands the
   // provider-native id recorded on the session row.
   // An edit of the very first prompt has nothing to resume, so this run starts

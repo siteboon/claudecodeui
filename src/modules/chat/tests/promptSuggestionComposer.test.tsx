@@ -209,3 +209,21 @@ test('no suggestion while the route already names another session', async () => 
   assert.equal(view.result.current.promptSuggestion, null);
   assert.equal(sessionPromptSuggestion.mock.calls.length, 0);
 });
+
+test('sending /compact keeps the suggestion: the conversation is where it was', async () => {
+  const sendMessage = vi.fn();
+  const view = renderComposer(sendMessage);
+  await waitFor(() => assert.equal(view.result.current.promptSuggestion, 'Run the tests'));
+  const send = async (text: string) => {
+    await act(async () => { view.result.current.setInput(text); });
+    await act(async () => { view.result.current.handleKeyDown(keyEvent('Enter').event); });
+  };
+
+  await send('/compact keep the examples');
+  await waitFor(() => assert.equal(sendMessage.mock.calls.length, 1));
+  assert.equal(promptSuggestionStore.get(SESSION.id), 'Run the tests');
+
+  await send('go on');
+  await waitFor(() => assert.equal(sendMessage.mock.calls.length, 2));
+  assert.equal(promptSuggestionStore.get(SESSION.id), null);
+});

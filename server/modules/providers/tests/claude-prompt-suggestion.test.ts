@@ -82,6 +82,7 @@ async function withRun(
   options: Record<string, unknown>,
   runTest: (context: { script: Scripted; sent: NormalizedMessage[] }) => Promise<void>,
   graceMs = 5_000,
+  command = 'hello',
 ): Promise<void> {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'claude-prompt-suggestion-'));
   const { createQuery, script } = createScriptedQuery();
@@ -99,7 +100,7 @@ async function withRun(
   };
 
   try {
-    const done = queryClaudeSDK('hello', { sessionId: SESSION_ID, cwd, ...options }, writer as never, context);
+    const done = queryClaudeSDK(command, { sessionId: SESSION_ID, cwd, ...options }, writer as never, context);
     await runTest({ script, sent });
     script.end();
     await done;
@@ -250,4 +251,16 @@ test('a late suggestion cannot replace the suggestion of a newer run', async () 
       assert.equal(sent.some((message) => message.kind === 'prompt_suggestion'), false);
     });
   });
+});
+
+test('a /compact turn (idle compaction) keeps the session\'s suggestion', async () => {
+  const turn = promptSuggestionsService.startTurn(SESSION_ID);
+  promptSuggestionsService.set(SESSION_ID, 'Run the tests', turn);
+  await withRun({}, async ({ script }) => {
+    assert.equal(promptSuggestionsService.get(SESSION_ID), 'Run the tests', 'the compaction does not drop it');
+    script.emit(init());
+    script.emit(result());
+    await waitFor(() => script.released());
+    assert.equal(promptSuggestionsService.get(SESSION_ID), 'Run the tests');
+  }, 5_000, '/compact');
 });
