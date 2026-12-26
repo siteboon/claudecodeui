@@ -118,4 +118,15 @@ describe('the reconnect cursor', () => {
     assert.equal(cursor().lastSeq, 7);
     assert.deepEqual(rows(), ['text:one', 'text:two']);
   });
+
+  it('does not start a reply with text left from a run whose end never arrived', () => {
+    const { dispatch, rows } = renderChat();
+    dispatch(event({ kind: 'stream_delta', content: 'cut off', runId: 'run-1', seq: 1 }));
+    dispatch(
+      event({ kind: 'stream_delta', content: 'Fresh.', runId: 'run-2', seq: 1 }),
+      event({ kind: 'stream_end', runId: 'run-2', seq: 2 }),
+    );
+
+    assert.equal(rows().at(-1), 'text:Fresh.');
+  });
 });

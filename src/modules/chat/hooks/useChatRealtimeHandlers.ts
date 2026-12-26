@@ -184,6 +184,11 @@ export function useChatRealtimeHandlers({
           // A new run: its seq starts over, so the cursor does too.
           runs.set(sid, runId);
           lastSeqRef.current.set(sid, msg.seq);
+          // Text left from a run whose end never got here is not the start of
+          // this run's reply.
+          clearTimeout(streamTimersRef.current.get(sid));
+          streamTimersRef.current.delete(sid);
+          accumulatedStreamsRef.current.delete(sid);
         } else {
           const known = lastSeqRef.current.get(sid) ?? 0;
           // The same run sent this one already: a second subscribe (a
