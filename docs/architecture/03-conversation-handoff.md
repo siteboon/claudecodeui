@@ -399,11 +399,18 @@ gateway writer stays a drop-in for `WebSocketWriter`, whose version does replace
 | Socket drops and reconnects mid-run | Tail refresh first, then subscribe: attach plus replay |
 | Was the tab that got refreshed | Its abandoned socket is dropped from the set on the next `forward()` |
 
-Replay is not loss-free, and the code does not pretend it is. `seq` restarts at 1 for each
-run, but the client's `lastSeqRef` is a per-session high-water mark that is never reset. A
-client that saw run 1 reach seq 40 and subscribes during run 2 replays nothing for run 2's
-first 40 events. It self-heals because both subscribe paths are paired with a REST refresh:
-on reconnect before subscribing, on `complete` after. Completed runs are deliberately never
+`seq` restarts at 1 for each run, so every sequenced event also carries the `runId` it
+counts within, and so does the `chat_subscribed` ack. The client keeps the run next to each
+session's cursor (`lastRunIdRef` beside `lastSeqRef`): an event of a new run restarts the
+cursor, an event of the same run at or below it is a replay this tab already has and is
+dropped (two subscribes in a row, a reconnect racing the session effect, used to add every
+replayed row a second time), and `chat.subscribe` sends `runId` with `lastSeq`. A cursor
+that names another run than the current one gets the whole current run; one that names no
+run is taken as before. Before this, a client that saw run 1 reach seq 40 and subscribed
+during run 2 replayed nothing for run 2's first 40 events, and only the REST refresh paired
+with each subscribe path (on reconnect before subscribing, on `complete` after) caught up,
+which cannot cover a reply still being streamed. Replay is still not loss-free past the
+buffer cap below. Completed runs are deliberately never
 replayed even though they stay buffered for `COMPLETED_RUN_RETENTION_MS` (5 minutes) — after
 a reload `lastSeq` is 0, and replaying them would duplicate what the history fetch just
 returned. The buffer is also capped at `MAX_BUFFERED_EVENTS_PER_RUN` (5000), oldest first,

@@ -837,12 +837,19 @@ function handleChatSubscribe(
       continue;
     }
 
+    const run = chatRunRegistry.getRun(sessionId);
+
+    // `seq` restarts with every run, so a cursor from an earlier run of the
+    // session would skip this run's first events (55 from the last run hides
+    // 1..55 of this one). A client that names the run its cursor belongs to
+    // gets the whole run when that is not the current one; one that names no
+    // run is trusted as before.
     const lastSeqRaw = (target as AnyRecord).lastSeq;
-    const lastSeq = typeof lastSeqRaw === 'number' && Number.isFinite(lastSeqRaw)
+    const cursorRunId = (target as AnyRecord).runId;
+    const cursorIsForThisRun = typeof cursorRunId !== 'string' || cursorRunId === run?.runId;
+    const lastSeq = cursorIsForThisRun && typeof lastSeqRaw === 'number' && Number.isFinite(lastSeqRaw)
       ? Math.max(0, Math.floor(lastSeqRaw))
       : 0;
-
-    const run = chatRunRegistry.getRun(sessionId);
     const isProcessing = chatRunRegistry.isProcessing(sessionId);
 
     // Future live events for this run should land on the socket that asked —
@@ -864,6 +871,7 @@ function handleChatSubscribe(
       sessionId,
       isProcessing,
       lastSeq: run?.lastSeq ?? 0,
+      runId: run?.runId ?? null,
       pendingPermissions,
       timestamp: new Date().toISOString(),
     });
@@ -907,7 +915,7 @@ function handlePermissionResponse(data: AnyRecord, dependencies: ChatWebSocketDe
  * - `chat.steer`               { sessionId, messageId, content, options? }
  * - `chat.abort`               { sessionId }
  * - `chat.stop-task`           { sessionId, taskId }
- * - `chat.subscribe`           { sessions: [{ sessionId, lastSeq? }] }
+ * - `chat.subscribe`           { sessions: [{ sessionId, lastSeq?, runId? }] }
  * - `chat.permission-response` { requestId, allow, updatedInput?, message?, rememberEntry? }
  *
  * Outbound protocol (server to client): every frame is `kind`-based — either

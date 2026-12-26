@@ -607,6 +607,8 @@ export type NormalizedMessage = {
    * the live events they missed across websocket reconnects.
    */
   seq?: number;
+  /** The run `seq` counts within: it starts over with every run of a session. */
+  runId?: string;
   role?: 'user' | 'assistant';
   content?: string;
   /**

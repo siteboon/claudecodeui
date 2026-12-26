@@ -56,6 +56,14 @@ type UseChatRealtimeHandlersArgs = {
    * frame; read wherever a `chat.subscribe` is sent (session open, reconnect).
    */
   lastSeqRef: MutableRefObject<Map<string, number>>;
+  /**
+   * The run each session's `lastSeqRef` entry counts within. `seq` starts over
+   * with every run, so without it a cursor from the last run (55) would skip
+   * the first 55 events of the next one on reconnect, and a replay of events
+   * this tab already has could not be told apart from new ones. Optional for
+   * callers that never reconnect (tests).
+   */
+  lastRunIdRef?: MutableRefObject<Map<string, string>>;
   /** When each session's `chat.subscribe` was last sent; guards stale idle acks. */
   statusCheckSentAtRef: MutableRefObject<Map<string, number>>;
   onSessionProcessing?: MarkSessionProcessing;
@@ -99,6 +107,7 @@ export function useChatRealtimeHandlers({
   streamTimersRef,
   accumulatedStreamsRef,
   lastSeqRef,
+  lastRunIdRef,
   statusCheckSentAtRef,
   onSessionProcessing,
   onSessionIdle,
@@ -169,9 +178,29 @@ export function useChatRealtimeHandlers({
 
       // Record replay progress for every sequenced live event.
       if (sid && typeof msg.seq === 'number') {
-        const known = lastSeqRef.current.get(sid) ?? 0;
-        if (msg.seq > known) {
+        const runId = typeof msg.runId === 'string' ? msg.runId : null;
+        const runs = lastRunIdRef?.current;
+        if (runs && runId && runs.get(sid) !== runId) {
+          // A new run: its seq starts over, so the cursor does too.
+          runs.set(sid, runId);
           lastSeqRef.current.set(sid, msg.seq);
+          // Text left from a run whose end never got here is not the start of
+          // this run's reply: it stays a row of its own, where it was.
+          clearTimeout(streamTimersRef.current.get(sid));
+          streamTimersRef.current.delete(sid);
+          sessionStore.finalizeStreaming(sid, { cutOffText: accumulatedStreamsRef.current.get(sid) });
+          accumulatedStreamsRef.current.delete(sid);
+        } else {
+          const known = lastSeqRef.current.get(sid) ?? 0;
+          // The same run sent this one already: a second subscribe (a
+          // reconnect races the session effect) replays what this tab has.
+          // Without this every replayed row was added again.
+          if (runs && runId && msg.seq <= known) {
+            return;
+          }
+          if (msg.seq > known) {
+            lastSeqRef.current.set(sid, msg.seq);
+          }
         }
       }
 
@@ -326,8 +355,13 @@ export function useChatRealtimeHandlers({
         // The buffered row `updateStreaming` writes is per session, so the
         // buffer feeding it is too — and it covers background sessions as
         // well, which is why the raw delta frames are not appended on top.
+        const isFirstDelta = !accumulatedStreamsRef.current.has(sid);
         accumulatedStreamsRef.current.set(sid, (accumulatedStreamsRef.current.get(sid) ?? '') + text);
-        if (!streamTimersRef.current.has(sid)) {
+        if (isFirstDelta) {
+          // Shown at once, so the message has a row with its own time from the
+          // start: a run cut off before the first flush would leave no trace.
+          sessionStore.updateStreaming(sid, text, provider);
+        } else if (!streamTimersRef.current.has(sid)) {
           streamTimersRef.current.set(sid, window.setTimeout(() => {
             streamTimersRef.current.delete(sid);
             sessionStore.updateStreaming(sid, accumulatedStreamsRef.current.get(sid) ?? '', provider);
@@ -346,9 +380,13 @@ export function useChatRealtimeHandlers({
       // --- Message boundary: the streamed row ends where a new row starts ---
       // A subagent's rows are the exception. They go inside the card of the
       // call that started it, and a background subagent keeps sending them
-      // while the main thread is mid-sentence, so they end nothing.
+      // while the main thread is mid-sentence, so they end nothing. Nor do the
+      // late rows of a run this one replaced: the server forwards them without
+      // a run id (see chat-run-registry), while the current run's all have one.
+      const isFromReplacedRun = typeof msg.runId !== 'string' && Boolean(sid && lastRunIdRef?.current.has(sid));
       if (
         sid
+        && !isFromReplacedRun
         && accumulatedStreamsRef.current.has(sid)
         && MESSAGE_BOUNDARY_KINDS.has(msg.kind)
         && !msg.parentToolUseId
@@ -527,6 +565,7 @@ export function useChatRealtimeHandlers({
     streamTimersRef,
     accumulatedStreamsRef,
     lastSeqRef,
+    lastRunIdRef,
     statusCheckSentAtRef,
     onSessionProcessing,
     onSessionIdle,
