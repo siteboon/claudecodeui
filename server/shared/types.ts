@@ -619,6 +619,12 @@ export type NormalizedMessage = {
    */
   model?: string;
   /**
+   * Set on an assistant row the provider's CLI wrote itself because the
+   * account's usage limit refused the request (Claude's `error: 'rate_limit'`),
+   * which tells it from a reply that only talks about a limit.
+   */
+  isUsageLimitError?: true;
+  /**
    * Optional display-oriented metadata used by providers that need to expose
    * richer transcript artifacts without introducing a brand-new message kind.
    *
@@ -1940,4 +1946,19 @@ export type CliApplication = {
  */
 export type SandboxCommandService = {
   execute(argumentsList: string[]): Promise<number>;
+};
+
+/**
+ * The Claude account's five-hour window, as the newest `rate_limit_event`
+ * described it. Produced by the providers module, read by usage-limit-pause.
+ */
+export type ClaudeUsageReport = {
+  /** Share of the five-hour window used, 0 to 1; null when not reported. */
+  fiveHourUsed: number | null;
+  /** When the five-hour window resets (epoch ms); null when not reported. */
+  fiveHourResetsAt: number | null;
+  /** Share of the weekly window used, 0 to 1; null when not reported. */
+  weeklyUsed: number | null;
+  /** Requests past the window go on usage credits instead of being refused. */
+  creditsCoverOverage: boolean;
 };

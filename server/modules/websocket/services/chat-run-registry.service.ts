@@ -159,6 +159,33 @@ export function onRunSettled(listener: (appSessionId: string) => void): () => vo
   };
 }
 
+/**
+ * Fired, synchronously, when a registered run's turn is about to go to the
+ * provider (`markStarted`), not when the session is only reserved for it: an
+ * edit can still be refused in between. The usage-limit-pause module
+ * subscribes: a new turn replaces the continuation it had scheduled for the
+ * session.
+ */
+const startedListeners = new Set<(appSessionId: string) => void>();
+
+export function onRunStarted(listener: (appSessionId: string) => void): () => void {
+  startedListeners.add(listener);
+  return () => {
+    startedListeners.delete(listener);
+  };
+}
+
+function notifyRunStarted(appSessionId: string): void {
+  for (const listener of startedListeners) {
+    try {
+      listener(appSessionId);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('[ChatRunRegistry] run-started listener failed', { error: message });
+    }
+  }
+}
+
 function notifyRunSettled(appSessionId: string): void {
   for (const listener of settledListeners) {
     queueMicrotask(() => {
@@ -278,6 +305,13 @@ export const chatRunRegistry = {
 
     runs.set(input.appSessionId, run);
     return run;
+  },
+
+  /** Announces that a run passed its checks and its turn goes to the provider now. */
+  markStarted(run: ChatRun): void {
+    if (runs.get(run.appSessionId) === run && run.status === 'running') {
+      notifyRunStarted(run.appSessionId);
+    }
   },
 
   getRun(appSessionId: string): ChatRun | undefined {

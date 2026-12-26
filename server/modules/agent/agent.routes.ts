@@ -55,7 +55,7 @@ type AgentRouterDependencies = {
     createAppSession(provider: string, projectPath: string, initialMessage: string): { sessionId: string };
   };
   /** The live-run registry the chat socket uses; registering here is what puts an API run on the running-sessions list. */
-  runs: Pick<typeof import('../websocket/index.js').chatRunRegistry, 'startRun' | 'completeRunIfCurrent' | 'isProcessing'>;
+  runs: Pick<typeof import('../websocket/index.js').chatRunRegistry, 'startRun' | 'markStarted' | 'completeRunIfCurrent' | 'isProcessing'>;
   queryClaude: ProviderRunFunction;
   queryCursor: ProviderRunFunction;
   queryCodex: ProviderRunFunction;
@@ -1112,6 +1112,8 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
         && providerModels.OPTIONS.some((option) => option.isCustom)
         ? providerModels.DEFAULT
         : undefined;
+
+      runRegistry.markStarted(run);
 
       // Start the appropriate session
       if (provider === 'claude') {

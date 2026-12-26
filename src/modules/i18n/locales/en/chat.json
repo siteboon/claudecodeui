@@ -435,7 +435,10 @@
     "pending": "Scheduled for {{when}}",
     "failed": "Not sent — {{reason}}",
     "cancel": "Cancel scheduled message",
-    "dismiss": "Dismiss failure notice"
+    "dismiss": "Dismiss failure notice",
+    "limitPause": "Paused before the 5-hour limit",
+    "limitPauseNote": "Continues automatically at {{when}}",
+    "limitPauseCancel": "Do not continue automatically"
   },
   "misc": {
     "copyToClipboard": "Copy to clipboard",

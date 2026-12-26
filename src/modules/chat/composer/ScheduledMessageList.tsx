@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Clock, X } from 'lucide-react';
+import { AlertTriangle, CirclePause, Clock, X } from 'lucide-react';
 
 import type { ScheduledMessage } from '@/shared/types';
 
@@ -30,6 +30,13 @@ export function ScheduledMessageList({ scheduledMessages, onCancel }: ScheduledM
     <div className="mx-auto mb-2 flex chat-content-width flex-col gap-1.5">
       {visible.map((message) => {
         const isFailed = message.status === 'failed';
+        // Work the server paused before the five-hour limit: what matters is
+        // when it goes on, not the text it will be continued with.
+        const isLimitPause = !isFailed && Boolean(message.options?.usageLimitPause);
+        const when = new Date(message.scheduledFor).toLocaleString();
+        const cancelLabel = isFailed
+          ? t('schedule.dismiss')
+          : t(isLimitPause ? 'schedule.limitPauseCancel' : 'schedule.cancel');
 
         return (
           <div
@@ -42,6 +49,8 @@ export function ScheduledMessageList({ scheduledMessages, onCancel }: ScheduledM
           >
             {isFailed ? (
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-500" />
+            ) : isLimitPause ? (
+              <CirclePause className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             ) : (
               <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             )}
@@ -49,15 +58,17 @@ export function ScheduledMessageList({ scheduledMessages, onCancel }: ScheduledM
               <p className="text-[11px] text-muted-foreground">
                 {isFailed
                   ? t('schedule.failed', { reason: message.failureReason ?? '' })
-                  : t('schedule.pending', { when: new Date(message.scheduledFor).toLocaleString() })}
+                  : t(isLimitPause ? 'schedule.limitPause' : 'schedule.pending', { when })}
               </p>
-              <p className="mt-0.5 truncate text-foreground">{message.content}</p>
+              <p className={`mt-0.5 text-foreground ${isLimitPause ? '' : 'truncate'}`}>
+                {isLimitPause ? t('schedule.limitPauseNote', { when }) : message.content}
+              </p>
             </div>
             <button
               type="button"
               onClick={() => onCancel(message.id)}
-              title={isFailed ? t('schedule.dismiss') : t('schedule.cancel')}
-              aria-label={isFailed ? t('schedule.dismiss') : t('schedule.cancel')}
+              title={cancelLabel}
+              aria-label={cancelLabel}
               className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               <X className="h-3.5 w-3.5" />

@@ -39,6 +39,7 @@ import {
   notifyUserIfEnabled
 } from '@/modules/notifications/index.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
+import { claudeUsageLimitService } from '@/modules/providers/services/claude-usage-limit.service.js';
 import {
   getReportedClaudeContextWindow,
   rememberClaudeContextWindow
@@ -1633,6 +1634,10 @@ async function queryClaudeSDK(
     console.log('Starting async generator loop for session:', capturedSessionId || 'NEW');
     for await (const rawMessage of queryInstance) {
       const message = rawMessage as AnyRecord;
+      // How much of the plan's limits is used, for the usage-limit-pause module.
+      if (message.type === 'rate_limit_event') {
+        claudeUsageLimitService.record(message.rate_limit_info);
+      }
       // Capture session ID from first message
       if (message.session_id && !capturedSessionId) {
 

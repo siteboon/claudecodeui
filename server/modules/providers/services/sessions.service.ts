@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 
 import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
+import { cancelPendingPauses } from '@/modules/scheduled-messages/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
@@ -712,6 +713,8 @@ export const sessionsService = {
 
     const cleared = sessionsDb.clearProviderSessionContext(sessionId);
     if (cleared) {
+      // "Continue the work" would reach a conversation that knows of no work.
+      cancelPendingPauses(sessionId);
       // The cached transcript is the one the session just left.
       sessionHistoryCache.invalidate(sessionId);
       await broadcastSessionUpserted(sessionId);
