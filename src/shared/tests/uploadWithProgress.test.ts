@@ -107,6 +107,29 @@ test('the upload stores a refreshed token, as every authenticated request does',
   assert.equal(localStorage.getItem('auth-token'), refreshed);
 });
 
+test('a failing token write still settles the upload, as it does for fetch', async () => {
+  localStorage.setItem('auth-token', liveToken());
+  const api = await loadApi();
+  const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('quota exceeded', 'QuotaExceededError');
+  });
+  try {
+    const pending = api.assets.uploadFiles(new FormData(), undefined, () => {});
+    try {
+      FakeXhr.last?.answer(200, '{}', { 'X-Refreshed-Token': liveToken(60) });
+    } catch {
+      // Before the fix the error escaped the load handler (and the promise hung).
+    }
+    const outcome = await Promise.race([
+      pending.then(() => 'resolved', () => 'rejected'),
+      new Promise((done) => { setTimeout(() => done('pending'), 50); }),
+    ]);
+    assert.equal(outcome, 'rejected');
+  } finally {
+    setItem.mockRestore();
+  }
+});
+
 test('an HTTP error is an answer and a dropped connection is a rejection', async () => {
   const api = await loadApi();
 

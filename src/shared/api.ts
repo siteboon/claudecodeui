@@ -104,7 +104,14 @@ function postWithUploadProgress(
         return;
       }
       const response = new Response(xhr.response as ArrayBuffer | null, { status: xhr.status, statusText: xhr.statusText, headers: responseHeaders });
-      applyAuthHeaders(response);
+      // As on the fetch path, a failing token write (storage full) rejects
+      // rather than escaping the handler and leaving the promise unsettled.
+      try {
+        applyAuthHeaders(response);
+      } catch (error) {
+        reject(error);
+        return;
+      }
       resolve(response);
     };
     xhr.onerror = () => reject(new TypeError('Failed to fetch'));

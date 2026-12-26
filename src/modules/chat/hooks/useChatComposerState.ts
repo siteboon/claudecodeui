@@ -19,7 +19,7 @@ import {
   PROVIDER_PERMISSION_PREFERENCE_KEYS,
 } from '@/shared/constants';
 import { readUserPreference } from '@/shared/userSettings';
-import type { AttachmentRejection, AttachmentUploadProgress, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
+import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
 import { uploadAttachmentFiles } from '@/modules/chat/utils/uploadAttachmentFiles';
 import {
@@ -33,6 +33,7 @@ import {
 } from '@/shared/chatDrafts';
 import { escapeRegExp } from '@/modules/chat/utils/chatFormatting';
 import { describeBackgroundTask, ownBackgroundTasks } from '@/modules/chat/utils/backgroundTasks';
+import { useAttachmentUploadProgress } from '@/modules/chat/hooks/useAttachmentUploadProgress';
 import { useFileMentions } from '@/modules/chat/hooks/useFileMentions';
 import { useInputHistory } from '@/modules/chat/hooks/useInputHistory';
 import { useSlashCommands } from '@/modules/chat/hooks/useSlashCommands';
@@ -317,17 +318,11 @@ export function useChatComposerState({
   const [attachmentRejections, setAttachmentRejections] = useState<AttachmentRejection[]>([]);
   // Bytes of the attachments sent so far while a send uploads them; null when
   // nothing is uploading. Without it a large file looked like a frozen page.
-  const [attachmentUpload, setAttachmentUpload] = useState<AttachmentUploadProgress | null>(null);
-  const uploadAttachments = useCallback((files: File[]) => {
-    const total = files.reduce((sum, file) => sum + file.size, 0);
-    // A small upload is over before a bar could be read; it would only flash.
-    if (total < UPLOAD_PROGRESS_MIN_BYTES) {
-      return uploadAttachmentFiles(files, createSteerMessageId());
-    }
-    setAttachmentUpload({ sent: 0, total });
-    return uploadAttachmentFiles(files, createSteerMessageId(), (sent, all) => setAttachmentUpload({ sent, total: all }))
-      .finally(() => setAttachmentUpload(null));
-  }, []);
+  const { progress: attachmentUpload, track: trackAttachmentUpload } = useAttachmentUploadProgress(UPLOAD_PROGRESS_MIN_BYTES);
+  const uploadAttachments = useCallback((files: File[]) => trackAttachmentUpload(
+    files.reduce((sum, file) => sum + file.size, 0),
+    (onProgress) => uploadAttachmentFiles(files, createSteerMessageId(), onProgress),
+  ), [trackAttachmentUpload]);
   const [isTextareaExpanded, setIsTextareaExpanded] = useState(false);
   const [commandModalPayload, setCommandModalPayload] = useState<CommandModalPayload | null>(null);
 
