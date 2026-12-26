@@ -141,6 +141,11 @@ type SubmitOptions = {
   steerIntoTurn?: boolean;
 };
 
+/** `/compact` only shortens the context, so the suggestion for the next prompt stays (the server keeps its copy too). */
+const isClaudeCompact = (provider: LLMProvider, content: string): boolean => (
+  provider === 'claude' && /^\/compact(?:\s|$)/.test(content.trim())
+);
+
 const createFakeSubmitEvent = () => {
   return { preventDefault: () => undefined } as unknown as FormEvent<HTMLFormElement>;
 };
@@ -1532,7 +1537,9 @@ export function useChatComposerState({
       });
       // The new turn makes the session's suggestion stale (the server drops
       // its copy when the turn starts).
-      promptSuggestionStore.set(targetSessionId, null);
+      if (!isClaudeCompact(provider, messageContent)) {
+        promptSuggestionStore.set(targetSessionId, null);
+      }
       // Only this send's edit: an edit begun in another chat during the upload stays.
       setEditingAnchorId((current) => (current === editingAnchorId ? null : current));
 
