@@ -466,6 +466,15 @@ test('Codex history attaches a spawned agent\'s own transcript to the Task row',
           type: 'response_item',
           payload: { type: 'custom_tool_call_output', call_id: 'agent-call-1', output: 'Exit code: 0\nOutput:\nREADME.md\n' },
         }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'custom_tool_call',
+            name: 'exec',
+            call_id: 'agent-call-2',
+            input: 'await tools.update_plan({plan:[{step:"Inspect workspace",status:"pending"}]});',
+          },
+        }),
       ].join('\n')}\n`,
       'utf8',
     );
@@ -484,11 +493,14 @@ test('Codex history attaches a spawned agent\'s own transcript to the Task row',
       assert.equal(task.subagent?.status, 'completed');
       assert.equal(task.toolResult?.content, 'All done.');
 
-      // The agent's own shell call is translated exactly like the parent's.
-      assert.equal(task.subagentTools?.length, 1);
+      // The agent's own shell call is translated exactly like the parent's,
+      // and so is a plan it sets from a wrapped script.
+      assert.equal(task.subagentTools?.length, 2);
       assert.equal(task.subagentTools?.[0].kind, 'tool');
       assert.equal(task.subagentTools?.[0].toolName, 'Bash');
       assert.equal(task.subagentTools?.[0].toolResult?.content, 'README.md\n');
+      assert.equal(task.subagentTools?.[1].toolName, 'TodoWrite');
+      assert.deepEqual(task.subagentTools?.[1].toolInput, { todos: [{ content: 'Inspect workspace', status: 'pending' }] });
     });
   } finally {
     restoreHomeDir();

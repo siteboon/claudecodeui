@@ -1204,6 +1204,9 @@ function translateCodexToolCall(payload: AnyRecord, callId: string): SubagentAct
           toolName: 'WebSearch',
           toolInput: { query: operation.queries.join(' | ') },
         });
+      } else if (operation.kind === 'plan') {
+        // The main thread shows the same checklist for a wrapped plan.
+        rows.push({ kind: 'tool', toolId: callId, toolName: 'TodoWrite', toolInput: { todos: operation.todos } });
       }
     }
     return rows;
