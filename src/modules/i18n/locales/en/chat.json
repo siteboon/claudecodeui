@@ -85,7 +85,10 @@
   },
   "thinking": {
     "title": "Thinking...",
-    "emoji": "💭 Thinking..."
+    "emoji": "💭 Thinking...",
+    "thoughtFewSeconds": "Thought for a few seconds",
+    "thoughtFor_one": "Thought for {{count}} second",
+    "thoughtFor_other": "Thought for {{count}} seconds"
   },
   "json": {
     "response": "JSON Response"

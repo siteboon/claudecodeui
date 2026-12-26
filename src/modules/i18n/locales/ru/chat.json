@@ -87,7 +87,12 @@
   },
   "thinking": {
     "title": "Думаю...",
-    "emoji": "💭 Думаю..."
+    "emoji": "💭 Думаю...",
+    "thoughtFewSeconds": "Думал несколько секунд",
+    "thoughtFor_one": "Думал {{count}} секунду",
+    "thoughtFor_few": "Думал {{count}} секунды",
+    "thoughtFor_many": "Думал {{count}} секунд",
+    "thoughtFor_other": "Думал {{count}} секунды"
   },
   "json": {
     "response": "JSON ответ"
