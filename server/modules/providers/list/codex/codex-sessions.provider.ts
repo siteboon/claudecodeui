@@ -860,6 +860,18 @@ export function parseCodexPatch(patch: string): CodexFileChange[] {
   return changes;
 }
 
+/**
+ * Both sides of one file in Codex's change map: an update carries a unified
+ * diff, a new or deleted file its whole text as `content`.
+ */
+function readChangeTexts(change: AnyRecord | null): { oldText: string; newText: string } {
+  if (typeof change?.unified_diff === 'string') {
+    return unifiedDiffToTexts(change.unified_diff);
+  }
+  const content = typeof change?.content === 'string' ? change.content.replace(/\n$/, '') : '';
+  return change?.type === 'delete' ? { oldText: content, newText: '' } : { oldText: '', newText: content };
+}
+
 /** Converts a `patch_apply_end` change map into the same per-file shape. */
 function readPatchApplyChanges(changes: unknown): CodexFileChange[] {
   const record = readObjectRecord(changes);
@@ -874,9 +886,7 @@ function readPatchApplyChanges(changes: unknown): CodexFileChange[] {
       continue;
     }
     const changeType = change.type === 'add' || change.type === 'delete' ? change.type : 'update';
-    const { oldText, newText } = unifiedDiffToTexts(
-      typeof change.unified_diff === 'string' ? change.unified_diff : '',
-    );
+    const { oldText, newText } = readChangeTexts(change);
     parsed.push({
       filePath,
       changeType,
@@ -2245,17 +2255,26 @@ export class CodexSessionsProvider implements IProviderSessions {
         case 'file_change': {
           // One row per file so each change gets the same diff view as an Edit.
           const changes = Array.isArray(raw.changes) ? raw.changes : [];
-          return changes.map((change: AnyRecord, index: number) => createNormalizedMessage({
-            id: `${itemId}_${index}`,
-            sessionId,
-            timestamp: ts,
-            provider: PROVIDER,
-            kind: 'tool_use',
-            toolName: change?.kind === 'add' ? 'Write' : 'Edit',
-            toolInput: { file_path: change?.path, old_string: '', new_string: '' },
-            toolId: `${itemId}_${index}`,
-            status: raw.status,
-          }));
+          const diffs = readObjectRecord(raw.diffs);
+          return changes.map((change: AnyRecord, index: number) => {
+            // The runtime attaches the rollout's unified diff when it has it.
+            const { oldText, newText } = readChangeTexts(readObjectRecord(diffs?.[String(change?.path ?? '')]));
+            const added = change?.kind === 'add';
+            const deleted = change?.kind === 'delete';
+            return createNormalizedMessage({
+              id: `${itemId}_${index}`,
+              sessionId,
+              timestamp: ts,
+              provider: PROVIDER,
+              kind: 'tool_use',
+              toolName: added ? 'Write' : 'Edit',
+              toolInput: added
+                ? { file_path: change?.path, content: newText }
+                : { file_path: change?.path, old_string: oldText, new_string: deleted ? '' : newText, ...(deleted ? { deleted: true } : {}) },
+              toolId: `${itemId}_${index}`,
+              status: raw.status,
+            });
+          });
         }
         case 'mcp_tool_call': {
           const toolName = raw.server ? `mcp__${String(raw.server)}__${String(raw.tool ?? 'tool')}` : String(raw.tool || 'MCP');
