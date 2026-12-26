@@ -1,4 +1,5 @@
 import React, { memo, useMemo, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { DiffLine, Project,ToolStatus } from '@/shared/types';
 import { formatToolDisplayName, getToolConfig } from '@/modules/chat/tools/configs/toolConfigs';
@@ -103,6 +104,14 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
     () => parseToolPayload(mode === 'input' ? toolInput : toolResult),
     [mode, toolInput, toolResult],
   );
+  const { t } = useTranslation('chat');
+  // A file card says what happened to the file, in the reader's language, the
+  // way the files a Bash command changed are labelled, for every provider.
+  const fileActionLabel = toolName === 'Write'
+    ? t('bashEditDiff.created')
+    : toolName === 'Edit' || toolName === 'ApplyPatch'
+      ? ((parsedData as { deleted?: unknown } | null)?.deleted ? t('bashEditDiff.deleted') : t('bashEditDiff.updated'))
+      : null;
 
   // Only derive and show status badge on input renders
   const toolStatus = useMemo(
@@ -268,6 +277,7 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
           contentComponent = (
             <ToolDiffViewer
               {...contentProps}
+              {...(fileActionLabel ? { badge: fileActionLabel } : {})}
               createDiff={createDiff}
               onFileClick={() => onFileOpen?.(contentProps.filePath)}
             />
@@ -369,7 +379,7 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
 
     return (
       <CollapsibleDisplay
-        toolName={displayName}
+        toolName={fileActionLabel ?? displayName}
         toolId={toolId}
         title={title}
         defaultOpen={defaultOpen}
