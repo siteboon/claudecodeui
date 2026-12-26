@@ -1136,11 +1136,19 @@ async function readCodexSubagentTranscript(filePath: string): Promise<CodexSubag
 
     if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
       const callId = readNonEmptyString(payload.call_id) ?? generateMessageId('codex-subagent-call');
-      for (const child of translateCodexToolCall(payload, callId)) {
-        const record: SubagentActivity = { ...child, timestamp };
+      const records = translateCodexToolCall(payload, callId).map((child): SubagentActivity => ({ ...child, timestamp }));
+      // The call's output belongs to what it ran, not to a plan it set on
+      // the way: a wrapper that runs a command and updates the plan keeps the
+      // output on the command, and its plan card is complete on its own. A
+      // plan-only wrapper still takes the output itself.
+      const owner = records.find((record) => record.toolName !== 'TodoWrite') ?? records[records.length - 1];
+      for (const record of records) {
+        if (record !== owner && record.toolName === 'TodoWrite') {
+          record.toolResult = { content: '', isError: false };
+        }
         activity.push(record);
-        pendingResults.set(callId, record);
       }
+      if (owner) pendingResults.set(callId, owner);
       continue;
     }
 
@@ -1204,11 +1212,12 @@ function translateCodexToolCall(payload: AnyRecord, callId: string): SubagentAct
           toolName: 'WebSearch',
           toolInput: { query: operation.queries.join(' | ') },
         });
+      } else if (operation.kind === 'plan') {
+        // The main thread shows the same checklist for a wrapped plan.
+        rows.push({ kind: 'tool', toolId: callId, toolName: 'TodoWrite', toolInput: { todos: operation.todos } });
       }
     }
-    if (rows.length > 0) {
-      return rows;
-    }
+    return rows;
   }
 
   if (name === 'shell_command' || name === 'exec_command') {
@@ -1676,17 +1685,9 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
         }
 
         if (operations.length === 0) {
-          // An unrecognized wrapper is shown as-is rather than mislabelled as a
-          // shell command, so a new Codex tool degrades to a readable code
-          // block instead of a wrong one.
-          const fallbackMessage: AnyRecord = {
-            type: 'tool_use',
-            timestamp,
-            toolName: 'exec',
-            toolInput: rawInput,
-            toolCallId: callId,
-          };
-          messages.push(fallbackMessage);
+          // A code-mode wrapper with no displayable operations has no tool row
+          // to receive its output.
+          ignoredToolCallIds.add(callId);
           continue;
         }
 
@@ -2172,6 +2173,10 @@ export class CodexSessionsProvider implements IProviderSessions {
       const itemId = readNonEmptyString(raw.itemId as string | undefined) ?? baseId;
 
       switch (raw.itemType) {
+        case 'tool_call':
+          // Code mode reports the wrapper separately from the tool operations
+          // it runs, which already have their own transcript rows.
+          return [];
         case 'agent_message': {
           const cited = readCodexMemoryCitations(String(raw.message?.content || ''));
           const text = cited.text;

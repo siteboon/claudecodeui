@@ -161,8 +161,8 @@ test('Codex history translates wrapped exec scripts into the tools they ran', { 
   try {
     const providerSessionId = 'codex-exec-1';
     const transcriptPath = await writeCodexTranscript(tempRoot, providerSessionId, workspacePath);
-    // Every shape Codex's "code mode" emits. Only a wrapper nothing recognizes
-    // may stay labelled `exec`; the rest must name the work they performed.
+    // Code-mode operations with readable cards keep their output. An opaque
+    // wrapper and its output should disappear from the transcript together.
     const wrappedCalls = [
       {
         callId: 'shell-command-1',
@@ -188,12 +188,6 @@ test('Codex history translates wrapped exec scripts into the tools they ran', { 
         expectedToolName: 'WebSearch',
         expectedToolInput: JSON.stringify({ query: 'Codex | rollout format' }),
       },
-      {
-        callId: 'unknown-1',
-        input: 'await tools.unknown_wrapper({ value: true });',
-        expectedToolName: 'exec',
-        expectedToolInput: 'await tools.unknown_wrapper({ value: true });',
-      },
     ];
     const transcriptLines = [
       JSON.stringify({ type: 'session_meta', payload: { id: providerSessionId, cwd: workspacePath } }),
@@ -210,6 +204,16 @@ test('Codex history translates wrapped exec scripts into the tools they ran', { 
         }),
       );
     }
+    transcriptLines.push(
+      JSON.stringify({
+        type: 'response_item',
+        payload: { type: 'custom_tool_call', name: 'exec', call_id: 'opaque-exec', input: 'await tools.unknown_wrapper({ value: true });' },
+      }),
+      JSON.stringify({
+        type: 'response_item',
+        payload: { type: 'custom_tool_call_output', call_id: 'opaque-exec', output: 'opaque output' },
+      }),
+    );
     await writeFile(transcriptPath, `${transcriptLines.join('\n')}\n`, 'utf8');
 
     await withIsolatedDatabase(async () => {
@@ -222,6 +226,7 @@ test('Codex history translates wrapped exec scripts into the tools they ran', { 
       const toolUsesById = new Map(toolUses.map((message) => [message.toolId, message]));
 
       assert.equal(toolUses.length, wrappedCalls.length);
+      assert.ok(!history.messages.some((message) => 'toolId' in message && message.toolId === 'opaque-exec'));
       for (const call of wrappedCalls) {
         const toolUse = toolUsesById.get(call.callId);
         assert.ok(toolUse, `missing row for ${call.callId}`);
@@ -234,6 +239,37 @@ test('Codex history translates wrapped exec scripts into the tools they ran', { 
     restoreHomeDir();
     await rm(tempRoot, { recursive: true, force: true });
   }
+});
+
+test('live Codex hides the raw tool wrapper and keeps its Bash and Edit cards', () => {
+  const provider = new CodexSessionsProvider();
+  assert.deepEqual(provider.normalizeMessage({
+    type: 'item',
+    itemId: 'item_43',
+    itemType: 'tool_call',
+    item: { type: 'tool_call', name: 'exec', arguments: 'await tools.exec_command({ cmd: "pwd" });' },
+  }, 'session'), []);
+
+  const bash = provider.normalizeMessage({
+    type: 'item',
+    itemId: 'item_44',
+    itemType: 'command_execution',
+    command: 'pwd',
+    status: 'completed',
+    output: '/workspace',
+  }, 'session');
+  assert.equal(bash[0]?.kind, 'tool_use');
+  if (bash[0]?.kind === 'tool_use') assert.equal(bash[0].toolName, 'Bash');
+  assert.equal(bash[1]?.kind, 'tool_result');
+
+  const edit = provider.normalizeMessage({
+    type: 'item',
+    itemId: 'item_45',
+    itemType: 'file_change',
+    changes: [{ path: '/workspace/example.txt', kind: 'update' }],
+  }, 'session');
+  assert.equal(edit[0]?.kind, 'tool_use');
+  if (edit[0]?.kind === 'tool_use') assert.equal(edit[0].toolName, 'Edit');
 });
 
 test('Codex history strips the sandbox envelopes from shell output', { concurrency: false }, async () => {
@@ -430,6 +466,29 @@ test('Codex history attaches a spawned agent\'s own transcript to the Task row',
           type: 'response_item',
           payload: { type: 'custom_tool_call_output', call_id: 'agent-call-1', output: 'Exit code: 0\nOutput:\nREADME.md\n' },
         }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'custom_tool_call',
+            name: 'exec',
+            call_id: 'agent-call-2',
+            input: 'await tools.update_plan({plan:[{step:"Inspect workspace",status:"pending"}]});',
+          },
+        }),
+        // One wrapper that runs a command and then sets the plan.
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'custom_tool_call',
+            name: 'exec',
+            call_id: 'agent-call-3',
+            input: 'await tools.shell_command({ command: "pwd" });\nawait tools.update_plan({plan:[{step:"Report",status:"in_progress"}]});',
+          },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: { type: 'custom_tool_call_output', call_id: 'agent-call-3', output: 'Exit code: 0\nOutput:\n/repo\n' },
+        }),
       ].join('\n')}\n`,
       'utf8',
     );
@@ -448,11 +507,21 @@ test('Codex history attaches a spawned agent\'s own transcript to the Task row',
       assert.equal(task.subagent?.status, 'completed');
       assert.equal(task.toolResult?.content, 'All done.');
 
-      // The agent's own shell call is translated exactly like the parent's.
-      assert.equal(task.subagentTools?.length, 1);
+      // The agent's own shell call is translated exactly like the parent's,
+      // and so is a plan it sets from a wrapped script.
+      assert.equal(task.subagentTools?.length, 4);
       assert.equal(task.subagentTools?.[0].kind, 'tool');
       assert.equal(task.subagentTools?.[0].toolName, 'Bash');
       assert.equal(task.subagentTools?.[0].toolResult?.content, 'README.md\n');
+      assert.equal(task.subagentTools?.[1].toolName, 'TodoWrite');
+      assert.deepEqual(task.subagentTools?.[1].toolInput, { todos: [{ content: 'Inspect workspace', status: 'pending' }] });
+
+      // In a wrapper that runs a command and sets the plan, the command keeps
+      // the wrapper's output and the plan card is complete on its own.
+      assert.equal(task.subagentTools?.[2].toolName, 'Bash');
+      assert.equal(task.subagentTools?.[2].toolResult?.content, '/repo\n');
+      assert.equal(task.subagentTools?.[3].toolName, 'TodoWrite');
+      assert.deepEqual(task.subagentTools?.[3].toolResult, { content: '', isError: false });
     });
   } finally {
     restoreHomeDir();
