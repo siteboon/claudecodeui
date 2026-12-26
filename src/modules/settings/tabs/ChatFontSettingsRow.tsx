@@ -23,6 +23,7 @@ export default function ChatFontSettingsRow() {
 
   return (
     <SettingsRow
+      stacked
       label={label}
       description={t('appearanceSettings.chatFont.description', {
         defaultValue: 'A font installed on this device, for example "Microsoft YaHei". Add fallbacks after commas. Leave empty for the default. Code keeps its monospace font.',

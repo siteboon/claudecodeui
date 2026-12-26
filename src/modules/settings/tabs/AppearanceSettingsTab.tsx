@@ -9,6 +9,7 @@ import SettingsRow from '@/modules/settings/SettingsRow';
 import SettingsSection from '@/modules/settings/SettingsSection';
 import SettingsToggle from '@/modules/settings/SettingsToggle';
 import ChatFontSettingsRow from '@/modules/settings/tabs/ChatFontSettingsRow';
+import ChatLayoutSettingsRows from '@/modules/settings/tabs/ChatLayoutSettingsRows';
 
 type AppearanceSettingsTabProps = {
   projectSortOrder: ProjectSortOrder;
@@ -97,8 +98,9 @@ export default function AppearanceSettingsTab({
       </SettingsSection>
 
       <SettingsSection title={t('appearanceSettings.chatFont.section', { defaultValue: 'Chat' })}>
-        <SettingsCard>
+        <SettingsCard divided>
           <ChatFontSettingsRow />
+          <ChatLayoutSettingsRows />
         </SettingsCard>
       </SettingsSection>
 

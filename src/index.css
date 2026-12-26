@@ -783,6 +783,45 @@
     }
   }
 
+  /* Line spacing of chat text, from Settings (shared/chatLayout); stock is prose-sm's own. */
+  .chat-message .prose-sm {
+    line-height: var(--chat-line-height, 1.7142857);
+  }
+
+  /* Side padding of messages on phones, from Settings (shared/chatLayout).
+     Stock: the transcript's px-2 plus each row's 12px, and 8px around the
+     input; wider screens centre a capped column. A chosen value replaces the
+     whole space: the transcript and the input get it, rows get none. */
+  .chat-row-padding {
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+  .chat-composer-shell {
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+  }
+  @media (min-width: 640px) {
+    .chat-row-padding {
+      padding-left: 0;
+      padding-right: 0;
+    }
+    .chat-composer-shell {
+      padding-left: 1rem;
+      padding-right: 1rem;
+    }
+  }
+  @media (max-width: 639px) {
+    :root[data-chat-side-padding] .chat-pane-padding,
+    :root[data-chat-side-padding] .chat-composer-shell {
+      padding-left: var(--chat-side-padding);
+      padding-right: var(--chat-side-padding);
+    }
+    :root[data-chat-side-padding] .chat-row-padding {
+      padding-left: 0;
+      padding-right: 0;
+    }
+  }
+
   /* Text wrapping improvements */
   .chat-message {
     word-wrap: break-word;
