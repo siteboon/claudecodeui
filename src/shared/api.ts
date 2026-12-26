@@ -43,20 +43,83 @@ export const authenticatedFetch = (
       ...options.headers,
     },
   }).then((response) => {
-    const refreshedToken = response.headers.get('X-Refreshed-Token');
-    if (refreshedToken) {
-      storeAuthToken(refreshedToken);
-    }
-    // Belt and braces for any path that still reaches a cached response: only a
-    // real rejection ends the session. Note that a revalidated response surfaces
-    // its stored status (typically 200), not the 304 from the wire, so the
-    // header alone says nothing about the current request.
-    if (response.status === 401 && response.headers.get('X-Auth-Error')) {
-      expireAuthSession();
-    }
+    applyAuthHeaders(response);
     return response;
   });
 };
+
+// What every authenticated response may tell the client about its session.
+function applyAuthHeaders(response: Response): void {
+  const refreshedToken = response.headers.get('X-Refreshed-Token');
+  if (refreshedToken) {
+    storeAuthToken(refreshedToken);
+  }
+  // Belt and braces for any path that still reaches a cached response: only a
+  // real rejection ends the session. Note that a revalidated response surfaces
+  // its stored status (typically 200), not the 304 from the wire, so the
+  // header alone says nothing about the current request.
+  if (response.status === 401 && response.headers.get('X-Auth-Error')) {
+    expireAuthSession();
+  }
+}
+
+/** Bytes of a request body sent so far, out of its total. */
+export type UploadProgressHandler = (sent: number, total: number) => void;
+
+/**
+ * `authenticatedFetch` for a multipart POST whose sending the caller wants to
+ * follow: fetch reports no upload progress, XMLHttpRequest does. Answers with
+ * a plain `Response`, so the caller reads it exactly as it would a fetch, and
+ * rejects with a `TypeError` on a network failure, as fetch does.
+ */
+function postWithUploadProgress(
+  url: string,
+  body: FormData,
+  headers: Record<string, string>,
+  onProgress: UploadProgressHandler,
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    const token = getStoredAuthToken();
+    if (!IS_PLATFORM && token) {
+      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    }
+    for (const [name, value] of Object.entries(headers)) {
+      xhr.setRequestHeader(name, value);
+    }
+    xhr.responseType = 'arraybuffer';
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(event.loaded, event.total);
+    };
+    xhr.onload = () => {
+      const responseHeaders = new Headers();
+      for (const line of xhr.getAllResponseHeaders().trim().split(/[\r\n]+/)) {
+        const colon = line.indexOf(':');
+        if (colon > 0) responseHeaders.append(line.slice(0, colon).trim(), line.slice(colon + 1).trim());
+      }
+      // A Response cannot carry a status outside 200-599 (0 is a failure).
+      if (xhr.status < 200 || xhr.status > 599) {
+        reject(new TypeError('Failed to fetch'));
+        return;
+      }
+      const response = new Response(xhr.response as ArrayBuffer | null, { status: xhr.status, statusText: xhr.statusText, headers: responseHeaders });
+      // As on the fetch path, a failing token write (storage full) rejects
+      // rather than escaping the handler and leaving the promise unsettled.
+      try {
+        applyAuthHeaders(response);
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      resolve(response);
+    };
+    xhr.onerror = () => reject(new TypeError('Failed to fetch'));
+    xhr.onabort = () => reject(new TypeError('Failed to fetch'));
+    xhr.ontimeout = () => reject(new TypeError('Failed to fetch'));
+    xhr.send(body);
+  });
+}
 
 // ─── Request helpers ────────────────────────────────────────────────────────
 // Every endpoint below goes through these so verb, JSON encoding and query
@@ -514,12 +577,14 @@ export const api = {
 
   // Chat attachments, stored globally under ~/.cloudcli/assets
   assets: {
-    uploadFiles: (formData: FormData, requestId?: string) =>
-      authenticatedFetch('/api/assets/files', {
-        method: 'POST',
-        headers: requestId ? { 'X-Upload-Request-ID': requestId } : {},
-        body: formData,
-      }),
+    // With `onProgress` the request goes through XMLHttpRequest so the
+    // composer can show how much of a large attachment is sent.
+    uploadFiles: (formData: FormData, requestId?: string, onProgress?: UploadProgressHandler) => {
+      const headers: Record<string, string> = requestId ? { 'X-Upload-Request-ID': requestId } : {};
+      return onProgress
+        ? postWithUploadProgress('/api/assets/files', formData, headers, onProgress)
+        : authenticatedFetch('/api/assets/files', { method: 'POST', headers, body: formData });
+    },
     file: (storedName: string) => get(`/api/assets/files/${encodeURIComponent(storedName)}`),
     image: (filename: string, options: ApiRequestOptions = {}) =>
       get(`/api/assets/images/${encodeURIComponent(filename)}`, options),

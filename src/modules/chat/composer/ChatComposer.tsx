@@ -15,7 +15,7 @@ import { EraserIcon, PaperclipIcon, MessageSquareIcon, XIcon, Loader2, PencilIco
 import { useVoiceInput } from '@/modules/chat/hooks/useVoiceInput';
 import { useVoiceAvailable } from '@/modules/chat/hooks/useVoiceAvailable';
 import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
-import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, PendingSteer, QueuedDraft, ScheduledMessage, SlashCommand,SessionActivity,PendingPermissionRequest,PermissionMode,ProviderModelOption } from '@/shared/types';
+import type { AttachmentRejection, AttachmentUploadProgress as AttachmentUploadProgressValue, BackgroundSendChoice, BackgroundSendPrompt, PendingSteer, QueuedDraft, ScheduledMessage, SlashCommand,SessionActivity,PendingPermissionRequest,PermissionMode,ProviderModelOption } from '@/shared/types';
 import {
   PromptInput,
   PromptInputHeader,
@@ -30,6 +30,7 @@ import CommandMenu from '@/modules/chat/composer/CommandMenu';
 import ActivityIndicator from '@/modules/chat/composer/ActivityIndicator';
 import ComposerAttachment from '@/modules/chat/composer/ComposerAttachment';
 import AttachmentRejectionNotice from '@/modules/chat/composer/AttachmentRejectionNotice';
+import AttachmentUploadProgress from '@/modules/chat/composer/AttachmentUploadProgress';
 import VoiceInputButton from '@/modules/chat/composer/VoiceInputButton';
 import PermissionRequestsBanner from '@/modules/chat/composer/PermissionRequestsBanner';
 import TokenUsageSummary from '@/modules/chat/composer/TokenUsageSummary';
@@ -108,6 +109,8 @@ type ChatComposerProps = {
   onRemoveAttachment: (index: number) => void;
   /** Files the latest attach attempt refused (too large, or past the count limit), listed in a notice above the chips. */
   attachmentRejections: AttachmentRejection[];
+  /** Set while a send uploads the attached files. */
+  attachmentUpload?: AttachmentUploadProgressValue | null;
   onDismissAttachmentRejections: () => void;
   showFileDropdown: boolean;
   filteredFiles: MentionableFile[];
@@ -190,6 +193,7 @@ export default function ChatComposer({
   attachedFiles,
   onRemoveAttachment,
   attachmentRejections,
+  attachmentUpload = null,
   onDismissAttachmentRejections,
   showFileDropdown,
   filteredFiles,
@@ -445,8 +449,9 @@ export default function ChatComposer({
             </div>
           )}
 
-          {(attachmentRejections.length > 0 || attachedFiles.length > 0) && (
+          {(attachmentRejections.length > 0 || attachedFiles.length > 0 || attachmentUpload) && (
             <PromptInputHeader className="flex flex-col gap-2">
+              {attachmentUpload && <AttachmentUploadProgress progress={attachmentUpload} />}
               <AttachmentRejectionNotice
                 rejections={attachmentRejections}
                 onDismiss={onDismissAttachmentRejections}

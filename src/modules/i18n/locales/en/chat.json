@@ -205,7 +205,12 @@
       "attachments_one": "{{count}} file attached",
       "attachments_other": "{{count}} files attached"
     },
-    "routeSessionUnresolved": "This conversation is still loading. Please wait a moment, or reopen it from the sidebar, then send again."
+    "routeSessionUnresolved": "This conversation is still loading. Please wait a moment, or reopen it from the sidebar, then send again.",
+    "upload": {
+      "label": "Attachment upload",
+      "progress": "Uploading files: {{sent}} of {{total}} MB · {{percent}}%",
+      "processing": "Files sent, the server is saving them…"
+    }
   },
   "composer": {
     "reasoning": "Reasoning",
