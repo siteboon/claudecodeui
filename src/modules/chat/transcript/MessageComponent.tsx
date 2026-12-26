@@ -1,6 +1,6 @@
 import { memo, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Bot, GitBranchIcon, PencilIcon, XIcon } from 'lucide-react';
+import { Bot, GitBranchIcon, PencilIcon, RotateCcwIcon, XIcon } from 'lucide-react';
 
 import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LLMProvider,DiffLine,Project,QuoteReference } from '@/shared/types';
 import { formatUsageLimitText, stripProposedPlanEnvelope } from '@/modules/chat/utils/chatFormatting';
@@ -40,6 +40,10 @@ type MessageComponentProps = {
    * Absent when the provider cannot copy a transcript prefix.
    */
   onForkFromMessage?: (message: ChatMessage) => void;
+  /** Sends this message again (MessageComponent shows Retry on the reader's messages). */
+  onRetryMessage?: (message: ChatMessage) => void;
+  /** Retry is off while the chat is answering. */
+  retryDisabled?: boolean;
   /**
    * Goes to the reply a quote in this turn was taken from. The message comes
    * along because the source is looked for among the replies before it.
@@ -68,7 +72,7 @@ function SideQuestionDismissButton({ label, onDismiss }: { label: string; onDism
  * Rendered by chat's ChatMessagesPane and ToolGroupContainer to draw one
  * transcript entry — user turn, assistant turn, or a tool call and its result.
  */
-const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource }: MessageComponentProps) => {
+const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onRetryMessage, retryDisabled = false, onOpenQuoteSource }: MessageComponentProps) => {
   const { t } = useTranslation('chat');
   // A side question never groups with its neighbours: it is drawn as its own
   // tinted aside regardless of what came before or after it.
@@ -225,6 +229,18 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                       className="rounded p-1 opacity-0 transition-opacity hover:bg-muted focus-visible:opacity-100 group-hover:opacity-100"
                     >
                       <PencilIcon className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  {onRetryMessage && (
+                    <button
+                      type="button"
+                      onClick={() => onRetryMessage(message)}
+                      disabled={retryDisabled}
+                      title={t('message.retry')}
+                      aria-label={t('message.retry')}
+                      className="rounded p-1 opacity-0 transition-opacity hover:bg-muted focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <RotateCcwIcon className="h-3.5 w-3.5" />
                     </button>
                   )}
                   {onForkFromMessage && message.transcriptAnchorId && (

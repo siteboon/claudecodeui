@@ -19,7 +19,7 @@ import {
   PROVIDER_PERMISSION_PREFERENCE_KEYS,
 } from '@/shared/constants';
 import { readUserPreference } from '@/shared/userSettings';
-import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
+import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionIdle, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
 import { uploadAttachmentFiles } from '@/modules/chat/utils/uploadAttachmentFiles';
 import {
@@ -32,6 +32,8 @@ import {
   writeDraftText,
 } from '@/shared/chatDrafts';
 import { escapeRegExp } from '@/modules/chat/utils/chatFormatting';
+import { restoreMessageAttachments } from '@/modules/chat/utils/retryRequest';
+import { createClientRequestId, expectSendAck } from '@/modules/chat/utils/sendAcks';
 import { describeBackgroundTask, ownBackgroundTasks } from '@/modules/chat/utils/backgroundTasks';
 import { useFileMentions } from '@/modules/chat/hooks/useFileMentions';
 import { useInputHistory } from '@/modules/chat/hooks/useInputHistory';
@@ -58,13 +60,14 @@ type UseChatComposerStateArgs = {
   processingSessions?: SessionActivityMap;
   canAbortSession: boolean;
   tokenBudget: Record<string, unknown> | null;
-  sendMessage: (message: unknown) => void;
+  sendMessage: (message: unknown) => boolean | void;
   /** Whether the chat socket is currently open; a side-question ask while it is not would send nothing and leave the optimistic entry pending forever. */
   isConnected?: boolean;
   sendByCtrlEnter?: boolean;
   /** From the capability matrix, like `supportsSideQuestions`: whether the provider can take a message into a running turn (`chat.steer`). Gates the send menu's Steer choice. */
   supportsSteering?: boolean;
   onSessionProcessing?: MarkSessionProcessing;
+  onSessionIdle?: MarkSessionIdle;
   /**
    * Invoked with the freshly allocated session id when the user sends the
    * first message of a brand-new conversation. The backend allocates the id
@@ -89,7 +92,10 @@ type UseChatComposerStateArgs = {
   /** Runs the `/clear` command: clears the open session's context. */
   onClearContext?: () => void;
   scrollToBottom: () => void;
-  addMessage: (msg: ChatMessage) => void;
+  /** Adds a row to the open chat, or to the one named. */
+  addMessage: (msg: ChatMessage, sessionId?: string) => void;
+  /** Takes the optimistic echo of a send that did not go through off the screen. */
+  removeEcho?: (sessionId: string, clientRequestId: string) => void;
   setIsUserScrolledUp: (isScrolledUp: boolean) => void;
   setPendingPermissionRequests: Dispatch<SetStateAction<PendingPermissionRequest[]>>;
   /** From the capability matrix, exactly like `supportsSessionForking`; false until it has loaded. Gates the `/btw` branch. */
@@ -114,6 +120,22 @@ type CommandExecutionResult = {
 
 
 
+/** A send the server has not confirmed in time, kept whole so it can be made again as it was. */
+type UnconfirmedSend = {
+  clientRequestId: string;
+  sessionId: string;
+  content: string;
+  attachments: File[];
+  uploadedAttachments: unknown[];
+  replaceAnchorId: string | null;
+  /** Its text went back into a chat that was not open; the rest follows when it is. */
+  awaitsReturn: boolean;
+  /** It waits in the composer as an unchanged draft, so sending that draft repeats it. */
+  isDraft: boolean;
+  /** It was a Retry of this transcript message; another Retry of it repeats this send. */
+  retryOf?: string;
+};
+
 type SubmitOptions = {
   /**
    * Send the text as a chat message even when it starts with "/" (or is
@@ -123,6 +145,24 @@ type SubmitOptions = {
    * run that command instead of being sent.
    */
   skipCommandInterception?: boolean;
+  /**
+   * Sends an already-sent message again (the Retry button) without touching
+   * the composer: its text and draft stay as they are. With `replaceAnchorId`
+   * the message and the turns after it are replaced, as an edit does.
+   */
+  resend?: {
+    replaceAnchorId?: string | null;
+    /** Replace only while nothing newer follows that message; the server checks it. */
+    onlyIfLast?: boolean;
+    /** The message stays readable in the chat if this send is lost. */
+    standsInTranscript?: boolean;
+    /** The echo of a failed attempt that this send takes the place of. */
+    replacesEcho?: string;
+    /** The transcript message being retried. */
+    retryOf?: string;
+    /** The unconfirmed send this one makes again, under the same id. */
+    repeats?: string;
+  };
   /**
    * The send menu already answered the background-work question before
    * `submitMessage` runs, so the dialog that would ask it again never opens.
@@ -265,12 +305,14 @@ export function useChatComposerState({
   sendByCtrlEnter,
   supportsSteering = false,
   onSessionProcessing,
+  onSessionIdle,
   onSessionEstablished,
   onFileOpen,
   onShowSettings,
   onClearContext,
   scrollToBottom,
   addMessage,
+  removeEcho,
   setIsUserScrolledUp,
   setPendingPermissionRequests,
   routeSessionId = null,
@@ -405,6 +447,33 @@ export function useChatComposerState({
       setInput('');
     }
   }, [readInputRevision, setInput]);
+  // Read by the confirmation timeout, seconds after the send that armed it.
+  const composerExtrasRef = useRef({ attachedFiles, editingAnchorId });
+  useLayoutEffect(() => {
+    composerExtrasRef.current = { attachedFiles, editingAnchorId };
+  }, [attachedFiles, editingAnchorId]);
+  const unconfirmedSendsRef = useRef(new Map<string, UnconfirmedSend>());
+  // A lost send whose chat was not open left only its text there as a draft;
+  // on return the rest comes back too: the files, and the message it replaces.
+  useEffect(() => {
+    for (const lost of unconfirmedSendsRef.current.values()) {
+      if (!lost.awaitsReturn || lost.sessionId !== draftScope) continue;
+      lost.awaitsReturn = false;
+      if (readDraftText(draftScope) !== lost.content) continue;
+      setEditingAnchorId(lost.replaceAnchorId);
+      setAttachedFiles((files) => (files.length > 0 ? files : lost.attachments));
+    }
+  }, [draftScope]);
+  // A restored draft that was changed is a new message, even if the same
+  // words are typed again later: it no longer repeats the lost send.
+  useEffect(() => {
+    if (inputState.scope !== draftScope) return;
+    for (const [id, lost] of unconfirmedSendsRef.current) {
+      if (lost.isDraft && !lost.awaitsReturn && lost.sessionId === draftScope && lost.content !== inputState.value) {
+        unconfirmedSendsRef.current.delete(id);
+      }
+    }
+  }, [draftScope, inputState]);
   const sessionKeyRef = useRef(sessionKey);
   sessionKeyRef.current = sessionKey;
 
@@ -1362,8 +1431,27 @@ export function useChatComposerState({
       }
 
       const messageContent = currentInput;
+      // A Retry names the message it replaces itself; a normal send replaces
+      // the message being edited, if any.
+      const replaceAnchorId = submitOptions?.resend ? (submitOptions.resend.replaceAnchorId ?? null) : editingAnchorId;
+      // The same message again after its first send went unconfirmed goes out
+      // under the same id, so the server runs it once if both arrive. Only a
+      // Retry that names that send, or its restored draft sent unchanged,
+      // counts: the same words typed anew are a message of their own.
+      const repeated = submitOptions?.resend || queuedSubmission
+        ? unconfirmedSendsRef.current.get(submitOptions?.resend?.repeats ?? '')
+        : [...unconfirmedSendsRef.current.values()].find((lost) => (
+          lost.isDraft
+          && lost.sessionId === (selectedSession?.id || currentSessionId)
+          && lost.content === messageContent
+          && lost.replaceAnchorId === replaceAnchorId
+          && lost.attachments.length === currentAttachments.length
+          && lost.attachments.every((file, index) => file === currentAttachments[index])
+        ));
 
-      let uploadedAttachments = previouslyUploadedAttachments;
+      let uploadedAttachments = previouslyUploadedAttachments.length > 0
+        ? previouslyUploadedAttachments
+        : repeated?.uploadedAttachments ?? [];
       if (uploadedAttachments.length === 0 && currentAttachments.length > 0) {
         try {
           uploadedAttachments = await uploadAttachmentFiles(currentAttachments, createSteerMessageId());
@@ -1389,6 +1477,7 @@ export function useChatComposerState({
       // Built once: the new session row records the same selection the send carries.
       const sendOptions = queuedSubmission?.options ?? buildSendOptions(messageContent);
       let targetSessionId = selectedSession?.id || currentSessionId || null;
+      const startsNewChat = !targetSessionId;
       if (!targetSessionId) {
         let createdSessionName = sessionSummary;
         try {
@@ -1480,6 +1569,45 @@ export function useChatComposerState({
         }
       }
 
+      // One message shape for every provider. The backend resolves the
+      // provider, project path, and provider-native resume id from the
+      // session row; `options` only carries composer-level preferences.
+      // Sent before anything changes on screen: with no connection the text
+      // stays in the composer (and its saved draft) and the reason is said,
+      // instead of the message vanishing with nothing happening.
+      const sentSessionId = targetSessionId;
+      const clientRequestId = repeated?.clientRequestId ?? createClientRequestId();
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const sent = !offline && sendMessage({
+        // Replacing an already-sent message is its own frame: it changes the
+        // shape of the conversation, so it gets validated separately and can
+        // report why it was refused.
+        type: replaceAnchorId ? 'chat.edit-send' : 'chat.send',
+        sessionId: targetSessionId,
+        clientRequestId,
+        ...(replaceAnchorId ? { anchorId: replaceAnchorId } : {}),
+        ...(replaceAnchorId && submitOptions?.resend?.onlyIfLast ? { onlyIfLast: true } : {}),
+        content: messageContent,
+        options: {
+          ...sendOptions,
+          attachments: uploadedAttachments,
+        },
+      }) !== false;
+      if (!sent) {
+        // The new chat exists and is being opened, so the text moves there from
+        // the project's draft, where the next new chat would have found it.
+        if (startsNewChat && submittedScope) {
+          const text = draftScopeRef.current === submittedScope ? inputValueRef.current : readDraftText(submittedScope);
+          writeDraftText(sentSessionId, text);
+          writeDraftText(submittedScope, '');
+        }
+        addMessage({ type: 'error', content: t('input.sendFailed.offline'), timestamp: new Date() }, sentSessionId);
+        return;
+      }
+      unconfirmedSendsRef.current.delete(clientRequestId);
+      if (submitOptions?.resend?.replacesEcho) {
+        removeEcho?.(sentSessionId, submitOptions.resend.replacesEcho);
+      }
       const attachmentRecords = uploadedAttachments as ChatAttachment[];
       const userMessage: ChatMessage = {
         type: 'user',
@@ -1490,8 +1618,67 @@ export function useChatComposerState({
         // Tags this echo as the replacement, so the truncation the server
         // broadcasts a moment later cuts the turns being replaced without
         // taking the message the user just sent with them.
-        ...(editingAnchorId ? { replacesAnchorId: editingAnchorId } : {}),
+        ...(replaceAnchorId ? { replacesAnchorId: replaceAnchorId } : {}),
+        clientRequestId,
+        ...(submitOptions?.resend?.standsInTranscript ? { isRetry: true } : {}),
       };
+
+      // A socket a lost network left "open" swallows the frame silently; no
+      // confirmation in time means it probably did not arrive.
+      expectSendAck(clientRequestId, () => {
+        onSessionIdle?.(sentSessionId);
+        const isOpen = draftScopeRef.current === submittedScope || draftScopeRef.current === sentSessionId;
+        const extras = composerExtrasRef.current;
+        const isFree = isOpen
+          ? !inputValueRef.current.trim() && extras.attachedFiles.length === 0 && !extras.editingAnchorId
+          : !readDraftText(sentSessionId).trim();
+        const restores = !submitOptions?.resend && isFree;
+        unconfirmedSendsRef.current.set(clientRequestId, {
+          clientRequestId,
+          sessionId: sentSessionId,
+          content: messageContent,
+          attachments: currentAttachments,
+          uploadedAttachments,
+          replaceAnchorId,
+          awaitsReturn: restores && !isOpen,
+          isDraft: restores,
+          retryOf: submitOptions?.resend?.retryOf,
+        });
+        if (restores && isOpen) {
+          setInput(currentInput);
+          inputValueRef.current = currentInput;
+          setAttachedFiles(currentAttachments);
+          setEditingAnchorId(replaceAnchorId);
+        } else if (restores) {
+          writeDraftText(sentSessionId, currentInput);
+        }
+        // The echo stays only when it is the one place left with the text: a
+        // newer draft is in the composer. Its Retry sends it again as it was.
+        const keepsEcho = !restores && !submitOptions?.resend?.standsInTranscript;
+        if (!keepsEcho) removeEcho?.(sentSessionId, clientRequestId);
+        addMessage({
+          type: 'error',
+          content: t(restores ? 'input.sendFailed.unconfirmed' : 'input.sendFailed.unconfirmedRetry'),
+          timestamp: new Date(),
+        }, sentSessionId);
+
+        // It did arrive, only late: take back what was put in the composer.
+        const onConfirmed = () => {
+          unconfirmedSendsRef.current.delete(clientRequestId);
+          if (!keepsEcho) addMessage(userMessage, sentSessionId);
+          onSessionProcessing?.(sentSessionId, { statusText: null, canInterrupt: true });
+          if (!restores) return;
+          if (draftScopeRef.current === sentSessionId && inputValueRef.current === currentInput) {
+            setInput('');
+            inputValueRef.current = '';
+            setAttachedFiles((files) => files.filter((file) => !currentAttachments.includes(file)));
+            setEditingAnchorId((current) => (current === replaceAnchorId ? null : current));
+          } else if (draftScopeRef.current !== sentSessionId && readDraftText(sentSessionId) === currentInput) {
+            writeDraftText(sentSessionId, '');
+          }
+        };
+        return { onConfirmed, onForgotten: () => { unconfirmedSendsRef.current.delete(clientRequestId); } };
+      });
 
       addMessage(userMessage);
       // Mark this request as processing in the per-session activity map (the
@@ -1504,31 +1691,20 @@ export function useChatComposerState({
 
       setIsUserScrolledUp(false);
       setTimeout(() => scrollToBottom(), 100);
-
-      // One message shape for every provider. The backend resolves the
-      // provider, project path, and provider-native resume id from the
-      // session row; `options` only carries composer-level preferences.
-      sendMessage({
-        // Replacing an already-sent message is its own frame: it changes the
-        // shape of the conversation, so it gets validated separately and can
-        // report why it was refused.
-        type: editingAnchorId ? 'chat.edit-send' : 'chat.send',
-        sessionId: targetSessionId,
-        ...(editingAnchorId ? { anchorId: editingAnchorId } : {}),
-        content: messageContent,
-        options: {
-          ...sendOptions,
-          attachments: uploadedAttachments,
-        },
-      });
       // Only this send's edit: an edit begun in another chat during the upload stays.
-      setEditingAnchorId((current) => (current === editingAnchorId ? null : current));
+      if (!submitOptions?.resend) {
+        setEditingAnchorId((current) => (current === editingAnchorId ? null : current));
+      }
 
       // Recorded under the (possibly just-allocated) session id, so the first
       // message of a new chat lands in the history of the session the user is
       // navigated to. Queued drafts were recorded when they were queued; the
       // consecutive-duplicate check keeps this second call a no-op.
       recordSentMessage(currentInput, targetSessionId);
+      // A Retry leaves the composer (and whatever is being typed there) alone.
+      if (submitOptions?.resend) {
+        return;
+      }
       // Attachments are not kept per chat, so only the ones just sent go.
       setAttachedFiles((files) => files.filter((file) => !currentAttachments.includes(file)));
       // A brand-new chat moves from its project scope to its allocated session id meanwhile.
@@ -1564,6 +1740,7 @@ export function useChatComposerState({
       executeCommand,
       isLoading,
       onSessionProcessing,
+      onSessionIdle,
       onSessionEstablished,
       provider,
       queueMessage,
@@ -1574,7 +1751,9 @@ export function useChatComposerState({
       selectedProject,
       sendMessage,
       sessionKey,
+      setInput,
       addMessage,
+      removeEcho,
       setIsUserScrolledUp,
       slashCommands,
       steerIntoRunningTurn,
@@ -1969,6 +2148,7 @@ export function useChatComposerState({
   );
 
   const [isInputFocused, setIsInputFocused] = useState(false);
+  const isPreparingRetryRef = useRef(false);
 
   const handleInputFocusChange = useCallback(
     (focused: boolean) => {
@@ -1976,6 +2156,71 @@ export function useChatComposerState({
     },
     [],
   );
+
+  /**
+   * Sends an already-sent message again, attachments included, without
+   * touching the composer. The last message of the chat is replaced with its
+   * turns (a fresh answer, no duplicate in the conversation: what a failed
+   * turn, a hit usage limit or a sign-in error needs); an earlier one is sent
+   * again at the end. A message not in the transcript yet that was itself
+   * replacing one goes out as that same edit.
+   */
+  const retryMessage = useCallback(async (message: ChatMessage, replaceLast: boolean) => {
+    const content = String(message.content || '');
+    if (!content.trim() && !message.images?.length && !message.files?.length) return;
+    if (isPreparingRetryRef.current) return;
+    const retriedSessionId = sessionKeyRef.current;
+    const anchorId = replaceLast ? message.transcriptAnchorId : undefined;
+    const isUnsavedEcho = !message.transcriptAnchorId && Boolean(message.clientRequestId);
+    const replaceAnchorId = anchorId ?? (isUnsavedEcho ? message.replacesAnchorId : null) ?? null;
+    // An earlier attempt the server has not confirmed is made again as it was,
+    // its uploads included: it may have arrived after all.
+    const lost = [...unconfirmedSendsRef.current.values()].find((send) => (
+      send.sessionId === retriedSessionId
+      && send.replaceAnchorId === replaceAnchorId
+      && (isUnsavedEcho
+        ? send.clientRequestId === message.clientRequestId
+        : send.retryOf !== undefined && send.retryOf === message.transcriptAnchorId)
+    ));
+    let uploadedAttachments: unknown[];
+    isPreparingRetryRef.current = true;
+    try {
+      uploadedAttachments = lost?.uploadedAttachments ?? await restoreMessageAttachments(
+        message,
+        (files) => uploadAttachmentFiles(files, createSteerMessageId()),
+      );
+      if (sessionKeyRef.current !== retriedSessionId) {
+        throw new Error('Another chat was opened before the attachments were ready.');
+      }
+    } catch (error) {
+      console.error('Retry could not restore the attachments:', error);
+      addMessage(
+        { type: 'error', content: t('input.sendFailed.attachment'), timestamp: new Date() },
+        retriedSessionId ?? undefined,
+      );
+      return;
+    } finally {
+      isPreparingRetryRef.current = false;
+    }
+    const replacesEcho = isUnsavedEcho && (replaceLast || Boolean(lost));
+    void handleSubmitRef.current?.(
+      createFakeSubmitEvent(),
+      { content, attachments: [], uploadedAttachments, options: buildSendOptions(content) } as QueuedDraft,
+      {
+        skipCommandInterception: true,
+        resend: {
+          replaceAnchorId,
+          // The echo of such a Retry keeps the condition; an edit the user
+          // typed may replace an earlier message, turns after it included.
+          onlyIfLast: Boolean(anchorId) || message.isRetry === true,
+          standsInTranscript: !replacesEcho || message.isRetry === true,
+          replacesEcho: replacesEcho ? message.clientRequestId : undefined,
+          retryOf: message.transcriptAnchorId ?? lost?.retryOf,
+          repeats: lost?.clientRequestId,
+        },
+      },
+    );
+  }, [addMessage, buildSendOptions, t]);
 
   /** Loads an already-sent message back into the composer to be replaced. */
   const beginEditMessage = useCallback((message: ChatMessage) => {
@@ -2005,6 +2250,7 @@ export function useChatComposerState({
     submitDraftAction,
     editingAnchorId,
     beginEditMessage,
+    retryMessage,
     cancelEditMessage,
     textareaRef,
     inputHighlightRef,

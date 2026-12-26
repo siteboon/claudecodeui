@@ -360,12 +360,14 @@ type ClaudeContentBlock =
  * Builds the Claude user-message content list: the prompt text followed by one
  * base64 `image` block per attachment. Images the Claude API cannot accept
  * (e.g. SVG) or that fail to read are skipped with a warning so the prompt
- * itself still goes through.
+ * itself still goes through. With `requireImages`, one that cannot be read
+ * throws instead: a message replacing another must not lose its picture.
  */
 export async function buildClaudeUserContent(
   prompt: string,
   images: unknown,
   cwd?: string,
+  requireImages = false,
 ): Promise<ClaudeContentBlock[]> {
   const blocks: ClaudeContentBlock[] = [{ type: 'text', text: prompt }];
 
@@ -400,6 +402,9 @@ export async function buildClaudeUserContent(
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (requireImages) {
+        throw new Error(`Image ${descriptor.path} could not be read: ${message}`);
+      }
       console.warn(`[Images] Failed to read image ${descriptor.path}: ${message}`);
     }
   }

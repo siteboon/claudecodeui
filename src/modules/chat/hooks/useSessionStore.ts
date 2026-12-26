@@ -773,6 +773,18 @@ export function useSessionStore() {
   }, [getSlot, notify]);
 
   /**
+   * Takes one optimistic echo off the screen: its send did not go through, and
+   * the text is back in the composer (or still stands in the original message).
+   */
+  const removeEcho = useCallback((sessionId: string, clientRequestId: string) => {
+    const slot = storeRef.current.get(sessionId);
+    if (!slot?.realtimeMessages.some((message) => message.clientRequestId === clientRequestId)) return;
+    slot.realtimeMessages = slot.realtimeMessages.filter((message) => message.clientRequestId !== clientRequestId);
+    recomputeMergedIfNeeded(slot);
+    notify(sessionId);
+  }, [notify]);
+
+  /**
    * Refreshes only the persisted tail and stitches it onto the contiguous
    * cached suffix. Large turns request a small offset bridge rather than the
    * whole transcript, and the final state is applied atomically.
@@ -880,6 +892,7 @@ export function useSessionStore() {
     fetchFromServer,
     fetchMore,
     appendRealtime,
+    removeEcho,
     truncateAt,
     refreshLatestFromServer,
     setActiveSession,
@@ -889,7 +902,7 @@ export function useSessionStore() {
     getMessages,
     getSessionSlot,
   }), [
-    fetchFromServer, fetchMore, appendRealtime, truncateAt, refreshLatestFromServer,
+    fetchFromServer, fetchMore, appendRealtime, removeEcho, truncateAt, refreshLatestFromServer,
     setActiveSession, isStale, updateStreaming, finalizeStreaming,
     getMessages, getSessionSlot,
   ]);

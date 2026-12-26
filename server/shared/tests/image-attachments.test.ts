@@ -252,6 +252,12 @@ test('buildClaudeUserContent skips unsupported types and unreadable files', asyn
 
     // Only the text block survives; the prompt still goes through.
     assert.deepEqual(content, [{ type: 'text', text: 'prompt' }]);
+
+    // A message that replaces another must not lose its picture on the way.
+    await assert.rejects(
+      buildClaudeUserContent('prompt', [{ path: 'missing.png', mimeType: 'image/png' }], tempDir, true),
+      /missing\.png could not be read/,
+    );
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

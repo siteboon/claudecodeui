@@ -234,6 +234,53 @@ function readVerifiedAttachments(clientOptions: AnyRecord): ChatAttachmentDescri
   );
 }
 
+/** Whether every attachment the client listed can reach the provider: it is in the upload store and can be read. */
+async function hasAllAttachments(clientOptions: AnyRecord): Promise<boolean> {
+  const verified = readVerifiedAttachments(clientOptions);
+  const verifiedPaths = new Set(verified.map((descriptor) => descriptor.path));
+  const allVerified = [clientOptions.images, clientOptions.files, clientOptions.attachments]
+    .flatMap((list) => (Array.isArray(list) ? list as unknown[] : []))
+    .every((entry) => {
+      const [descriptor] = normalizeAttachmentDescriptors([entry]);
+      return Boolean(descriptor) && verifiedPaths.has(descriptor.path);
+    });
+  if (!allVerified) return false;
+
+  // The transcript can name a file that has been deleted from the store since.
+  const readable = await Promise.all(verified.map(async (descriptor) => {
+    const filePath = path.resolve(getGlobalImageAssetsDir(), descriptor.path);
+    try {
+      await fs.promises.access(filePath, fs.constants.R_OK);
+      return (await fs.promises.stat(filePath)).isFile();
+    } catch {
+      return false;
+    }
+  }));
+  return readable.every(Boolean);
+}
+
+/**
+ * Sends that have already started a run, by user and `clientRequestId`. A
+ * client that got no confirmation repeats the send under the same id; when the
+ * first one did arrive, the repeat must not run the turn a second time.
+ * Bounded, oldest first: a repeat follows its original within minutes.
+ */
+const startedRequests = new Map<string, string>();
+const MAX_STARTED_REQUESTS = 500;
+
+function readRequestKey(userId: string | number | null, data: AnyRecord): string | null {
+  return typeof data.clientRequestId === 'string' && data.clientRequestId
+    ? `${userId ?? ''}:${data.clientRequestId.slice(0, 100)}`
+    : null;
+}
+
+function rememberStartedRequest(key: string, sessionId: string): void {
+  startedRequests.set(key, sessionId);
+  if (startedRequests.size > MAX_STARTED_REQUESTS) {
+    startedRequests.delete(startedRequests.keys().next().value as string);
+  }
+}
+
 /**
  * Returns the error to show when a turn's working directory is not a folder on
  * this machine, or null when the turn can start there.
@@ -309,10 +356,16 @@ async function dispatchRun(
         ws,
         'RUN_IN_PROGRESS',
         `Session "${sessionId}" already has a run in progress.`,
-        sessionId
+        sessionId,
+        { clientRequestId: data.clientRequestId },
       );
     }
     return { started: false, error: 'A run is already in progress for this session.' };
+  }
+
+  const requestKey = readRequestKey(userId, data);
+  if (requestKey) {
+    rememberStartedRequest(requestKey, sessionId);
   }
 
   const clientOptions = (data.options ?? {}) as AnyRecord;
@@ -566,9 +619,19 @@ async function handleChatEditSend(
   }
 
   const { sessionId, session, provider } = resolved;
+  // Every refusal names the send, so its echo can be told from the original.
+  const request = { clientRequestId: data.clientRequestId };
   const anchorId = typeof data.anchorId === 'string' ? data.anchorId.trim() : '';
   if (!anchorId) {
     sendProtocolError(ws, 'ANCHOR_REQUIRED', 'chat.edit-send requires the anchorId of the message being replaced.', sessionId);
+    return;
+  }
+
+  // Replacing drops the original from the conversation, so a replacement that
+  // would arrive without one of its attachments is refused up front.
+  const attachmentError = 'An attachment of this message is no longer available, so the message was not replaced. Attach the file again.';
+  if (!(await hasAllAttachments((data.options ?? {}) as AnyRecord))) {
+    sendProtocolError(ws, 'ATTACHMENT_UNAVAILABLE', attachmentError, sessionId, request);
     return;
   }
 
@@ -580,18 +643,19 @@ async function handleChatEditSend(
         ws,
         'EDIT_NOT_SUPPORTED',
         `Provider "${provider}" cannot replace an already-sent message.`,
-        sessionId
+        sessionId,
+        request,
       );
       return;
     }
     if (!anchor.found) {
-      sendProtocolError(ws, 'ANCHOR_NOT_FOUND', 'That message is no longer in the transcript.', sessionId);
+      sendProtocolError(ws, 'ANCHOR_NOT_FOUND', 'That message is no longer in the transcript.', sessionId, request);
       return;
     }
     resumeThroughId = anchor.resumeThroughId;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    sendProtocolError(ws, 'ANCHOR_LOOKUP_FAILED', `Could not read the transcript: ${message}`, sessionId);
+    sendProtocolError(ws, 'ANCHOR_LOOKUP_FAILED', `Could not read the transcript: ${message}`, sessionId, request);
     return;
   }
 
@@ -614,8 +678,27 @@ async function handleChatEditSend(
     // conversation starts over instead of resuming.
     rewinds
       ? {}
-      : { resumeAnchorId: resumeThroughId ?? undefined, resumeFromScratch: resumeThroughId === null },
+      : {
+        resumeAnchorId: resumeThroughId ?? undefined,
+        resumeFromScratch: resumeThroughId === null,
+        // Claude's transcript is only branched by the turn itself, so a file
+        // lost after the check below can still stop it with nothing replaced.
+        requireAttachments: true,
+      },
     async (run) => {
+      // Retry replaces the last request only. Checked now that the session is
+      // reserved: no other turn can slip in between this read and the cut.
+      if (data.onlyIfLast === true && !(await sessionsService.isLastUserMessage(sessionId, anchorId))) {
+        const message = 'The chat has newer messages, so this one was not replaced.';
+        sendProtocolError(ws, 'NOT_LAST_MESSAGE', message, sessionId, request);
+        throw new Error(message);
+      }
+      // Looking the message up took a while; from here on it is cut.
+      if (!(await hasAllAttachments((data.options ?? {}) as AnyRecord))) {
+        sendProtocolError(ws, 'ATTACHMENT_UNAVAILABLE', attachmentError, sessionId, request);
+        throw new Error(attachmentError);
+      }
+
       // Emitted through the run's writer so it is sequenced and replayed like
       // any other event — a second tab watching this session has to truncate
       // too.
@@ -999,6 +1082,27 @@ export function handleChatConnection(
 
       const data = parsed as AnyRecord;
       const messageType = typeof data.type === 'string' ? data.type : '';
+
+      // Tells the sender its frame arrived, before any work. Without it a send
+      // over a connection that had silently died looked the same as a slow
+      // start, and the composer had already let go of the text.
+      if ((messageType === 'chat.send' || messageType === 'chat.edit-send') && typeof data.clientRequestId === 'string') {
+        const startedIn = startedRequests.get(readRequestKey(userId, data) ?? '');
+        sendJson(ws, {
+          kind: 'chat_send_received',
+          clientRequestId: data.clientRequestId.slice(0, 100),
+          sessionId: typeof data.sessionId === 'string' ? data.sessionId : null,
+          timestamp: new Date().toISOString(),
+          // The first copy of this send arrived after all: its run is the one
+          // to show, and nothing is started for the repeat.
+          ...(startedIn !== undefined
+            ? { duplicate: true, isProcessing: chatRunRegistry.getRun(startedIn)?.status === 'running' }
+            : {}),
+        });
+        if (startedIn !== undefined) {
+          return;
+        }
+      }
 
       switch (messageType) {
         case 'chat.edit-send':

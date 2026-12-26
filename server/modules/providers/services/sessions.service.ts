@@ -622,6 +622,22 @@ export const sessionsService = {
   },
 
   /**
+   * Whether `anchorId` still names the newest message of the reader in the
+   * session's live conversation.
+   *
+   * Used by the gateway for Retry, which promises to replace only the last
+   * request: a tab that has not caught up can name one that has newer turns
+   * after it, and replacing that would take them out of the conversation.
+   */
+  async isLastUserMessage(sessionId: string, anchorId: string): Promise<boolean> {
+    const { messages } = await this.fetchHistory(sessionId);
+    const last = messages
+      .filter((message) => message.kind === 'text' && message.role === 'user' && message.transcriptAnchorId)
+      .at(-1);
+    return last?.transcriptAnchorId === anchorId;
+  },
+
+  /**
    * Whether editing a message on this session's provider means rewinding it on
    * disk first, rather than handing the anchor to the runtime as a resume
    * option.

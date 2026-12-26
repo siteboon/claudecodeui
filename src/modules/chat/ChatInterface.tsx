@@ -20,6 +20,7 @@ import type {
   SessionNavigationOptions,
 } from '@/shared/types';
 import { appendQuoteToDraft, buildQuoteBlock, setPendingQuoteJump } from '@/modules/chat/utils/quoteReply';
+import { isLastUserRequest } from '@/modules/chat/utils/retryRequest';
 import { useChatFontFamily } from '@/modules/chat/hooks/useChatFontFamily';
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
 import { useScheduledMessages } from '@/modules/chat/composer/useScheduledMessages';
@@ -315,6 +316,7 @@ function ChatInterface({
     showCostModal,
     editingAnchorId,
     beginEditMessage,
+    retryMessage,
     cancelEditMessage,
   } = useChatComposerState({
     selectedProject,
@@ -335,12 +337,14 @@ function ChatInterface({
     sendByCtrlEnter,
     supportsSteering,
     onSessionProcessing,
+    onSessionIdle,
     onSessionEstablished: handleSessionEstablished,
     onFileOpen,
     onShowSettings,
     onClearContext: handleClearContext,
     scrollToBottom,
     addMessage,
+    removeEcho: sessionStore.removeEcho,
     setIsUserScrolledUp,
     setPendingPermissionRequests,
     resolvePermissionModeForProvider,
@@ -536,6 +540,15 @@ function ChatInterface({
     }
   }, [addMessage, onNavigateToSession, selectedSession?.id, t]);
 
+  /**
+   * Retry on one of the reader's messages: the last one is answered afresh in
+   * place (a failed turn, a usage limit, a sign-in error), an earlier one is
+   * sent again at the end. The composer is left as it is.
+   */
+  const handleRetryMessage = useCallback((message: ChatMessage) => {
+    retryMessage(message, isLastUserRequest(chatMessages, message));
+  }, [chatMessages, retryMessage]);
+
   const boundScheduleSessionId = selectedSession?.id || currentSessionId || null;
   const scheduledSessionId = routeSessionId && routeSessionId !== boundScheduleSessionId ? null : boundScheduleSessionId;
   const { scheduledMessages, schedule: scheduleMessage, cancel: cancelScheduledMessage } =
@@ -676,6 +689,8 @@ function ChatInterface({
               // a live stream writing into it is not recoverable.
               onEditMessage={supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
               onForkFromMessage={supportsSessionForking ? handleForkFromMessage : undefined}
+              onRetryMessage={handleRetryMessage}
+              retryDisabled={isProcessing}
               onLoadFullTranscript={loadFullTranscript}
               onQuoteInReply={handleQuoteInReply}
               onQuoteInNewSession={onStartNewSession ? handleQuoteInNewSession : undefined}
