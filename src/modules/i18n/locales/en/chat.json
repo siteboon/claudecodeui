@@ -393,7 +393,8 @@
   "message": {
     "editAndResend": "Edit and resend",
     "forkFromHere": "Fork from here",
-    "answeredBy": "Answered by {{model}}"
+    "answeredBy": "Answered by {{model}}",
+    "forking": "Creating the fork…"
   },
   "quote": {
     "reply": "Quote in reply",
