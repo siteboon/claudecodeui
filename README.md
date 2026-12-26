@@ -116,6 +116,12 @@ CloudCLI Desktop is an optional native companion for CloudCLI Cloud and Local Cl
 
 Use it to open CloudCLI Cloud environments, switch between local and remote workspaces, and copy mobile/browser URLs. To work locally, choose **Local CloudCLI** in the desktop app; it will use your running local server or start one for you. To use a CloudCLI server running on another computer, such as a home server, choose **Remote servers** and enter its address (for example `http://192.168.1.20:3001`).
 
+### Mobile App
+
+The CloudCLI app for Android is on **[Google Play](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile)**. It works with CloudCLI Cloud environments and needs a CloudCLI account. From your phone you can start chats with your agents and follow their sessions, see what changed in Git, browse the project's files, and start or stop environments.
+
+The app does not connect to a self-hosted CloudCLI UI server. If you self-host, open `[yourip]:port` in your phone's browser instead.
+
 
 ---
 
@@ -130,7 +136,7 @@ CloudCLI UI is the open source UI layer that powers CloudCLI Cloud. You can self
 | **Setup** | `npx @cloudcli-ai/cloudcli` | `npx @cloudcli-ai/cloudcli@latest sandbox ~/project` | No setup required |
 | **Isolation** | Runs on your host | Hypervisor-level sandbox (microVM) | Full cloud isolation |
 | **Machine needs to stay on** | Yes | Yes | No |
-| **Mobile access** | Any browser on your network | Any browser on your network | Any device |
+| **Mobile access** | Any browser on your network | Any browser on your network | Any device, plus the Android app |
 | **Desktop companion** | Optional. Choose Local CloudCLI | Optional. Choose Local CloudCLI | Optional. Opens cloud environments |
 | **Agents supported** | Claude Code, Cursor CLI, Codex | Claude Code, Codex | Claude Code, Cursor CLI, Codex |
 | **File explorer and Git** | Yes | Yes | Yes |
@@ -231,7 +237,7 @@ Yes. CloudCLI provides the environment, not the AI. You bring your own Claude, C
 <details>
 <summary>Can I use CloudCLI UI on my phone?</summary>
 
-Yes. For self-hosted, run the server on your machine and open `[yourip]:port` in any browser on your network. For CloudCLI Cloud, open it from any device — no VPN, no port forwarding, no setup. A native app is also in the works.
+Yes. For self-hosted, run the server on your machine and open `[yourip]:port` in any browser on your network. For CloudCLI Cloud, open it from any device — no VPN, no port forwarding, no setup — or use the [Android app](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile), which needs a CloudCLI account. The app does not connect to self-hosted servers.
 
 </details>
 

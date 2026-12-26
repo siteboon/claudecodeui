@@ -119,7 +119,7 @@ CloudCLI UI is the open source UI layer that powers CloudCLI Cloud. You can self
 | **How you access it** | Browser via `[yourip]:port` | Browser, any IDE, REST API, n8n |
 | **Setup** | `npx @cloudcli-ai/cloudcli` | No setup required |
 | **Machine needs to stay on** | Yes | No |
-| **Mobile access** | Any browser on your network | Any device, native app coming |
+| **Mobile access** | Any browser on your network | Any device, plus the Android app |
 | **Sessions available** | All sessions auto-discovered from `~/.claude` | All sessions within your cloud environment |
 | **Agents supported** | Claude Code, Cursor CLI, Codex | Claude Code, Cursor CLI, Codex |
 | **File explorer and Git** | Yes, built into the UI | Yes, built into the UI |
@@ -197,7 +197,7 @@ Yes. CloudCLI provides the environment, not the AI. You bring your own Claude, C
 <details>
 <summary>Can I use CloudCLI UI on my phone?</summary>
 
-Yes. For self-hosted, run the server on your machine and open `[yourip]:port` in any browser on your network. For CloudCLI Cloud, open it from any device — no VPN, no port forwarding, no setup. A native app is also in the works.
+Yes. For self-hosted, run the server on your machine and open `[yourip]:port` in any browser on your network. For CloudCLI Cloud, open it from any device — no VPN, no port forwarding, no setup — or use the [Android app](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile), which needs a CloudCLI account. The app does not connect to self-hosted servers.
 
 </details>
 
