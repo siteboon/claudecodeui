@@ -230,3 +230,26 @@ describe('a subagent saying the same words as the main reply', () => {
     assert.equal(all().filter((m) => m.id === 'sub-row').length, 1, 'the subagent row stays');
   });
 });
+
+it('keeps the reply on screen when the history holds a subagent row with the same words', async () => {
+  vi.useFakeTimers();
+  try {
+    const { dispatch, all, seedHistory } = renderChat();
+    const user = {
+      id: 'u', sessionId: VIEWED, provider: 'claude', kind: 'text', role: 'user', content: 'go',
+      timestamp: '2026-08-21T10:30:00.000Z',
+    } as NormalizedMessage;
+    await seedHistory([user]);
+    dispatch(
+      event({ kind: 'stream_delta', content: 'OK' }),
+      event({ kind: 'stream_end' }),
+      event({ id: 'main', kind: 'text', role: 'assistant', content: 'OK' }),
+    );
+    await seedHistory([user, {
+      ...user, role: 'assistant', id: 'sub', parentToolUseId: 'agent', content: 'OK', timestamp: '2026-08-21T10:31:00.000Z',
+    } as NormalizedMessage]);
+    assert.deepEqual(all().map((message) => message.id), ['u', 'sub', 'main']);
+  } finally {
+    vi.useRealTimers();
+  }
+});

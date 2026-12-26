@@ -255,6 +255,9 @@ function isAssistantTextEchoedInSameTurnOnServer(
     .some((serverMessage) =>
       serverMessage.kind === 'text'
       && serverMessage.role === 'assistant'
+      // A subagent saying the same words is not this reply: its rows are not
+      // drawn in the main thread, so the reply would vanish from the screen.
+      && (serverMessage.parentToolUseId ?? null) === (message.parentToolUseId ?? null)
       && (serverMessage.content || '').trim() === assistantText,
     );
 }
