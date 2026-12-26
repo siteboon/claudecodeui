@@ -1,6 +1,6 @@
 import { scheduledMessagesDb, sessionDraftsDb } from '@/modules/database/index.js';
 import type { QueuedSessionMessageRecord, ScheduledMessageRow } from '@/modules/database/index.js';
-import { announceScheduledMessagesChanged } from '@/modules/scheduled-messages/services/scheduled-messages.service.js';
+import { announceScheduledMessagesChanged, listPendingPauses } from '@/modules/scheduled-messages/services/scheduled-messages.service.js';
 import { chatRunRegistry, onRunSettled, runDetachedChatTurn } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import { readQueuedChatMessage } from '@/shared/utils.js';
@@ -99,6 +99,11 @@ export async function dispatchQueuedMessages(
 
   await Promise.all(candidates.map(async (candidate) => {
     if (isSessionBusy(candidate.sessionId, runtime)) {
+      return;
+    }
+    // Paused at the usage limit: the paused work goes on first once the limit
+    // resets, and this turn follows it, as it would have without the pause.
+    if (listPendingPauses(candidate.sessionId).length > 0) {
       return;
     }
     if (!sessionDraftsDb.claimQueuedMessage(candidate)) {

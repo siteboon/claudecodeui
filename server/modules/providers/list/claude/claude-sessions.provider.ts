@@ -1635,6 +1635,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
               role: 'assistant',
               content: part.text,
               model: answeredByModel,
+              ...(raw.error === 'rate_limit' ? { isUsageLimitError: true } : {}),
             }));
           } else if (part.type === 'tool_use') {
             messages.push(createNormalizedMessage({

@@ -31,3 +31,6 @@ export {
   MAX_SIDE_QUESTIONS_PER_SESSION,
   sideQuestionsService,
 } from './services/side-questions.service.js';
+// claudeUsageLimitService: used by the usage-limit-pause module, which stops
+// Claude work shortly before the five-hour limit.
+export { claudeUsageLimitService } from './services/claude-usage-limit.service.js';

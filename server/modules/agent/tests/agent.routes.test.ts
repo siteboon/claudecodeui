@@ -44,6 +44,7 @@ function createDependencies(
         writer: { isWebSocketWriter: true, send: (data: unknown) => input.connection?.send(JSON.stringify(data)), getSessionId: () => null },
         events: [],
       })) as unknown as AgentDependencies['runs']['startRun'],
+      markStarted: () => undefined,
       completeRunIfCurrent: () => undefined,
       isProcessing: () => false,
     },

@@ -80,6 +80,36 @@ export function toScheduledMessage(row: ScheduledMessageRow): ScheduledMessage {
   };
 }
 
+/**
+ * The options key that marks a message as the continuation of work paused at
+ * the plan's usage limit (usage-limit-pause module), with how many such
+ * continuations in a row it is. The composer shows these as a pause.
+ */
+export const USAGE_LIMIT_PAUSE_OPTION = 'usageLimitPause';
+
+/** The continuation number of a usage-limit pause row, or null for any other message. */
+export function readPauseAttempt(row: ScheduledMessageRow): number | null {
+  const pause = readOptions(row.options)[USAGE_LIMIT_PAUSE_OPTION] as { attempt?: unknown } | undefined;
+  return typeof pause?.attempt === 'number' ? pause.attempt : null;
+}
+
+/** The session's pending usage-limit continuations. */
+export function listPendingPauses(sessionId: string): ScheduledMessageRow[] {
+  return scheduledMessagesDb.listPendingForSession(sessionId).filter((row) => readPauseAttempt(row) !== null);
+}
+
+/**
+ * Calls off the session's automatic continuations; messages the user
+ * scheduled stay. Used when the user goes on themselves (usage-limit-pause)
+ * and when the session's context is cleared, which leaves nothing to continue
+ * (the providers module's sessions service).
+ */
+export function cancelPendingPauses(sessionId: string): void {
+  for (const row of listPendingPauses(sessionId)) {
+    scheduledMessagesService.cancel(row.user_id, row.id);
+  }
+}
+
 export const scheduledMessagesService = {
   /**
    * Records a message to send to a session later.
