@@ -166,6 +166,19 @@ describe('the reconnect cursor', () => {
     assert.deepEqual(rows(), ['text:cut off', 'tool_use:Bash']);
   });
 
+  it('does not split the current reply over a full one arriving late from a replaced run', () => {
+    const { dispatch, rows } = renderChat();
+    dispatch(
+      event({ kind: 'stream_delta', content: 'New ', runId: 'new', seq: 1 }),
+      // The server forwards a replaced run's rows without a run id or seq.
+      event({ kind: 'text', id: 'late', role: 'assistant', content: 'Previous' }),
+      event({ kind: 'stream_delta', content: 'reply', runId: 'new', seq: 2 }),
+      event({ kind: 'stream_end', runId: 'new', seq: 3 }),
+    );
+
+    assert.ok(rows().includes('text:New reply'), JSON.stringify(rows()));
+  });
+
   it('replaces a cut-off reply with the saved one, loaded before or after the next run starts', async () => {
     const saved = [
       { id: 'u1', role: 'user', content: 'go', timestamp: '2026-08-21T10:32:00.000Z' },

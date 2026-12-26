@@ -131,7 +131,8 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
   // only their end settles the cards), but it is not part of the current run:
   // with this run's id and seq it would move the clients' cursors back to a
   // run that can no longer be replayed. Its text fragments are dropped, as
-  // they would be mixed into the new run's reply; the full message follows.
+  // they would be mixed into the new run's reply; the full message follows,
+  // and the missing run id tells the clients it ends nothing of the new one.
   const current = runs.get(run.appSessionId);
   if (current && current !== run) {
     return message.kind === 'stream_delta' || message.kind === 'stream_end'

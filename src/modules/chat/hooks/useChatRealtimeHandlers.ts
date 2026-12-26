@@ -380,9 +380,13 @@ export function useChatRealtimeHandlers({
       // --- Message boundary: the streamed row ends where a new row starts ---
       // A subagent's rows are the exception. They go inside the card of the
       // call that started it, and a background subagent keeps sending them
-      // while the main thread is mid-sentence, so they end nothing.
+      // while the main thread is mid-sentence, so they end nothing. Nor do the
+      // late rows of a run this one replaced: the server forwards them without
+      // a run id (see chat-run-registry), while the current run's all have one.
+      const isFromReplacedRun = typeof msg.runId !== 'string' && Boolean(sid && lastRunIdRef?.current.has(sid));
       if (
         sid
+        && !isFromReplacedRun
         && accumulatedStreamsRef.current.has(sid)
         && MESSAGE_BOUNDARY_KINDS.has(msg.kind)
         && !msg.parentToolUseId
