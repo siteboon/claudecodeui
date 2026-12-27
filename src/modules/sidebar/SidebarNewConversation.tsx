@@ -10,12 +10,14 @@ import type { Project, RecentConversationListItem } from '@/shared/types';
 const MAX_OTHER_PROJECTS = 10;
 
 type SidebarNewConversationProps = {
-  /** Every project of the sidebar, in the order Projects lists them. */
+  /** Every project of the sidebar, in the order Projects lists them: starred first, then the chosen sort. */
   projects: Project[];
-  /** The project that is open, if one is. */
+  /** The project that is open, if one is. With an archived session open it is not one of `projects`. */
   selectedProject: Project | null;
   /** The loaded recent conversations, newest first: they say which projects were used last. */
   recentConversations: RecentConversationListItem[];
+  /** Whether that list has been answered yet. An empty list that was never loaded says nothing. */
+  hasLoadedRecentConversations: boolean;
   onNewSession: (project: Project) => void;
   /** Opens the Projects tab, for a project the menu has no room for. */
   onShowAllProjects: () => void;
@@ -32,6 +34,12 @@ function orderProjectsForNewSession(
   recentConversations: RecentConversationListItem[],
 ): Project[] {
   const byId = new Map(projects.map((project) => [project.projectId, project]));
+  // The open project comes first also when it is not listed: the project of
+  // an archived session is open without being among the active ones, and a
+  // new session there is what brings it back.
+  if (selectedProject && !byId.has(selectedProject.projectId)) {
+    byId.set(selectedProject.projectId, selectedProject);
+  }
   const ordered = new Map<string, Project>();
   const candidateIds = [
     selectedProject?.projectId,
@@ -57,6 +65,7 @@ export default function SidebarNewConversation({
   projects,
   selectedProject,
   recentConversations,
+  hasLoadedRecentConversations,
   onNewSession,
   onShowAllProjects,
   t,
@@ -64,6 +73,12 @@ export default function SidebarNewConversation({
   const [target, ...others] = orderProjectsForNewSession(projects, selectedProject, recentConversations);
   // No project yet: the header's "new project" is the first step, not this.
   if (!target) {
+    return null;
+  }
+  // With no project open the target is the one used last, and that is not
+  // known before the conversations have loaded: shown now, the button would
+  // name the first project and change under the pointer a moment later.
+  if (!selectedProject && !hasLoadedRecentConversations) {
     return null;
   }
 

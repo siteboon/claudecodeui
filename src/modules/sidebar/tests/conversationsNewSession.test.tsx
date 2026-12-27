@@ -40,6 +40,7 @@ const renderRow = (overrides: Partial<Parameters<typeof SidebarNewConversation>[
       projects={[api, web, docs]}
       selectedProject={null}
       recentConversations={[]}
+      hasLoadedRecentConversations
       onNewSession={(target) => started.push(target.displayName)}
       onShowAllProjects={() => started.push('(all projects)')}
       t={t}
@@ -74,6 +75,68 @@ test('with nothing to go by, uses the first project', () => {
   assert.deepEqual(started, ['api']);
 });
 
+test('with no project open, waits for the conversations before naming a project', () => {
+  // The list is fetched when the tab opens. Until it has answered, "the first
+  // project" would be a guess the button drops a moment later.
+  const { rerender } = render(
+    <SidebarNewConversation projects={[api, web, docs]} selectedProject={null} recentConversations={[]} hasLoadedRecentConversations={false} onNewSession={() => {}} onShowAllProjects={() => {}} t={t} />,
+  );
+  assert.ok(screen.queryByTestId('conversations-new-session') === null);
+
+  rerender(
+    <SidebarNewConversation projects={[api, web, docs]} selectedProject={null} recentConversations={[conversation('s1', 'p-docs')]} hasLoadedRecentConversations onNewSession={() => {}} onShowAllProjects={() => {}} t={t} />,
+  );
+  assert.ok(startButton('docs'));
+});
+
+test('an open project needs no wait: it is the target whatever was used last', () => {
+  const started = renderRow({ selectedProject: web, hasLoadedRecentConversations: false });
+
+  fireEvent.click(startButton('web'));
+
+  assert.deepEqual(started, ['web']);
+});
+
+test('the open project is the target also when it is not among the listed projects', () => {
+  // An archived session is open: its project is not one of the active ones.
+  const archived = project('p-archived', 'old-site');
+  const started = renderRow({ selectedProject: archived, recentConversations: [conversation('s1', 'p-docs')] });
+
+  fireEvent.click(startButton('old-site'));
+  assert.deepEqual(started, ['old-site']);
+
+  // The active projects are still one click away.
+  fireEvent.click(screen.getByRole('button', { name: 'New Session in another project' }));
+  assert.deepEqual(screen.getAllByRole('menuitem').map((item) => item.textContent), ['docs', 'api', 'web']);
+});
+
+test('a menu longer than the screen is kept on it and scrolls inside itself', () => {
+  const many = Array.from({ length: 14 }, (_, index) => project(`p-${index}`, `project-${index}`));
+  const innerHeight = window.innerHeight;
+  // A phone held sideways.
+  window.innerHeight = 375;
+  try {
+    renderRow({ projects: many, selectedProject: many[0] });
+    fireEvent.click(screen.getByRole('button', { name: 'New Session in another project' }));
+
+    const menu = screen.getByRole('menu');
+    // Eight pixels from the top of the screen to eight from its bottom.
+    assert.equal(menu.style.top, '8px');
+    assert.equal(menu.style.maxHeight, '359px');
+    assert.match(menu.className, /overflow-y-auto/);
+
+    // Scrolling the list to reach "All projects" must not close it...
+    fireEvent.scroll(menu);
+    assert.ok(screen.getByRole('menuitem', { name: 'All projects' }));
+
+    // ...while the page scrolling under it still does.
+    fireEvent.scroll(document);
+    assert.ok(screen.queryByRole('menu') === null);
+  } finally {
+    window.innerHeight = innerHeight;
+  }
+});
+
 test('the menu starts a chat in another project, most recently used first', () => {
   const started = renderRow({ selectedProject: api, recentConversations: [conversation('s1', 'p-docs'), conversation('s2', 'p-docs')] });
 
@@ -104,14 +167,14 @@ test('with more projects than the menu holds, it ends in a way to the full list'
 
 test('offers no menu for a single project, and nothing at all without one', () => {
   const { unmount } = render(
-    <SidebarNewConversation projects={[api]} selectedProject={null} recentConversations={[]} onNewSession={() => {}} onShowAllProjects={() => {}} t={t} />,
+    <SidebarNewConversation projects={[api]} selectedProject={null} recentConversations={[]} hasLoadedRecentConversations onNewSession={() => {}} onShowAllProjects={() => {}} t={t} />,
   );
   assert.ok(startButton('api'));
-  assert.equal(screen.queryByRole('button', { name: 'New Session in another project' }), null);
+  assert.ok(screen.queryByRole('button', { name: 'New Session in another project' }) === null);
   unmount();
 
   const { container } = render(
-    <SidebarNewConversation projects={[]} selectedProject={null} recentConversations={[]} onNewSession={() => {}} onShowAllProjects={() => {}} t={t} />,
+    <SidebarNewConversation projects={[]} selectedProject={null} recentConversations={[]} hasLoadedRecentConversations onNewSession={() => {}} onShowAllProjects={() => {}} t={t} />,
   );
   assert.equal(container.innerHTML, '');
 });
