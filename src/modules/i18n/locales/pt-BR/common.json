@@ -396,6 +396,8 @@
     "backgroundCommand": "Comando",
     "backgroundMonitor": "Monitor",
     "stopTask": "Parar",
+    "stopAllTasks": "Parar tudo",
+    "stopAllTasksConfirm": "Parar todas as {{count}}?",
     "taskRowNotLoaded": "Iniciado anteriormente nesta conversa; clique para carregar",
     "taskOfAgent": "Iniciado por um dos agentes desta sessão"
   },

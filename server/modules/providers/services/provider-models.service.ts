@@ -113,14 +113,16 @@ const readCustomModelEffortLevels = (provider: LLMProvider): string[] => (
  * hand, then an update shipped it) is left out while the built-ins are listed:
  * ids must stay unique in a picker, and lookups already found the built-in
  * first. The row is kept, so it returns if the built-in is ever removed.
+ *
+ * `customOptions` holds the custom models the provider's own restrictions
+ * allow (see mergeCatalog).
  */
 const mergeProviderModels = (
   provider: LLMProvider,
   predefined: ProviderModelsDefinition,
-  custom: CustomProviderModelRecord[],
+  customOptions: ProviderModelOption[],
   customModelsOnly: boolean,
 ): ProviderModelsDefinition => {
-  const customOptions = custom.map(toCustomProviderModelOption);
   const listOnlyCustomModels = customModelsOnly && customOptions.length > 0;
   const builtInIds = new Set(predefined.OPTIONS.map((option) => option.value));
   return {
@@ -181,6 +183,12 @@ const isUniqueConstraintError = (error: unknown): boolean => (
   && String(error.code).startsWith('SQLITE_CONSTRAINT')
 );
 
+/** What one provider's adapter contributes to its catalog (see readAdapterCatalog). */
+type AdapterCatalog = {
+  predefined: ProviderModelsDefinition;
+  filterAllowed: (options: ProviderModelOption[]) => ProviderModelOption[];
+};
+
 /**
  * Creates the provider model application service used by Providers routes,
  * Commands, and provider runtimes.
@@ -200,20 +208,54 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     settings.get(customModelsOnlyConfigKey(provider)) === 'true'
   );
 
-  /** Merges the adapter catalog with the provider's stored custom rows and flag. */
-  const readMergedCatalog = (
+  /**
+   * Reads everything that comes from outside the database: the adapter's
+   * catalog and the filter for models the provider's CLI would refuse to run.
+   *
+   * Every operation awaits this first and does the rest without awaiting, so
+   * two requests cannot act on each other's half-finished changes.
+   */
+  const readAdapterCatalog = async (
+    models: IProvider['models'],
+    readPredefined: () => Promise<ProviderModelsDefinition> = () => models.getSupportedModels(),
+  ): Promise<AdapterCatalog> => {
+    const [predefined, filterAllowed] = await Promise.all([readPredefined(), models.readModelFilter?.()]);
+    return { predefined, filterAllowed: filterAllowed ?? ((options) => options) };
+  };
+
+  /**
+   * Merges the adapter catalog with the provider's custom rows and flag. A row
+   * the CLI would refuse is left out; it stays stored and returns once the
+   * restriction is lifted.
+   */
+  const mergeCatalog = (
     provider: LLMProvider,
-    predefined: ProviderModelsDefinition,
+    { predefined, filterAllowed }: AdapterCatalog,
+    records: CustomProviderModelRecord[] = catalog.listCustomProviderModels(provider),
   ): ProviderModelsDefinition => mergeProviderModels(
     provider,
     predefined,
-    catalog.listCustomProviderModels(provider),
+    filterAllowed(records.map(toCustomProviderModelOption)),
     isCustomModelsOnly(provider),
   );
 
+  /** Refuses a model id the provider's CLI would not run, instead of storing a row no picker shows. */
+  const assertModelAllowed = (
+    provider: LLMProvider,
+    { filterAllowed }: AdapterCatalog,
+    input: CustomProviderModelInput,
+  ): void => {
+    if (filterAllowed([{ value: input.id, label: input.model }]).length === 0) {
+      throw new AppError(`The ${provider} settings on this machine do not allow this model.`, {
+        code: 'MODEL_RESTRICTED',
+        statusCode: 403,
+      });
+    }
+  };
+
   const getProviderModels = async (provider: LLMProvider): Promise<ProviderModelsDefinition> => {
-    const predefined = await resolveProvider(provider).models.getSupportedModels();
-    return readMergedCatalog(provider, predefined);
+    const adapterCatalog = await readAdapterCatalog(resolveProvider(provider).models);
+    return mergeCatalog(provider, adapterCatalog);
   };
 
   /**
@@ -223,8 +265,10 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
    */
   const refreshProviderModels = async (provider: LLMProvider): Promise<ProviderModelsDefinition> => {
     const models = resolveProvider(provider).models;
-    const predefined = await (models.refreshSupportedModels?.() ?? models.getSupportedModels());
-    return readMergedCatalog(provider, predefined);
+    return mergeCatalog(provider, await readAdapterCatalog(
+      models,
+      () => models.refreshSupportedModels?.() ?? models.getSupportedModels(),
+    ));
   };
 
   /**
@@ -236,9 +280,9 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     provider: LLMProvider,
     enabled: boolean,
   ): Promise<ProviderModelsDefinition> => {
-    const predefined = await resolveProvider(provider).models.getSupportedModels();
+    const adapterCatalog = await readAdapterCatalog(resolveProvider(provider).models);
     settings.set(customModelsOnlyConfigKey(provider), enabled ? 'true' : 'false');
-    return readMergedCatalog(provider, predefined);
+    return mergeCatalog(provider, adapterCatalog);
   };
 
   const getCurrentActiveModel = async (
@@ -287,16 +331,17 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     provider: LLMProvider,
     input: CustomProviderModelInput,
   ): Promise<{ model: ProviderModelOption; models: ProviderModelsDefinition }> => {
-    const predefined = await resolveProvider(provider).models.getSupportedModels();
+    const adapterCatalog = await readAdapterCatalog(resolveProvider(provider).models);
     const normalized = normalizeCustomModelInput(input);
-    assertModelIdAvailable(provider, predefined, normalized.id);
+    assertModelIdAvailable(provider, adapterCatalog.predefined, normalized.id);
+    assertModelAllowed(provider, adapterCatalog, normalized);
     assertEffortLevelsSupported(provider, normalized);
 
     try {
       const created = catalog.createCustomProviderModel(provider, normalized);
       return {
         model: toCustomProviderModelOption(created),
-        models: readMergedCatalog(provider, predefined),
+        models: mergeCatalog(provider, adapterCatalog),
       };
     } catch (error) {
       if (isUniqueConstraintError(error)) {
@@ -314,10 +359,13 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     recordId: number,
     input: CustomProviderModelInput,
   ): Promise<{ model: ProviderModelOption; models: ProviderModelsDefinition }> => {
-    const predefined = await resolveProvider(provider).models.getSupportedModels();
-    readCustomModel(provider, recordId);
+    const adapterCatalog = await readAdapterCatalog(resolveProvider(provider).models);
+    const existing = readCustomModel(provider, recordId);
     const normalized = normalizeCustomModelInput(input);
-    assertModelIdAvailable(provider, predefined, normalized.id, recordId);
+    assertModelIdAvailable(provider, adapterCatalog.predefined, normalized.id, recordId);
+    if (normalized.id !== existing.modelId) {
+      assertModelAllowed(provider, adapterCatalog, normalized);
+    }
     assertEffortLevelsSupported(provider, normalized);
 
     try {
@@ -331,7 +379,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
 
       return {
         model: toCustomProviderModelOption(updated),
-        models: readMergedCatalog(provider, predefined),
+        models: mergeCatalog(provider, adapterCatalog),
       };
     } catch (error) {
       if (isUniqueConstraintError(error)) {
@@ -348,16 +396,15 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     provider: LLMProvider,
     recordId: number,
   ): Promise<{ model: ProviderModelOption; models: ProviderModelsDefinition }> => {
-    const predefined = await resolveProvider(provider).models.getSupportedModels();
+    const adapterCatalog = await readAdapterCatalog(resolveProvider(provider).models);
     readCustomModel(provider, recordId);
     // Sessions on the deleted model move to the default of the catalog left
     // behind: the first remaining custom model (the new DEFAULT) while only
     // custom models are listed, or the built-in default once none remain.
-    const fallbackModelId = mergeProviderModels(
+    const fallbackModelId = mergeCatalog(
       provider,
-      predefined,
+      adapterCatalog,
       catalog.listCustomProviderModels(provider).filter((record) => record.recordId !== recordId),
-      isCustomModelsOnly(provider),
     ).DEFAULT;
     const removed = catalog.deleteCustomProviderModel(provider, recordId, fallbackModelId);
     if (!removed) {
@@ -369,7 +416,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
 
     return {
       model: toCustomProviderModelOption(removed),
-      models: readMergedCatalog(provider, predefined),
+      models: mergeCatalog(provider, adapterCatalog),
     };
   };
 
@@ -554,8 +601,8 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
         };
       }
 
-      const predefined = await resolveProvider(provider).models.getSupportedModels();
-      const providerCatalog = readMergedCatalog(provider, predefined);
+      const adapterCatalog = await readAdapterCatalog(resolveProvider(provider).models);
+      const providerCatalog = mergeCatalog(provider, adapterCatalog);
       const providerModel = await getCurrentActiveModel(provider, normalizedSessionId);
       const resolvedProviderModel = providerModel.model?.trim();
       // Adapters flag the built-in default they answer with when they know
