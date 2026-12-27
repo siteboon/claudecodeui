@@ -183,6 +183,37 @@ async function writeClaudeSubagentSession(projectDirectory: string): Promise<str
   return parentPath;
 }
 
+test('Claude history keeps a message that holds a Unicode line separator, and the turns around it', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-line-separator-'));
+  // Pasted text often carries U+2028. JSON.stringify writes it raw, as the CLI
+  // does, and a reader that ends lines there loses the whole row.
+  const pasted = 'first paragraph\u2028second paragraph';
+
+  try {
+    const transcriptPath = path.join(tempRoot, `${SESSION_ID}.jsonl`);
+    const rows = [
+      { type: 'user', uuid: 'u1', parentUuid: null, sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:00.000Z', message: { role: 'user', content: 'hello' } },
+      { type: 'assistant', uuid: 'a1', parentUuid: 'u1', sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:01.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'hi there' }] } },
+      { type: 'user', uuid: 'u2', parentUuid: 'a1', sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:02.000Z', message: { role: 'user', content: pasted } },
+      { type: 'assistant', uuid: 'a2', parentUuid: 'u2', sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:03.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'got both paragraphs' }] } },
+    ];
+    await writeFile(transcriptPath, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`, 'utf8');
+    assert.ok((await readFile(transcriptPath, 'utf8')).includes('\u2028'), 'the separator must be raw in the file');
+
+    await withIsolatedDatabase(async () => {
+      const now = new Date().toISOString();
+      sessionsDb.createSession(SESSION_ID, 'claude', tempRoot, 'Pasted text', now, now, transcriptPath);
+
+      const history = await new ClaudeSessionsProvider().fetchHistory(SESSION_ID, { providerSessionId: SESSION_ID });
+      const texts = history.messages.filter((message) => message.kind === 'text').map((message) => message.content);
+
+      assert.deepEqual(texts, ['hello', 'hi there', pasted, 'got both paragraphs']);
+    });
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
 test('Claude history attaches a subagent transcript stored under the session directory', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-subagent-'));
 
@@ -667,6 +698,93 @@ test('a live SDK tool result caps the strings inside its structured output', () 
   assert.equal(forwarded?.filePath, '/repo/big.ts');
   assert.ok(forwarded?.originalFile && forwarded.originalFile.length < 50_000, 'the file body must be capped');
   assert.match(forwarded?.originalFile ?? '', /… 10000 more characters$/);
+});
+
+// What a browser or design tool answers with: a line of text and a screenshot.
+const SCREENSHOT_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAA'.repeat(5_000);
+const screenshotResultParts = () => [
+  { type: 'text', text: 'Took a screenshot of the page' },
+  { type: 'image', source: { type: 'base64', media_type: 'image/png', data: SCREENSHOT_BASE64 } },
+];
+
+test('a live tool result with a screenshot is sent without the image data', () => {
+  const [normalized] = new ClaudeSessionsProvider().normalizeMessage({
+    type: 'user',
+    session_id: SESSION_ID,
+    parent_tool_use_id: null,
+    uuid: 'screenshot-result-live',
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 'toolu_screenshot', content: screenshotResultParts() }],
+    },
+    tool_use_result: screenshotResultParts(),
+  }, SESSION_ID);
+
+  const content = String(normalized?.content);
+  assert.ok(content.length < 500, `the row must not carry the image, got ${content.length} characters`);
+  const parts = JSON.parse(content) as Array<{ type: string; text?: string; source?: { media_type?: string; data?: string } }>;
+  assert.equal(parts[0].text, 'Took a screenshot of the page');
+  assert.equal(parts[1].source?.media_type, 'image/png');
+  assert.equal(parts[1].source?.data, '[encoded data omitted: 88 KB]');
+
+  const structured = normalized?.toolUseResult as Array<{ source?: { data?: string } }>;
+  assert.equal(structured[1].source?.data, '[encoded data omitted: 88 KB]');
+});
+
+test('a tool result that is a data URL in a plain string is sent as a note too', () => {
+  const dataUrl = `data:image/png;base64,${SCREENSHOT_BASE64}`;
+  const [normalized] = new ClaudeSessionsProvider().normalizeMessage({
+    type: 'user',
+    session_id: SESSION_ID,
+    parent_tool_use_id: null,
+    uuid: 'data-url-result-live',
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 'toolu_screenshot', content: dataUrl }],
+    },
+  }, SESSION_ID);
+
+  assert.equal(normalized?.content, '[image/png data omitted: 88 KB]');
+
+  // Ordinary text is passed on as it is.
+  const [plain] = new ClaudeSessionsProvider().normalizeMessage({
+    type: 'user',
+    session_id: SESSION_ID,
+    parent_tool_use_id: null,
+    uuid: 'plain-result-live',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_read', content: 'The file has been updated.' }] },
+  }, SESSION_ID);
+  assert.equal(plain?.content, 'The file has been updated.');
+});
+
+test('Claude history shows a screenshot result as its text and a note, not as cut-off image data', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-screenshot-'));
+
+  try {
+    const transcriptPath = path.join(tempRoot, `${SESSION_ID}.jsonl`);
+    const rows = [
+      { type: 'user', uuid: 'u1', parentUuid: null, sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:00.000Z', message: { role: 'user', content: 'take a screenshot' } },
+      { type: 'assistant', uuid: 'a1', parentUuid: 'u1', sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:01.000Z', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_screenshot', name: 'mcp__browser__browser_take_screenshot', input: {} }] } },
+      { type: 'user', uuid: 'r1', parentUuid: 'a1', sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:02.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_screenshot', content: screenshotResultParts() }] }, toolUseResult: screenshotResultParts() },
+    ];
+    await writeFile(transcriptPath, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`, 'utf8');
+
+    await withIsolatedDatabase(async () => {
+      const now = new Date().toISOString();
+      sessionsDb.createSession(SESSION_ID, 'claude', tempRoot, 'Screenshot', now, now, transcriptPath);
+
+      const history = await new ClaudeSessionsProvider().fetchHistory(SESSION_ID, { providerSessionId: SESSION_ID });
+      const call = history.messages.find((message) => message.kind === 'tool_use' && message.toolId === 'toolu_screenshot');
+      const content = String(call?.toolResult?.content);
+
+      assert.ok(content.length < 500, `the card must not hold the image, got ${content.length} characters`);
+      assert.doesNotThrow(() => JSON.parse(content), 'the result must still be whole');
+      assert.match(content, /Took a screenshot of the page/);
+      assert.ok(JSON.stringify(history.messages).length < 5_000, 'no row of the page may carry the image');
+    });
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
 });
 
 const WORKFLOW_SESSION_ID = 'claude-workflow-session';
