@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { access, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import fsp, { access, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -199,6 +199,20 @@ test('history, edit anchors, token usage and search read a compressed rollout li
   assert.deepEqual(await read(), plain, 'before the next scan, while the row still has the plain path');
   await synchronize();
   assert.deepEqual(await read(), plain, 'after the scan');
+});
+
+test('history is read when Codex compresses the rollout right after it was found', needsZstd, async (t) => {
+  const plainPath = await writeRollout('swapped');
+  await synchronize();
+  const realpath = fsp.realpath;
+  // The plain file has been found by now, and is gone before it is resolved.
+  t.mock.method(fsp, 'realpath', async (target: string) => {
+    await compress(plainPath);
+    return realpath(target);
+  }, { times: 1 });
+
+  const { messages } = await new CodexSessionsProvider().fetchHistory('swapped');
+  assert.deepEqual(messages.map((message) => message.content), ['prompt of swapped', 'answer: prompt of swapped']);
 });
 
 test('token usage falls back to the whole compressed rollout when its tail has none', needsZstd, async () => {

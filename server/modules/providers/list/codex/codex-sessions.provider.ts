@@ -221,7 +221,12 @@ async function* readCodexRolloutLines(
   endByteOffset?: number,
   ancestors = new Set<string>(),
 ): AsyncGenerator<string> {
-  const canonicalPath = await fsp.realpath(findCodexRolloutFile(filePath) ?? filePath);
+  const resolveRollout = () => fsp.realpath(findCodexRolloutFile(filePath) ?? filePath);
+  const canonicalPath = await resolveRollout().catch((error: NodeJS.ErrnoException) => {
+    // Codex can replace one form with the other right after the lookup.
+    if (error.code !== 'ENOENT') throw error;
+    return resolveRollout();
+  });
   if (ancestors.has(canonicalPath) || ancestors.size >= 128) {
     throw new AppError('Codex fork history contains a cyclic or excessively deep source chain.', {
       code: 'CODEX_HISTORY_SOURCE_INVALID', statusCode: 502,
