@@ -101,13 +101,27 @@ const noteTexts = (container: HTMLElement) =>
 // The per-file blocks' collapsible roots.
 const fileSections = (container: HTMLElement) => Array.from(container.querySelectorAll('.group\\/section'));
 
+// A block's body mounts on first open, so its content is read after a click on
+// the chevron (or on the whole header where the name is not a link).
+const openFileSections = (container: HTMLElement) => {
+  for (const section of fileSections(container)) {
+    fireEvent.click(section.querySelector('button[aria-expanded="false"]')!);
+  }
+};
+
+const renderOpenBash = (toolUseResult: unknown) => {
+  const result = renderBash(toolUseResult);
+  openFileSections(result.container);
+  return result;
+};
+
 const diffLineTexts = (container: HTMLElement) =>
   Array.from(container.querySelectorAll('.font-mono.text-\\[11px\\] > div'))
     .map((row) => row.textContent);
 
 describe('what a Bash command changed', () => {
   it('lists one block per file with its change counts and unified hunks', () => {
-    const { container } = renderBash(TWO_FILES_CHANGED);
+    const { container } = renderOpenBash(TWO_FILES_CHANGED);
     const text = container.textContent ?? '';
 
     expect(text).toContain("sed -i 's/two/TWO/' g.txt");
@@ -133,7 +147,7 @@ describe('what a Bash command changed', () => {
   });
 
   it('colours added lines green and removed lines red, like the Edit diff', () => {
-    const { container } = renderBash(TWO_FILES_CHANGED);
+    const { container } = renderOpenBash(TWO_FILES_CHANGED);
     const rows = Array.from(container.querySelectorAll('.font-mono.text-\\[11px\\] > div'));
     const removed = rows.find((row) => row.textContent === '-two');
     const added = rows.find((row) => row.textContent === '+TWO');
@@ -145,7 +159,7 @@ describe('what a Bash command changed', () => {
   });
 
   it('says whether each file was created, updated or deleted', () => {
-    const { container } = renderBash(CREATED_AND_DELETED);
+    const { container } = renderOpenBash(CREATED_AND_DELETED);
     const text = container.textContent ?? '';
 
     expect(text.match(/Created/g)).toHaveLength(2);
@@ -159,7 +173,7 @@ describe('what a Bash command changed', () => {
 
   it('numbers the missing side of a created or deleted file from 0, as git does', () => {
     // 2.1.280 wrote oldStart 1 for the created h.txt and newStart 1 for the deleted keep.txt.
-    const rows = diffLineTexts(renderBash(CREATED_AND_DELETED).container);
+    const rows = diffLineTexts(renderOpenBash(CREATED_AND_DELETED).container);
 
     expect(rows).toContain('@@ -0,0 +1,2 @@');
     expect(rows).toContain('@@ -1,1 +0,0 @@');
@@ -183,7 +197,7 @@ describe('what a Bash command changed', () => {
   });
 
   it('marks "\\ No newline at end of file" as a note on the line above, not a change', () => {
-    const { container } = renderBash({
+    const { container } = renderOpenBash({
       bashEditDiff: {
         files: [{
           filePath: '/repo/bin.dat',
@@ -357,7 +371,7 @@ describe('what a Bash command changed', () => {
 
   it('caps a long file and says how many lines it left out, while counting them all', () => {
     const lines = Array.from({ length: 250 }, (_, index) => `+line ${index + 1}`);
-    const { container } = renderBash({
+    const { container } = renderOpenBash({
       bashEditDiff: {
         files: [{ filePath: '/repo/long.txt', hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 250, lines }], created: true }],
         moreFiles: 0,
@@ -420,6 +434,8 @@ describe('a live Bash result reaching the transcript', () => {
         <MessageComponent message={message} prevMessage={null} createDiff={() => []} provider="claude" />
       </UiPreferencesProvider>,
     );
+
+    openFileSections(container);
 
     expect(container.textContent).toContain("sed -i 's/two/TWO/' g.txt");
     expect(diffLineTexts(container)).toContain('+TWO');

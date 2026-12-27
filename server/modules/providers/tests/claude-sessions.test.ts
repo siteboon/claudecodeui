@@ -645,6 +645,32 @@ test('a live SDK tool result keeps its launch metadata under the stream key', ()
   assert.equal((normalized?.toolUseResult as { isAsync?: boolean } | undefined)?.isAsync, true);
 });
 
+test('a live SDK tool result carries a label instead of its screenshot', () => {
+  const [normalized] = new ClaudeSessionsProvider().normalizeMessage({
+    type: 'user',
+    session_id: SESSION_ID,
+    parent_tool_use_id: null,
+    uuid: 'screenshot-live',
+    message: {
+      role: 'user',
+      content: [{
+        type: 'tool_result',
+        tool_use_id: 'toolu_screenshot',
+        content: [
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(50_000) } },
+          { type: 'text', text: 'Took a screenshot' },
+        ],
+      }],
+    },
+  }, SESSION_ID);
+
+  assert.equal(normalized?.kind, 'tool_result');
+  assert.deepEqual(JSON.parse(normalized?.content ?? ''), [
+    { type: 'text', text: '[image]' },
+    { type: 'text', text: 'Took a screenshot' },
+  ]);
+});
+
 test('a live SDK tool result caps the strings inside its structured output', () => {
   // The stream's `tool_use_result` is the tool's whole structured output — an
   // Edit's carries the entire file it edited — and it is sent to every client

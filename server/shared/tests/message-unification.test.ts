@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { prepareTranscriptMessages } from '@/shared/message-unification.js';
+import { elideToolResultImages, prepareTranscriptMessages } from '@/shared/message-unification.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
 let nextId = 0;
@@ -215,4 +215,26 @@ test('a search result keeps every file it found', () => {
   const result = unified.toolResult?.toolUseResult as { filenames: string[]; numFiles: number };
   assert.equal(result.numFiles, 900);
   assert.deepEqual(result.filenames, filenames);
+});
+
+test('an image in a tool result is labelled, and the text beside it stays readable', () => {
+  const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(500_000) } };
+  const [row] = prepareTranscriptMessages([message({
+    kind: 'tool_use',
+    toolName: 'mcp__files__read',
+    toolId: 't-image',
+    toolInput: {},
+    toolResult: { content: JSON.stringify([image, { type: 'text', text: 'shot.png' }]) },
+  })]);
+
+  assert.deepEqual(JSON.parse(String(row.toolResult?.content)), [
+    { type: 'text', text: '[image]' },
+    { type: 'text', text: 'shot.png' },
+  ]);
+});
+
+test('tool output that only mentions images is left alone', () => {
+  for (const content of ['[{"type":"image"', '[{"type":"image","name":"logo"}]', 'plain "type":"image" text']) {
+    assert.equal(elideToolResultImages(content), content);
+  }
 });

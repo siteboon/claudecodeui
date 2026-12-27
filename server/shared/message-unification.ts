@@ -343,6 +343,33 @@ export function truncateNestedOutput(value: unknown): unknown {
   return truncated;
 }
 
+/**
+ * Swaps the image blocks of a serialized tool result for a short label.
+ *
+ * Nothing in the transcript draws them, but their base64 has two costs: capping
+ * the serialized array cuts it mid-image, leaving invalid JSON the chat can only
+ * show as raw base64, and the live channel carries the image in full.
+ */
+export function elideToolResultImages(content: string): string {
+  if (!content.startsWith('[') || !content.includes('"type":"image"')) {
+    return content;
+  }
+
+  try {
+    const blocks: unknown = JSON.parse(content);
+    if (!Array.isArray(blocks)) {
+      return content;
+    }
+    return JSON.stringify(blocks.map((block) => {
+      const record = readObjectRecord(block);
+      const isEncodedImage = record?.type === 'image' && Boolean(record.source ?? record.data);
+      return isEncodedImage ? { type: 'text', text: '[image]' } : block;
+    }));
+  } catch {
+    return content;
+  }
+}
+
 function capToolResult(message: NormalizedMessage): void {
   const result = message.toolResult;
   if (!result) {
@@ -350,7 +377,7 @@ function capToolResult(message: NormalizedMessage): void {
   }
 
   if (typeof result.content === 'string') {
-    result.content = truncateOutput(result.content);
+    result.content = truncateOutput(elideToolResultImages(result.content));
   }
   if (result.toolUseResult !== undefined) {
     result.toolUseResult = truncateNestedOutput(result.toolUseResult);
