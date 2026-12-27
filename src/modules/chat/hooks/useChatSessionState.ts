@@ -29,6 +29,7 @@ const SEARCH_TARGET_CONTEXT_MESSAGES = 20;
  */
 const SEARCH_SCROLL_RETRIES = 20;
 const SEARCH_SCROLL_RETRY_DELAY_MS = 150;
+const REVEAL_SCROLL_RETRIES = 10;
 
 /**
  * How far above the bottom edge still counts as resting on it. Scroll offsets
@@ -47,12 +48,16 @@ const BOTTOM_REST_TOLERANCE_PX = 2;
  * because a hit on the second or later call of a collapsed tool group has no row
  * of its own; groupConsecutiveTools stamps the group with the run's FIRST
  * timestamp, so the group row is the nearest, not an exact, match.
+ *
+ * A step folded into an activity group has no row until the group is open. The
+ * lookup opens it and returns 'opened': the row is on its way, so the caller
+ * starts its retries over instead of spending what is left of them.
  */
 function findRenderedMessageElement(
   container: HTMLElement,
   timestamp: unknown,
   allowNearest: boolean,
-): HTMLElement | null {
+): HTMLElement | 'opened' | null {
   const targetTimestamp = String(timestamp);
   const targetTime = new Date(targetTimestamp).getTime();
   const candidates = container.querySelectorAll<HTMLElement>('[data-message-timestamp]');
@@ -66,12 +71,13 @@ function findRenderedMessageElement(
       continue;
     }
     if (candidateTimestamp === targetTimestamp) {
-      // A folded step only has a lightweight anchor. Open the group and let
-      // the caller's next attempt scroll to the actual row after React mounts it.
+      // A folded step only has a lightweight anchor, which stays until React
+      // mounts the rows of the opened group.
       if (candidate.hasAttribute('data-activity-anchor')) {
         const group = candidate.closest('details');
-        if (group) group.open = true;
-        return null;
+        if (!group || group.open) return null;
+        group.open = true;
+        return 'opened';
       }
       return candidate;
     }
@@ -1058,6 +1064,14 @@ export function useChatSessionState({
           retriesLeft === 0,
         );
 
+        if (targetElement === 'opened') {
+          searchScrollTimerRef.current = setTimeout(
+            () => scrollToRenderedTarget(SEARCH_SCROLL_RETRIES),
+            SEARCH_SCROLL_RETRY_DELAY_MS,
+          );
+          return;
+        }
+
         if (targetElement) {
           jumpToRow(container, targetElement);
           targetElement.classList.add('search-highlight-flash');
@@ -1282,6 +1296,10 @@ export function useChatSessionState({
       // timestamp), or the first attempt scrolls to an unrelated row and the
       // retries never run.
       const element = container ? findRenderedMessageElement(container, message.timestamp, remaining === 0) : null;
+      if (element === 'opened') {
+        requestAnimationFrame(() => attempt(REVEAL_SCROLL_RETRIES));
+        return;
+      }
       if (container && element) {
         jumpToRow(container, element);
         return;
@@ -1290,7 +1308,7 @@ export function useChatSessionState({
         requestAnimationFrame(() => attempt(remaining - 1));
       }
     };
-    requestAnimationFrame(() => attempt(10));
+    requestAnimationFrame(() => attempt(REVEAL_SCROLL_RETRIES));
   }, [chatMessages, jumpToRow]);
 
   // Scrolls to the reply a quote in a later turn was taken from, and flashes

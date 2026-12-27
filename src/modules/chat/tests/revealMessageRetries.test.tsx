@@ -147,3 +147,30 @@ test('revealing a folded step opens its activity group before scrolling to the e
   act(() => frames.shift()?.(0));
   assert.equal((revealed.scrollIntoView as ReturnType<typeof vi.fn>).mock.calls.length, 1);
 });
+
+test('a folded step that turns up only on the last attempt is still scrolled to', async () => {
+  const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
+  const hook = renderHook(() => useChatSessionState({
+    isActive: true, selectedProject: project, selectedSession: session,
+    ws: null, sendMessage: vi.fn(), resetStreamingState: vi.fn(),
+    statusCheckSentAtRef: { current: new Map() }, lastSeqRef: { current: new Map() }, sessionStore: store as never,
+  }));
+  const container = document.body.appendChild(document.createElement('div'));
+  (hook.result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container;
+  const target: ChatMessage = { type: 'assistant', content: 'Late update', timestamp: '2026-08-21T10:32:10.000Z' };
+  frames.length = 0;
+  act(() => hook.result.current.revealMessage(target));
+  for (let attempt = 0; attempt < 10; attempt++) act(() => frames.shift()?.(0));
+  assert.equal(frames.length, 1, 'one attempt left');
+
+  const earlier = { ...target, timestamp: '2026-08-21T10:31:10.000Z' };
+  const view = render(<ChatActivityGroup steps={[earlier, target]} renderSteps={() => (
+    <div data-message-timestamp={target.timestamp}>{target.content}</div>
+  )} />, { container });
+  act(() => frames.shift()?.(0));
+  const revealed = await waitFor(() => view.getByText('Late update'));
+  revealed.scrollIntoView = vi.fn();
+  while (frames.length > 0) act(() => frames.shift()?.(0));
+  assert.equal((revealed.scrollIntoView as ReturnType<typeof vi.fn>).mock.calls.length, 1);
+  container.remove();
+});
