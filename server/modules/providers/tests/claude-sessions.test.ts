@@ -183,6 +183,37 @@ async function writeClaudeSubagentSession(projectDirectory: string): Promise<str
   return parentPath;
 }
 
+test('Claude history keeps a message that holds a Unicode line separator, and the turns around it', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-line-separator-'));
+  // Pasted text often carries U+2028. JSON.stringify writes it raw, as the CLI
+  // does, and a reader that ends lines there loses the whole row.
+  const pasted = 'first paragraph\u2028second paragraph';
+
+  try {
+    const transcriptPath = path.join(tempRoot, `${SESSION_ID}.jsonl`);
+    const rows = [
+      { type: 'user', uuid: 'u1', parentUuid: null, sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:00.000Z', message: { role: 'user', content: 'hello' } },
+      { type: 'assistant', uuid: 'a1', parentUuid: 'u1', sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:01.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'hi there' }] } },
+      { type: 'user', uuid: 'u2', parentUuid: 'a1', sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:02.000Z', message: { role: 'user', content: pasted } },
+      { type: 'assistant', uuid: 'a2', parentUuid: 'u2', sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:03.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'got both paragraphs' }] } },
+    ];
+    await writeFile(transcriptPath, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`, 'utf8');
+    assert.ok((await readFile(transcriptPath, 'utf8')).includes('\u2028'), 'the separator must be raw in the file');
+
+    await withIsolatedDatabase(async () => {
+      const now = new Date().toISOString();
+      sessionsDb.createSession(SESSION_ID, 'claude', tempRoot, 'Pasted text', now, now, transcriptPath);
+
+      const history = await new ClaudeSessionsProvider().fetchHistory(SESSION_ID, { providerSessionId: SESSION_ID });
+      const texts = history.messages.filter((message) => message.kind === 'text').map((message) => message.content);
+
+      assert.deepEqual(texts, ['hello', 'hi there', pasted, 'got both paragraphs']);
+    });
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
 test('Claude history attaches a subagent transcript stored under the session directory', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-subagent-'));
 
