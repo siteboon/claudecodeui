@@ -115,6 +115,49 @@ test('TeX delimiters inside math already written with $$ are left alone', () => 
   assert.equal(rendered.querySelectorAll('.katex').length, 1);
 });
 
+test('text after a display equation stays text instead of being pulled into the formula', () => {
+  const source = String.raw`\[x\] suffix` + '\n\nNext paragraph.';
+  assert.equal(normalizeLatexDelimiters(source), '$$\nx\n$$\nsuffix\n\nNext paragraph.');
+
+  const rendered = renderChatMarkdown(source);
+  assert.equal(rendered.querySelectorAll('.katex-error').length, 0);
+  assert.equal(rendered.querySelectorAll('.katex-display').length, 1);
+  const display = rendered.querySelector('.katex-display');
+  for (const text of ['suffix', 'Next paragraph.']) {
+    assert.ok(rendered.textContent?.includes(text));
+    assert.ok(!display?.textContent?.includes(text));
+  }
+
+  // Also when the closer starts its line, and however far away the text is.
+  assert.equal(normalizeLatexDelimiters('\\[\nx\n\\]     where x > 0'), '$$\nx\n$$\nwhere x > 0');
+  // Spaces alone are not text.
+  assert.equal(normalizeLatexDelimiters('\\[x\\]  \nNext'), '$$\nx\n$$  \nNext');
+});
+
+test('a line with other characters after the fence marker does not end the code block', () => {
+  const source = ['~~~tex', '~~~```', String.raw`\(x\)`, '~~~', String.raw`\(y\)`].join('\n');
+  assert.equal(normalizeLatexDelimiters(source), source.replace(String.raw`\(y\)`, () => '$$ y $$'));
+});
+
+test('a fenced block inside a quote is code, and ends with its fence or its quote', () => {
+  const quoted = ['> ~~~tex', String.raw`> \(x\)`, '> ~~~', String.raw`> \(y\)`].join('\n');
+  assert.equal(normalizeLatexDelimiters(quoted), quoted.replace(String.raw`\(y\)`, () => '$$ y $$'));
+
+  const nested = ['> > ~~~', String.raw`> > \(x\)`, '> > ~~~', '', String.raw`\(y\)`].join('\n');
+  assert.equal(normalizeLatexDelimiters(nested), nested.replace(String.raw`\(y\)`, () => '$$ y $$'));
+
+  // Never closed: the fence is over once the quote is, so later math still renders.
+  const unclosed = ['> ~~~', String.raw`> \(x\)`, '', String.raw`\(y\)`].join('\n');
+  assert.equal(normalizeLatexDelimiters(unclosed), unclosed.replace(String.raw`\(y\)`, () => '$$ y $$'));
+
+  // A quoted-looking fence inside plain code is part of that code.
+  const inCode = ['~~~', '> ~~~', String.raw`\(x\)`, '~~~'].join('\n');
+  assert.equal(normalizeLatexDelimiters(inCode), inCode);
+
+  // Math in a quote is still math.
+  assert.equal(normalizeLatexDelimiters(String.raw`> \(x\)`), '> $$ x $$');
+});
+
 test('an escaped backslash does not open math and an unmatched opener stays text', () => {
   assert.equal(normalizeLatexDelimiters(String.raw`a \\(b\) c`), String.raw`a \\(b\) c`);
   assert.equal(normalizeLatexDelimiters(String.raw`open at C:\(dir) only`), String.raw`open at C:\(dir) only`);

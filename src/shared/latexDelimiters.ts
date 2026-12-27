@@ -24,6 +24,8 @@
 /** An opening or closing code fence, per CommonMark: up to 3 spaces of indent. */
 const CODE_FENCE_PATTERN = /^ {0,3}(`{3,}|~{3,})/;
 
+/** The `>` markers a line opens with, each with the one space that belongs to it. */
+const QUOTE_MARKERS_PATTERN = /^(?: {0,3}> ?)+/;
 /** The indent that starts an indented code block where a block may begin. */
 const INDENTED_CODE_PATTERN = /^(?: {4}|\t)/;
 
@@ -97,28 +99,37 @@ function buildCodeMask(text: string): Uint8Array {
   const mask = new Uint8Array(text.length);
 
   let offset = 0;
-  let openFence: { marker: string; length: number } | null = null;
+  let openFence: { marker: string; length: number; quoteDepth: number } | null = null;
   // A blank line (or the document start) is what lets an indented code block begin.
   let blockCanStart = true;
   let inIndentedCode = false;
 
   for (const line of text.split('\n')) {
-    const fence = CODE_FENCE_PATTERN.exec(line);
+    // Inside an open fence only the quote it sits in is taken off: a `>`
+    // beyond that is part of the code.
+    const { content, depth } = stripQuoteMarkers(line, openFence?.quoteDepth);
+    const fence = CODE_FENCE_PATTERN.exec(content);
     let isCode = false;
+
+    if (openFence && depth < openFence.quoteDepth) {
+      // The quote ended, and a fence left open inside it ended with it.
+      openFence = null;
+      blockCanStart = true;
+    }
 
     if (openFence) {
       isCode = true;
-      if (fence && closesFence(openFence, fence[1], line)) {
+      if (fence && closesFence(openFence, fence[0], content)) {
         openFence = null;
       }
     } else if (fence) {
-      openFence = { marker: fence[1][0], length: fence[1].length };
+      openFence = { marker: fence[1][0], length: fence[1].length, quoteDepth: depth };
       isCode = true;
       inIndentedCode = false;
       blockCanStart = false;
-    } else if (line.trim() === '') {
+    } else if (content.trim() === '') {
       blockCanStart = true;
-    } else if ((blockCanStart || inIndentedCode) && INDENTED_CODE_PATTERN.test(line)) {
+    } else if ((blockCanStart || inIndentedCode) && INDENTED_CODE_PATTERN.test(content)) {
       isCode = true;
       inIndentedCode = true;
       blockCanStart = false;
@@ -137,12 +148,21 @@ function buildCodeMask(text: string): Uint8Array {
   return mask;
 }
 
-/** A closing fence uses the same marker, is at least as long and carries no info string. */
-function closesFence(open: { marker: string; length: number }, sequence: string, line: string): boolean {
-  if (sequence[0] !== open.marker || sequence.length < open.length) {
-    return false;
-  }
-  return line.trim().replace(/^[`~]+/, '').trim() === '';
+/** Takes up to `limit` (all by default) blockquote markers off the start of a line. */
+function stripQuoteMarkers(line: string, limit = Infinity): { content: string; depth: number } {
+  const markers = QUOTE_MARKERS_PATTERN.exec(line)?.[0].match(/ {0,3}> ?/g)?.slice(0, limit) ?? [];
+  return { content: line.slice(markers.join('').length), depth: markers.length };
+}
+
+/**
+ * A closing fence uses the same marker, is at least as long and is followed by
+ * nothing but spaces. `opening` is the line's indent and marker run.
+ */
+function closesFence(open: { marker: string; length: number }, opening: string, line: string): boolean {
+  const sequence = opening.trimStart();
+  return sequence[0] === open.marker
+    && sequence.length >= open.length
+    && line.slice(opening.length).trim() === '';
 }
 
 /** Adds each `` ` ``-delimited span outside a code block to the mask. */
@@ -285,10 +305,17 @@ function planDelimiterEdits(text: string, mask: Uint8Array, mathMask: Uint8Array
         end: open.index + 2,
         value: restOfLineIsBlank(text, open.index + 2) ? '$$' : '$$\n',
       });
+      // Text after the `\]` goes on a line of its own: a `$$` with anything
+      // behind it does not close the block, which would then run on through
+      // the rest of the message. The spaces before that text go, so it can
+      // never read as indented code.
+      const afterClose = close.index + 2;
+      const closingFence = startsLine(text, close.index) ? '$$' : '\n$$';
+      const closesLine = restOfLineIsBlank(text, afterClose);
       edits.push({
         start: close.index,
-        end: close.index + 2,
-        value: startsLine(text, close.index) ? '$$' : '\n$$',
+        end: closesLine ? afterClose : afterClose + (/^[ \t]*/.exec(text.slice(afterClose))?.[0].length ?? 0),
+        value: closesLine ? closingFence : `${closingFence}\n`,
       });
     } else if (BLANK_LINE_PATTERN.test(content)) {
       // Inline math cannot cross a paragraph break; leave the pair alone.
