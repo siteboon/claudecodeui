@@ -36,7 +36,7 @@ const stable = {
 };
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const pane = (chatMessages: ChatMessage[], isProcessing: boolean) => (
+const pane = (chatMessages: ChatMessage[], isProcessing: boolean, visibleMessageCount = 1000) => (
   <UiPreferencesProvider>
     <ChatMessagesPane
       {...({
@@ -59,8 +59,8 @@ const pane = (chatMessages: ChatMessage[], isProcessing: boolean) => (
         hasMoreMessages: false,
         totalMessages: chatMessages.length,
         sessionMessagesCount: chatMessages.length,
-        visibleMessageCount: 1000,
-        visibleMessages: chatMessages,
+        visibleMessageCount,
+        visibleMessages: chatMessages.slice(-visibleMessageCount),
         loadEarlierMessages: noop,
         revealMessage: noop,
         sendMessage: noop,
@@ -94,4 +94,28 @@ test('a steered prompt does not fold the run in progress; the run folds when it 
   // Done: each part of the finished run folds behind its latest reply.
   view.rerender(pane([...steered, text('Added both tests.')], false));
   assert.equal(foldedGroups(view.container), 3);
+});
+
+test('a run longer than the visible window stays unfolded when its prompt leaves the window', { timeout: 30_000 }, () => {
+  const steps = (count: number) => Array.from({ length: count }, (_, index) => tool(index % 2 ? 'Read' : 'Bash'));
+  const finishedTurn = [user('Fix the bug.'), text('Looking.'), tool('Read'), tool('Edit'), text('Fixed.')];
+  const running = [...finishedTurn, user('Now add a test.'), ...steps(6)];
+  const view = render(pane(running, true, 10));
+  assert.equal(foldedGroups(view.container), 1);
+
+  // The message steered in is also what pushes the prompt out of the window.
+  const steered = [...running, ...steps(3), user('Also cover the empty case.')];
+  view.rerender(pane(steered, true, 10));
+  assert.equal(foldedGroups(view.container), 0);
+
+  const longer = [...steered, ...steps(4)];
+  view.rerender(pane(longer, true, 10));
+  assert.equal(foldedGroups(view.container), 0);
+
+  // Showing earlier rows mid-run folds the finished turn only.
+  view.rerender(pane(longer, true, 1000));
+  assert.equal(foldedGroups(view.container), 1);
+
+  view.rerender(pane([...longer, text('Added both tests.')], false, 10));
+  assert.equal(foldedGroups(view.container), 2);
 });

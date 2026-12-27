@@ -367,7 +367,7 @@ test('prompts steered into a run, side questions and task reports do not restart
   const steered = [...transcript, steer, toolMessage('Edit', {})];
   const second = locateLiveTurn(steered, first.anchor);
   assert.equal(second.start, first.start);
-  assert.equal(second.anchor?.promptsAfter, 1);
+  assert.deepEqual(second.anchor, { prompt: currentPrompt, promptsAfter: 1 });
 
   // The optimistic prompt replaced by the saved one: found again by counting
   // back past the steered message.
@@ -379,6 +379,32 @@ test('prompts steered into a run, side questions and task reports do not restart
   const report: ChatMessage = { ...prompt('Task finished.'), isTaskNotification: true };
   assert.equal(locateLiveTurn([...transcript, aside, report], null).start, first.start);
 
-  // Nothing asked yet: the whole transcript is the run.
-  assert.deepEqual(locateLiveTurn([textMessage('Hi.')], null), { start: 0, anchor: null });
+  // Still loading: no guess, the next call decides.
+  assert.deepEqual(locateLiveTurn([], null), { start: 0, anchor: null });
+  // Unchanged: the same anchor object, so the caller has nothing to store.
+  assert.equal(locateLiveTurn(steered, second.anchor).anchor, second.anchor);
+});
+
+test('a run whose prompt is not loaded keeps its start when messages are steered into it', () => {
+  const at = (minute: number, message: ChatMessage): ChatMessage =>
+    ({ ...message, timestamp: new Date(Date.UTC(2026, 0, 1, 10, minute)).toISOString() });
+  const page = [at(10, toolMessage('Read', {})), at(11, toolMessage('Bash', {}))];
+  const opened = locateLiveTurn(page, null);
+  assert.equal(opened.start, 0);
+
+  const steered = [...page, at(12, prompt('Also cover the empty case.')), at(13, toolMessage('Edit', {}))];
+  const afterSteer = locateLiveTurn(steered, opened.anchor);
+  assert.equal(afterSteer.start, 0);
+
+  // An older page brings the prompt in, after a finished turn.
+  const older = [
+    at(1, prompt('Fix the bug.')), at(2, textMessage('Fixed.')),
+    at(3, prompt('Now add a test.')), at(4, toolMessage('Read', {})),
+  ];
+  const located = locateLiveTurn([...older, ...steered], afterSteer.anchor);
+  assert.equal(located.start, 3);
+
+  // The transcript is reset to its latest page: the prompt is gone again, and
+  // the steered message left on that page must not pass for it.
+  assert.equal(locateLiveTurn(steered.map((message) => ({ ...message })), located.anchor).start, 0);
 });

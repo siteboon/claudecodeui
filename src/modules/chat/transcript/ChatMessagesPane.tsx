@@ -169,22 +169,24 @@ function ChatMessagesPane({
   const [liveTurn, setLiveTurn] = useState<{ sessionId: string | null; anchor: LiveTurnAnchor | null } | null>(null);
   const live = useMemo(
     () => (isProcessing
-      ? locateLiveTurn(visibleMessages, liveTurn?.sessionId === sessionId ? liveTurn.anchor : null)
+      ? locateLiveTurn(chatMessages, liveTurn?.sessionId === sessionId ? liveTurn.anchor : null)
       : null),
-    [isProcessing, visibleMessages, liveTurn, sessionId],
+    [isProcessing, chatMessages, liveTurn, sessionId],
   );
   useLayoutEffect(() => {
     const next = live ? { sessionId, anchor: live.anchor } : null;
     const unchanged = next === null
       ? liveTurn === null
-      : liveTurn?.sessionId === next.sessionId
-        && liveTurn.anchor?.prompt === next.anchor?.prompt
-        && liveTurn.anchor?.promptsAfter === next.anchor?.promptsAfter;
+      : liveTurn?.sessionId === next.sessionId && liveTurn.anchor === next.anchor;
     if (!unchanged) setLiveTurn(next);
   }, [live, liveTurn, sessionId]);
+  // `visibleMessages` is a tail slice; a run that started above it fills it.
+  const liveFrom = live
+    ? Math.max(0, live.start - (chatMessages.length - visibleMessages.length))
+    : undefined;
   const groupedVisibleMessages = useMemo(
-    () => groupTranscriptActivity(visibleMessages, Boolean(showThinking), live?.start),
-    [visibleMessages, showThinking, live],
+    () => groupTranscriptActivity(visibleMessages, Boolean(showThinking), liveFrom),
+    [visibleMessages, showThinking, liveFrom],
   );
 
   // Stable, deterministic keys for the messages rendered this pass.

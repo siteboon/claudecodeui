@@ -188,8 +188,17 @@ function startsTurn(message: ChatMessage): boolean {
   return message.type === 'user' && !message.sideQuestion && !message.isTaskNotification;
 }
 
-/** The prompt that started the run in progress, carried between renders by `locateLiveTurn`'s caller. */
-export type LiveTurnAnchor = { prompt: ChatMessage; promptsAfter: number };
+const timeOf = (message: ChatMessage): number => new Date(message.timestamp).getTime();
+
+/**
+ * What `locateLiveTurn`'s caller carries between renders: the prompt that
+ * started the run in progress or, when that prompt is not among the loaded
+ * messages (a long run whose start is on an older page), the time of the
+ * oldest message that was loaded when this was noticed.
+ */
+export type LiveTurnAnchor =
+  | { prompt: ChatMessage; promptsAfter: number }
+  | { prompt: null; oldestLoaded: number };
 
 /**
  * Finds where the run in progress starts: the row after the prompt that began it.
@@ -198,27 +207,47 @@ export type LiveTurnAnchor = { prompt: ChatMessage; promptsAfter: number };
  * can't be re-read as "the last prompt" on every render. The first call (no
  * `previous`) takes the last prompt; later calls keep that row. When it is
  * replaced (an optimistic echo by the saved message), it is found again by
- * counting back past the prompts that came after it. With no prompt at all,
- * the whole transcript is the run (start 0).
+ * counting back past the prompts that came after it.
+ *
+ * When the run's prompt is not loaded, everything that is belongs to the run
+ * (start 0), and a prompt that arrives later was steered into it. Only one from
+ * before the oldest loaded message, on a page loaded since, can be its start.
+ *
+ * Pass every loaded message, not the rendered window: a prompt that merely
+ * scrolled out of the window still marks the start.
  */
 export function locateLiveTurn(
   messages: ChatMessage[],
   previous: LiveTurnAnchor | null,
 ): { start: number; anchor: LiveTurnAnchor | null } {
+  // An empty transcript is still loading and says nothing about the run.
+  if (!messages.length) return { start: 0, anchor: previous };
+
   const prompts: number[] = [];
   messages.forEach((message, index) => {
     if (startsTurn(message)) prompts.push(index);
   });
 
-  let index = previous ? messages.indexOf(previous.prompt) : -1;
-  if (index === -1) {
-    const position = prompts.length - 1 - (previous?.promptsAfter ?? 0);
-    index = position >= 0 ? prompts[position] : -1;
+  let index: number | undefined;
+  if (!previous) {
+    index = prompts.at(-1);
+  } else if (previous.prompt) {
+    const known = messages.indexOf(previous.prompt);
+    index = known >= 0 ? known : prompts[prompts.length - 1 - previous.promptsAfter];
+  } else {
+    const { oldestLoaded } = previous;
+    index = prompts.filter((promptIndex) => timeOf(messages[promptIndex]) < oldestLoaded).at(-1);
   }
-  if (index === -1) return { start: 0, anchor: null };
 
-  const promptsAfter = prompts.filter((promptIndex) => promptIndex > index).length;
-  return { start: index + 1, anchor: { prompt: messages[index], promptsAfter } };
+  if (index === undefined) {
+    return { start: 0, anchor: previous?.prompt === null ? previous : { prompt: null, oldestLoaded: timeOf(messages[0]) } };
+  }
+
+  const start = index + 1;
+  const prompt = messages[index];
+  const promptsAfter = prompts.filter((promptIndex) => promptIndex >= start).length;
+  const unchanged = previous?.prompt === prompt && previous.promptsAfter === promptsAfter;
+  return { start, anchor: unchanged ? previous : { prompt, promptsAfter } };
 }
 
 /**
