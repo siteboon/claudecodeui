@@ -794,8 +794,11 @@ export function useChatProviderState({
     // the real id arrives (and for future sessions of this provider).
     localStorage.setItem(lastModeKey, nextMode);
     clearProjectSelectionField(provider, 'permissionMode');
-    const previousPick = pickedPermissionModesRef.current.get(provider);
-    pickedPermissionModesRef.current.set(provider, nextMode);
+    // Every chat has a map of its own, so this one names the chat the pick is
+    // for, also after the user has moved on to another.
+    const chatPicks = pickedPermissionModesRef.current;
+    const previousPick = chatPicks.get(provider);
+    chatPicks.set(provider, nextMode);
     if (!target) {
       return;
     }
@@ -832,12 +835,13 @@ export function useChatProviderState({
         }
       }
       // The pick this tab remembers goes back too, or the next restore would
-      // bring the refused mode in again.
-      if (pickedPermissionModesRef.current.get(provider) === nextMode) {
+      // bring the refused mode in again. Only in the chat it was made in: a
+      // new chat opened since may hold a pick of the same mode.
+      if (chatPicks.get(provider) === nextMode) {
         if (previousPick) {
-          pickedPermissionModesRef.current.set(provider, previousPick);
+          chatPicks.set(provider, previousPick);
         } else {
-          pickedPermissionModesRef.current.delete(provider);
+          chatPicks.delete(provider);
         }
       }
       setSessionSelection((current) => (

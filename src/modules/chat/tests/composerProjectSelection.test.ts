@@ -739,6 +739,38 @@ test('a mode picked in another tab does not replace the pick made in this chat',
   assert.equal(result.current.permissionMode, 'default');
 });
 
+test('a save refused for the previous chat leaves the same pick in the new chat alone', async () => {
+  writeUserPreference('codexPermissions', { permissionMode: 'bypassPermissions' });
+  const { result, rerender, establish } = await renderCodexChat();
+  establish('codex', 'codex-a');
+
+  const { api } = await import('@/shared/api');
+  const held = gate();
+  const save = vi.spyOn(api.providers, 'setSessionActivePermissionMode').mockImplementationOnce(async () => {
+    await held.promise;
+    return { ok: false, status: 500, json: async () => ({ success: false }) } as Response;
+  });
+  act(() => {
+    result.current.selectPermissionMode('default');
+  });
+  assert.equal(save.mock.calls.length, 1);
+
+  // New Session, and the same mode picked there while that save still runs.
+  rerender({ newSessionTrigger: 1, currentSessionId: null });
+  act(() => {
+    result.current.selectPermissionMode('default');
+  });
+  assert.equal(save.mock.calls.length, 1);
+  await act(async () => {
+    held.open();
+    await save.mock.results[0]?.value;
+  });
+
+  // Settings saved now re-run the restore, which must still find the pick.
+  await saveWhileOpen({ permissionMode: 'acceptEdits' });
+  assert.equal(result.current.permissionMode, 'default');
+});
+
 test('a pick does not follow the user into another project whose selection has not loaded', async () => {
   writeUserPreference('codexPermissions', { permissionMode: 'acceptEdits' });
   // No selection for either project, as while it loads or after it failed.
