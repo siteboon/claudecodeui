@@ -326,17 +326,23 @@ test('matches in a damaged compressed rollout do not count towards the search li
   assert.equal(totalMatches, 1);
 });
 
-test('a Node version without Zstandard keeps the session and reports why it cannot be read', async () => {
+test('a Node version without Zstandard keeps the session and reports why it cannot be read', async (t) => {
   const plainPath = await writeRollout('old-node');
   await synchronize();
   const compressedPath = await compress(plainPath, 'never decompressed');
 
   const zstd = Object.getOwnPropertyDescriptor(zlib, 'createZstdDecompress');
   if (zstd) Object.defineProperty(zlib, 'createZstdDecompress', { ...zstd, value: undefined });
+  const warn = t.mock.method(console, 'warn', () => {});
   try {
-    await compress(await writeRollout('unread'), 'never decompressed');
+    const unreadPath = await compress(await writeRollout('unread'), 'never decompressed');
     assert.equal((await synchronize()).prunedOrphans, 0);
     assert.equal(sessionsDb.getSessionById('old-node')?.jsonl_path, compressedPath);
+    // The scan cannot index the rollout it has no row for, and says why once.
+    assert.deepEqual(
+      warn.mock.calls.map((call) => String(call.arguments[0])).filter((message) => message.startsWith('Skipping')),
+      [`Skipping compressed Codex rollout ${unreadPath}: Reading a compressed Codex conversation requires Node.js 22.15 or later.`],
+    );
     await assert.rejects(new CodexSessionsProvider().fetchHistory('old-node'), {
       code: 'CODEX_HISTORY_SOURCE_UNSUPPORTED',
     });

@@ -1547,8 +1547,12 @@ export async function extractFirstValidJsonlData<T>(
         return extracted;
       }
     }
-  } catch {
+  } catch (error) {
     // Ignore malformed or missing artifacts so full scans keep progressing.
+    // A Node version without Zstandard is the one cause that can be fixed, so name it.
+    if (error instanceof AppError && error.code === 'CODEX_HISTORY_SOURCE_UNSUPPORTED') {
+      console.warn(`Skipping compressed Codex rollout ${filePath}: ${error.message}`);
+    }
   } finally {
     // Close on every exit (match, no match, or stream error) so a malformed
     // artifact cannot leak the file descriptor across repeated watcher scans.
