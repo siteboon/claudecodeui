@@ -81,12 +81,23 @@ function createContainer(initialScrollHeight: number, clientHeight: number) {
     element.dispatchEvent(new Event('scroll'));
   };
 
+  /**
+   * Something below the top of the view opens or closes: the height changes and
+   * the view stays put, without a scroll event. Only a view left past the new
+   * end is moved back to it.
+   */
+  const resizeBelow = (by: number) => {
+    scrollHeight += by;
+    scrollTop = Math.min(scrollTop, scrollHeight - clientHeight);
+  };
+
   return {
     element: element as HTMLDivElement,
     writes,
     get scrollHeight() { return scrollHeight; },
     userScrollTo,
     layoutShift,
+    resizeBelow,
   };
 }
 
@@ -478,6 +489,55 @@ describe('following a row that grows in place', () => {
     await revealRowAbove(session, 100);
 
     assert.equal(session.result.current.isUserScrolledUp, false);
+  });
+
+  it('leaves the view on an activity group opened while a reply streams in', async () => {
+    const { container, result, stream } = await openStreamingSession();
+
+    act(() => {
+      container.resizeBelow(600);
+      result.current.handleActivityToggled(true);
+    });
+    stream('The first words, and more');
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    assert.deepEqual(container.writes, [], 'the opened rows must not be scrolled away');
+    assert.equal(result.current.isUserScrolledUp, true);
+
+    // Closed again: back on the bottom edge, so the reply is followed again.
+    act(() => {
+      container.resizeBelow(-600);
+      result.current.handleActivityToggled(false);
+    });
+    assert.equal(result.current.isUserScrolledUp, false);
+    container.writes.length = 0;
+    stream('The first words, and more, and more again');
+    expect(container.writes).toContain(container.scrollHeight);
+  });
+
+  it('keeps following when an opened activity group leaves the bottom in view', async () => {
+    const { container, result, stream } = await openStreamingSession();
+
+    act(() => {
+      result.current.handleActivityToggled(true);
+    });
+    assert.equal(result.current.isUserScrolledUp, false);
+    stream('The first words, and more');
+    expect(container.writes).toContain(container.scrollHeight);
+  });
+
+  it('does not resume the following when a group is closed away from the bottom', async () => {
+    const { container, result } = await openStreamingSession();
+
+    await act(async () => {
+      container.userScrollTo(2000);
+    });
+    act(() => {
+      container.resizeBelow(-300);
+      result.current.handleActivityToggled(false);
+    });
+    assert.equal(result.current.isUserScrolledUp, true);
   });
 
   it('follows again once the reader scrolls back down to the bottom', async () => {

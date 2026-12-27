@@ -529,6 +529,21 @@ export function useChatSessionState({
     row.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, []);
 
+  // Opening an activity group adds rows below it while the view stays put, and
+  // no scroll event reports that. In a running session the next row would then
+  // pin the view to the bottom and push what was just opened off the top. So
+  // opening a group stops the following, like scrolling up does, unless the
+  // bottom is still in view. Closing one can bring the bottom back, which
+  // resumes it.
+  const handleActivityToggled = useCallback((isOpen: boolean) => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    const restsOnBottom = distanceFromBottom <= BOTTOM_REST_TOLERANCE_PX;
+    if (isOpen && !restsOnBottom) setIsUserScrolledUp(true);
+    if (!isOpen && restsOnBottom) setIsUserScrolledUp(false);
+  }, []);
+
   const isNearBottom = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container) return false;
@@ -1341,6 +1356,7 @@ export function useChatSessionState({
     loadEarlierMessages,
     revealMessage,
     revealQuoteSource,
+    handleActivityToggled,
     loadAllMessages,
     loadFullTranscript,
     allMessagesLoaded,

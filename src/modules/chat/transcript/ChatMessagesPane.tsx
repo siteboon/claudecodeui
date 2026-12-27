@@ -64,6 +64,8 @@ type ChatMessagesPaneProps = {
   visibleMessages: ChatMessage[];
   loadEarlierMessages: () => void;
   revealMessage: (message: ChatMessage) => void;
+  /** Called once the rows of an activity group have been shown or removed. */
+  onActivityToggled: (isOpen: boolean) => void;
   /** The session's running background tasks from the activity map, for the strip to list ones whose rows are not loaded. */
   backgroundTasks?: BackgroundTaskSummary[];
   /** The chat websocket's send, which the background-tasks strip stops a task over. */
@@ -139,6 +141,7 @@ function ChatMessagesPane({
   visibleMessages,
   loadEarlierMessages,
   revealMessage,
+  onActivityToggled,
   backgroundTasks,
   sendMessage,
   loadAllMessages,
@@ -395,6 +398,7 @@ function ChatMessagesPane({
                   <ChatActivityGroup
                     key={`activity-${selectedSession?.id || currentSessionId}-${getMessageKey(item[0])}`}
                     steps={item}
+                    onToggled={onActivityToggled}
                     renderSteps={() => item.map((step, stepIndex) =>
                       renderRow(step, stepIndex ? item[stepIndex - 1] : previous, stepIndex < INITIAL_MOUNTED_TAIL_ROWS)
                     )}

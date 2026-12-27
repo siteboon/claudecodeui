@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 
 import { createRef } from 'react';
-import { render } from '@testing-library/react';
-import { test } from 'vitest';
+import { render, waitFor } from '@testing-library/react';
+import { test, vi } from 'vitest';
 
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
 import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
@@ -36,7 +36,7 @@ const stable = {
 };
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const pane = (chatMessages: ChatMessage[], isProcessing: boolean, visibleMessageCount = 1000) => (
+const pane = (chatMessages: ChatMessage[], isProcessing: boolean, visibleMessageCount = 1000, onActivityToggled: (isOpen: boolean) => void = noop) => (
   <UiPreferencesProvider>
     <ChatMessagesPane
       {...({
@@ -63,6 +63,7 @@ const pane = (chatMessages: ChatMessage[], isProcessing: boolean, visibleMessage
         visibleMessages: chatMessages.slice(-visibleMessageCount),
         loadEarlierMessages: noop,
         revealMessage: noop,
+        onActivityToggled,
         sendMessage: noop,
         loadAllMessages: noop,
         allMessagesLoaded: true,
@@ -118,4 +119,20 @@ test('a run longer than the visible window stays unfolded when its prompt leaves
 
   view.rerender(pane([...longer, text('Added both tests.')], false, 10));
   assert.equal(foldedGroups(view.container), 2);
+});
+
+test('opening and closing a folded group is reported once its rows are in place', { timeout: 30_000 }, async () => {
+  const finishedTurn = [user('Fix the bug.'), text('Looking.'), tool('Read'), tool('Edit'), text('Fixed.')];
+  const rowsShown: boolean[] = [];
+  const onActivityToggled = vi.fn(() => { rowsShown.push(document.body.textContent?.includes('Looking.') ?? false); });
+  const view = render(pane(finishedTurn, false, 1000, onActivityToggled));
+  const group = view.container.querySelector<HTMLDetailsElement>('details.chat-message');
+  assert.ok(group);
+  assert.equal(onActivityToggled.mock.calls.length, 0);
+
+  group.open = true;
+  await waitFor(() => assert.deepEqual(onActivityToggled.mock.calls, [[true]]));
+  group.open = false;
+  await waitFor(() => assert.deepEqual(onActivityToggled.mock.calls, [[true], [false]]));
+  assert.deepEqual(rowsShown, [true, false]);
 });

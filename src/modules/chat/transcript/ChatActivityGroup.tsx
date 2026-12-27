@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -7,14 +7,22 @@ import type { ChatMessage } from '@/shared/types';
 
 type ChatActivityGroupProps = {
   steps: ChatMessage[];
+  /** Called after the rows are mounted or removed, when the new height can be measured. */
+  onToggled?: (isOpen: boolean) => void;
   renderSteps: () => ReactNode;
 };
 
 /** Used by the chat transcript to disclose a run of intermediate agent steps. */
-export function ChatActivityGroup({ steps, renderSteps }: ChatActivityGroupProps) {
+export function ChatActivityGroup({ steps, onToggled, renderSteps }: ChatActivityGroupProps) {
   const { t } = useTranslation('chat');
   // Mount the actual rows only once the reader or a transcript jump opens the group.
   const [isOpen, setIsOpen] = useState(false);
+  const reportedOpenRef = useRef(false);
+  useLayoutEffect(() => {
+    if (reportedOpenRef.current === isOpen) return;
+    reportedOpenRef.current = isOpen;
+    onToggled?.(isOpen);
+  }, [isOpen, onToggled]);
 
   return (
     <details className="chat-message px-3 sm:px-0" onToggle={event => setIsOpen(event.currentTarget.open)}>

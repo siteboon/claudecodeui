@@ -137,6 +137,7 @@ function ChatInterface({
     loadEarlierMessages,
     revealMessage,
     revealQuoteSource,
+    handleActivityToggled,
     loadAllMessages,
     loadFullTranscript,
     allMessagesLoaded,
@@ -657,6 +658,7 @@ function ChatInterface({
               visibleMessages={visibleMessages}
               loadEarlierMessages={loadEarlierMessages}
               revealMessage={revealMessage}
+              onActivityToggled={handleActivityToggled}
               backgroundTasks={sessionActivity?.tasks}
               sendMessage={sendMessage}
               loadAllMessages={loadAllMessages}
