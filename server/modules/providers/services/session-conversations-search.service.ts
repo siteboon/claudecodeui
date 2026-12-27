@@ -1,6 +1,5 @@
 import fsSync from 'node:fs';
 import path from 'node:path';
-import readline from 'node:readline';
 
 import { spawn } from 'cross-spawn';
 import { rgPath } from '@vscode/ripgrep';
@@ -10,6 +9,7 @@ import {
   isClaudeNonTurnMessageRow,
   isCompressedCodexRollout,
   openCodexRolloutStream,
+  readNewlineDelimitedLines,
   stripAnsiSequences,
 } from '@/shared/utils.js';
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
@@ -900,10 +900,7 @@ async function parseClaudeSessionMatches(
     let currentSessionId: string | null = null;
 
     try {
-      const fileStream = fsSync.createReadStream(session.jsonl_path);
-      const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
-
-      for await (const line of rl) {
+      for await (const line of readNewlineDelimitedLines(fsSync.createReadStream(session.jsonl_path))) {
         if (runtime.totalMatches >= runtime.limit || runtime.isAborted()) {
           break;
         }
@@ -1035,9 +1032,7 @@ async function parseCodexSessionMatches(
   const fileStream = openCodexRolloutStream(session.jsonl_path);
 
   try {
-    const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
-
-    for await (const line of rl) {
+    for await (const line of readNewlineDelimitedLines(fileStream)) {
       if (runtime.totalMatches >= runtime.limit || runtime.isAborted()) {
         break;
       }

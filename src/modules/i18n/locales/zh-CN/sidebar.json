@@ -160,6 +160,10 @@
     "runningPlaceholder": "搜索正在运行的会话..."
   },
   "recent": {
+    "newSession": "新建会话",
+    "newSessionIn": "在 {{project}} 中新建会话",
+    "newSessionChooseProject": "在其他项目中新建会话",
+    "newSessionAllProjects": "所有项目",
     "title": "最近对话",
     "emptyTitle": "暂无对话",
     "emptyDescription": "最近更新的对话会显示在这里。",

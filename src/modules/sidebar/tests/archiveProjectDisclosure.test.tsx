@@ -27,6 +27,7 @@ test('archive disclosures hide only their own sessions and keep workspace restor
     isMobile: false,
     isLoading: false,
     projects: [],
+    sortedProjects: [],
     runningSessionsCount: 0,
     archivedProjects: [
       {
@@ -63,6 +64,7 @@ test('archive disclosures hide only their own sessions and keep workspace restor
     isRecentConversationsLoading: false,
     isLoadingMoreRecentConversations: false,
     recentConversationsError: false,
+    hasRecentConversationsSettled: true,
     searchFilter: '',
     onSearchFilterChange: noop,
     onClearSearchFilter: noop,
