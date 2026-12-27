@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { access, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -73,10 +74,15 @@ async function writeRollout(id: string, rows: Row[] = turn('turn-a', `prompt of 
   return filePath;
 }
 
+/** Node 22.0 to 22.14 has no Zstandard, so the tests that read a compressed rollout cannot run there. */
+const needsZstd = {
+  skip: typeof zlib.zstdCompressSync !== 'function' && 'Zstandard needs Node 22.15 or later',
+};
+
 /** Replaces a rollout with its compressed form the way Codex does, keeping its modification time. */
-async function compress(filePath: string): Promise<string> {
+async function compress(filePath: string, content?: string): Promise<string> {
   const compressedPath = `${filePath}.zst`;
-  await writeFile(compressedPath, zlib.zstdCompressSync(await readFile(filePath)));
+  await writeFile(compressedPath, content ?? zlib.zstdCompressSync(await readFile(filePath)));
   await utimes(compressedPath, WEEK_OLD, WEEK_OLD);
   await rm(filePath);
   return compressedPath;
@@ -96,7 +102,7 @@ async function exists(filePath: string): Promise<boolean> {
   return access(filePath).then(() => true, () => false);
 }
 
-test('a session keeps its row when Codex compresses its rollout and when it restores it', async () => {
+test('a session keeps its row when Codex compresses its rollout and when it restores it', needsZstd, async () => {
   const plainPath = await writeRollout('kept');
   sessionsDb.createAppSession('app-kept', 'codex', PROJECT_PATH, 'My name');
   sessionsDb.assignProviderSessionId('app-kept', 'kept');
@@ -110,17 +116,20 @@ test('a session keeps its row when Codex compresses its rollout and when it rest
   assert.equal((await synchronize()).prunedOrphans, 0);
   assert.deepEqual(sessionsDb.getSessionById('app-kept'), { ...before, jsonl_path: compressedPath });
 
-  // Resuming the thread turns it back into a plain file.
+  // Resuming the thread turns it back into a plain file, with the same modification time.
   await writeFile(plainPath, content);
+  await utimes(plainPath, WEEK_OLD, WEEK_OLD);
   await rm(compressedPath);
   assert.equal((await synchronize()).prunedOrphans, 0);
-  assert.equal(sessionsDb.getSessionById('app-kept')?.jsonl_path, plainPath);
+  assert.deepEqual(sessionsDb.getSessionById('app-kept'), before);
+  await sessionSynchronizerService.synchronizeProviderFile('codex', plainPath);
+  assert.deepEqual(sessionsDb.getSessionById('app-kept'), before);
 
   await rm(plainPath);
   assert.equal((await synchronize()).prunedOrphans, 1, 'a rollout gone in both forms is still pruned');
 });
 
-test('the watcher path points an archived session at the compressed rollout without restoring it', async () => {
+test('the watcher path points an archived session at the compressed rollout without restoring it', needsZstd, async () => {
   const plainPath = await writeRollout('watched');
   sessionsDb.createSession('watched', 'codex', PROJECT_PATH, 'Watched', undefined, '2026-01-01T00:00:00.000Z', plainPath);
   sessionsDb.updateSessionIsArchived('watched', true);
@@ -133,7 +142,7 @@ test('the watcher path points an archived session at the compressed rollout with
   assert.deepEqual(sessionsDb.getSessionById('watched'), { ...before, jsonl_path: compressedPath });
 });
 
-test('compressed rollouts without a row are indexed even when they are older than the last scan', async () => {
+test('compressed rollouts without a row are indexed even when they are older than the last scan', needsZstd, async () => {
   const compressedPath = await writeCompressedRollout('lost');
   await writeCompressedRollout('agent', [], { thread_source: 'subagent' });
   await writeCompressedRollout('superseded');
@@ -151,7 +160,7 @@ test('compressed rollouts without a row are indexed even when they are older tha
   assert.equal((await sessionSynchronizerService.synchronizeProviderFile('codex', added)).sessionId, 'added');
 });
 
-test('a rollout present in both forms is one session on the plain file', async () => {
+test('a rollout present in both forms is one session on the plain file', needsZstd, async () => {
   const plainPath = await writeRollout('both');
   const compressedPath = `${plainPath}.zst`;
   await writeFile(compressedPath, zlib.zstdCompressSync(await readFile(plainPath)));
@@ -162,7 +171,7 @@ test('a rollout present in both forms is one session on the plain file', async (
   assert.deepEqual(sessionsDb.getAllSessions().map((session) => session.jsonl_path), [plainPath]);
 });
 
-test('history, edit anchors, token usage and search read a compressed rollout like a plain one', async () => {
+test('history, edit anchors, token usage and search read a compressed rollout like a plain one', needsZstd, async () => {
   // Larger than the 4 MB tail the token usage lookup reads.
   const filler = { type: 'event_msg', payload: { type: 'agent_reasoning_section_break', text: 'x'.repeat(5 * 1024 * 1024) } };
   const plainPath = await writeRollout('read', [
@@ -192,14 +201,14 @@ test('history, edit anchors, token usage and search read a compressed rollout li
   assert.deepEqual(await read(), plain, 'after the scan');
 });
 
-test('token usage falls back to the whole compressed rollout when its tail has none', async () => {
+test('token usage falls back to the whole compressed rollout when its tail has none', needsZstd, async () => {
   const filler = { type: 'event_msg', payload: { type: 'other', text: 'x'.repeat(1024 * 1024) } };
   await writeCompressedRollout('early-usage', [...turn('turn-a', 'hello'), ...Array.from({ length: 6 }, () => filler)]);
   await synchronize();
   assert.equal((await providerTokenUsageService.getSessionTokenUsage('early-usage')).used, 14);
 });
 
-test('a fork reads its compressed source up to the uncompressed offset', async () => {
+test('a fork reads its compressed source up to the uncompressed offset', needsZstd, async () => {
   const source = await writeRollout('source', turn('turn-a', '한글 원본'));
   const { size } = await stat(source);
   await writeFile(source, encode(turn('turn-later', 'must stay on the source')), { flag: 'a' });
@@ -217,9 +226,12 @@ test('a fork reads its compressed source up to the uncompressed offset', async (
 
   sessionsDb.deleteSessionById('source');
   assert.deepEqual(await contents(), ['한글 원본', 'answer: 한글 원본'], 'found on disk without a row');
+
+  await writeFile(`${source}.zst`, 'not zstd');
+  await assert.rejects(provider.fetchHistory('fork'), { code: 'CODEX_HISTORY_SOURCE_INVALID' });
 });
 
-test('a spawned agent is read from its compressed rollout, and a damaged one leaves the parent readable', async () => {
+test('a spawned agent is read from its compressed rollout, and a damaged one leaves the parent readable', needsZstd, async () => {
   await writeRollout('parent', [
     { type: 'response_item', payload: { type: 'function_call', name: 'spawn_agent', call_id: 'spawn-1', arguments: '{}' } },
     { type: 'event_msg', payload: { type: 'sub_agent_activity', kind: 'started', event_id: 'spawn-1',
@@ -240,7 +252,7 @@ test('a spawned agent is read from its compressed rollout, and a damaged one lea
   assert.equal((await readTask())?.subagent?.name, 'helper');
 });
 
-test('damaged compressed rollouts do not stop the scan, a search or the server', async () => {
+test('damaged compressed rollouts do not stop the scan, a search or the server', needsZstd, async () => {
   const whole = await readFile(await writeCompressedRollout('damaged',
     Array.from({ length: 2000 }, (_, index) => turn(`turn-${index}`, `needle ${Math.random()}`)).flat()));
   const damagedPath = path.join(SESSIONS_DIRECTORY, 'rollout-2026-10-08T14-00-00-damaged.jsonl.zst');
@@ -259,26 +271,43 @@ test('damaged compressed rollouts do not stop the scan, a search or the server',
   assert.ok(results[0].sessions.some((session) => session.sessionId === 'healthy'));
 });
 
+test('matches in a damaged compressed rollout do not count towards the search limit', needsZstd, async () => {
+  const damagedPath = await writeCompressedRollout('cut', [
+    { type: 'event_msg', payload: { type: 'user_message', message: 'needle' } },
+    { type: 'event_msg', payload: { type: 'other', text: randomBytes(1024 * 1024).toString('hex') } },
+  ]);
+  const whole = await readFile(damagedPath);
+  await writeFile(damagedPath, whole.subarray(0, whole.length / 2));
+  await writeCompressedRollout('intact', turn('turn-a', 'needle'));
+  await synchronize();
+  // Projects list their latest session first, so the damaged one is read first.
+  sessionsDb.createSession('cut', 'codex', PROJECT_PATH, undefined, undefined, '2026-11-01T00:00:00.000Z', damagedPath);
+
+  const { results, totalMatches } = await searchConversations('needle', 1);
+  assert.deepEqual(results.flatMap((project) => project.sessions).map((session) => session.sessionId), ['intact']);
+  assert.equal(totalMatches, 1);
+});
+
 test('a Node version without Zstandard keeps the session and reports why it cannot be read', async () => {
   const plainPath = await writeRollout('old-node');
   await synchronize();
-  const compressedPath = await compress(plainPath);
+  const compressedPath = await compress(plainPath, 'never decompressed');
 
-  const zstd = Object.getOwnPropertyDescriptor(zlib, 'createZstdDecompress') as PropertyDescriptor;
-  Object.defineProperty(zlib, 'createZstdDecompress', { ...zstd, value: undefined });
+  const zstd = Object.getOwnPropertyDescriptor(zlib, 'createZstdDecompress');
+  if (zstd) Object.defineProperty(zlib, 'createZstdDecompress', { ...zstd, value: undefined });
   try {
-    await writeRollout('unread').then(compress);
+    await compress(await writeRollout('unread'), 'never decompressed');
     assert.equal((await synchronize()).prunedOrphans, 0);
     assert.equal(sessionsDb.getSessionById('old-node')?.jsonl_path, compressedPath);
     await assert.rejects(new CodexSessionsProvider().fetchHistory('old-node'), {
       code: 'CODEX_HISTORY_SOURCE_UNSUPPORTED',
     });
   } finally {
-    Object.defineProperty(zlib, 'createZstdDecompress', zstd);
+    if (zstd) Object.defineProperty(zlib, 'createZstdDecompress', zstd);
   }
 });
 
-test('deleting a session or its project removes a rollout compressed since the last scan', async () => {
+test('deleting a session or its project removes a rollout compressed since the last scan', needsZstd, async () => {
   const first = await writeRollout('delete-session');
   const second = await writeRollout('delete-project');
   await synchronize();

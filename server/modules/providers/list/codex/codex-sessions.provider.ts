@@ -190,13 +190,20 @@ async function findCodexHistorySource(filePath: string, threadId: string): Promi
  */
 async function* readCodexRolloutPrefix(filePath: string, byteLength: number): AsyncGenerator<Buffer> {
   let remaining = byteLength;
-  for await (const chunk of openCodexRolloutStream(filePath) as AsyncIterable<Buffer>) {
-    if (chunk.length >= remaining) {
-      yield chunk.subarray(0, remaining);
-      return;
+  try {
+    for await (const chunk of openCodexRolloutStream(filePath) as AsyncIterable<Buffer>) {
+      if (chunk.length >= remaining) {
+        yield chunk.subarray(0, remaining);
+        return;
+      }
+      remaining -= chunk.length;
+      yield chunk;
     }
-    remaining -= chunk.length;
-    yield chunk;
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    throw new AppError('The source transcript referenced by this Codex fork cannot be read.', {
+      code: 'CODEX_HISTORY_SOURCE_INVALID', statusCode: 502,
+    });
   }
   throw new AppError('The source transcript is shorter than the Codex fork snapshot.', {
     code: 'CODEX_HISTORY_SOURCE_INVALID', statusCode: 502,

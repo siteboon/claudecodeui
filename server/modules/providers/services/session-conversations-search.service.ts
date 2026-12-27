@@ -1118,6 +1118,8 @@ async function parseCodexSessionMatches(
       });
     }
   } catch {
+    // Matches read before the damage are dropped, so they must not use up the limit.
+    runtime.totalMatches -= matches.length;
     return null;
   } finally {
     // The loop stops early at the match limit. Left open, a damaged rollout
