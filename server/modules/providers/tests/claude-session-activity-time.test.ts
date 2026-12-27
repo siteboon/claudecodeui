@@ -112,3 +112,25 @@ test('a transcript without a dated turn keeps the time the file was last written
     assert.equal(updatedAt(), IDLE_WRITE_AT.toISOString());
   });
 });
+
+test('only the end of a long transcript is read: a last turn before it leaves the file time', { concurrency: false }, async () => {
+  // More than the 512 KiB that are read, as one session left open for weeks.
+  const idleRow = row({ type: 'last-prompt', lastPrompt: 'x'.repeat(1_000) });
+  const longIdleTail = idleRow.repeat(600);
+  assert.ok(longIdleTail.length > 512 * 1024);
+
+  // The last turn is out of reach, so the session is dated as it was before.
+  await withTranscript(CONVERSATION + longIdleTail, async ({ transcriptPath, synchronizer }) => {
+    await utimes(transcriptPath, IDLE_WRITE_AT, IDLE_WRITE_AT);
+    await synchronizer.synchronizeFile(transcriptPath);
+    assert.equal(updatedAt(), IDLE_WRITE_AT.toISOString());
+  });
+
+  // As long a file, with the last turn near its end: found, although the read
+  // starts in the middle of a row.
+  await withTranscript(longIdleTail + CONVERSATION + IDLE_ROWS, async ({ transcriptPath, synchronizer }) => {
+    await utimes(transcriptPath, IDLE_WRITE_AT, IDLE_WRITE_AT);
+    await synchronizer.synchronizeFile(transcriptPath);
+    assert.equal(updatedAt(), LAST_TURN_AT);
+  });
+});
