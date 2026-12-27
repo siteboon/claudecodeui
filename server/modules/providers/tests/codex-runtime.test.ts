@@ -9,7 +9,7 @@ import { codexRuntime } from '@/modules/providers/list/codex/codex-runtime.provi
 import type { ProviderRuntimeContext } from '@/shared/index.js';
 
 for (const resumed of [false, true]) {
-  for (const permissionMode of [undefined, 'default', 'unknown', 'acceptEdits', 'bypassPermissions']) {
+  for (const permissionMode of [undefined, 'default', 'unknown', 'auto', 'acceptEdits', 'bypassPermissions']) {
     test(`Codex ${resumed ? 'resumes' : 'starts'} with supported permissions (${permissionMode ?? 'omitted'})`, async (t) => {
       let capturedOptions: ThreadOptions | undefined;
       let capturedPrompt: unknown;
@@ -49,6 +49,10 @@ for (const resumed of [false, true]) {
 
       assert.equal(start.mock.callCount(), resumed ? 0 : 1);
       assert.equal(resume.mock.callCount(), resumed ? 1 : 0);
+      // The reviewer belongs to the SDK client, while the sandbox and policy belong to the thread.
+      const client = (resumed ? resume : start).mock.calls[0].this;
+      assert.ok(client instanceof Codex);
+      assert.equal(client['options'].config?.approvals_reviewer, permissionMode === 'auto' ? 'auto_review' : undefined);
       assert.equal(capturedPrompt, 'hey there');
       assert.equal(capturedOptions?.sandboxMode, permissionMode === 'bypassPermissions' ? 'danger-full-access' : 'workspace-write');
       assert.equal(capturedOptions?.approvalPolicy, permissionMode === 'acceptEdits' || permissionMode === 'bypassPermissions' ? 'never' : 'on-request');

@@ -18,13 +18,13 @@ const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode'];
  *     session's tab, as in a chat turn); `plan` only plans;
  *   - codex: `acceptEdits` runs in the `workspace-write` sandbox without approval requests. Codex `default` is not
  *     offered: the Codex runtime cannot surface approval requests (see mapPermissionModeToCodexOptions), so a
- *     request for approval could never be answered;
+ *     request for approval could never be answered. `auto` delegates eligible requests to the Codex reviewer.
  *   - opencode: `default` asks in the session's tab;
  *   - cursor: its CLI cannot ask, so bypass is the only mode.
  */
 export const AGENT_PERMISSION_MODES: Readonly<Record<string, readonly string[]>> = {
   claude: ['bypassPermissions', 'default', 'acceptEdits', 'plan'],
-  codex: ['bypassPermissions', 'acceptEdits'],
+  codex: ['bypassPermissions', 'acceptEdits', 'auto'],
   opencode: ['bypassPermissions', 'default'],
   cursor: ['bypassPermissions'],
 };
@@ -686,7 +686,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    * @param {string} permissionMode - (Optional) How the run's tool calls are approved. Default: "bypassPermissions".
    *                                   Allowed per provider (see GET /api/agent/capabilities):
    *                                   claude: bypassPermissions | default | acceptEdits | plan
-   *                                   codex: bypassPermissions | acceptEdits (workspace-write sandbox, never asks)
+   *                                   codex: bypassPermissions | acceptEdits | auto (automatic review in the workspace sandbox)
    *                                   opencode: bypassPermissions | default;  cursor: bypassPermissions
    *                                   Claude default/acceptEdits and OpenCode default show approval requests in
    *                                   the session's tab.
