@@ -1,10 +1,13 @@
 import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
+import path from 'node:path';
 import readline from 'node:readline';
 
 import { createCodexProcessEnv, resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
+import type { BedrockRuntimeAwsChoice } from '@/shared/index.js';
 import {
   AppError,
+  resolveCodexUserConfigCommand,
   SIDE_CONVERSATION_BOUNDARY_PROMPT,
   SIDE_CONVERSATION_DEVELOPER_INSTRUCTIONS,
   SIDE_QUESTION_ANSWER_SEPARATOR,
@@ -91,14 +94,17 @@ async function withAppServer<T>(
      */
     onExit: (handler: (reason: string) => void) => () => void;
   }) => Promise<T>,
-  signal?: AbortSignal,
+  { signal, userConfigOnly }: { signal?: AbortSignal; userConfigOnly?: boolean } = {},
 ): Promise<T> {
   // Resolved through the exported object, not a module-local function, so
   // tests can replace `codexAppServer.resolveCommand` with a fake app-server
   // script the same way they already replace `forkThread`.
   const launch = codexAppServer.resolveCommand();
-  const child = spawn(launch.command, [...launch.args, 'app-server'], {
-    env: launch.env,
+  const { command, ...options } = userConfigOnly
+    ? resolveCodexUserConfigCommand(launch.command, launch.env)
+    : { command: launch.command, env: launch.env };
+  const child = spawn(command, [...launch.args, 'app-server'], {
+    ...options,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
 
@@ -260,8 +266,86 @@ async function withAppServer<T>(
   }
 }
 
-/** Used by the Codex fork, sessions and runtime providers for forks, edits and side questions, which the SDK cannot express. */
+type BedrockProviderConfig = {
+  auth?: { command: string } | null;
+  aws?: {
+    profile?: string | null;
+    region?: string | null;
+    credential_export?: { command: string } | null;
+  } | null;
+};
+
+/** Used by the Codex fork, sessions and runtime providers and the CLI's Bedrock Runtime setup command. */
 export const codexAppServer = {
+  /** Used by Codex auth on Windows to discover the system layer through the CLI's native known-folder lookup. */
+  async readSystemConfigPath(): Promise<string> {
+    return withAppServer(async ({ call }) => {
+      const { layers } = await call('config/read', { includeLayers: true }) as {
+        layers: { name: { type: string; file?: string } }[];
+      };
+      const file = layers.find((layer) => layer.name.type === 'system')?.name.file;
+      if (!file || !path.isAbsolute(file)) throw new Error('Codex did not report an absolute system config path.');
+      return file;
+    }, { userConfigOnly: true });
+  },
+
+  /** Selects the Runtime model for the CLI and pins missing AWS settings only on request. */
+  async setBedrockRuntimeModel(model: string, awsChoice?: BedrockRuntimeAwsChoice): Promise<void> {
+    await withAppServer(async ({ call }) => {
+      const { config, layers } = await call('config/read', { includeLayers: true }) as {
+        config: {
+          model_provider?: string | null;
+          model_providers?: Record<string, BedrockProviderConfig>;
+        };
+        layers: { name: { type: string }; version: string }[];
+      };
+      const user = layers.find((layer) => layer.name.type === 'user');
+      if (!user?.version) {
+        throw new Error('Codex could not identify its writable user configuration.');
+      }
+
+      const runtime = 'amazon-bedrock-runtime';
+      const edits = [
+        { keyPath: 'model_provider', value: runtime, mergeStrategy: 'replace' },
+        { keyPath: 'model', value: model, mergeStrategy: 'replace' },
+      ];
+      const target = config.model_providers?.[runtime];
+      // Codex rejects the entire aws table when Runtime has provider auth.
+      if (config.model_provider === 'amazon-bedrock' && awsChoice !== 'use-runtime' && !target?.auth) {
+        const mantle = config.model_providers?.['amazon-bedrock'];
+        // An AWS credential exporter excludes a profile and permits a Region.
+        const runtimeCredentials = target?.aws?.profile || target?.aws?.credential_export;
+
+        // expectedVersion checks only the user layer. A machine setting can
+        // appear after this read, and a user-level pin will take precedence.
+        const missing: string[] = [];
+        for (const key of ['profile', 'region'] as const) {
+          const value = mantle?.aws?.[key];
+          const configured = key === 'profile' ? runtimeCredentials : target?.aws?.region;
+          if (!value || configured) continue;
+          if (awsChoice === 'pin-mantle') {
+            edits.push({ keyPath: `model_providers.${runtime}.aws.${key}`, value, mergeStrategy: 'replace' });
+          } else {
+            missing.push(key);
+          }
+        }
+        if (missing.length) {
+          throw new Error(
+            `Runtime is missing ${missing.join(' and ')} configured in Mantle. Append --pin-mantle-aws after the model ID `
+            + 'to pin fields missing at read time in your user config, overriding concurrent and later machine changes. '
+            + 'Append --use-runtime-aws to use Runtime settings and AWS defaults.',
+          );
+        }
+      }
+      const result = await call('config/batchWrite', { expectedVersion: user.version, edits }) as {
+        status: string; overriddenMetadata?: { message: string };
+      };
+      if (result.status !== 'ok') {
+        throw new Error(result.overriddenMetadata?.message ?? 'Codex could not make Bedrock Runtime the active user configuration.');
+      }
+    }, { userConfigOnly: true });
+  },
+
   /**
    * Resolves how to start the Codex that chats run, without its `app-server`
    * argument. That is never older than the bundled `@openai/codex`, the
@@ -647,7 +731,7 @@ export const codexAppServer = {
           settle(() => reject(error));
         });
       });
-    }, input.signal).catch((error: unknown) => {
+    }, { signal: input.signal }).catch((error: unknown) => {
       // A dismiss during `initialize` surfaces as the killed child's exit;
       // report it as the abort it was.
       throw input.signal.aborted ? abortedError() : error;

@@ -27,6 +27,9 @@
     "computer": "Computer"
   },
   "status": {
+    "configured": "Configurato",
+    "bedrockAccessUnverified": "{{provider}} (accesso ad AWS non verificato)",
+    "unknown": "Sconosciuto",
     "loading": "Caricamento...",
     "success": "Completato",
     "error": "Errore",

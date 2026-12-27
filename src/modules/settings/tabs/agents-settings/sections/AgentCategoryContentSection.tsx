@@ -8,6 +8,7 @@ type AgentCategoryContentSectionProps = {
   selectedAgent: AgentProvider;
   selectedCategory: AgentCategory;
   agentContextById: AgentContextByProvider;
+  onRetry: () => void;
   claudePermissions: ClaudePermissionsState;
   onClaudePermissionsChange: (value: ClaudePermissionsState) => void;
   cursorPermissions: CursorPermissionsState;
@@ -22,6 +23,7 @@ export default function AgentCategoryContentSection({
   selectedAgent,
   selectedCategory,
   agentContextById,
+  onRetry,
   claudePermissions,
   onClaudePermissionsChange,
   cursorPermissions,
@@ -37,6 +39,7 @@ export default function AgentCategoryContentSection({
           agent={selectedAgent}
           authStatus={agentContextById[selectedAgent].authStatus}
           onLogin={agentContextById[selectedAgent].onLogin}
+          onRetry={onRetry}
         />
       )}
 

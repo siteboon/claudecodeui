@@ -288,12 +288,14 @@ async function queryCodex(
 
   const workingDirectory = cwd || projectPath || process.cwd();
   const { sandboxMode, approvalPolicy } = mapPermissionModeToCodexOptions(permissionMode);
-  const catalog = await context.getProviderModels();
-  const selectedModel = catalog.OPTIONS.find((option) => option.value === resolvedModel) || null;
-  const allowedEfforts = selectedModel?.effort?.values?.map((value) => value.value) || [];
-  const resolvedEffort = typeof effort === 'string' && effort !== 'default' && allowedEfforts.includes(effort)
-    ? effort as ModelReasoningEffort
-    : undefined;
+  let resolvedEffort: ModelReasoningEffort | undefined;
+  if (typeof effort === 'string' && effort !== 'default') {
+    const catalog = await context.getProviderModels();
+    const selectedModel = catalog.OPTIONS.find((option) => option.value === resolvedModel);
+    if (selectedModel?.effort?.values?.some((option) => option.value === effort)) {
+      resolvedEffort = effort as ModelReasoningEffort;
+    }
+  }
 
   let codex: Codex;
   let thread: Thread;

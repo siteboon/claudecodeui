@@ -89,6 +89,14 @@ export type ProviderModelOption = {
 };
 
 /**
+ * The CLI passes this choice to the Codex provider when switching from Mantle.
+ * `use-runtime` inherits Runtime's AWS settings. `pin-mantle` writes user
+ * overrides for the Mantle profile or Region missing from the Runtime snapshot.
+ * An omitted choice requires user input whenever either value would be copied.
+ */
+export type BedrockRuntimeAwsChoice = 'pin-mantle' | 'use-runtime';
+
+/**
  * Where a provider CLI that runs on Amazon Bedrock sends its requests, as far
  * as the CLI's own configuration says. A provider's auth adapter reads it, its
  * models adapter hands it to the Bedrock models service, and the service fills
@@ -116,10 +124,11 @@ export type BedrockTarget = {
   environment?: Record<string, string>;
   /**
    * `bearer` when the CLI authenticates with the Bedrock API key in
-   * `AWS_BEARER_TOKEN_BEDROCK`, by its own precedence over the AWS profile.
-   * The list calls then send the key as a bearer token.
+   * `AWS_BEARER_TOKEN_BEDROCK`. `command` means Codex obtains credentials from
+   * `auth.command` or `aws.credential_export.command`. Only the CLI's local
+   * model catalog can be shown for that source. The command stays in Codex's config.
    */
-  authentication?: 'bearer';
+  authentication?: 'bearer' | 'command';
 };
 
 /**
@@ -1207,6 +1216,12 @@ export type ProviderAuthStatus = {
    */
   installedVersion: string | null;
   authenticated: boolean;
+  /**
+   * Codex reports `configured` when Bedrock is selected and AWS access is unverified.
+   * A failed provider lookup reports `unknown` with an error. Both states have
+   * `authenticated: false` and use no CLI login action. Other statuses omit the field.
+   */
+  configurationStatus?: 'configured' | 'unknown';
   email: string | null;
   method: string | null;
   error?: string;

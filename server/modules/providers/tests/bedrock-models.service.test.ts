@@ -629,6 +629,36 @@ test('a target that authenticates with a Bedrock API key sends it as a bearer to
   );
 });
 
+test('a Codex credential command reads the local profile Region without resolving credentials or contacting AWS', async () => {
+  let resolutions = 0;
+  await withService({
+    env: { AWS_PROFILE: 'review', AWS_BEARER_TOKEN_BEDROCK: 'unrelated-token' },
+    config: '[profile review]\nregion = eu-west-3\n',
+    resolveProfileCredentials: async () => {
+      resolutions++;
+      throw new Error('Unexpected AWS credential lookup');
+    },
+  }, async ({ service, requests, values }) => {
+    const result = await service.loadCatalog({
+      provider: 'codex',
+      target: { endpoint: 'runtime', authentication: 'command' },
+      build: async (bedrock) => {
+        await assert.rejects(bedrock.listInferenceProfiles(), /credential command/);
+        return { options: [OPTION] };
+      },
+    });
+    assert.equal(resolutions, 0);
+    assert.deepEqual(requests, []);
+    assert.deepEqual(result.options, [OPTION]);
+    assert.equal(result.source.region, 'eu-west-3');
+    assert.equal(result.source.refreshedAt, null);
+    assert.match(result.source.error ?? '', /unverified/);
+    const stored = values.get('provider_models_bedrock:codex') ?? '';
+    assert.equal(JSON.parse(stored).key, 'cli|runtime|eu-west-3');
+    assert.doesNotMatch(stored, /review|unrelated-token/);
+  });
+});
+
 test('the AWS variables of a target apply over the service environment, for keys and Region alike', async () => {
   await withService(
     {

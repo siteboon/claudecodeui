@@ -27,6 +27,9 @@
     "computer": "電腦"
   },
   "status": {
+    "configured": "已設定",
+    "bedrockAccessUnverified": "{{provider}}（AWS 存取權限尚未驗證）",
+    "unknown": "未知",
     "loading": "載入中...",
     "success": "成功",
     "error": "錯誤",

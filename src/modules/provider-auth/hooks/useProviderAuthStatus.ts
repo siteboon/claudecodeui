@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
 import type {
@@ -19,6 +19,7 @@ const createInitialProviderAuthStatusMap = (loading = true): ProviderAuthStatusM
 
 type ProviderAuthStatusPayload = {
   authenticated?: boolean;
+  configurationStatus?: ProviderAuthStatus['configurationStatus'];
   email?: string | null;
   method?: string | null;
   error?: string | null;
@@ -43,6 +44,7 @@ const toProviderAuthStatus = (
   fallbackError: string | null = null,
 ): ProviderAuthStatus => ({
   authenticated: Boolean(payload.authenticated),
+  ...(payload.configurationStatus ? { configurationStatus: payload.configurationStatus } : {}),
   email: payload.email ?? null,
   method: payload.method ?? null,
   error: payload.error ?? fallbackError,
@@ -60,12 +62,37 @@ type UseProviderAuthStatusOptions = {
   initialLoading?: boolean;
 };
 
+async function readProviderAuthStatus(provider: LLMProvider): Promise<ProviderAuthStatus> {
+  let error = FALLBACK_STATUS_ERROR;
+  try {
+    const response = await api.providers.authStatus(provider);
+    if (response.ok) {
+      const payload = (await response.json()) as ProviderAuthStatusApiResponse;
+      return toProviderAuthStatus(payload.data);
+    }
+  } catch (caughtError) {
+    console.error(`Error checking ${provider} auth status:`, caughtError);
+    error = toErrorMessage(caughtError);
+  }
+  return {
+    authenticated: false,
+    ...(provider === 'codex' ? { configurationStatus: 'unknown' } : {}),
+    email: null,
+    method: null,
+    loading: false,
+    error,
+  };
+}
+
+/** Used by onboarding and settings to read each provider's CLI and account status. */
 export function useProviderAuthStatus(
   { initialLoading = true }: UseProviderAuthStatusOptions = {},
 ) {
   const [providerAuthStatus, setProviderAuthStatus] = useState<ProviderAuthStatusMap>(() => (
     createInitialProviderAuthStatusMap(initialLoading)
   ));
+  // A login refresh can start while a Retry is pending. All callers should observe the newest check for their provider.
+  const latestChecks = useRef<Partial<Record<LLMProvider, Promise<ProviderAuthStatus>>>>({});
 
   const setProviderLoading = useCallback((provider: LLMProvider) => {
     setProviderAuthStatus((previous) => ({
@@ -85,40 +112,16 @@ export function useProviderAuthStatus(
     }));
   }, []);
 
-  const checkProviderAuthStatus = useCallback(async (provider: LLMProvider): Promise<ProviderAuthStatus> => {
+  const checkProviderAuthStatus = useCallback((provider: LLMProvider): Promise<ProviderAuthStatus> => {
     setProviderLoading(provider);
-
-    try {
-      const response = await api.providers.authStatus(provider);
-
-      if (!response.ok) {
-        const status: ProviderAuthStatus = {
-          authenticated: false,
-          email: null,
-          method: null,
-          loading: false,
-          error: FALLBACK_STATUS_ERROR,
-        };
-        setProviderStatus(provider, status);
-        return status;
-      }
-
-      const payload = (await response.json()) as ProviderAuthStatusApiResponse;
-      const status = toProviderAuthStatus(payload.data);
+    const check: Promise<ProviderAuthStatus> = readProviderAuthStatus(provider).then((status) => {
+      const latest = latestChecks.current[provider];
+      if (latest && latest !== check) return latest;
       setProviderStatus(provider, status);
       return status;
-    } catch (caughtError) {
-      console.error(`Error checking ${provider} auth status:`, caughtError);
-      const status: ProviderAuthStatus = {
-        authenticated: false,
-        email: null,
-        method: null,
-        loading: false,
-        error: toErrorMessage(caughtError),
-      };
-      setProviderStatus(provider, status);
-      return status;
-    }
+    });
+    latestChecks.current[provider] = check;
+    return check;
   }, [setProviderLoading, setProviderStatus]);
 
   const refreshProviderAuthStatuses = useCallback(async (providers: LLMProvider[] = CLI_PROVIDERS) => {

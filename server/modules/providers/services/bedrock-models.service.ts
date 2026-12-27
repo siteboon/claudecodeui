@@ -77,6 +77,8 @@ type BedrockModelsServiceDependencies = {
 };
 
 const BEDROCK_REQUEST_TIMEOUT_MS = 20_000;
+const CODEX_COMMAND_CATALOG_MESSAGE =
+  'Bedrock model availability is unverified because Codex uses a credential command. Only the local Codex CLI catalog is available.';
 
 // Claude Code gives up on the AWS credential chain after the same 60 seconds.
 // A `credential_process` helper the SDK runs has no timeout of its own.
@@ -174,6 +176,7 @@ const parseStoredCatalog = (raw: string | null): StoredBedrockCatalog | null => 
  * Every other read answers from the stored copy. The adapters call this on
  * each catalog read, and a read must not wait on AWS.
  *
+ * A Codex credential command limits discovery to the CLI's local catalog.
  * A target that authenticates with a Bedrock API key sends it as a bearer
  * token. Every other request is signed with Signature Version 4. With no
  * profile named, the keys in the environment sign. A named profile, or
@@ -357,6 +360,9 @@ export const createBedrockModelsService = (dependencies: BedrockModelsServiceDep
   ): BedrockListing => {
     let auth: Promise<BedrockAuth> | null = null;
     const get = async (request: Parameters<typeof getBedrockJson>[0]) => {
+      if (target.authentication === 'command') {
+        throw new Error(CODEX_COMMAND_CATALOG_MESSAGE);
+      }
       auth ??= bearerToken
         ? Promise.resolve({ kind: 'bearer', token: bearerToken })
         : readCredentials(target, awsEnv, profile).then((credentials) => ({ kind: 'sigv4', credentials }));
@@ -460,6 +466,7 @@ export const createBedrockModelsService = (dependencies: BedrockModelsServiceDep
     request: BedrockCatalogRequest,
   ): Promise<{ options: ProviderModelOption[] | null; source: ProviderModelsBedrockSource }> => {
     const { provider, target } = request;
+    const cliOnly = target.authentication === 'command';
     const awsEnv: NodeJS.ProcessEnv = { ...env, ...target.environment };
     const bearerToken = target.authentication === 'bearer'
       ? readOptionalString(awsEnv.AWS_BEARER_TOKEN_BEDROCK)
@@ -470,8 +477,11 @@ export const createBedrockModelsService = (dependencies: BedrockModelsServiceDep
       ?? readRegion(awsEnv.AWS_DEFAULT_REGION)
       ?? await readProfileRegion(awsEnv, profile)
       ?? 'us-east-1';
-    // The key names the credential source, never the credential itself.
-    const key = `${target.endpoint}|${region}|${bearerToken ? 'api-key' : profile}`;
+    // A CLI-only catalog is independent of the account. Its prefix keeps it
+    // separate from every signed or bearer listing, including older cache entries.
+    const key = cliOnly
+      ? `cli|${target.endpoint}|${region}`
+      : `${target.endpoint}|${region}|${bearerToken ? 'api-key' : profile}`;
     latestKeys.set(provider, key);
 
     const stored = parseStoredCatalog(settings.get(bedrockCatalogConfigKey(provider)));
@@ -488,16 +498,18 @@ export const createBedrockModelsService = (dependencies: BedrockModelsServiceDep
         try {
           const built = await request.build(createListing(target, awsEnv, profile, region, bearerToken));
           if (built.options.length === 0) {
+            if (cliOnly) throw new Error('The Codex CLI lists no models for this Bedrock provider.');
             throw new Error(`Amazon Bedrock lists no ${provider} model in ${region}.`);
           }
           // Options Bedrock could not confirm replace only options it never
           // confirmed. A confirmed listing stays, with its time.
-          const confirmed = built.error && current?.refreshedAt && current.options ? current.options : null;
+          const error = built.error ?? (cliOnly ? CODEX_COMMAND_CATALOG_MESSAGE : undefined);
+          const confirmed = error && current?.refreshedAt && current.options ? current.options : null;
           next = {
             key,
-            refreshedAt: built.error ? current?.refreshedAt ?? null : now().toISOString(),
+            refreshedAt: error ? current?.refreshedAt ?? null : now().toISOString(),
             options: confirmed ?? built.options,
-            ...(built.error ? { error: built.error } : {}),
+            ...(error ? { error } : {}),
           };
         } catch (error) {
           next = {

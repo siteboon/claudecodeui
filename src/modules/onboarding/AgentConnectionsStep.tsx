@@ -6,6 +6,7 @@ import AgentConnectionCard from '@/modules/onboarding/AgentConnectionCard';
 type AgentConnectionsStepProps = {
   providerStatuses: ProviderAuthStatusMap;
   onOpenProviderLogin: (provider: LLMProvider) => void;
+  onRetryProviderStatus: (provider: LLMProvider) => void;
 };
 
 const providerCards = [
@@ -43,6 +44,7 @@ const providerCards = [
 export default function AgentConnectionsStep({
   providerStatuses,
   onOpenProviderLogin,
+  onRetryProviderStatus,
 }: AgentConnectionsStepProps) {
   const { t } = useTranslation('auth');
   return (
@@ -65,6 +67,7 @@ export default function AgentConnectionsStep({
             iconContainerClassName={providerCard.iconContainerClassName}
             loginButtonClassName={providerCard.loginButtonClassName}
             onLogin={() => onOpenProviderLogin(providerCard.provider)}
+            onRetry={() => onRetryProviderStatus(providerCard.provider)}
           />
         ))}
       </div>

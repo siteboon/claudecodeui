@@ -1,31 +1,27 @@
-// @ts-nocheck -- web-push does not provide declarations in this project.
+// @ts-expect-error -- web-push does not provide declarations in this project.
 import webPush from 'web-push';
 
-import { getConnection } from '../database/index.js';
+import { vapidKeysDb } from '../database/index.js';
 
-let cachedKeys = null;
-const db = getConnection();
+let cachedKeys: ReturnType<typeof vapidKeysDb.getVapidKeys> = null;
 
 function ensureVapidKeys() {
-  if (cachedKeys) return cachedKeys;
-
-  const row = db.prepare('SELECT public_key, private_key FROM vapid_keys ORDER BY id DESC LIMIT 1').get();
-  if (row) {
-    cachedKeys = { publicKey: row.public_key, privateKey: row.private_key };
-    return cachedKeys;
+  cachedKeys ??= vapidKeysDb.getVapidKeys();
+  if (!cachedKeys) {
+    const { publicKey, privateKey } = webPush.generateVAPIDKeys();
+    vapidKeysDb.createVapidKeys(publicKey, privateKey);
+    cachedKeys = { publicKey, privateKey };
   }
-
-  const keys = webPush.generateVAPIDKeys();
-  db.prepare('INSERT INTO vapid_keys (public_key, private_key) VALUES (?, ?)').run(keys.publicKey, keys.privateKey);
-  cachedKeys = keys;
   return cachedKeys;
 }
 
-function getPublicKey() {
+/** Settings supplies this key to browsers registering a push subscription. */
+export function getPublicKey() {
   return ensureVapidKeys().publicKey;
 }
 
-function configureWebPush() {
+/** The server configures Web Push with the installation's key pair at startup. */
+export function configureWebPush() {
   const keys = ensureVapidKeys();
   webPush.setVapidDetails(
     'mailto:noreply@claudecodeui.local',
@@ -34,5 +30,3 @@ function configureWebPush() {
   );
   console.log('Web Push notifications configured');
 }
-
-export { ensureVapidKeys, getPublicKey, configureWebPush };

@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import {
   createCodexProcessEnv,
+  createCodexSystemConfigPathResolver,
   findUserCodexCli,
   resolveCodexCli,
 } from '@/modules/providers/list/codex/codex-cli.js';
@@ -19,6 +22,40 @@ import {
 
 const POSIX_ONLY = { skip: process.platform === 'win32' ? 'POSIX install layouts and executable bits' : false };
 
+test('Windows system config reads retry a failed known-folder lookup and share the successful result', async () => {
+  let lookups = 0;
+  const relocated = 'D:\\Données partagées\\OpenAI\\Codex\\config.toml';
+  const resolveConfig = createCodexSystemConfigPathResolver('win32', async () => {
+    if (++lookups === 1) throw new Error('Codex config/read failed');
+    return relocated;
+  });
+  await Promise.all([
+    assert.rejects(resolveConfig(), /Codex could not locate its Windows system configuration/),
+    assert.rejects(resolveConfig(), /Codex could not locate its Windows system configuration/),
+  ]);
+  assert.deepEqual(await Promise.all([resolveConfig(), resolveConfig()]), [relocated, relocated]);
+  assert.equal(await resolveConfig(), relocated);
+  assert.equal(lookups, 2);
+});
+
+test('the bundled Codex identifies its system config file through config/read', async (t) => {
+  await withTempDir(async (dir) => {
+    await writeFile(path.join(dir, 'config.toml'), `sqlite_home = ${JSON.stringify(dir)}\nlog_dir = ${JSON.stringify(dir)}\n`);
+    const bundled = resolveCodexCli({ PATH: '' })!;
+    t.mock.method(codexAppServer, 'resolveCommand', () => ({
+      command: bundled.command, args: bundled.commandArgs,
+      env: { ...process.env, CODEX_HOME: dir, CODEX_SQLITE_HOME: dir },
+    }));
+    const configPath = await codexAppServer.readSystemConfigPath();
+    if (process.platform === 'win32') {
+      assert.ok(path.isAbsolute(configPath));
+      assert.ok(configPath.toLowerCase().endsWith('\\openai\\codex\\config.toml'));
+    } else {
+      assert.equal(configPath, '/etc/codex/config.toml');
+    }
+  });
+});
+
 const TARGETS: Record<string, { triple: string; platformPackage: string }> = {
   'linux-x64': { triple: 'x86_64-unknown-linux-musl', platformPackage: 'codex-linux-x64' },
   'linux-arm64': { triple: 'aarch64-unknown-linux-musl', platformPackage: 'codex-linux-arm64' },
@@ -29,6 +66,34 @@ const target = TARGETS[`${process.platform}-${process.arch}`];
 
 const bundledPackageRoot = path.dirname(createRequire(import.meta.url).resolve('@openai/codex/package.json'));
 const bundledVersion = (createRequire(import.meta.url)('@openai/codex/package.json') as { version: string }).version;
+
+test('an npm Codex on a relative PATH still launches from the drive root', async () => {
+  await withTempDir(async (dir) => {
+    const bin = path.join(dir, 'bin');
+    await mkdir(bin);
+    if (process.platform === 'win32') {
+      await writeFile(path.join(bin, 'codex.cmd'), '@echo off\r\n');
+      await symlink(path.dirname(path.dirname(bundledPackageRoot)), path.join(bin, 'node_modules'), 'junction');
+    } else {
+      await symlink(path.join(bundledPackageRoot, 'bin', 'codex.js'), path.join(bin, 'codex'));
+    }
+
+    const originalCwd = process.cwd();
+    try {
+      process.chdir(dir);
+      const cli = findUserCodexCli({ PATH: 'bin' });
+      assert.ok(cli);
+      assert.ok(path.isAbsolute(cli.displayCommand));
+      assert.ok(path.isAbsolute(cli.commandArgs[0]));
+      const output = execFileSync(cli.command, [...cli.commandArgs, '--version'], {
+        cwd: path.parse(dir).root, encoding: 'utf8', timeout: 10_000,
+      });
+      assert.ok(output.includes(bundledVersion), output);
+    } finally {
+      process.chdir(originalCwd);
+    }
+  });
+});
 
 /** A stand-in native binary: prints `codex-cli <version>` for `--version`, or fails when version is null. */
 async function writeFakeNative(filePath: string, version: string | null): Promise<void> {

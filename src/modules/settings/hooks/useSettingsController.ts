@@ -369,6 +369,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     codexPermissionMode,
     setCodexPermissionMode,
     providerAuthStatus,
+    checkProviderAuthStatus,
     openLoginForProvider,
     showLoginModal,
     setShowLoginModal,

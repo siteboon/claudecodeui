@@ -28,6 +28,9 @@
     "views": "Workspace views"
   },
   "status": {
+    "configured": "Configured",
+    "bedrockAccessUnverified": "{{provider}} (AWS access unverified)",
+    "unknown": "Unknown",
     "loading": "Loading...",
     "success": "Success",
     "error": "Error",

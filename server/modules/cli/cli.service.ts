@@ -1,5 +1,6 @@
 import path from 'node:path';
 
+import type { BedrockRuntimeAwsChoice } from '@/shared/index.js';
 import type {
   CliApplication,
   CliEnvironment,
@@ -23,6 +24,7 @@ type CliServiceDependencies = {
   updateGlobalPackage(): void;
   startServer(): Promise<void>;
   startBrowserUseMcp(): Promise<void>;
+  configureCodexBedrockRuntime(model?: string, awsChoice?: BedrockRuntimeAwsChoice): Promise<string[] | void>;
 };
 
 type ParsedCliArguments = {
@@ -57,7 +59,7 @@ function parseCliArguments(argumentsList: string[]): ParsedCliArguments {
       parsedArguments.command = 'version';
     } else if (!argument.startsWith('-')) {
       parsedArguments.command = argument;
-      if (argument === 'sandbox') {
+      if (argument === 'sandbox' || argument === 'bedrock-runtime') {
         parsedArguments.remainingArguments = argumentsList.slice(argumentIndex + 1);
         break;
       }
@@ -147,6 +149,8 @@ Usage:
 Commands:
   start            Start the CloudCLI server (default)
   sandbox          Manage Docker sandbox environments
+  bedrock-runtime [model-id [--pin-mantle-aws | --use-runtime-aws]]
+                   List Codex Runtime IDs or select one for Bedrock
   browser-use-mcp  Run Browser MCP stdio server
   status           Show configuration and data locations
   update           Update to the latest version
@@ -247,6 +251,23 @@ export function createCliService(dependencies: CliServiceDependencies): CliAppli
           return 0;
         case 'sandbox':
           return dependencies.sandboxService.execute(parsedArguments.remainingArguments);
+        case 'bedrock-runtime': {
+          const [model, flag, ...extra] = parsedArguments.remainingArguments;
+          let awsChoice: BedrockRuntimeAwsChoice | undefined;
+          if (flag === '--pin-mantle-aws') awsChoice = 'pin-mantle';
+          if (flag === '--use-runtime-aws') awsChoice = 'use-runtime';
+          if (extra.length || model?.startsWith('-') || (flag !== undefined && !awsChoice)) {
+            dependencies.output.error('Usage: cloudcli bedrock-runtime [model-id [--pin-mantle-aws | --use-runtime-aws]]');
+            return 1;
+          }
+          const models = await dependencies.configureCodexBedrockRuntime(model, awsChoice);
+          if (models) {
+            dependencies.output.log(['Bedrock Runtime models known to Codex (availability varies by AWS Region):', ...models].join('\n'));
+          } else {
+            dependencies.output.log(`Codex now uses Bedrock Runtime with ${model}. Start a new chat or fork a previous Mantle chat with this model.`);
+          }
+          return 0;
+        }
         case 'browser-use-mcp':
           await dependencies.startBrowserUseMcp();
           return 0;
