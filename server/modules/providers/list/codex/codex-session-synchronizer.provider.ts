@@ -140,7 +140,7 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       && isCompressedCodexRollout(filePath)
       && getCodexRolloutFileForms(indexed.jsonl_path)[0] === getCodexRolloutFileForms(filePath)[0]
     ) {
-      sessionsDb.updateSessionTranscriptPath(indexed.session_id, filePath);
+      sessionsDb.updateSessionTranscriptPath(indexed.session_id, indexed.jsonl_path, filePath);
       return indexed.session_id;
     }
 

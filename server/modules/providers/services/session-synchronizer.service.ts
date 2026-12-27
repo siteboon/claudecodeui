@@ -48,7 +48,7 @@ const pruneOrphanedSessions = async (): Promise<number> => {
 
     const movedPath = provider === 'codex' ? findCodexRolloutFile(jsonlPath) : null;
     if (movedPath) {
-      sessionsDb.updateSessionTranscriptPath(sessionId, movedPath);
+      sessionsDb.updateSessionTranscriptPath(sessionId, jsonlPath, movedPath);
       continue;
     }
 

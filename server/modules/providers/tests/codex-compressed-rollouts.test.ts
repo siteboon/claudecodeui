@@ -129,6 +129,30 @@ test('a session keeps its row when Codex compresses its rollout and when it rest
   assert.equal((await synchronize()).prunedOrphans, 1, 'a rollout gone in both forms is still pruned');
 });
 
+test('a session an edit moved during the scan is not pointed back at its old rollout', needsZstd, async (t) => {
+  const oldPath = await writeRollout('before-edit');
+  sessionsDb.createAppSession('app-edited', 'codex', PROJECT_PATH, 'My name');
+  sessionsDb.assignProviderSessionId('app-edited', 'before-edit');
+  await synchronize();
+  await compress(oldPath);
+  const forkPath = await writeRollout('after-edit');
+  const listRows = sessionsDb.getSessionsWithTranscriptPath;
+  // The scan lists the rows twice: for the Codex synchronizer, then for the
+  // orphan pass. The edit lands right after the second listing, as it can
+  // while the orphan pass waits on a file check.
+  const listing = t.mock.method(sessionsDb, 'getSessionsWithTranscriptPath', () => {
+    const rows = listRows();
+    if (listing.mock.callCount() === 1) {
+      sessionsDb.repointSessionToProviderSession('app-edited', { providerSessionId: 'after-edit', jsonlPath: forkPath });
+    }
+    return rows;
+  });
+
+  await synchronize();
+
+  assert.equal(sessionsDb.getSessionById('app-edited')?.jsonl_path, forkPath);
+});
+
 test('the watcher path points an archived session at the compressed rollout without restoring it', needsZstd, async () => {
   const plainPath = await writeRollout('watched');
   sessionsDb.createSession('watched', 'codex', PROJECT_PATH, 'Watched', undefined, '2026-01-01T00:00:00.000Z', plainPath);

@@ -949,11 +949,13 @@ export const sessionsDb = {
   /**
    * Points a session at the file its transcript has moved to, and changes
    * nothing else: the conversation is the same, so its name, dates and archived
-   * state stay. Used by the session synchronizers when Codex compresses or
-   * restores a rollout.
+   * state stay. A session that is no longer on `fromPath` is left alone: an edit
+   * has moved it to another transcript since the caller read the row. Used by
+   * the session synchronizers when Codex compresses or restores a rollout.
    */
-  updateSessionTranscriptPath(sessionId: string, jsonlPath: string): void {
+  updateSessionTranscriptPath(sessionId: string, fromPath: string, toPath: string): void {
     const db = getConnection();
-    db.prepare('UPDATE sessions SET jsonl_path = ? WHERE session_id = ?').run(jsonlPath, sessionId);
+    db.prepare('UPDATE sessions SET jsonl_path = ? WHERE session_id = ? AND jsonl_path = ?')
+      .run(toPath, sessionId, fromPath);
   },
 };
