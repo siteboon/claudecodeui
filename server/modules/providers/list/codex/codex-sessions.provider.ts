@@ -1,7 +1,7 @@
-import fsSync from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
+import { Readable } from 'node:stream';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
@@ -20,7 +20,10 @@ import type {
 import {
   AppError,
   createNormalizedMessage,
+  findCodexRolloutFile,
   generateMessageId,
+  getCodexRolloutFileForms,
+  openCodexRolloutStream,
   readObjectRecord,
   sliceTailPage,
   truncateSubagentActivity,
@@ -160,13 +163,9 @@ async function readCodexLiveTurnIds(filePath: string): Promise<string[]> {
 async function findCodexHistorySource(filePath: string, threadId: string): Promise<string | null> {
   const indexed = sessionsDb.getSessionByProviderSessionId(threadId);
   if (indexed?.provider === PROVIDER && indexed.jsonl_path) {
-    try {
-      if ((await fsp.stat(indexed.jsonl_path)).isFile()) {
-        return indexed.jsonl_path;
-      }
-    } catch {
-      // The native CLI can archive a rollout without updating the app row.
-    }
+    // The native CLI can archive a rollout without updating the app row.
+    const indexedFile = findCodexRolloutFile(indexed.jsonl_path);
+    if (indexedFile) return indexedFile;
   }
 
   let directory = path.dirname(filePath);
@@ -185,6 +184,26 @@ async function findCodexHistorySource(filePath: string, threadId: string): Promi
 }
 
 /**
+ * Streams the first `byteLength` bytes of a rollout's JSONL. Codex counts them
+ * uncompressed, so a compressed source is cut after decompression, and only
+ * reading it shows whether it is long enough.
+ */
+async function* readCodexRolloutPrefix(filePath: string, byteLength: number): AsyncGenerator<Buffer> {
+  let remaining = byteLength;
+  for await (const chunk of openCodexRolloutStream(filePath) as AsyncIterable<Buffer>) {
+    if (chunk.length >= remaining) {
+      yield chunk.subarray(0, remaining);
+      return;
+    }
+    remaining -= chunk.length;
+    yield chunk;
+  }
+  throw new AppError('The source transcript is shorter than the Codex fork snapshot.', {
+    code: 'CODEX_HISTORY_SOURCE_INVALID', statusCode: 502,
+  });
+}
+
+/**
  * Codex 0.160 paginated forks keep a frozen prefix in `history_base` instead
  * of copying it. Read each ancestor only through its recorded byte boundary,
  * then the child's own rows. `forked_from_id` alone also appears on copied
@@ -195,24 +214,17 @@ async function* readCodexRolloutLines(
   endByteOffset?: number,
   ancestors = new Set<string>(),
 ): AsyncGenerator<string> {
-  const canonicalPath = await fsp.realpath(filePath);
+  const canonicalPath = await fsp.realpath(findCodexRolloutFile(filePath) ?? filePath);
   if (ancestors.has(canonicalPath) || ancestors.size >= 128) {
     throw new AppError('Codex fork history contains a cyclic or excessively deep source chain.', {
       code: 'CODEX_HISTORY_SOURCE_INVALID', statusCode: 502,
     });
   }
-  if (endByteOffset !== undefined) {
-    if ((await fsp.stat(canonicalPath)).size < endByteOffset) {
-      throw new AppError('The source transcript is shorter than the Codex fork snapshot.', {
-        code: 'CODEX_HISTORY_SOURCE_INVALID', statusCode: 502,
-      });
-    }
-    if (endByteOffset === 0) return;
-  }
+  if (endByteOffset === 0) return;
   const nextAncestors = new Set(ancestors).add(canonicalPath);
-  const stream = fsSync.createReadStream(canonicalPath, {
-    ...(endByteOffset !== undefined ? { end: endByteOffset - 1 } : {}),
-  });
+  const stream = endByteOffset === undefined
+    ? openCodexRolloutStream(canonicalPath)
+    : Readable.from(readCodexRolloutPrefix(canonicalPath, endByteOffset), { objectMode: false });
   const lines = readline.createInterface({ input: stream, crlfDelay: Infinity });
   let readMetadata = false;
   try {
@@ -1018,7 +1030,7 @@ async function findCodexSubagentRollout(
   return null;
 }
 
-/** Depth-limited search for a file whose name ends with `suffix`. */
+/** Depth-limited search for a rollout whose plain name ends with `suffix`, in the form that is on disk. */
 async function findFileWithSuffix(directory: string, suffix: string, depth: number): Promise<string | null> {
   let entries;
   try {
@@ -1027,15 +1039,23 @@ async function findFileWithSuffix(directory: string, suffix: string, depth: numb
     return null;
   }
 
+  const [plainSuffix, compressedSuffix] = getCodexRolloutFileForms(suffix);
   const subdirectories: string[] = [];
+  let compressedMatch: string | null = null;
   for (const entry of entries) {
     if (entry.isDirectory()) {
       subdirectories.push(path.join(directory, entry.name));
       continue;
     }
-    if (entry.name.endsWith(suffix)) {
+    if (entry.name.endsWith(plainSuffix)) {
       return path.join(directory, entry.name);
     }
+    if (entry.name.endsWith(compressedSuffix)) {
+      compressedMatch = path.join(directory, entry.name);
+    }
+  }
+  if (compressedMatch) {
+    return compressedMatch;
   }
 
   if (depth <= 0) {
@@ -1071,14 +1091,7 @@ async function readCodexSubagentTranscript(filePath: string): Promise<CodexSubag
   const transcript: CodexSubagentTranscript = { activity };
   const pendingResults = new Map<string, SubagentActivity>();
 
-  let fileStream;
-  try {
-    fileStream = fsSync.createReadStream(filePath);
-  } catch {
-    return transcript;
-  }
-
-  const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
+  const rl = readline.createInterface({ input: openCodexRolloutStream(filePath), crlfDelay: Infinity });
 
   for await (const line of rl) {
     if (!line.trim()) {
@@ -1924,7 +1937,9 @@ async function attachCodexSubagentTranscripts(
     if (record.agentThreadId) {
       const rolloutPath = await findCodexSubagentRollout(parentFilePath, record.agentThreadId);
       if (rolloutPath) {
-        const transcript = await readCodexSubagentTranscript(rolloutPath);
+        // A damaged agent rollout must not hide the parent conversation.
+        const transcript = await readCodexSubagentTranscript(rolloutPath)
+          .catch((): CodexSubagentTranscript => ({ activity: [] }));
         if (transcript.activity.length > 0) {
           record.message.subagentTools = transcript.activity
             .slice(0, MAX_TRANSMITTED_SUBAGENT_ACTIVITIES)

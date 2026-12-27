@@ -1,13 +1,17 @@
 import os from 'node:os';
 import path from 'node:path';
-import { readFile } from 'node:fs/promises';
+import { text } from 'node:stream/consumers';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import {
   buildLookupMap,
   extractFirstValidJsonlData,
+  findCodexRolloutFile,
   findFilesRecursivelyCreatedAfter,
+  getCodexRolloutFileForms,
+  isCompressedCodexRollout,
   normalizeSessionName,
+  openCodexRolloutStream,
   readFileTimestamps,
 } from '@/shared/utils.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
@@ -24,6 +28,12 @@ type ParsedSession = {
 export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
   private readonly provider = 'codex' as const;
   private readonly codexHome = path.join(os.homedir(), '.codex');
+  /**
+   * Compressed rollouts a scan has already dealt with. Some never get a row
+   * (sub-agent threads, damaged files), so without this every scan would
+   * decompress them again.
+   */
+  private readonly examinedCompressedRollouts = new Set<string>();
 
   /**
    * Scans ~/.codex/sessions and upserts discovered sessions into DB.
@@ -35,9 +45,15 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       '.jsonl',
       since ?? null
     );
+    const compressedFiles = await this.findUnindexedCompressedRollouts(files);
 
     let processed = 0;
-    for (const filePath of files) {
+    for (const foundPath of [...files, ...compressedFiles]) {
+      const filePath = findCodexRolloutFile(foundPath);
+      if (!filePath) {
+        continue;
+      }
+
       const parsed = await this.processSessionFile(filePath, nameMap);
       if (!parsed) {
         continue;
@@ -65,14 +81,48 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       processed += 1;
     }
 
+    // Only once they are all indexed: a scan that fails is run again.
+    compressedFiles.forEach((filePath) => this.examinedCompressedRollouts.add(filePath));
+
     return processed;
   }
 
   /**
-   * Parses and upserts one Codex session JSONL file.
+   * Lists the compressed rollouts that no session points at in either form.
+   *
+   * Not limited to files created since the last scan: versions that did not know
+   * the compressed form deleted the rows of older ones. An indexed session needs
+   * no reading, only its new path, which the orphan pass after the scan records.
    */
-  async synchronizeFile(filePath: string): Promise<string | null> {
-    if (!filePath.endsWith('.jsonl')) {
+  private async findUnindexedCompressedRollouts(plainFiles: string[]): Promise<string[]> {
+    const compressedFiles = await findFilesRecursivelyCreatedAfter(
+      path.join(this.codexHome, 'sessions'),
+      '.jsonl.zst',
+      null
+    );
+    const indexedPlainPaths = new Set([
+      ...plainFiles,
+      ...sessionsDb.getSessionsWithTranscriptPath().map((row) => getCodexRolloutFileForms(row.jsonl_path)[0]),
+    ]);
+
+    return compressedFiles.filter((filePath) => {
+      if (indexedPlainPaths.has(getCodexRolloutFileForms(filePath)[0])) {
+        this.examinedCompressedRollouts.add(filePath);
+      }
+      return !this.examinedCompressedRollouts.has(filePath);
+    });
+  }
+
+  /**
+   * Parses and upserts one Codex session JSONL file, plain or compressed.
+   */
+  async synchronizeFile(changedPath: string): Promise<string | null> {
+    if (!changedPath.endsWith('.jsonl') && !isCompressedCodexRollout(changedPath)) {
+      return null;
+    }
+
+    const filePath = findCodexRolloutFile(changedPath);
+    if (!filePath) {
       return null;
     }
 
@@ -80,6 +130,18 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
     const parsed = await this.processSessionFile(filePath, nameMap);
     if (!parsed) {
       return null;
+    }
+
+    // Compressing a rollout is not activity in the conversation, so it must not
+    // bring an archived session back or touch its name.
+    const indexed = sessionsDb.getSessionByProviderSessionId(parsed.sessionId);
+    if (
+      indexed?.jsonl_path
+      && isCompressedCodexRollout(filePath)
+      && getCodexRolloutFileForms(indexed.jsonl_path)[0] === getCodexRolloutFileForms(filePath)[0]
+    ) {
+      sessionsDb.updateSessionTranscriptPath(indexed.session_id, filePath);
+      return indexed.session_id;
     }
 
     const timestamps = await readFileTimestamps(filePath);
@@ -175,7 +237,7 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
 
   private async extractLastAgentMessageFromEnd(filePath: string): Promise<string | undefined> {
     try {
-      const content = await readFile(filePath, 'utf8');
+      const content = await text(openCodexRolloutStream(filePath));
       const lines = content.split(/\r?\n/);
 
       for (let index = lines.length - 1; index >= 0; index -= 1) {

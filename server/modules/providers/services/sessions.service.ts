@@ -17,7 +17,7 @@ import type {
   NormalizedMessage,
   WorkflowAgentActivity,
 } from '@/shared/index.js';
-import { AppError, createNormalizedMessage, sliceTailPage } from '@/shared/index.js';
+import { AppError, createNormalizedMessage, getCodexRolloutFileForms, sliceTailPage } from '@/shared/index.js';
 
 /**
  * One session the running-sessions poll reports as busy.
@@ -912,11 +912,12 @@ export const sessionsService = {
       // points at now: editing a message on a provider that rewinds by
       // branching moves the session onto a copy and leaves the earlier
       // transcript behind. Deleting only the current one would leave the
-      // replaced turns on disk, and unreachable through the app.
+      // replaced turns on disk, and unreachable through the app. Codex may also
+      // have compressed or restored a rollout since its path was recorded.
       const transcripts = [
         ...(session.jsonl_path ? [session.jsonl_path] : []),
         ...sessionsDb.getSupersededTranscriptPaths(sessionId),
-      ];
+      ].flatMap((transcript) => session.provider === 'codex' ? getCodexRolloutFileForms(transcript) : [transcript]);
       for (const transcript of transcripts) {
         removedFromDisk = (await removeFileIfExists(transcript)) || removedFromDisk;
       }

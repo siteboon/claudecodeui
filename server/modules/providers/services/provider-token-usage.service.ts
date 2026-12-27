@@ -2,12 +2,19 @@ import fsSync, { type Dirent } from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { text } from 'node:stream/consumers';
 
 import Database from 'better-sqlite3';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import type { AnyRecord } from '@/shared/types.js';
-import { AppError, getOpenCodeDatabasePath } from '@/shared/utils.js';
+import {
+  AppError,
+  getCodexRolloutFileForms,
+  getOpenCodeDatabasePath,
+  isCompressedCodexRollout,
+  openCodexRolloutStream,
+} from '@/shared/utils.js';
 
 type SessionRow = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 
@@ -64,14 +71,51 @@ type OpenCodeTokenRow = {
  */
 const TOKEN_USAGE_TAIL_BYTES = 4 * 1024 * 1024;
 
+/**
+ * Drops the partial row a tail window starts with; it almost never starts on a
+ * row boundary. Cutting up to the first newline discards any split multi-byte
+ * character too.
+ */
+function dropPartialFirstRow(content: string): string {
+  const firstNewline = content.indexOf('\n');
+  return firstNewline === -1 ? '' : content.slice(firstNewline + 1);
+}
+
+/**
+ * Tail of a compressed Codex rollout. A compressed file cannot be entered in the
+ * middle, so all of it is decompressed, but only the tail is kept in memory.
+ */
+async function readCompressedRolloutTail(filePath: string, maxBytes: number): Promise<FileTail> {
+  const chunks: Buffer[] = [];
+  let keptBytes = 0;
+  let isComplete = true;
+  for await (const chunk of openCodexRolloutStream(filePath) as AsyncIterable<Buffer>) {
+    chunks.push(chunk);
+    keptBytes += chunk.length;
+    while (keptBytes - chunks[0].length >= maxBytes) {
+      keptBytes -= chunks[0].length;
+      chunks.shift();
+      isComplete = false;
+    }
+  }
+  const content = Buffer.concat(chunks).toString('utf8');
+  return { content: isComplete ? content : dropPartialFirstRow(content), isComplete };
+}
+
 const defaultDependencies: ProviderTokenUsageServiceDependencies = {
   getSessionById: (sessionId) => sessionsDb.getSessionById(sessionId),
   getHomeDirectory: () => os.homedir(),
   getOpenCodeDatabasePath,
   fileExists: (filePath) => fsSync.existsSync(filePath),
   readDirectory: (directoryPath) => fsp.readdir(directoryPath, { withFileTypes: true }),
-  readTextFile: (filePath) => fsp.readFile(filePath, 'utf8'),
+  readTextFile: (filePath) => isCompressedCodexRollout(filePath)
+    ? text(openCodexRolloutStream(filePath))
+    : fsp.readFile(filePath, 'utf8'),
   readTextFileTail: async (filePath, maxBytes) => {
+    if (isCompressedCodexRollout(filePath)) {
+      return readCompressedRolloutTail(filePath, maxBytes);
+    }
+
     const handle = await fsp.open(filePath, 'r');
     try {
       const { size } = await handle.stat();
@@ -81,15 +125,7 @@ const defaultDependencies: ProviderTokenUsageServiceDependencies = {
 
       const buffer = Buffer.alloc(maxBytes);
       await handle.read(buffer, 0, maxBytes, size - maxBytes);
-      const content = buffer.toString('utf8');
-      // The window almost never starts on a row boundary; dropping everything
-      // up to the first newline discards the partial row (and any split
-      // multi-byte character with it).
-      const firstNewline = content.indexOf('\n');
-      return {
-        content: firstNewline === -1 ? '' : content.slice(firstNewline + 1),
-        isComplete: false,
-      };
+      return { content: dropPartialFirstRow(buffer.toString('utf8')), isComplete: false };
     } finally {
       await handle.close();
     }
@@ -166,6 +202,7 @@ async function findCodexSessionFile(
     return null;
   }
 
+  let compressedMatch: string | null = null;
   for (const entry of entries) {
     const entryPath = path.join(directoryPath, entry.name);
     if (entry.isDirectory()) {
@@ -176,12 +213,18 @@ async function findCodexSessionFile(
       continue;
     }
 
-    if (entry.name.includes(providerSessionId) && entry.name.endsWith('.jsonl')) {
+    if (!entry.name.includes(providerSessionId)) {
+      continue;
+    }
+    if (entry.name.endsWith('.jsonl')) {
       return entryPath;
+    }
+    if (isCompressedCodexRollout(entry.name)) {
+      compressedMatch = entryPath;
     }
   }
 
-  return null;
+  return compressedMatch;
 }
 
 /** Newest `token_count` snapshot in the given JSONL text, or null when it has none. */
@@ -469,8 +512,8 @@ export function createProviderTokenUsageService(
       }
 
       if (session.provider === 'codex') {
-        const indexedFilePath = session.jsonl_path && dependencies.fileExists(session.jsonl_path)
-          ? session.jsonl_path
+        const indexedFilePath = session.jsonl_path
+          ? getCodexRolloutFileForms(session.jsonl_path).find(dependencies.fileExists)
           : null;
         const sessionFilePath = indexedFilePath ?? await findCodexSessionFile(
           path.join(dependencies.getHomeDirectory(), '.codex', 'sessions'),

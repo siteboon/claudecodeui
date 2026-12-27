@@ -4,6 +4,7 @@ import { access } from 'node:fs/promises';
 import { scanStateDb, sessionsDb } from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import type { LLMProvider } from '@/shared/types.js';
+import { findCodexRolloutFile } from '@/shared/utils.js';
 
 type SessionSynchronizeResult = {
   processedByProvider: Record<LLMProvider, number>;
@@ -32,13 +33,22 @@ const pathExists = async (target: string): Promise<boolean> => {
  * A row is only dropped when its *containing directory* still exists. That
  * keeps an unmounted or not-yet-created home from being read as "every
  * transcript was deleted" and wiping the whole index.
+ *
+ * A Codex rollout that was compressed or restored has not disappeared, so its
+ * row is pointed at the new file instead.
  */
 const pruneOrphanedSessions = async (): Promise<number> => {
   const knownDirectoryExists = new Map<string, boolean>();
   let pruned = 0;
 
-  for (const { session_id: sessionId, jsonl_path: jsonlPath } of sessionsDb.getSessionsWithTranscriptPath()) {
+  for (const { session_id: sessionId, provider, jsonl_path: jsonlPath } of sessionsDb.getSessionsWithTranscriptPath()) {
     if (await pathExists(jsonlPath)) {
+      continue;
+    }
+
+    const movedPath = provider === 'codex' ? findCodexRolloutFile(jsonlPath) : null;
+    if (movedPath) {
+      sessionsDb.updateSessionTranscriptPath(sessionId, movedPath);
       continue;
     }
 

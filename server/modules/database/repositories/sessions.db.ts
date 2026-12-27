@@ -932,16 +932,28 @@ export const sessionsDb = {
    * app-created sessions still waiting for their first provider write and
    * OpenCode rows (whose transcripts all live inside one shared sqlite file).
    * Used by the session synchronizer to find rows whose transcript has been
-   * deleted underneath the index.
+   * deleted underneath the index, and by the Codex one to tell which compressed
+   * rollouts are already indexed.
    */
-  getSessionsWithTranscriptPath(): Array<{ session_id: string; jsonl_path: string }> {
+  getSessionsWithTranscriptPath(): Array<{ session_id: string; provider: string; jsonl_path: string }> {
     const db = getConnection();
     return db
       .prepare(
-        `SELECT session_id, jsonl_path
+        `SELECT session_id, provider, jsonl_path
          FROM sessions
          WHERE jsonl_path IS NOT NULL AND jsonl_path <> ''`
       )
-      .all() as Array<{ session_id: string; jsonl_path: string }>;
+      .all() as Array<{ session_id: string; provider: string; jsonl_path: string }>;
+  },
+
+  /**
+   * Points a session at the file its transcript has moved to, and changes
+   * nothing else: the conversation is the same, so its name, dates and archived
+   * state stay. Used by the session synchronizers when Codex compresses or
+   * restores a rollout.
+   */
+  updateSessionTranscriptPath(sessionId: string, jsonlPath: string): void {
+    const db = getConnection();
+    db.prepare('UPDATE sessions SET jsonl_path = ? WHERE session_id = ?').run(jsonlPath, sessionId);
   },
 };

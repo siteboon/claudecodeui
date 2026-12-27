@@ -2,10 +2,10 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
-import { AppError } from '@/shared/utils.js';
+import { AppError, getCodexRolloutFileForms } from '@/shared/utils.js';
 
 function uniqueJsonlPathsFromSessions(
-  sessions: Array<{ jsonl_path: string | null }>,
+  sessions: Array<{ provider: string; jsonl_path: string | null }>,
 ): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
@@ -16,11 +16,14 @@ function uniqueJsonlPathsFromSessions(
       continue;
     }
     const absolute = path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(raw);
-    if (seen.has(absolute)) {
-      continue;
+    // Codex may have compressed or restored the rollout since it was indexed.
+    for (const filePath of row.provider === 'codex' ? getCodexRolloutFileForms(absolute) : [absolute]) {
+      if (seen.has(filePath)) {
+        continue;
+      }
+      seen.add(filePath);
+      result.push(filePath);
     }
-    seen.add(absolute);
-    result.push(absolute);
   }
 
   return result;
@@ -50,7 +53,7 @@ export async function deleteSessionJsonlFilesForProjectPath(projectPath: string)
     ...sessions,
     ...sessions.flatMap((session) => sessionsDb
       .getSupersededTranscriptPaths(session.session_id)
-      .map((jsonl_path) => ({ jsonl_path }))),
+      .map((jsonl_path) => ({ provider: session.provider, jsonl_path }))),
   ]);
 
   for (const filePath of paths) {

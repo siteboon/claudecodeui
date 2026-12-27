@@ -7,6 +7,7 @@ import chokidar, { type FSWatcher } from 'chokidar';
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
 import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
 import type { LLMProvider } from '@/shared/types.js';
+import { isCompressedCodexRollout } from '@/shared/utils.js';
 
 type WatcherEventType = 'add' | 'change';
 
@@ -110,7 +111,7 @@ function isWatcherTargetFile(provider: LLMProvider, filePath: string): boolean {
     return path.basename(filePath) === 'opencode.db';
   }
 
-  return filePath.endsWith('.jsonl');
+  return filePath.endsWith('.jsonl') || (provider === 'codex' && isCompressedCodexRollout(filePath));
 }
 
 function clearPendingWatcherFlushTimer(): void {
