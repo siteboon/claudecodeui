@@ -59,12 +59,13 @@ test('a version entry allows that version and the ids that extend it', () => {
   const values = allowedValues({ available: ['claude-opus-5', 'claude-haiku-4-5'] });
 
   // "claude-opus-5" also allows "claude-opus-5-5"; the alias stays because it
-  // resolves to the newest version the list allows.
+  // resolves to the newest version the list allows. Taken from the catalog, so
+  // a new Opus 5 release does not have to be added here.
+  assert.ok(values.includes('claude-opus-5-5'));
   assert.deepEqual(
     values,
-    ['default', 'opus', 'opus[1m]', 'haiku', 'claude-opus-5-5', 'claude-opus-5', 'claude-haiku-4-5-20251001']
-      .filter((value) => allValues.includes(value))
-      .sort((left, right) => allValues.indexOf(left) - allValues.indexOf(right)),
+    allValues.filter((value) => ['default', 'opus', 'opus[1m]', 'haiku'].includes(value)
+      || /^claude-(opus-5|haiku-4-5)(-|$)/.test(value)),
   );
 });
 
