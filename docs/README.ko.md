@@ -1,7 +1,7 @@
 <div align="center">
  <img src="../public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>Cloud CLI (일명 Claude Code UI)</h1>
- <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a>, 용 데스크톱 및 모바일 UI입니다.<br>로컬 또는 원격에서 실행하여 어디서나 활성 프로젝트와 세션을 확인하세요.</p>
+ <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a>, <a href="https://opencode.ai">OpenCode</a> 용 데스크톱 및 모바일 UI입니다.<br>로컬 또는 원격에서 실행하여 어디서나 활성 프로젝트와 세션을 확인하세요.</p>
 </div>
 
 <p align="center">
@@ -40,10 +40,10 @@
 </tr>
 <tr>
 <td align="center" colspan="2">
-<h3>CLI 선택</h3>
-<img src="../public/screenshots/cli-selection.png" alt="CLI 선택" width="400">
+<h3>소스 제어</h3>
+<img src="../public/screenshots/desktop-git.png" alt="소스 제어" width="400">
 <br>
-<em>Claude Code, Cursor CLI 및 Codex 중 선택</em>
+<em>Source Control 탭에서 에이전트의 변경 사항 확인</em>
 </td>
 </tr>
 </table>
@@ -115,7 +115,7 @@ CloudCLI UI는 CloudCLI Cloud를 구동하는 오픈 소스 UI 계층입니다. 
 | **기기 유지 필요 여부** | 예 (머신 켜둬야 함) | 아니오 |
 | **모바일 접근** | 네트워크 내 브라우저 | 모든 기기 (Android 앱 제공) |
 | **세션 접근** | `~/.claude`에서 자동 발견 | 클라우드 환경 내 세션 |
-| **지원 에이전트** | Claude Code, Cursor CLI, Codex | Claude Code, Cursor CLI, Codex |
+| **지원 에이전트** | Claude Code, Cursor CLI, Codex, OpenCode | Claude Code, Cursor CLI, Codex, OpenCode |
 | **파일 탐색기 및 Git** | UI에 통합됨 | UI에 통합됨 |
 | **MCP 구성** | UI에서 관리, 로컬 `~/.claude` 설정과 동기화됨 | UI에서 관리 |
 | **IDE 접근** | 로컬 IDE | 클라우드 환경에 연결된 모든 IDE |
@@ -130,22 +130,12 @@ CloudCLI UI는 CloudCLI Cloud를 구동하는 오픈 소스 UI 계층입니다. 
 
 ## 보안 및 도구 구성
 
-**🔒 중요 공지**: 모든 Claude Code 도구는 **기본적으로 비활성화**되어 있습니다. 이는 잠재적인 유해 작업이 자동 실행되는 것을 방지하기 위한 조치입니다.
+미리 허용된 도구는 없습니다. 에이전트는 도구를 쓰기 전에 채팅에서 먼저 묻고, 한 번만 허용하거나 **항상 허용**을 선택할 수 있습니다.
 
-### 도구 활성화
-
-1. **도구 설정 열기** - 사이드바의 톱니바퀴 아이콘 클릭
-2. **선택적으로 활성화** - 필요한 도구만 켜기
-3. **설정 적용** - 선호도는 로컬에 저장됨
-
-<div align="center">
-
-![도구 설정 모달](../public/screenshots/tools-modal.png)
-*도구 설정 인터페이스 - 필요한 것만 켜세요*
-
-</div>
-
-**권장 방법**: 기본 도구를 먼저 켜고 필요할 때 추가하세요. 언제든지 조정 가능합니다.
+- **권한 모드**: 메시지 입력창의 메뉴에서 작업 승인 방식을 고릅니다. **기본 모드**(먼저 확인), **편집 허용**, **권한 우회**, **계획 모드**가 있으며, 입력창에서 Tab 키를 누르면 바뀝니다. 선택할 수 있는 모드는 에이전트마다 다릅니다.
+- **허용 및 차단 도구**: 설정 → 에이전트 → 권한에 **허용된 도구**(확인 없이 실행)와 **차단된 도구** 목록이 있으며, `Bash(git log:*)`나 `Bash(rm:*)`처럼 지정합니다. 채팅에서 **항상 허용**을 누르면 해당 도구가 **허용된 도구**에 추가됩니다.
+- **권한 확인 건너뛰기**: 같은 페이지에 있는 스위치로, 모든 도구를 확인 없이 실행합니다. 주의해서 사용하세요.
+- **API로 시작한 실행**(`/api/agent`)은 승인을 기다리지 않습니다. 요청에서 다른 `permissionMode`를 지정하지 않으면 `bypassPermissions`로 실행됩니다.
 
 ---
 
@@ -188,7 +178,7 @@ CloudCLI UI와 CloudCLI Cloud는 Claude Code를 확장하며 별도로 존재하
 
 - **모든 세션을 다룬다** — CloudCLI UI는 `~/.claude` 폴더에서 모든 세션을 자동 발견합니다. Remote Control은 단일 활성 세션만 노출합니다.
 - **설정은 그대로** — CloudCLI UI에서 변경한 MCP, 도구 권한, 프로젝트 설정은 Claude Code에 즉시 반영됩니다.
-- **지원 에이전트가 더 많음** — Claude Code, Cursor CLI, Codex 지원.
+- **지원 에이전트가 더 많음** — Claude Code, Cursor CLI, Codex, OpenCode 지원.
 - **전체 UI 제공** — 단일 채팅 창이 아닌 파일 탐색기, Git 통합, MCP 관리 및 셸 터미널 포함.
 - **CloudCLI Cloud는 클라우드에서 실행** — 노트북을 닫아도 에이전트가 실행됩니다. 터미널을 계속 확인할 필요 없음.
 
@@ -236,6 +226,7 @@ GNU General Public License v3.0 - 자세한 내용은 [LICENSE](../LICENSE) 파�
 - **[Claude Code](https://docs.anthropic.com/en/docs/claude-code)** - Anthropic 공식 CLI
 - **[Cursor CLI](https://docs.cursor.com/en/cli/overview)** - Cursor 공식 CLI
 - **[Codex](https://developers.openai.com/codex)** - OpenAI Codex
+- **[OpenCode](https://opencode.ai)** - 오픈소스 코딩 에이전트
 - **[React](https://react.dev/)** - 사용자 인터페이스 라이브러리
 - **[Vite](https://vitejs.dev/)** - 빠른 빌드 도구 및 개발 서버
 - **[Tailwind CSS](https://tailwindcss.com/)** - 유틸리티 우선 CSS 프레임워크

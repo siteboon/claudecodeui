@@ -1,7 +1,7 @@
 <div align="center">
  <img src="../public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>Cloud CLI (Claude Code UI olarak da bilinir)</h1>
- <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a> için masaüstü ve mobil arayüz.<br>Yerel ya da uzaktan kullanarak aktif projelerine ve oturumlarına her yerden erişebilirsin.</p>
+ <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a>, <a href="https://opencode.ai">OpenCode</a> için masaüstü ve mobil arayüz.<br>Yerel ya da uzaktan kullanarak aktif projelerine ve oturumlarına her yerden erişebilirsin.</p>
 </div>
 
 <p align="center">
@@ -40,10 +40,10 @@
 </tr>
 <tr>
 <td align="center" colspan="2">
-<h3>CLI Seçimi</h3>
-<img src="../public/screenshots/cli-selection.png" alt="CLI Seçimi" width="400">
+<h3>Kaynak Kontrolü</h3>
+<img src="../public/screenshots/desktop-git.png" alt="Kaynak Kontrolü" width="400">
 <br>
-<em>Claude Code, Cursor CLI ve Codex arasında seçim yap</em>
+<em>Ajanın değişikliklerini Source Control sekmesinde inceleyin</em>
 </td>
 </tr>
 </table>
@@ -120,7 +120,7 @@ CloudCLI UI, CloudCLI Cloud'u güçlendiren açık kaynak arayüz katmanıdır. 
 | **İzolasyon** | Kendi host'unda çalışır | Hipervizör seviyesi sandbox (microVM) | Tam bulut izolasyonu |
 | **Makinenin açık kalması gerek** | Evet | Evet | Hayır |
 | **Mobil erişim** | Ağındaki herhangi bir tarayıcı | Ağındaki herhangi bir tarayıcı | Herhangi bir cihaz, ayrıca Android uygulaması |
-| **Desteklenen ajanlar** | Claude Code, Cursor CLI, Codex | Claude Code, Codex | Claude Code, Cursor CLI, Codex |
+| **Desteklenen ajanlar** | Claude Code, Cursor CLI, Codex, OpenCode | Claude Code, Codex | Claude Code, Cursor CLI, Codex, OpenCode |
 | **Dosya gezgini ve Git** | Evet | Evet | Evet |
 | **MCP yapılandırması** | `~/.claude` ile senkron | UI üzerinden yönetilir | UI üzerinden yönetilir |
 | **REST API** | Evet | Evet | Evet |
@@ -133,24 +133,12 @@ CloudCLI UI, CloudCLI Cloud'u güçlendiren açık kaynak arayüz katmanıdır. 
 
 ## Güvenlik ve Araç Yapılandırması
 
-**🔒 Önemli Uyarı**: Tüm Claude Code araçları **varsayılan olarak devre dışıdır**. Bu, potansiyel olarak zararlı işlemlerin otomatik çalışmasını önler.
+Hiçbir araca önceden izin verilmez. Ajan bir aracı kullanmadan önce sohbette sorar; bir kez izin verebilir ya da **Her zaman izin ver** seçeneğini seçebilirsin.
 
-### Araçları Etkinleştirme
-
-Claude Code'un tam işlevselliğinden yararlanmak için araçları manuel olarak etkinleştirmen gerekir:
-
-1. **Araç Ayarlarını Aç** — Kenar çubuğundaki dişli simgesine tıkla
-2. **Seçerek Etkinleştir** — Yalnızca ihtiyacın olan araçları aç
-3. **Ayarları Uygula** — Tercihlerin yerel olarak kaydedilir
-
-<div align="center">
-
-![Araç Ayarları Modalı](../public/screenshots/tools-modal.png)
-*Araç Ayarları arayüzü — yalnızca ihtiyacın olanı etkinleştir*
-
-</div>
-
-**Önerilen yaklaşım**: Temel araçlarla başla ve gerektikçe daha fazlasını ekle. Bu ayarları sonra her zaman değiştirebilirsin.
+- **İzin modu**: mesaj kutusundaki menü, işlemlerin nasıl onaylanacağını belirler: **Varsayılan Mod** (önce sorar), **Düzenlemeleri Kabul Et**, **İzinleri Atla** veya **Plan Modu**. Mesaj kutusunda Tab tuşuna basarak mod değiştirebilirsin. Hangi modların sunulduğu ajana göre değişir.
+- **İzin verilen ve engellenen araçlar**: Ayarlar → Ajanlar → İzinler sayfasında **İzin Verilen Araçlar** (sormadan çalışır) ve **Engellenen Araçlar** listeleri vardır; örneğin `Bash(git log:*)` veya `Bash(rm:*)`. Sohbette **Her zaman izin ver** seçilince araç **İzin Verilen Araçlar** listesine eklenir.
+- **İzin istemlerini atla**: aynı sayfadaki bu anahtar her aracı sormadan çalıştırır. Dikkatli kullan.
+- **API ile başlatılan çalıştırmalar** (`/api/agent`) onay beklemez: istek başka bir `permissionMode` belirtmezse `bypassPermissions` kullanılır.
 
 ---
 
@@ -194,7 +182,7 @@ Pratikte bu ne demek:
 
 - **Tek oturum değil, tüm oturumların** — CloudCLI UI, `~/.claude` klasöründeki her oturumu otomatik keşfeder. Remote Control yalnızca tek aktif oturumu Claude mobil uygulamasına açar.
 - **Ayarların sana ait** — UI'da değiştirdiğin MCP sunucuları, araç izinleri ve proje yapılandırması doğrudan Claude Code yapılandırmana yazılır ve anında etkili olur; tersi de geçerli.
-- **Daha fazla ajanla çalışır** — Sadece Claude Code değil; Cursor CLI ve Codex de.
+- **Daha fazla ajanla çalışır** — Sadece Claude Code değil; Cursor CLI, Codex ve OpenCode da.
 - **Sadece sohbet penceresi değil, tam UI** — dosya gezgini, Git entegrasyonu, MCP yönetimi ve shell terminali hepsi yerleşik.
 - **CloudCLI Cloud bulutta çalışır** — laptop'unu kapat, ajan çalışmaya devam eder. Beklemen gereken terminal yok, uyanık tutman gereken makine yok.
 
@@ -244,6 +232,7 @@ CloudCLI UI — (https://cloudcli.ai).
 - **[Claude Code](https://docs.anthropic.com/en/docs/claude-code)** — Anthropic'in resmi CLI'ı
 - **[Cursor CLI](https://docs.cursor.com/en/cli/overview)** — Cursor'un resmi CLI'ı
 - **[Codex](https://developers.openai.com/codex)** — OpenAI Codex
+- **[OpenCode](https://opencode.ai)** — Açık kaynaklı kodlama ajanı
 - **[React](https://react.dev/)** — Kullanıcı arayüzü kütüphanesi
 - **[Vite](https://vitejs.dev/)** — Hızlı derleme aracı ve geliştirme sunucusu
 - **[Tailwind CSS](https://tailwindcss.com/)** — Utility-first CSS framework

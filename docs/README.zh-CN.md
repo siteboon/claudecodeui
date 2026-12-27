@@ -1,7 +1,7 @@
 <div align="center">
  <img src="../public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>Cloud CLI（又名 Claude Code UI）</h1>
- <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>、<a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>、<a href="https://developers.openai.com/codex">Codex</a> 的桌面和移动端 UI。可在本地或远程使用，从任何地方查看激活的项目与会话。</p>
+ <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>、<a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>、<a href="https://developers.openai.com/codex">Codex</a>、<a href="https://opencode.ai">OpenCode</a> 的桌面和移动端 UI。可在本地或远程使用，从任何地方查看激活的项目与会话。</p>
 </div>
 
 <p align="center">
@@ -40,10 +40,10 @@
 </tr>
 <tr>
 <td align="center" colspan="2">
-<h3>CLI 选择</h3>
-<img src="../public/screenshots/cli-selection.png" alt="CLI 选择" width="400">
+<h3>源代码管理</h3>
+<img src="../public/screenshots/desktop-git.png" alt="源代码管理" width="400">
 <br>
-<em>在 Claude Code、Cursor CLI 与 Codex 之间进行选择</em>
+<em>在 Source Control 标签页中查看代理的修改</em>
 </td>
 </tr>
 </table>
@@ -115,7 +115,7 @@ CloudCLI UI 是 CloudCLI Cloud 的开源 UI 层。你可以在本地机器上自
 | **机器需保持开机吗** | 是 | 否 |
 | **移动端访问** | 网络内任意浏览器 | 任意设备（另有 Android 应用） |
 | **可用会话** | 自动发现 `~/.claude` 中的所有会话 | 云端环境内的会话 |
-| **支持的 Agents** | Claude Code、Cursor CLI、Codex | Claude Code、Cursor CLI、Codex |
+| **支持的 Agents** | Claude Code、Cursor CLI、Codex、OpenCode | Claude Code、Cursor CLI、Codex、OpenCode |
 | **文件浏览与 Git** | 内置于 UI | 内置于 UI |
 | **MCP 配置** | UI 管理，与本地 `~/.claude` 配置同步 | UI 管理 |
 | **IDE 访问** | 本地 IDE | 任何连接到云环境的 IDE |
@@ -130,22 +130,12 @@ CloudCLI UI 是 CloudCLI Cloud 的开源 UI 层。你可以在本地机器上自
 
 ## 安全与工具配置
 
-**🔒 重要提示**: 所有 Claude Code 工具默认**禁用**，可防止潜在的有害操作自动运行。
+默认不预先允许任何工具。智能体在使用工具前会先在聊天中询问，你可以只允许这一次，或选择 **始终允许**。
 
-### 启用工具
-
-1. **打开工具设置** - 点击侧边栏齿轮图标
-2. **选择性启用** - 仅启用所需工具
-3. **应用设置** - 偏好设置保存在本地
-
-<div align="center">
-
-![工具设置弹窗](../public/screenshots/tools-modal.png)
-*工具设置界面 - 只启用你需要的内容*
-
-</div>
-
-**推荐做法**: 先启用基础工具，再根据需要添加其他工具。随时可以调整。
+- **权限模式**：消息框里的菜单决定操作如何审批：**默认模式**（先询问）、**编辑模式**、**无限制模式** 或 **计划模式**。在消息框中按 Tab 键切换。可选的模式取决于智能体。
+- **允许和禁用的工具**：设置 → 智能体 → 权限 中有 **允许的工具**（无需询问即可运行）和 **禁用的工具** 两个列表，条目如 `Bash(git log:*)` 或 `Bash(rm:*)`。在聊天中选择 **始终允许** 会把该工具加入 **允许的工具**。
+- **跳过权限提示**：同一页面上的开关，开启后所有工具都会不经询问直接运行。请谨慎使用。
+- **通过 API 启动的运行**（`/api/agent`）不会等待审批：除非请求指定了其他 `permissionMode`，否则使用 `bypassPermissions`。
 
 ---
 
@@ -188,7 +178,7 @@ CloudCLI UI 与 CloudCLI Cloud 是对 Claude Code 的扩展，而非旁观 — M
 
 - **覆盖全部会话** — CloudCLI UI 会自动扫描 `~/.claude` 文件夹中的每个会话。Remote Control 只暴露当前活动的会话。
 - **设置统一** — 在 CloudCLI UI 中修改的 MCP、工具权限等设置会立即写入 Claude Code。
-- **支持更多 Agents** — Claude Code、Cursor CLI、Codex。
+- **支持更多 Agents** — Claude Code、Cursor CLI、Codex、OpenCode。
 - **完整 UI** — 除了聊天界面，还包括文件浏览器、Git 集成、MCP 管理和 Shell 终端。
 - **CloudCLI Cloud 保持运行于云端** — 关闭本地设备也不会中断代理运行，无需监控终端。
 
@@ -236,6 +226,7 @@ GNU Affero 通用公共许可证 v3.0 或更高版本 (AGPL-3.0-or-later) - 详�
 - **[Claude Code](https://docs.anthropic.com/en/docs/claude-code)** - Anthropic 官方 CLI
 - **[Cursor CLI](https://docs.cursor.com/en/cli/overview)** - Cursor 官方 CLI
 - **[Codex](https://developers.openai.com/codex)** - OpenAI Codex
+- **[OpenCode](https://opencode.ai)** - 开源编程智能体
 - **[React](https://react.dev/)** - 用户界面库
 - **[Vite](https://vitejs.dev/)** - 快速构建工具与开发服务器
 - **[Tailwind CSS](https://tailwindcss.com/)** - 实用先行 CSS 框架

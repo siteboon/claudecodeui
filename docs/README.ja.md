@@ -1,7 +1,7 @@
 <div align="center">
  <img src="../public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>Cloud CLI（別名 Claude Code UI）</h1>
- <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>、<a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>、<a href="https://developers.openai.com/codex">Codex</a> のためのデスクトップ／モバイル UI。<br>ローカルでもリモートでも使え、アクティブなプロジェクトとセッションをどこからでも閲覧できます。</p>
+ <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>、<a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>、<a href="https://developers.openai.com/codex">Codex</a>、<a href="https://opencode.ai">OpenCode</a> のためのデスクトップ／モバイル UI。<br>ローカルでもリモートでも使え、アクティブなプロジェクトとセッションをどこからでも閲覧できます。</p>
 </div>
 
 <p align="center">
@@ -40,10 +40,10 @@
 </tr>
 <tr>
 <td align="center" colspan="2">
-<h3>CLI 選択</h3>
-<img src="../public/screenshots/cli-selection.png" alt="CLI 選択" width="400">
+<h3>ソース管理</h3>
+<img src="../public/screenshots/desktop-git.png" alt="ソース管理" width="400">
 <br>
-<em>Claude Code、Cursor CLI、Codex から選択</em>
+<em>Source Control タブでエージェントの変更を確認</em>
 </td>
 </tr>
 </table>
@@ -115,7 +115,7 @@ CloudCLI UI は、CloudCLI Cloud を支えるオープンソースの UI レイ�
 | **マシンの稼働継続** | はい | いいえ |
 | **モバイルアクセス** | 同一ネットワーク内の任意のブラウザ | 任意のデバイス（Android アプリもあり） |
 | **利用可能なセッション** | `~/.claude` から全セッションを自動検出 | クラウド環境内の全セッション |
-| **対応エージェント** | Claude Code、Cursor CLI、Codex | Claude Code、Cursor CLI、Codex |
+| **対応エージェント** | Claude Code、Cursor CLI、Codex、OpenCode | Claude Code、Cursor CLI、Codex、OpenCode |
 | **ファイルエクスプローラとGit** | はい（UI に内蔵） | はい（UI に内蔵） |
 | **MCP設定** | UI で管理し、ローカルの `~/.claude` 設定と同期 | UI で管理 |
 | **IDEアクセス** | ローカル IDE | クラウド環境に接続された任意の IDE |
@@ -130,22 +130,12 @@ CloudCLI UI は、CloudCLI Cloud を支えるオープンソースの UI レイ�
 
 ## セキュリティとツール設定
 
-**🔒 重要なお知らせ** すべての Claude Code ツールは **デフォルトで無効** です。これにより、潜在的に有害な操作が自動的に実行されることを防ぎます。
+あらかじめ許可されているツールはありません。エージェントはツールを使う前にチャットで確認を求めるので、1 回だけ許可するか **常に許可** を選べます。
 
-### ツールの有効化
-
-1. **ツール設定を開く** - サイドバーの歯車アイコンをクリック
-2. **必要なツールだけを選んで有効化** - 本当に使うものだけをオンにする
-3. **設定を適用** - 設定内容はローカルに保存されます
-
-<div align="center">
-
-![ツール設定モーダル](../public/screenshots/tools-modal.png)
-*Tools 設定画面 - 必要なものだけを有効にしてください*
-
-</div>
-
-**推奨アプローチ**: まずは基本ツールだけを有効にし、必要に応じて追加してください。これらの設定は後からいつでも調整できます。
+- **権限モード**: メッセージ欄のメニューで操作の承認方法を選びます。**デフォルトモード**（事前に確認）、**編集を許可**、**権限をバイパス**、**プランモード** があり、メッセージ欄で Tab キーを押すと切り替わります。選べるモードはエージェントによって異なります。
+- **許可・ブロックするツール**: 設定 → エージェント → 権限 に **許可されたツール**（確認なしで実行）と **ブロックされたツール** のリストがあり、`Bash(git log:*)` や `Bash(rm:*)` のように指定します。チャットで **常に許可** を選ぶと、そのツールが **許可されたツール** に追加されます。
+- **権限プロンプトをスキップ**: 同じページにある、すべてのツールを確認なしで実行するスイッチです。注意して使ってください。
+- **API から開始した実行**（`/api/agent`）は承認を待ちません。リクエストで別の `permissionMode` を指定しない限り `bypassPermissions` で動きます。
 
 ---
 
@@ -187,7 +177,7 @@ CloudCLI UI と CloudCLI Cloud は、Claude Code の横に別物として存在�
 
 - **すべてのセッションにアクセス** — CloudCLI UI は `~/.claude` フォルダのすべてのセッションを自動検出します。Remote Control は、Claude モバイルアプリで利用可能にするため、1つのアクティブセッションだけを公開します。
 - **設定はあなたの設定** — CloudCLI UI で変更した MCP サーバー、ツール権限、プロジェクト構成は、Claude Code の設定に直接書き込まれて即座に反映され、その逆（Claude Code での変更が UI に反映）も同様です。
-- **対応エージェントがさらに充実** — Claude Code に加えて Cursor CLI、Codex にも対応しています。
+- **対応エージェントがさらに充実** — Claude Code に加えて Cursor CLI、Codex、OpenCode にも対応しています。
 - **チャット窓だけではない完全な UI** — ファイルエクスプローラー、Git 統合、MCP 管理、シェル端末などがすべて組み込まれています。
 - **CloudCLI Cloud はクラウド上で稼働** — ノートパソコンを閉じてもエージェントは動き続けます。監視が要る端末も、スリープ防止も不要です。
 
@@ -236,6 +226,7 @@ GNU General Public License v3.0 - 詳細は [LICENSE](../LICENSE) ファイル�
 - **[Claude Code](https://docs.anthropic.com/en/docs/claude-code)** - Anthropic の公式 CLI
 - **[Cursor CLI](https://docs.cursor.com/en/cli/overview)** - Cursor の公式 CLI
 - **[Codex](https://developers.openai.com/codex)** - OpenAI Codex
+- **[OpenCode](https://opencode.ai)** - オープンソースのコーディングエージェント
 - **[React](https://react.dev/)** - ユーザーインターフェースライブラリ
 - **[Vite](https://vitejs.dev/)** - 高速ビルドツールと開発サーバー
 - **[Tailwind CSS](https://tailwindcss.com/)** - ユーティリティファーストの CSS フレームワーク

@@ -1,7 +1,7 @@
 <div align="center">
  <img src="public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>CloudCLI (aka Claude Code UI)</h1>
- <p>A desktop and mobile UI for <a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, and <a href="https://developers.openai.com/codex">Codex</a>.<br>Use it locally or remotely to view your active projects and sessions from everywhere.</p>
+ <p>A desktop and mobile UI for <a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a>, and <a href="https://opencode.ai">OpenCode</a>.<br>Use it locally or remotely to view your active projects and sessions from everywhere.</p>
 </div>
 
 <p align="center">
@@ -40,10 +40,10 @@
 </tr>
 <tr>
 <td align="center" colspan="2">
-<h3>CLI Selection</h3>
-<img src="public/screenshots/cli-selection.png" alt="CLI Selection" width="400">
+<h3>Source Control</h3>
+<img src="public/screenshots/desktop-git.png" alt="Source Control" width="400">
 <br>
-<em>Select between Claude Code, Cursor CLI and Codex</em>
+<em>Review the agent's changes in the Source Control tab</em>
 </td>
 </tr>
 </table>
@@ -138,7 +138,7 @@ CloudCLI UI is the open source UI layer that powers CloudCLI Cloud. You can self
 | **Machine needs to stay on** | Yes | Yes | No |
 | **Mobile access** | Any browser on your network | Any browser on your network | Any device, plus the Android app |
 | **Desktop companion** | Optional. Choose Local CloudCLI | Optional. Choose Local CloudCLI | Optional. Opens cloud environments |
-| **Agents supported** | Claude Code, Cursor CLI, Codex | Claude Code, Codex | Claude Code, Cursor CLI, Codex |
+| **Agents supported** | Claude Code, Cursor CLI, Codex, OpenCode | Claude Code, Codex | Claude Code, Cursor CLI, Codex, OpenCode |
 | **File explorer and Git** | Yes | Yes | Yes |
 | **MCP configuration** | Synced with `~/.claude` | Managed via UI | Managed via UI |
 | **REST API** | Yes | Yes | Yes |
@@ -151,24 +151,12 @@ CloudCLI UI is the open source UI layer that powers CloudCLI Cloud. You can self
 
 ## Security & Tools Configuration
 
-**🔒 Important Notice**: All Claude Code tools are **disabled by default**. This prevents potentially harmful operations from running automatically.
+No tool is allowed in advance. When an agent wants to use a tool, it asks in the chat first, and you can allow it once or choose **Always allow**.
 
-### Enabling Tools
-
-To use Claude Code's full functionality, you'll need to manually enable tools:
-
-1. **Open Tools Settings** - Click the gear icon in the sidebar
-2. **Enable Selectively** - Turn on only the tools you need
-3. **Apply Settings** - Your preferences are saved locally
-
-<div align="center">
-
-![Tools Settings Modal](public/screenshots/tools-modal.png)
-*Tools Settings interface - enable only what you need*
-
-</div>
-
-**Recommended approach**: Start with basic tools enabled and add more as needed. You can always adjust these settings later.
+- **Permission mode**: the menu in the message box sets how actions are approved: **Default Mode** (asks first), **Accept Edits**, **Bypass Permissions** or **Plan Mode**. Press Tab in the message box to switch. Which modes you can pick depends on the agent.
+- **Allowed and blocked tools**: Settings → Agents → Permissions has an **Allowed Tools** list (runs without asking) and a **Blocked Tools** list, with entries such as `Bash(git log:*)` or `Bash(rm:*)`. **Always allow** in the chat adds the tool to **Allowed Tools**.
+- **Skip permission prompts**: the same page has a switch that runs every tool without asking. Use it with care.
+- **Runs started through the API** (`/api/agent`) don't wait for approval: they use `bypassPermissions` unless the request sets another `permissionMode`.
 
 ---
 
@@ -221,7 +209,7 @@ Here's what that means in practice:
 
 - **All your sessions, not just one** — CloudCLI UI auto-discovers every session from your `~/.claude` folder. Remote Control only exposes the single active session to make it available in the Claude mobile app.
 - **Your settings are your settings** — MCP servers, tool permissions, and project config you change in CloudCLI UI are written directly to your Claude Code config and take effect immediately, and vice versa.
-- **Works with more agents** — Claude Code, Cursor CLI and Codex, not just Claude Code.
+- **Works with more agents** — Claude Code, Cursor CLI, Codex and OpenCode, not just Claude Code.
 - **Full UI, not just a chat window** — file explorer, Git integration, MCP management, and a shell terminal are all built in.
 - **CloudCLI Cloud runs in the cloud** — close your laptop, the agent keeps running. No terminal to babysit, no machine to keep awake.
 
@@ -271,6 +259,7 @@ CloudCLI UI - (https://cloudcli.ai).
 - **[Claude Code](https://docs.anthropic.com/en/docs/claude-code)** - Anthropic's official CLI
 - **[Cursor CLI](https://docs.cursor.com/en/cli/overview)** - Cursor's official CLI
 - **[Codex](https://developers.openai.com/codex)** - OpenAI Codex
+- **[OpenCode](https://opencode.ai)** - Open-source coding agent
 - **[React](https://react.dev/)** - User interface library
 - **[Vite](https://vitejs.dev/)** - Fast build tool and dev server
 - **[Tailwind CSS](https://tailwindcss.com/)** - Utility-first CSS framework

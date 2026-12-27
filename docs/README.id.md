@@ -1,7 +1,7 @@
 <div align="center">
  <img src="../public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>Cloud CLI (alias Claude Code UI)</h1>
- <p>UI desktop dan mobile untuk <a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, dan <a href="https://developers.openai.com/codex">Codex</a>.<br>Gunakan secara lokal atau remote untuk melihat project dan session aktif Anda dari mana saja.</p>
+ <p>UI desktop dan mobile untuk <a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a>, dan <a href="https://opencode.ai">OpenCode</a>.<br>Gunakan secara lokal atau remote untuk melihat project dan session aktif Anda dari mana saja.</p>
 </div>
 
 <p align="center">
@@ -40,10 +40,10 @@
 </tr>
 <tr>
 <td align="center" colspan="2">
-<h3>Pemilihan CLI</h3>
-<img src="../public/screenshots/cli-selection.png" alt="Pemilihan CLI" width="400">
+<h3>Source Control</h3>
+<img src="../public/screenshots/desktop-git.png" alt="Source Control" width="400">
 <br>
-<em>Pilih antara Claude Code, Cursor CLI, dan Codex</em>
+<em>Tinjau perubahan agen di tab Source Control</em>
 </td>
 </tr>
 </table>
@@ -131,7 +131,7 @@ CloudCLI UI adalah lapisan UI open source yang menjadi dasar CloudCLI Cloud. And
 | **Mesin harus tetap menyala** | Ya | Ya | Tidak |
 | **Akses mobile** | Browser apa pun di jaringan Anda | Browser apa pun di jaringan Anda | Perangkat apa pun |
 | **Aplikasi pendamping desktop** | Opsional. Pilih Local CloudCLI | Opsional. Pilih Local CloudCLI | Opsional. Membuka lingkungan cloud |
-| **Agent yang didukung** | Claude Code, Cursor CLI, Codex | Claude Code, Codex | Claude Code, Cursor CLI, Codex |
+| **Agent yang didukung** | Claude Code, Cursor CLI, Codex, OpenCode | Claude Code, Codex | Claude Code, Cursor CLI, Codex, OpenCode |
 | **File explorer dan Git** | Ya | Ya | Ya |
 | **Konfigurasi MCP** | Disinkronkan dengan `~/.claude` | Dikelola melalui UI | Dikelola melalui UI |
 | **REST API** | Ya | Ya | Ya |
@@ -144,24 +144,12 @@ CloudCLI UI adalah lapisan UI open source yang menjadi dasar CloudCLI Cloud. And
 
 ## Konfigurasi Keamanan & Tools
 
-**🔒 Pemberitahuan Penting**: Tools Claude Code tersedia secara default. Pengaturan tools dan mode izin menentukan tools yang dapat digunakan serta apakah suatu operasi memerlukan persetujuan atau dibatasi.
+Tidak ada tool yang diizinkan sejak awal. Sebelum agen memakai tool, agen bertanya di chat, lalu Anda bisa mengizinkannya sekali atau memilih **Selalu izinkan**.
 
-### Mengatur Tools dan Izin
-
-Gunakan Pengaturan Tools untuk membatasi tools yang dapat digunakan. Permintaan API non-interaktif menggunakan `bypassPermissions`, sehingga tools yang tersedia dapat berjalan tanpa persetujuan interaktif:
-
-1. **Buka Pengaturan Tools** - Klik ikon roda gigi di sidebar
-2. **Batasi Secara Selektif** - Izinkan hanya tools yang Anda perlukan
-3. **Terapkan Pengaturan** - Preferensi Anda disimpan secara lokal
-
-<div align="center">
-
-![Modal Pengaturan Tools](../public/screenshots/tools-modal.png)
-*Antarmuka Pengaturan Tools - aktifkan hanya yang Anda perlukan*
-
-</div>
-
-**Pendekatan yang direkomendasikan**: Batasi tools sesuai kebutuhan dan gunakan mode izin yang sesuai dengan tingkat akses yang Anda inginkan. Anda selalu dapat menyesuaikan pengaturan ini nanti.
+- **Mode izin**: menu di kotak pesan menentukan cara persetujuan tindakan: **Mode Default** (bertanya dulu), **Terima Edit**, **Lewati Izin**, atau **Mode Rencana**. Tekan Tab di kotak pesan untuk berganti mode. Mode yang tersedia bergantung pada agen.
+- **Tool yang diizinkan dan diblokir**: Pengaturan → Agen → Izin berisi daftar **Tool yang Diizinkan** (berjalan tanpa bertanya) dan **Tool yang Diblokir**, dengan entri seperti `Bash(git log:*)` atau `Bash(rm:*)`. **Selalu izinkan** di chat menambahkan tool ke **Tool yang Diizinkan**.
+- **Lewati prompt izin**: halaman yang sama punya sakelar yang menjalankan semua tool tanpa bertanya. Gunakan dengan hati-hati.
+- **Proses yang dimulai lewat API** (`/api/agent`) tidak menunggu persetujuan: proses itu memakai `bypassPermissions` kecuali permintaan menetapkan `permissionMode` lain.
 
 ---
 
@@ -205,7 +193,7 @@ Dalam praktiknya, ini berarti:
 
 - **Semua session Anda, bukan hanya satu** — CloudCLI UI secara otomatis menemukan setiap session dari folder `~/.claude`. Remote Control hanya mengekspos satu session aktif agar tersedia di aplikasi mobile Claude.
 - **Pengaturan Anda tetap menjadi sumber utama** — MCP server, izin tool, dan konfigurasi project yang Anda ubah di CloudCLI UI ditulis langsung ke konfigurasi Claude Code dan langsung berlaku, begitu pula sebaliknya.
-- **Mendukung lebih banyak agent** — Claude Code, Cursor CLI, dan Codex, bukan hanya Claude Code.
+- **Mendukung lebih banyak agent** — Claude Code, Cursor CLI, Codex, dan OpenCode, bukan hanya Claude Code.
 - **UI lengkap, bukan sekadar jendela chat** — file explorer, integrasi Git, manajemen MCP, dan terminal shell semuanya sudah tersedia.
 - **CloudCLI Cloud berjalan di cloud** — tutup laptop Anda dan agent tetap berjalan. Tidak ada terminal yang harus terus dipantau, dan tidak ada mesin yang harus terus menyala.
 
@@ -255,6 +243,7 @@ CloudCLI UI - (https://cloudcli.ai).
 - **[Claude Code](https://docs.anthropic.com/en/docs/claude-code)** - CLI resmi Anthropic
 - **[Cursor CLI](https://docs.cursor.com/en/cli/overview)** - CLI resmi Cursor
 - **[Codex](https://developers.openai.com/codex)** - OpenAI Codex
+- **[OpenCode](https://opencode.ai)** - Coding agent open source
 - **[React](https://react.dev/)** - Library antarmuka pengguna
 - **[Vite](https://vitejs.dev/)** - Build tool cepat dan server pengembangan
 - **[Tailwind CSS](https://tailwindcss.com/)** - Framework CSS utility-first
