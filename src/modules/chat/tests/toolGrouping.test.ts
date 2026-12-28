@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 
 import { test } from 'vitest';
 
+import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { groupConsecutiveTools, groupTranscriptActivity, isToolGroupItem, locateLiveTurn } from '@/modules/chat/utils/toolGrouping';
-import type { ChatMessage } from '@/shared/types';
+import type { ChatMessage, NormalizedMessage } from '@/shared/types';
 
 /**
  * The collapsed group's summary line is built here rather than in
@@ -419,4 +420,20 @@ test('of two prompts with the same words, the replaced one is the closer in time
   assert.equal(start, 3);
   const saved = [...transcript.slice(0, 2), at(62, prompt('continue')), at(63, toolMessage('Read', {})), at(90, prompt('continue'))];
   assert.equal(locateLiveTurn(saved, anchor).start, 3);
+});
+
+test('what a background task returned stays out of the activity group that follows it', () => {
+  const report = '<task-notification><task-id>t1</task-id><status>completed</status><summary>Agent "review" completed</summary><result>Two problems found.</result></task-notification>';
+  const row = (id: string, message: Partial<NormalizedMessage>): NormalizedMessage =>
+    ({ id, sessionId: 's', provider: 'claude', timestamp: '2026-01-01T10:00:00.000Z', ...message } as NormalizedMessage);
+  const rows = normalizedToChatMessages([
+    row('1', { kind: 'text', role: 'user', content: report }),
+    row('2', { kind: 'tool_use', toolName: 'Read', toolId: 'r', toolInput: {} }),
+    row('3', { kind: 'thinking', content: 'Check both.' }),
+    row('4', { kind: 'text', role: 'assistant', content: 'Fixed both.' }),
+  ]);
+  assert.equal(rows.length, 5);
+  const [summary, result, read, thinking, reply] = rows;
+  assert.equal(result.content, 'Two problems found.');
+  assert.deepEqual(groupTranscriptActivity(rows, true), [summary, result, [read, thinking], reply]);
 });

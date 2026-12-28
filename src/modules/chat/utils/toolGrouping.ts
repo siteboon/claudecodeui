@@ -177,7 +177,8 @@ const STANDALONE_TOOLS = new Set(['AskUserQuestion', MCP_ELICITATION_TOOL_NAME, 
 
 function isActivityBoundary(message: ChatMessage): boolean {
   return (message.type !== 'assistant' && !message.isToolUse)
-    || Boolean(message.sideQuestion || message.isTaskNotification || message.isSubagentContainer
+    || Boolean(message.sideQuestion || message.isTaskNotification || message.isTaskNotificationResult
+      || message.isSubagentContainer
       || message.taskStatus || message.compact || message.contextCleared || message.isCompactSummary
       || message.isLocalCommand || message.isLocalCommandStdout || message.commandName
       || message.toolResult?.isError || message.toolStatus === 'failed'
