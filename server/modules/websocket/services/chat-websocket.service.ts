@@ -980,6 +980,49 @@ export async function runDetachedChatTurn(
   );
 }
 
+/**
+ * Prompts received so far, by sender and request id, oldest first.
+ *
+ * Bounded by count and not by age: a browser that slept through the receipt
+ * sends its prompt again whenever it wakes, which can be the next morning.
+ */
+const receivedSends = new Set<string>();
+const MAX_REMEMBERED_SENDS = 5_000;
+
+/**
+ * Confirms that a `chat.send` or `chat.edit-send` arrived. Returns false when
+ * it had arrived before, and must then not start its turn a second time.
+ *
+ * A browser cannot tell that a frame was lost: writing to a socket whose
+ * connection is gone succeeds. So it keeps each prompt until this receipt and
+ * sends it again after a reconnect, under the same `clientRequestId`. The
+ * receipt only says "arrived"; a prompt that is then refused is answered with
+ * a `protocol_error` like before. A frame without an id is not confirmed.
+ */
+function confirmSendReceived(ws: WebSocket, userId: string | number | null, data: AnyRecord): boolean {
+  const { clientRequestId } = data;
+  if (typeof clientRequestId !== 'string' || !clientRequestId || clientRequestId.length > 128) {
+    return true;
+  }
+
+  const key = `${userId ?? ''}:${clientRequestId}`;
+  const isNew = !receivedSends.has(key);
+  if (isNew) {
+    receivedSends.add(key);
+    if (receivedSends.size > MAX_REMEMBERED_SENDS) {
+      const [oldest] = receivedSends;
+      receivedSends.delete(oldest);
+    }
+  }
+  sendJson(ws, {
+    kind: 'chat_send_received',
+    clientRequestId,
+    sessionId: readRequiredSessionId(data),
+    timestamp: new Date().toISOString(),
+  });
+  return isNew;
+}
+
 export function handleChatConnection(
   ws: WebSocket,
   request: AuthenticatedWebSocketRequest,
@@ -1002,10 +1045,14 @@ export function handleChatConnection(
 
       switch (messageType) {
         case 'chat.edit-send':
-          await handleChatEditSend(ws, userId, data, dependencies);
+          if (confirmSendReceived(ws, userId, data)) {
+            await handleChatEditSend(ws, userId, data, dependencies);
+          }
           return;
         case 'chat.send':
-          await handleChatSend(ws, userId, data, dependencies);
+          if (confirmSendReceived(ws, userId, data)) {
+            await handleChatSend(ws, userId, data, dependencies);
+          }
           return;
         case 'chat.side_question':
           handleChatSideQuestion(ws, data, dependencies);
