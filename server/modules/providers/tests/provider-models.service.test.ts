@@ -762,3 +762,72 @@ test('a refresh reads the catalog of an adapter with nothing to list again', asy
   assert.equal(models.DEFAULT, 'cursor-default');
   assert.equal('BEDROCK' in models, false);
 });
+
+test('a custom model the CLI settings do not allow is neither listed nor added', async () => {
+  const catalog = createCatalogStore();
+  const settings = createSettingsStore();
+  // Stands in for the Claude adapter while its settings rule out Opus.
+  let opusDenied = false;
+  const service = createProviderModelsService({
+    catalog,
+    sessions: createSessionStore(),
+    settings,
+    resolveProvider: () => ({
+      models: {
+        getSupportedModels: async () => createModels('default'),
+        readModelFilter: async () => (options) => options.filter((option) => !(opusDenied && option.value.includes('opus'))),
+        getCurrentActiveModel: async () => buildDefaultProviderCurrentActiveModel(createModels('default')),
+      },
+    }),
+  });
+  const listed = async () => (await service.getProviderModels('claude')).OPTIONS.map((option) => option.value);
+  const { model: opus } = await service.createCustomModel('claude', { model: 'My Opus', id: 'claude-opus-5-5' });
+  const { model: gateway } = await service.createCustomModel('claude', { model: 'Gateway', id: 'gateway-model' });
+  assert.deepEqual(await listed(), ['default', 'claude-opus-5-5', 'gateway-model']);
+
+  opusDenied = true;
+  assert.deepEqual(await listed(), ['default', 'gateway-model']);
+
+  const isRestricted = (error: unknown) => error instanceof AppError && error.code === 'MODEL_RESTRICTED';
+  await assert.rejects(service.createCustomModel('claude', { model: 'Opus', id: 'opus' }), isRestricted);
+  await assert.rejects(
+    service.updateCustomModel('claude', gateway.recordId as number, { model: 'Gateway', id: 'opus' }),
+    isRestricted,
+  );
+
+  // Only custom models: the default is the first one that may run, and a
+  // catalog with none left falls back to the built-ins.
+  const onlyCustom = await service.setCustomModelsOnly('claude', true);
+  assert.equal(onlyCustom.DEFAULT, 'gateway-model');
+  const withoutGateway = await service.deleteCustomModel('claude', gateway.recordId as number);
+  assert.deepEqual(catalog.deleteFallbacks, ['default']);
+  assert.deepEqual(withoutGateway.models.OPTIONS.map((option) => option.value), ['default']);
+
+  // The stored row was only left out, and returns with the restriction gone.
+  opusDenied = false;
+  assert.deepEqual(await listed(), [opus.value]);
+});
+
+test('two custom models deleted at the same moment do not become each other\'s fallback', async () => {
+  const catalog = createCatalogStore();
+  const service = createProviderModelsService({
+    catalog,
+    sessions: createSessionStore(),
+    settings: createSettingsStore(),
+    resolveProvider: () => ({
+      models: {
+        getSupportedModels: async () => createModels('default'),
+        readModelFilter: async () => (options) => options,
+        getCurrentActiveModel: async () => buildDefaultProviderCurrentActiveModel(createModels('default')),
+      },
+    }),
+  });
+  await service.setCustomModelsOnly('claude', true);
+  const { model: first } = await service.createCustomModel('claude', { model: 'First', id: 'first' });
+  const { model: second } = await service.createCustomModel('claude', { model: 'Second', id: 'second' });
+
+  await Promise.all([first, second].map((model) => service.deleteCustomModel('claude', model.recordId as number)));
+
+  // The second deletion sees the first one done: only the built-in is left.
+  assert.deepEqual(catalog.deleteFallbacks, ['second', 'default']);
+});

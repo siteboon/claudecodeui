@@ -117,6 +117,9 @@
     "arrowUp": "Arrow Up",
     "arrowDown": "Arrow Down",
     "scrollDown": "Scroll Down",
+    "pasteField": "Press and hold here, then choose Paste",
+    "pasteSend": "Send to the terminal",
+    "pasteClose": "Close",
     "handle": {
       "closePanel": "Close shortcuts panel",
       "openPanel": "Open shortcuts panel"
@@ -278,6 +281,12 @@
       "section": "Sidebar",
       "label": "Keep projects expanded",
       "description": "Open several projects together and remember them after reloading."
+    },
+    "chatFont": {
+      "section": "Chat",
+      "label": "Message font",
+      "description": "A font installed on this device, for example \"Microsoft YaHei\". Add fallbacks after commas. Leave empty for the default. Code keeps its monospace font.",
+      "placeholder": "Default"
     }
   },
   "mcpForm": {
