@@ -13,8 +13,14 @@ import { createCachedDiffCalculator } from '@/modules/chat/utils/messageTransfor
  */
 
 const createDiff = createCachedDiffCalculator();
-const render = (toolName: string, toolInput: Record<string, unknown>) => renderToStaticMarkup(
-  React.createElement(ToolRenderer, { toolName, toolInput: JSON.stringify(toolInput), mode: 'input' as const, createDiff }),
+const render = (toolName: string, toolInput: Record<string, unknown>, toolUseResult?: unknown) => renderToStaticMarkup(
+  React.createElement(ToolRenderer, {
+    toolName,
+    toolInput: JSON.stringify(toolInput),
+    toolResult: toolUseResult ? { content: 'ok', isError: false, toolUseResult } : undefined,
+    mode: 'input' as const,
+    createDiff,
+  }),
 );
 
 afterEach(async () => { await i18n.changeLanguage('en'); });
@@ -26,7 +32,16 @@ describe('file card labels', () => {
     expect(edit).toContain('Изменён');
     expect(edit).not.toContain('>Edit<');
     expect(edit).toContain('>+2</span>');
-    expect(render('Write', { file_path: '/repo/new.ts', content: 'x' })).toContain('Создан');
+    expect(render('Write', { file_path: '/repo/new.ts', content: 'x', created: true })).toContain('Создан');
     expect(render('Edit', { file_path: '/repo/gone.ts', old_string: 'x', new_string: '', deleted: true })).toContain('Удалён');
+  });
+
+  it('calls a Write a creation only when the provider says it was one', () => {
+    const input = { file_path: '/repo/a.ts', content: 'x' };
+    expect(render('Write', input, { type: 'create' })).toContain('Created');
+    expect(render('Write', input, { type: 'update' })).toContain('Updated');
+    const unknown = render('Write', input);
+    expect(unknown).toContain('Written');
+    expect(unknown).not.toContain('Created');
   });
 });

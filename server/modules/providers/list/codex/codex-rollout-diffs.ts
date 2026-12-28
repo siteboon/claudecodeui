@@ -10,7 +10,8 @@ import { sessionsDb } from '@/modules/database/index.js';
  */
 export type CodexRolloutFileDiff = { type: string; unified_diff?: string; content?: string };
 
-type RolloutFileChange = { key: string; changes: Record<string, CodexRolloutFileDiff> };
+/** `changes` is null for a patch too large to show live; it still counts in the order. */
+type RolloutFileChange = { key: string; changes: Record<string, CodexRolloutFileDiff> | null };
 
 type CodexFileChangeDiffReaderOptions = {
   /** The thread being resumed, or null when the run opens a new one. */
@@ -24,6 +25,10 @@ type CodexFileChangeDiffReaderOptions = {
 };
 
 const RETRY_DELAYS_MS = [0, 150, 400];
+/** The rollout is read in pieces of this size, however long its unread part is. */
+const READ_CHUNK_BYTES = 1024 * 1024;
+/** A patch with more text than this gets its lines from the history instead. */
+const MAX_LIVE_PATCH_CHARS = 512 * 1024;
 
 const readIndexedRollout = (threadId: string): string | null | undefined => {
   try {
@@ -42,21 +47,27 @@ async function findRollout(
   findIndexedRollout: (threadId: string) => string | null | undefined,
 ): Promise<string | null> {
   const indexed = findIndexedRollout(threadId);
-  if (indexed) return indexed;
-  for (let back = 0; back < 3; back += 1) {
+  try {
+    if (indexed && (await fsp.stat(indexed)).isFile()) return indexed;
+  } catch {
+    // Codex can archive a rollout without the index hearing of it.
+  }
+  const folders = [0, 1, 2].map((back) => {
     const day = new Date(now.getTime() - back * 86_400_000);
-    const folder = path.join(
+    return path.join(
       codexHome,
       'sessions',
       String(day.getFullYear()),
       String(day.getMonth() + 1).padStart(2, '0'),
       String(day.getDate()).padStart(2, '0'),
     );
+  });
+  for (const folder of [...folders, path.join(codexHome, 'archived_sessions')]) {
     try {
       const match = (await fsp.readdir(folder)).find((name) => name.endsWith(`-${threadId}.jsonl`));
       if (match) return path.join(folder, match);
     } catch {
-      // No sessions that day.
+      // No such folder.
     }
   }
   return null;
@@ -78,7 +89,10 @@ function parseFileChange(line: string, startedAt: number): RolloutFileChange | n
     if (item.status !== undefined && item.status !== 'completed') return null;
     if (Date.parse(row.timestamp ?? '') < startedAt) return null;
     if (!item.changes || typeof item.changes !== 'object') return null;
-    return { key: pathsKey(Object.keys(item.changes)), changes: item.changes as Record<string, CodexRolloutFileDiff> };
+    return {
+      key: pathsKey(Object.keys(item.changes)),
+      changes: line.length > MAX_LIVE_PATCH_CHARS ? null : item.changes as Record<string, CodexRolloutFileDiff>,
+    };
   } catch {
     return null;
   }
@@ -96,8 +110,8 @@ function parseFileChange(line: string, startedAt: number): RolloutFileChange | n
  * its second row instead of showing the first edit's diff again.
  *
  * Create it before the turn starts (it notes where the rollout ends). The
- * returned function answers null when the row does not appear in time; the
- * card then stays without lines until the history reloads.
+ * returned function answers null when the row does not appear in time or its
+ * patch is too large to send live; the card then stays without lines until the history reloads.
  */
 export async function createCodexFileChangeDiffReader(
   options: CodexFileChangeDiffReaderOptions,
@@ -126,18 +140,35 @@ export async function createCodexFileChangeDiffReader(
   const readNewRows = async (threadId: string): Promise<void> => {
     rollout ??= await locate(threadId);
     if (!rollout) return;
-    const handle = await fsp.open(rollout, 'r');
+    let handle: fsp.FileHandle;
     try {
-      const { size } = await handle.stat();
-      if (size <= offset) return;
-      const buffer = Buffer.alloc(size - offset);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
-      // The last row may still be half written; it is read again next time.
-      const end = buffer.subarray(0, bytesRead).lastIndexOf(0x0a) + 1;
-      offset += end;
-      for (const line of buffer.toString('utf8', 0, end).split('\n')) {
-        const change = parseFileChange(line, startedAt);
-        if (change) seen.push(change);
+      handle = await fsp.open(rollout, 'r');
+    } catch (error) {
+      // Moved since it was found (archived): look for it again next time. The
+      // offset stays, as a moved rollout keeps its content.
+      rollout = null;
+      throw error;
+    }
+    try {
+      const chunk = Buffer.alloc(READ_CHUNK_BYTES);
+      let row: Buffer[] = [];
+      let position = offset;
+      for (;;) {
+        const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+        // The last row may still be half written; `offset` stays at its start
+        // and it is read again next time.
+        if (bytesRead === 0) return;
+        let start = 0;
+        for (let end = chunk.indexOf(0x0a); end !== -1 && end < bytesRead; end = chunk.indexOf(0x0a, start)) {
+          row.push(chunk.subarray(start, end));
+          const change = parseFileChange(Buffer.concat(row).toString('utf8'), startedAt);
+          if (change) seen.push(change);
+          row = [];
+          start = end + 1;
+          offset = position + start;
+        }
+        if (start < bytesRead) row.push(Buffer.from(chunk.subarray(start, bytesRead)));
+        position += bytesRead;
       }
     } finally {
       await handle.close();

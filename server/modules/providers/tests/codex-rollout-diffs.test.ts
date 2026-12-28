@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -92,5 +92,33 @@ test('a live file change with its diff becomes an Edit card with both sides', ()
   assert.equal(rows[0].toolName, 'Edit');
   assert.deepEqual(rows[0].toolInput, { file_path: '/repo/a.ts', old_string: 'keep\nold line', new_string: 'keep\nnew line\nadded line' });
   assert.equal(rows[1].toolName, 'Write');
-  assert.deepEqual(rows[1].toolInput, { file_path: '/repo/new.ts', content: 'hello' });
+  assert.deepEqual(rows[1].toolInput, { file_path: '/repo/new.ts', content: 'hello', created: true });
+});
+
+test('a rollout that moved is looked for again, before and after it was first read', async () => {
+  await withRollout(`${completed(update('first'))}\n`, async ({ file, home }) => {
+    let indexed = path.join(home, 'gone.jsonl');
+    const read = await createCodexFileChangeDiffReader({
+      threadId: null, codexHome: home, startedAt: 0, delays: [0, 10], findIndexedRollout: () => indexed,
+    });
+    assert.equal((await read(THREAD, ['/repo/a.ts']))?.['/repo/a.ts'].unified_diff, 'first');
+
+    const archive = path.join(home, 'archived_sessions');
+    await mkdir(archive);
+    indexed = path.join(archive, path.basename(file));
+    await rename(file, indexed);
+    await appendFile(indexed, `${completed(update('second'))}\n`);
+    assert.equal((await read(THREAD, ['/repo/a.ts']))?.['/repo/a.ts'].unified_diff, 'second');
+  });
+});
+
+test('a long unread part is read in pieces, and an oversized patch is left to the history', async () => {
+  const filler = `${JSON.stringify({ type: 'event_msg', payload: { text: 'ы'.repeat(700_000) } })}\n`.repeat(3);
+  const oversized = completed(update('x'.repeat(600_000)));
+  await withRollout(`${filler}${completed(update('правка'))}\n${oversized}\n${completed(update('third'))}\n`, async ({ home }) => {
+    const read = await reader(home, null, [0]);
+    assert.equal((await read(THREAD, ['/repo/a.ts']))?.['/repo/a.ts'].unified_diff, 'правка');
+    assert.equal(await read(THREAD, ['/repo/a.ts']), null);
+    assert.equal((await read(THREAD, ['/repo/a.ts']))?.['/repo/a.ts'].unified_diff, 'third');
+  });
 });

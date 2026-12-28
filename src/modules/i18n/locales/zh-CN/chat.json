@@ -56,6 +56,7 @@
   },
   "bashEditDiff": {
     "created": "已创建",
+    "written": "已写入",
     "updated": "已更新",
     "deleted": "已删除",
     "emptyFile": "空文件",

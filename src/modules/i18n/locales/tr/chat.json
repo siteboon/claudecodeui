@@ -54,6 +54,7 @@
   },
   "bashEditDiff": {
     "created": "Oluşturuldu",
+    "written": "Yazıldı",
     "updated": "Güncellendi",
     "deleted": "Silindi",
     "emptyFile": "Boş dosya",

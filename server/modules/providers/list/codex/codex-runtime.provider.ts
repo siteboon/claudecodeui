@@ -324,6 +324,12 @@ async function queryCodex(
   // Session-map key: the app session id when the caller supplied one, else
   // the provider-native thread id once captured (legacy/direct API callers).
   const sessionKey = () => sessionId || capturedSessionId || null;
+  // This run's own entry in that map. A stopped run can still be winding down
+  // when the next one has taken the key, and must not touch its entry.
+  const ownSession = () => {
+    const session = activeCodexSessions.get(sessionKey() || '');
+    return session?.abortController === abortController ? session : undefined;
+  };
 
   try {
     // The SDK finds the bundled CLI by itself; the user's own Codex is handed
@@ -404,8 +410,7 @@ async function queryCodex(
         break;
       }
       if (sessionKey()) {
-        const session = activeCodexSessions.get(sessionKey() || '');
-        if (session?.status === 'aborted') {
+        if (ownSession()?.status === 'aborted') {
           break;
         }
       }
@@ -431,6 +436,11 @@ async function queryCodex(
           .map((change: AnyRecord) => String(change?.path ?? ''))
           .filter(Boolean);
         const diffs = await readFileChangeDiffs(capturedSessionId, paths);
+        // The turn can be stopped during the wait; its terminal event is out
+        // by then, and nothing of it may follow.
+        if (abortController.signal.aborted) {
+          break;
+        }
         if (diffs) transformed.diffs = diffs;
       }
       if (transformed.type === 'error' || transformed.itemType === 'error') {
@@ -467,7 +477,7 @@ async function queryCodex(
 
     // Send the terminal completion event — skipped for aborted runs, whose
     // terminal `complete` (aborted: true) was already sent by abort-session.
-    const runSession = activeCodexSessions.get(sessionKey() || '');
+    const runSession = ownSession();
     const runAborted = runSession?.status === 'aborted' || abortController.signal.aborted;
     if (!runAborted) {
       sendMessage(ws, createCompleteMessage({
@@ -490,7 +500,7 @@ async function queryCodex(
     }
 
   } catch (error) {
-    const session = activeCodexSessions.get(sessionKey() || '');
+    const session = ownSession();
     const runError = error instanceof Error ? error : new Error(String(error));
     const wasAborted =
       session?.status === 'aborted' ||
@@ -533,7 +543,7 @@ async function queryCodex(
   } finally {
     // Update session status
     if (sessionKey()) {
-      const session = activeCodexSessions.get(sessionKey() || '');
+      const session = ownSession();
       if (session) {
         session.status = session.status === 'aborted' ? 'aborted' : 'completed';
       }

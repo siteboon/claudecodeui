@@ -898,19 +898,33 @@ function readPatchApplyChanges(changes: unknown): CodexFileChange[] {
   return parsed;
 }
 
-/** Maps a file change onto the tool the frontend already renders diffs for. */
-function fileChangeToToolMessage(change: CodexFileChange, timestamp: string, toolCallId: string): AnyRecord {
-  const toolName = change.changeType === 'add' ? 'Write' : 'Edit';
+/**
+ * Maps a file change onto the tool the frontend already renders diffs for.
+ * Live items, reloaded rows and subagent transcripts all go through here, so
+ * one change makes the same card in each.
+ */
+function fileChangeToTool(change: CodexFileChange): { toolName: string; toolInput: AnyRecord } {
+  if (change.changeType === 'add') {
+    return { toolName: 'Write', toolInput: { file_path: change.filePath, content: change.newText, created: true } };
+  }
   return {
-    type: 'tool_use',
-    timestamp,
-    toolName,
-    toolInput: JSON.stringify({
+    toolName: 'Edit',
+    toolInput: {
       file_path: change.filePath,
       old_string: change.oldText,
       new_string: change.newText,
       ...(change.changeType === 'delete' ? { deleted: true } : {}),
-    }),
+    },
+  };
+}
+
+function fileChangeToToolMessage(change: CodexFileChange, timestamp: string, toolCallId: string): AnyRecord {
+  const { toolName, toolInput } = fileChangeToTool(change);
+  return {
+    type: 'tool_use',
+    timestamp,
+    toolName,
+    toolInput: JSON.stringify(toolInput),
     toolCallId,
   };
 }
@@ -1196,16 +1210,7 @@ function translateCodexToolCall(payload: AnyRecord, callId: string): SubagentAct
         });
       } else if (operation.kind === 'patch') {
         for (const change of parseCodexPatch(operation.patch)) {
-          rows.push({
-            kind: 'tool',
-            toolId: callId,
-            toolName: change.changeType === 'add' ? 'Write' : 'Edit',
-            toolInput: {
-              file_path: change.filePath,
-              old_string: change.oldText,
-              new_string: change.newText,
-            },
-          });
+          rows.push({ kind: 'tool', toolId: callId, ...fileChangeToTool(change) });
         }
       } else if (operation.kind === 'search') {
         rows.push({
@@ -1236,12 +1241,7 @@ function translateCodexToolCall(payload: AnyRecord, callId: string): SubagentAct
     return parseCodexPatch(String(rawInput ?? '')).map((change) => ({
       kind: 'tool' as const,
       toolId: callId,
-      toolName: change.changeType === 'add' ? 'Write' : 'Edit',
-      toolInput: {
-        file_path: change.filePath,
-        old_string: change.oldText,
-        new_string: change.newText,
-      },
+      ...fileChangeToTool(change),
     }));
   }
 
@@ -2259,18 +2259,19 @@ export class CodexSessionsProvider implements IProviderSessions {
           return changes.map((change: AnyRecord, index: number) => {
             // The runtime attaches the rollout's unified diff when it has it.
             const { oldText, newText } = readChangeTexts(readObjectRecord(diffs?.[String(change?.path ?? '')]));
-            const added = change?.kind === 'add';
-            const deleted = change?.kind === 'delete';
+            const changeType = change?.kind === 'add' || change?.kind === 'delete' ? change.kind : 'update';
             return createNormalizedMessage({
               id: `${itemId}_${index}`,
               sessionId,
               timestamp: ts,
               provider: PROVIDER,
               kind: 'tool_use',
-              toolName: added ? 'Write' : 'Edit',
-              toolInput: added
-                ? { file_path: change?.path, content: newText }
-                : { file_path: change?.path, old_string: oldText, new_string: deleted ? '' : newText, ...(deleted ? { deleted: true } : {}) },
+              ...fileChangeToTool({
+                filePath: change?.path,
+                changeType,
+                oldText,
+                newText: changeType === 'delete' ? '' : newText,
+              }),
               toolId: `${itemId}_${index}`,
               status: raw.status,
             });

@@ -54,6 +54,7 @@
   },
   "bashEditDiff": {
     "created": "생성됨",
+    "written": "작성됨",
     "updated": "수정됨",
     "deleted": "삭제됨",
     "emptyFile": "빈 파일",

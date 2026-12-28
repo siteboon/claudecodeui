@@ -49,6 +49,21 @@ function getToolCategory(toolName: string): string {
   return 'default';
 }
 
+/**
+ * What a file tool did to its file, as a `bashEditDiff` label key, or null for
+ * any other tool. A Write may create a file or replace one: Claude says which
+ * in the result, Codex in the input, and until one of them does it is only
+ * known to be written.
+ */
+function readFileAction(toolName: string, input: any, toolUseResult: any): 'created' | 'written' | 'updated' | 'deleted' | null {
+  if (toolName === 'Write') {
+    if (input?.created === true || toolUseResult?.type === 'create') return 'created';
+    return toolUseResult?.type === 'update' ? 'updated' : 'written';
+  }
+  if (toolName === 'Edit' || toolName === 'ApplyPatch') return input?.deleted ? 'deleted' : 'updated';
+  return null;
+}
+
 // Exact denial messages from the Claude runtime adapter — other providers can't reliably signal denial
 const CLAUDE_DENIAL_MESSAGES = [
   'user denied tool use',
@@ -107,11 +122,8 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
   const { t } = useTranslation('chat');
   // A file card says what happened to the file, in the reader's language, the
   // way the files a Bash command changed are labelled, for every provider.
-  const fileActionLabel = toolName === 'Write'
-    ? t('bashEditDiff.created')
-    : toolName === 'Edit' || toolName === 'ApplyPatch'
-      ? ((parsedData as { deleted?: unknown } | null)?.deleted ? t('bashEditDiff.deleted') : t('bashEditDiff.updated'))
-      : null;
+  const fileAction = readFileAction(toolName, parsedData, toolResult?.toolUseResult);
+  const fileActionLabel = fileAction && t(`bashEditDiff.${fileAction}`);
 
   // Only derive and show status badge on input renders
   const toolStatus = useMemo(

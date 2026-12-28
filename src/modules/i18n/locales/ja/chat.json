@@ -56,6 +56,7 @@
   },
   "bashEditDiff": {
     "created": "作成",
+    "written": "書き込み",
     "updated": "更新",
     "deleted": "削除",
     "emptyFile": "空のファイル",

@@ -62,6 +62,7 @@
   },
   "bashEditDiff": {
     "created": "Vytvořeno",
+    "written": "Zapsáno",
     "updated": "Upraveno",
     "deleted": "Smazáno",
     "emptyFile": "Prázdný soubor",

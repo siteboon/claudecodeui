@@ -92,3 +92,37 @@ for (const command of ['', '  \n\t']) {
     ]);
   });
 }
+
+test('a run stopped while it waits for the diff of a file change sends nothing more', async (t) => {
+  const codexHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = path.join(process.cwd(), 'no-such-codex-home');
+  t.after(() => {
+    if (codexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = codexHome;
+  });
+
+  const thread = {
+    id: 'native-thread',
+    runStreamed: async () => ({ events: (async function* () {
+      yield { type: 'item.completed', item: { id: 'i1', type: 'file_change', status: 'completed', changes: [{ path: '/repo/a.ts', kind: 'update' }] } };
+    })() }),
+  } as unknown as Thread;
+  t.mock.method(Codex.prototype, 'resumeThread', () => thread);
+  const context: ProviderRuntimeContext = {
+    resolveProviderSessionId: () => 'native-thread',
+    resolveResumeModel: async () => 'test-model',
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'test-model' }),
+    normalizeMessage: () => [{ kind: 'tool_use' } as never],
+    isProviderInstalled: async () => true,
+  };
+
+  const sent: unknown[] = [];
+  const run = codexRuntime.run('go', { sessionId: 'app-stop', cwd: process.cwd() }, {
+    isWebSocketWriter: true,
+    send: (message) => sent.push(message),
+  }, context);
+  await new Promise((resolve) => { setTimeout(resolve, 100); });
+  assert.equal(codexRuntime.abort('app-stop'), true);
+  await run;
+  assert.deepEqual(sent, []);
+});
