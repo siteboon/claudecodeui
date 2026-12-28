@@ -97,6 +97,26 @@ export type CommitFileSummary = {
   totalDeletions: number;
 };
 
+export type DiffLineKind = 'addition' | 'deletion' | 'hunk' | 'other';
+
+/**
+ * Says what each line of a git diff is. File headers are known by their place, before a file's first "@@" line:
+ * inside a hunk, "--- old rate" is a removed SQL comment, not a header.
+ */
+export function classifyDiffLines(lines: string[]): DiffLineKind[] {
+  let insideHunk = false;
+  return lines.map((line) => {
+    if (line.startsWith('diff --')) insideHunk = false;
+    else if (line.startsWith('@@')) {
+      insideHunk = true;
+      return 'hunk';
+    }
+    if (insideHunk && line.startsWith('+')) return 'addition';
+    if (insideHunk && line.startsWith('-')) return 'deletion';
+    return 'other';
+  });
+}
+
 export function parseCommitFiles(showOutput: string): CommitFileSummary {
   const files: CommitFileChange[] = [];
   // Split on file diff boundaries
@@ -120,14 +140,9 @@ export function parseCommitFiles(showOutput: string): CommitFileSummary {
 
     const filePath = status === 'D' ? pathA : pathB;
 
-    // Count insertions/deletions (lines starting with +/- but not +++/---)
-    let insertions = 0;
-    let deletions = 0;
-    for (const line of lines) {
-      if (line.startsWith('+++') || line.startsWith('---')) continue;
-      if (line.startsWith('+')) insertions++;
-      else if (line.startsWith('-')) deletions++;
-    }
+    const kinds = classifyDiffLines(lines);
+    const insertions = kinds.filter((kind) => kind === 'addition').length;
+    const deletions = kinds.filter((kind) => kind === 'deletion').length;
 
     const lastSlash = filePath.lastIndexOf('/');
     const directory = lastSlash >= 0 ? filePath.substring(0, lastSlash + 1) : '';

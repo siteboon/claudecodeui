@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { parseGitLogWithStats, parseGitStatusOutput } from '../git-parsing.service.js';
+import { parseGitLogWithStats, parseGitStatusOutput, stripDiffHeaders } from '../git-parsing.service.js';
 
 // Builds `git status --porcelain=v1 -z` output: NUL-separated entries with a
 // trailing NUL, exactly as git emits it.
@@ -103,4 +103,14 @@ test('parseGitLogWithStats parses commits with parents, refs, and shortstat line
 
 test('parseGitLogWithStats handles empty output', () => {
   assert.deepEqual(parseGitLogWithStats(''), []);
+});
+
+test('stripDiffHeaders keeps changed lines whose text starts with -- or ++', () => {
+  // A changed SQL comment ("-- old rate") reads "--- old rate" in the diff, like a file header.
+  const hunk = ['@@ -1,3 +1,3 @@', '--- old rate', '+-- new rate', ' SELECT 1;', '-++i;', '+++j;'];
+  const diff = ['diff --git a/a.sql b/a.sql', 'index b401aaf..d1b1ac5 100644', '--- a/a.sql', '+++ b/a.sql', ...hunk];
+
+  assert.equal(stripDiffHeaders(diff.join('\n')), hunk.join('\n'));
+  // The headers of a second file are dropped too.
+  assert.equal(stripDiffHeaders([...diff, ...diff].join('\n')), [...hunk, ...hunk].join('\n'));
 });
