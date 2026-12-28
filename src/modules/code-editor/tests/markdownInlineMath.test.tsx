@@ -21,3 +21,18 @@ test('the preview preserves mixed prices and following formulas', () => {
   expect(root.textContent).toContain('Pay $5 and $7 (');
   expect(root.textContent).toContain('then $5-$𝟟 (');
 });
+
+test('TeX delimiters, single-dollar formulas and prices work together in the preview', () => {
+  const root = document.createElement('div');
+  root.innerHTML = renderToStaticMarkup(
+    <MarkdownPreview content={String.raw`Pay $5 and $7 for \(a_i\), then $b$ and $9.
+
+\[
+c^2
+\]`} />,
+  );
+  expect(Array.from(root.querySelectorAll('annotation'), (node) => node.textContent)).toEqual(['a_i', 'b', 'c^2']);
+  expect(root.querySelectorAll('.katex-display')).toHaveLength(1);
+  expect(root.textContent).toContain('Pay $5 and $7 for ');
+  expect(root.textContent).toContain(' and $9.');
+});

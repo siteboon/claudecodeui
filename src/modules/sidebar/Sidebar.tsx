@@ -12,6 +12,7 @@ import type { LLMProvider, LoadingProgress, MCPServerStatus, Project, ProjectSes
 import SidebarCollapsed from '@/modules/sidebar/SidebarCollapsed';
 import SidebarContent from '@/modules/sidebar/SidebarContent';
 import SidebarModals from '@/modules/sidebar/SidebarModals';
+import { SessionPinsProvider } from '@/modules/sidebar/SessionPinsProvider';
 
 type SidebarProps = {
   projects: Project[];
@@ -99,6 +100,7 @@ function Sidebar({
     pendingDeletion,
     showVersionModal,
     filteredProjects,
+    sortedProjects,
     archivedProjects,
     archivedSessions,
     archivedSessionsCount,
@@ -109,6 +111,7 @@ function Sidebar({
     isRecentConversationsLoading,
     isLoadingMoreRecentConversations,
     recentConversationsError,
+    hasRecentConversationsSettled,
     reloadRecentConversations,
     loadMoreRecentConversations,
     toggleProject,
@@ -240,7 +243,7 @@ function Sidebar({
   };
 
   return (
-    <>
+    <SessionPinsProvider projects={projects}>
         <SidebarModals
           projects={projects}
         showSettings={showSettings}
@@ -279,6 +282,7 @@ function Sidebar({
             isMobile={isMobile}
             isLoading={isLoading}
             projects={projects}
+            sortedProjects={sortedProjects}
             runningSessionsCount={runningSessionsCount}
             archivedProjects={archivedProjects}
             archivedSessions={archivedSessions}
@@ -290,6 +294,7 @@ function Sidebar({
             isRecentConversationsLoading={isRecentConversationsLoading}
             isLoadingMoreRecentConversations={isLoadingMoreRecentConversations}
             recentConversationsError={recentConversationsError}
+            hasRecentConversationsSettled={hasRecentConversationsSettled}
             searchFilter={searchFilter}
             onSearchFilterChange={setSearchFilter}
             onClearSearchFilter={() => setSearchFilter('')}
@@ -355,7 +360,7 @@ function Sidebar({
         </>
       )}
 
-    </>
+    </SessionPinsProvider>
   );
 }
 

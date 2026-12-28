@@ -166,6 +166,8 @@ CloudCLI 配备插件系统，允许你添加带自定义前端 UI 和可选 Nod
 | **[Task Queue](https://github.com/TadMSTR/cloudcli-plugin-task-queue)** | 用于查看、筛选和启动代理任务的任务队列仪表板 |
 | **[GitHub Issues Board](https://github.com/szmidtpiotr/claude-github-issue)** | 用于 GitHub Issues 的看板，支持 TaskMaster 双向同步和 /github-task CLI 技能自动安装 |
 | **[ccx](https://github.com/AaronWong1999/cloudcli-plugin-ccx)** | 显示 Claude 和 Codex 的用量，并将当前打开的会话连同对话历史交给另一个代理继续（macOS，需要 ccx） |
+| **[CoAgent](https://github.com/hectorqin/cloudcli-plugin-coagent)** | 让 Claude 或 Codex 会话作为主导，指挥两种提供方的工作会话协作（每个写入型工作会话使用各自的 git worktree），并在时间线标签页中审批计划、审查和合并 |
+| **[Bedrock Usage](https://github.com/aichholzer/cloudcli-plugin-bedrock-usage)** | 按 AWS 价格表估算 Amazon Bedrock 上 Claude Code 和 Codex 的令牌用量与成本，并可选择与 Cost Explorer 账单对比 |
 
 ### 自行构建
 

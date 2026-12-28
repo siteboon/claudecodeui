@@ -314,21 +314,93 @@ function truncateOutput(value: string): string {
   return `${value.slice(0, MAX_TOOL_RESULT_CONTENT)}\n… ${omitted} more characters`;
 }
 
+// Where a tool result holds an encoded file. A long run of base64 counts only
+// under one of these keys AND inside an object that says it holds a file: the
+// `source` of an image part (`source.data`), a `file` that was read
+// (`file.base64`), or a block that names a media type beside the data, as an
+// MCP image block does. A `data:` URL says so itself and counts anywhere.
+// Anything else is text, however long and unbroken: a `data` field of a tool's
+// own output is capped like any other string, not replaced.
+const ENCODED_DATA_KEYS = new Set(['data', 'base64']);
+const ENCODED_DATA_HOLDER_KEYS = new Set(['source', 'file']);
+const MEDIA_TYPE_KEYS = ['media_type', 'mimeType', 'mime_type'];
+const MIN_ENCODED_DATA_LENGTH = 2_000;
+const ENCODED_DATA_PATTERN = /^[A-Za-z0-9+/_-]+={0,2}$/;
+const ENCODED_DATA_URL_PATTERN = /^data:([\w.+-]+\/[\w.+-]+);base64,[A-Za-z0-9+/_-]+={0,2}$/;
+
+/** Whether the object a value sits in is one that holds an encoded file. */
+function holdsEncodedFile(holder: AnyRecord, holderKey: string | undefined): boolean {
+  return (holderKey !== undefined && ENCODED_DATA_HOLDER_KEYS.has(holderKey))
+    || MEDIA_TYPE_KEYS.some((mediaTypeKey) => typeof holder[mediaTypeKey] === 'string');
+}
+
+function omitEncodedString(value: string, inEncodedField: boolean): string {
+  if (value.length < MIN_ENCODED_DATA_LENGTH) {
+    return value;
+  }
+
+  const mediaType = ENCODED_DATA_URL_PATTERN.exec(value)?.[1];
+  if (!mediaType && !(inEncodedField && ENCODED_DATA_PATTERN.test(value))) {
+    return value;
+  }
+
+  const kilobytes = Math.max(1, Math.round((value.length * 3) / 4 / 1024));
+  return `[${mediaType ?? 'encoded'} data omitted: ${kilobytes} KB]`;
+}
+
 /**
- * Applies the same cap to every string inside a provider's structured result.
- *
- * The structure is preserved rather than dropped wholesale because the
- * transcript reads small fields out of it (a search's file list, for one), and
- * only a single oversized string — a file body or an encoded image — is ever
- * the thing making it large.
+ * `key` is the property the value was found under, and `inEncodedField`
+ * whether that property is one where an encoded file is kept.
  */
-export function truncateNestedOutput(value: unknown): unknown {
+function omitEncodedDataAt(value: unknown, key: string | undefined, inEncodedField: boolean): unknown {
+  if (typeof value === 'string') {
+    return omitEncodedString(value, inEncodedField);
+  }
+
+  if (Array.isArray(value)) {
+    return value.map((entry) => omitEncodedDataAt(entry, key, inEncodedField));
+  }
+
+  const record = readObjectRecord(value);
+  if (!record) {
+    return value;
+  }
+
+  const holdsFile = holdsEncodedFile(record, key);
+  const cleaned: AnyRecord = {};
+  for (const [entryKey, entry] of Object.entries(record)) {
+    cleaned[entryKey] = omitEncodedDataAt(entry, entryKey, holdsFile && ENCODED_DATA_KEYS.has(entryKey));
+  }
+  return cleaned;
+}
+
+/**
+ * Replaces every encoded file inside a tool result with a short note of its
+ * size, keeping the structure and all other text.
+ *
+ * A browser or design tool answers with a screenshot as base64. The transcript
+ * has no view for it, so it was shown as text: one unbroken word of tens of
+ * thousands of characters per screenshot, cut off in the middle by the size
+ * cap in history and sent whole on the live stream. That is the row Safari
+ * stops responding on, and it is weight every phone downloads for nothing.
+ *
+ * Accepts the whole result: a string (only a `data:` URL is replaced there),
+ * a list of content parts, or a structured output.
+ *
+ * Used by the Claude sessions provider for the content of a tool result, and
+ * by `truncateNestedOutput` below for its structured output.
+ */
+export function omitEncodedData(value: unknown): unknown {
+  return omitEncodedDataAt(value, undefined, false);
+}
+
+function capNestedStrings(value: unknown): unknown {
   if (typeof value === 'string') {
     return truncateOutput(value);
   }
 
   if (Array.isArray(value)) {
-    return value.map(truncateNestedOutput);
+    return value.map(capNestedStrings);
   }
 
   const record = readObjectRecord(value);
@@ -338,9 +410,22 @@ export function truncateNestedOutput(value: unknown): unknown {
 
   const truncated: AnyRecord = {};
   for (const [key, entry] of Object.entries(record)) {
-    truncated[key] = truncateNestedOutput(entry);
+    truncated[key] = capNestedStrings(entry);
   }
   return truncated;
+}
+
+/**
+ * Applies the same cap to every string inside a provider's structured result.
+ *
+ * The structure is preserved rather than dropped wholesale because the
+ * transcript reads small fields out of it (a search's file list, for one), and
+ * only a single oversized string — a file body or an encoded image — is ever
+ * the thing making it large. An encoded image is replaced by a note of its
+ * size instead of being cut: the first part of one is of no use to anyone.
+ */
+export function truncateNestedOutput(value: unknown): unknown {
+  return capNestedStrings(omitEncodedData(value));
 }
 
 function capToolResult(message: NormalizedMessage): void {

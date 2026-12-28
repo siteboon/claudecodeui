@@ -78,16 +78,16 @@ export const DEFAULT_EFFORT_VALUE = 'default';
 
 // ---------------------------
 
-//----------------- FILE UPLOAD LIMITS ------------
+//----------------- CHAT ATTACHMENT LIMITS ------------
 
-/** Largest single file the upload endpoint accepts, in megabytes. Source of truth for the two derived limits below. */
-export const MAX_FILE_UPLOAD_SIZE_MB = 200;
+/** Most files the chat composer holds at once; the composer refuses the rest and names them in its rejection notice. */
+export const MAX_CHAT_ATTACHMENT_COUNT = 10;
 
-/** `MAX_FILE_UPLOAD_SIZE_MB` in bytes, for comparing against `File.size` before uploading. */
-export const MAX_FILE_UPLOAD_SIZE_BYTES = MAX_FILE_UPLOAD_SIZE_MB * 1024 * 1024;
+/** Largest single chat attachment, in megabytes. Source of truth for the byte limit below and for the size shown in the rejection notice. */
+export const MAX_CHAT_ATTACHMENT_SIZE_MB = 10;
 
-/** Human-readable form of the size limit, shown in the file tree header and in upload errors. */
-export const MAX_FILE_UPLOAD_SIZE_LABEL = `${MAX_FILE_UPLOAD_SIZE_MB}MB`;
+/** `MAX_CHAT_ATTACHMENT_SIZE_MB` in bytes, for comparing against `File.size` when a file is attached. */
+export const MAX_CHAT_ATTACHMENT_SIZE_BYTES = MAX_CHAT_ATTACHMENT_SIZE_MB * 1024 * 1024;
 
 // ---------------------------
 
@@ -225,3 +225,56 @@ export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Record<LLMProvider, UserPrefer
   codex: 'codexPermissions',
   opencode: 'opencodePermissions',
 };
+
+// ---------------------------
+
+//----------------- TEXT INPUT COMPOSITION ------------
+
+/**
+ * How long after an IME composition ends an Enter still belongs to it, in
+ * milliseconds.
+ *
+ * An Enter that confirms an IME candidate must not also submit.
+ * `event.isComposing` alone is not enough: Safari fires `compositionend`
+ * BEFORE the confirming Enter's `keydown`, so the flag is already `false` when
+ * the handler runs. Chrome and Firefox fire it after, which is why the naive
+ * guard looks correct on those two. That Safari sequence is synchronous
+ * (microseconds), while a person pressing Enter a second time takes at least
+ * 100ms and never lands inside this window. Used by the chat composer and by
+ * the deny-reason field of a permission prompt: compare it with the time since
+ * the field's last `compositionend`.
+ */
+export const SAFARI_IME_RACE_WINDOW_MS = 30;
+
+// ---------------------------
+
+//----------------- KEYBOARD ESCAPE LAYERS ------------
+
+/**
+ * Matches an open layer that dismisses itself on Escape: a menu, a modal
+ * dialog, or any overlay marked with `data-escape-layer`. Page-wide Escape
+ * handlers (closing the code editor, stopping a running chat turn) check for it
+ * with `document.querySelector` and step aside while one is open, so dismissing
+ * the layer is all that Escape does.
+ */
+export const ESCAPE_LAYER_SELECTOR = '[data-escape-layer], [aria-modal="true"], [role="menu"]';
+
+// ---------------------------
+
+//----------------- PLUGIN LOCALIZATION ------------
+
+/** Links installed manifest IDs to the settings resource shared by recommendation cards and tab labels. */
+export const PLUGIN_TRANSLATION_KEYS = {
+  'project-stats': 'starterPlugin',
+  'web-terminal': 'terminalPlugin',
+  'workspace-scheduled-prompts': 'scheduledPromptPlugin',
+  'prism': 'prismCloudCLI',
+  'session-manager': 'sessionManagerPlugin',
+  'token-cost-calculator': 'tokenCostCalculatorPlugin',
+  'task-queue': 'taskQueuePlugin',
+  'claude-github-issue': 'githubIssuesBoardPlugin',
+  'claude-usage': 'claudeUsagePlugin',
+  'codex-usage': 'codexUsagePlugin',
+  'glm-usage': 'glmUsagePlugin',
+  'agent-monitor': 'agentMonitorPlugin',
+} as const;

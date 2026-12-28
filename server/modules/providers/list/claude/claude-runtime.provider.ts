@@ -30,6 +30,7 @@ import {
   CLAUDE_ULTRACODE_EFFORT
 } from '@/modules/providers/list/claude/claude-models.provider.js';
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
+import { readClaudeConfiguredModel } from '@/modules/providers/list/claude/claude-configured-model.provider.js';
 import { askClaudeSideQuestion } from '@/modules/providers/list/claude/claude-side-question.provider.js';
 import {
   createNotificationEvent,
@@ -377,8 +378,10 @@ export function buildClaudeSdkEnv(hostEnv: NodeJS.ProcessEnv = process.env): Nod
   };
 }
 
-function mapCliOptionsToSDK(options: AnyRecord = {}) {
-  const { providerSessionId, cwd, toolsSettings, permissionMode, effort, resumeAnchorId, resumeFromScratch } = options;
+export function mapCliOptionsToSDK(options: AnyRecord = {}) {
+  const {
+    providerSessionId, cwd, toolsSettings, permissionMode, effort, resumeAnchorId, resumeFromScratch, enforcePermissionMode,
+  } = options;
 
   const sdkOptions: AnyRecord = {};
 
@@ -397,7 +400,10 @@ function mapCliOptionsToSDK(options: AnyRecord = {}) {
     sdkOptions.cwd = cwd;
   }
 
-  if (permissionMode && permissionMode !== 'default') {
+  // A chat turn's 'default' means "whatever the user's settings say", so it is left unset and the SDK applies
+  // permissions.defaultMode. A caller that explicitly asked for a mode (the Agent API) gets exactly that mode,
+  // including 'default', so a user-level bypass setting cannot silently skip the approvals it asked for.
+  if (permissionMode && (permissionMode !== 'default' || enforcePermissionMode === true)) {
     sdkOptions.permissionMode = permissionMode;
   }
 
@@ -431,10 +437,17 @@ function mapCliOptionsToSDK(options: AnyRecord = {}) {
 
   sdkOptions.disallowedTools = settings.disallowedTools || [];
 
-  sdkOptions.model = options.model || CLAUDE_PREDEFINED_MODELS.DEFAULT;
+  // "Default" in the picker means the CLI's own default, and that is the model
+  // the user configured for it when there is one. Passing the alias itself
+  // would override that model with the account's default.
+  const selectedModel = options.model || CLAUDE_PREDEFINED_MODELS.DEFAULT;
+  sdkOptions.model = selectedModel === CLAUDE_PREDEFINED_MODELS.DEFAULT && options.configuredModel
+    ? options.configuredModel
+    : selectedModel;
 
+  // The effort levels are the picked option's: a configured model is not in the catalog.
   applyClaudeEffort(sdkOptions, resolveClaudeEffort(
-    sdkOptions.model,
+    selectedModel,
     effort,
     options.effortModels || CLAUDE_PREDEFINED_MODELS,
   ));
@@ -1158,7 +1171,12 @@ async function queryClaudeSDK(
   const { sessionId, sessionSummary } = options;
   // Callers pass the stable app session id; the SDK only understands the
   // provider-native id recorded on the session row.
-  const providerSessionId = context.resolveProviderSessionId(sessionId);
+  // An edit of the very first prompt has nothing to resume, so this run starts
+  // a new provider session and has to report its id like a brand-new chat,
+  // even though the session row still names the conversation being replaced.
+  const providerSessionId = options.resumeFromScratch
+    ? null
+    : context.resolveProviderSessionId(sessionId);
   // Provider-native id as the SDK reports it (starts as the resume id, or is
   // captured from the stream for brand-new sessions).
   let capturedSessionId = providerSessionId;
@@ -1324,6 +1342,7 @@ async function queryClaudeSDK(
       ...options,
       providerSessionId,
       model: resolvedModel || options.model,
+      configuredModel: await readClaudeConfiguredModel(options.cwd),
       effortModels,
     });
 

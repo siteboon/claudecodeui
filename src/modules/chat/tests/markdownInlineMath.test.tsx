@@ -62,3 +62,14 @@ test('chat preserves mixed prices and following formulas', () => {
   expect(root.textContent).toContain('Pay $5 and $7 (');
   expect(root.textContent).toContain('then $5-$𝟟 (');
 });
+
+test('table cells keep prices and line breaks next to single-dollar and TeX formulas', () => {
+  const root = document.createElement('div');
+  root.innerHTML = renderToStaticMarkup(
+    <MarkdownBody>{'| Item | Value |\n| --- | --- |\n| $5 and $7 | $x$<br>\\(y\\) |'}</MarkdownBody>,
+  );
+  const cells = root.querySelectorAll('td');
+  expect(cells[0].textContent).toBe('$5 and $7');
+  expect(Array.from(cells[1].querySelectorAll('annotation'), (node) => node.textContent)).toEqual(['x', 'y']);
+  expect(cells[1].querySelectorAll('br')).toHaveLength(1);
+});

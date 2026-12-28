@@ -4,8 +4,13 @@ import path from 'node:path';
 
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import type { IProviderAuth } from '@/shared/interfaces.js';
-import type { CliVersionProbe, ProviderAuthStatus, ProviderAuthSubscriptionOverride } from '@/shared/types.js';
-import { probeCliVersion, readObjectRecord, readOptionalString } from '@/shared/utils.js';
+import type {
+  BedrockTarget,
+  CliVersionProbe,
+  ProviderAuthStatus,
+  ProviderAuthSubscriptionOverride,
+} from '@/shared/types.js';
+import { probeCliVersion, readObjectRecord, readOptionalString, resolveClaudeUserSettingsPath } from '@/shared/utils.js';
 
 type ClaudeCredentialsStatus = {
   authenticated: boolean;
@@ -27,6 +32,12 @@ type ClaudeApiKeyCredential = Pick<ProviderAuthSubscriptionOverride, 'variable' 
 const hasErrorCode = (error: unknown, code: string): boolean => (
   error instanceof Error && 'code' in error && error.code === code
 );
+
+/**
+ * Values the Claude Code CLI reads as "on" for a boolean switch such as
+ * `CLAUDE_CODE_USE_BEDROCK`, compared after trimming and lower-casing.
+ */
+const CLI_TRUTHY_VALUES = ['1', 'true', 'yes', 'on'];
 
 export class ClaudeProviderAuth implements IProviderAuth {
   /**
@@ -77,16 +88,84 @@ export class ClaudeProviderAuth implements IProviderAuth {
 
   /**
    * Reads Claude settings env values that the CLI can use even when the server process env is empty.
+   * The file is the one the CLI reads, under `CLAUDE_CONFIG_DIR` when that is set.
    */
   private async loadSettingsEnv(): Promise<Record<string, unknown>> {
     try {
-      const settingsPath = path.join(os.homedir(), '.claude', 'settings.json');
-      const content = await readFile(settingsPath, 'utf8');
+      const content = await readFile(resolveClaudeUserSettingsPath(), 'utf8');
       const settings = readObjectRecord(JSON.parse(content));
       return readObjectRecord(settings?.env) ?? {};
     } catch {
       return {};
     }
+  }
+
+  /**
+   * Reads one variable as the CLI sees it. The CLI assigns the settings.json
+   * env block over the env it inherits from the server process.
+   */
+  private readCliEnv(name: string, settingsEnv: Record<string, unknown>): string | undefined {
+    return readOptionalString(name in settingsEnv ? settingsEnv[name] : process.env[name]);
+  }
+
+  /** Whether `CLAUDE_CODE_USE_BEDROCK` switches the CLI to Amazon Bedrock. */
+  private usesBedrock(settingsEnv: Record<string, unknown>): boolean {
+    const flag = this.readCliEnv('CLAUDE_CODE_USE_BEDROCK', settingsEnv);
+    return Boolean(flag && CLI_TRUTHY_VALUES.includes(flag.toLowerCase()));
+  }
+
+  /**
+   * Used by the Claude models adapter to list Amazon Bedrock's models: where
+   * the CLI sends its Bedrock requests, or null when it is not switched to
+   * Bedrock. The CLI calls Bedrock Runtime, which takes inference profile ids.
+   *
+   * The AWS variables of the settings env block go along as `environment`:
+   * the setup wizard can save an access key or a Bedrock API key there, and
+   * the CLI sees them over the server's own environment. With
+   * `AWS_BEARER_TOKEN_BEDROCK` set the CLI authenticates with that key ahead
+   * of every other credential.
+   */
+  async readBedrockTarget(): Promise<BedrockTarget | null> {
+    const settingsEnv = await this.loadSettingsEnv();
+    if (!this.usesBedrock(settingsEnv)) {
+      return null;
+    }
+
+    const profile = this.readCliEnv('AWS_PROFILE', settingsEnv);
+    const region = this.readCliEnv('AWS_REGION', settingsEnv) ?? this.readCliEnv('AWS_DEFAULT_REGION', settingsEnv);
+    const environment: Record<string, string> = {};
+    for (const [name, value] of Object.entries(settingsEnv)) {
+      const text = readOptionalString(value);
+      if (name.startsWith('AWS_') && text) {
+        environment[name] = text;
+      }
+    }
+    return {
+      endpoint: 'runtime',
+      ...(profile ? { profile } : {}),
+      ...(region ? { region } : {}),
+      ...(Object.keys(environment).length > 0 ? { environment } : {}),
+      ...(this.readCliEnv('AWS_BEARER_TOKEN_BEDROCK', settingsEnv) ? { authentication: 'bearer' as const } : {}),
+    };
+  }
+
+  /**
+   * Returns the status label for an Amazon Bedrock setup, or null when the CLI
+   * is not switched to Bedrock. On Bedrock the CLI authenticates with AWS: a
+   * Bedrock API key when one is set, the AWS SDK credential chain otherwise.
+   * Only the switch is checked here. The AWS credential itself is not resolved.
+   */
+  private findBedrockLabel(settingsEnv: Record<string, unknown>): string | null {
+    if (!this.usesBedrock(settingsEnv)) {
+      return null;
+    }
+
+    if (this.readCliEnv('AWS_BEARER_TOKEN_BEDROCK', settingsEnv)) {
+      return 'Amazon Bedrock, API key';
+    }
+
+    const profile = this.readCliEnv('AWS_PROFILE', settingsEnv);
+    return profile ? `Amazon Bedrock, AWS profile ${profile}` : 'Amazon Bedrock';
   }
 
   /**
@@ -118,6 +197,14 @@ export class ClaudeProviderAuth implements IProviderAuth {
    */
   private async checkCredentials(): Promise<ClaudeCredentialsStatus> {
     const settingsEnv = await this.loadSettingsEnv();
+
+    // The CLI picks its model provider before it reads any Anthropic
+    // credential. With Bedrock on, an API key or a `claude /login` session set
+    // alongside is unused. No subscription override is reported.
+    const bedrockLabel = this.findBedrockLabel(settingsEnv);
+    if (bedrockLabel) {
+      return { authenticated: true, email: bedrockLabel, method: 'bedrock' };
+    }
 
     const apiKey = this.findApiKeyCredential(settingsEnv);
     if (apiKey) {
