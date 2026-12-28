@@ -57,10 +57,11 @@ const listProps: SidebarProjectListProps = {
   onToggleSessionSelected: noop, onCancelSessionSelection: noop, onDeleteSelectedSessions: noop, t,
 };
 const contentProps = (mode: 'projects' | 'conversations'): ComponentProps<typeof SidebarContent> => ({
-  isPWA: false, isMobile: false, isLoading: false, projects: PROJECTS, runningSessionsCount: 0,
+  isPWA: false, isMobile: false, isLoading: false, projects: PROJECTS, sortedProjects: PROJECTS, runningSessionsCount: 0,
   archivedProjects: [], archivedSessions: [], archivedSessionsCount: 0, isArchivedSessionsLoading: false,
   recentConversations: [A, B], recentConversationsTotal: 2, recentConversationsHasMore: false,
   isRecentConversationsLoading: false, isLoadingMoreRecentConversations: false, recentConversationsError: false,
+  hasRecentConversationsSettled: true,
   searchFilter: '', onSearchFilterChange: noop, onClearSearchFilter: noop, searchMode: mode,
   onSearchModeChange: noop, conversationResults: null, isSearching: false, searchProgress: null,
   onRestoreArchivedProject: noop, onLoadMoreRecentConversations: noop, onRetryRecentConversations: noop,
@@ -82,6 +83,25 @@ beforeEach(() => {
   mocks.compact = false;
   mocks.load.mockReset().mockResolvedValue(response([A]));
   mocks.save.mockReset().mockResolvedValue(response([]));
+});
+
+test('the new-session button of Conversations goes by the order of the Projects tab', () => {
+  mocks.load.mockResolvedValue(response([]));
+  const starred: Project = { ...PROJECTS[0], projectId: 'project-2', displayName: 'Starred', fullPath: '/workspace/two', sessions: [] };
+  const started: string[] = [];
+  // Loaded in one order, listed in another: a starred project comes first.
+  const props = {
+    ...contentProps('conversations'),
+    projects: [PROJECTS[0], starred],
+    sortedProjects: [starred, PROJECTS[0]],
+    recentConversations: [],
+    projectListProps: { ...listProps, onNewSession: (project: Project) => started.push(project.displayName) },
+  };
+  render(<SessionPinsProvider projects={EMPTY_PROJECTS}><SidebarContent {...props} /></SessionPinsProvider>);
+
+  fireEvent.click(within(screen.getByTestId('conversations-new-session')).getAllByRole('button')[0]);
+
+  assert.deepEqual(started, ['Starred']);
 });
 
 test('Projects places pins inside their own project; Conversations collects pins first without a heading or duplicates', async () => {

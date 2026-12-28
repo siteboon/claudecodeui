@@ -46,14 +46,96 @@ test('app session names use at most four whole words from the initial message', 
     const result = sessionsService.createAppSession(
       'codex',
       '/tmp/session-name-project',
-      '  supercalifragilisticexpialidocious\nsecond   third fourth fifth  ',
+      '  extraordinarily\nsecond   third fourth fifth  ',
     );
 
-    assert.equal(result.sessionName, 'supercalifragilisticexpialidocious second third fourth');
+    assert.equal(result.sessionName, 'extraordinarily second third fourth');
     assert.equal(
       sessionsDb.getSessionById(result.sessionId)?.custom_name,
-      'supercalifragilisticexpialidocious second third fourth',
+      'extraordinarily second third fourth',
     );
+  });
+});
+
+const nameFor = (initialMessage: string) =>
+  sessionsService.createAppSession('claude', '/tmp/session-name-project', initialMessage).sessionName;
+
+test('a prompt written without spaces does not become the whole session name', { concurrency: false }, async () => {
+  // #1869: Chinese and Japanese have no spaces between words, so "four words"
+  // let the whole prompt through, whatever its length.
+  await withIsolatedDatabase(() => {
+    const chinese = '帮我修复登录页面的错误并添加单元测试，然后把所有改动提交到一个新的分支上，最后再写一份说明';
+    const chineseName = nameFor(chinese);
+    assert.equal(chineseName, '帮我修复登录页面的错误并添加单元测试，…');
+    assert.ok(chinese.startsWith(chineseName.slice(0, -1)));
+
+    assert.equal(nameFor('ログイン画面のバグを修正して、テストも追加してからコミットしてください'), 'ログイン画面のバグを修正して、テストも…');
+    // Nineteen wide characters take 38 columns, so nothing is cut and nothing is marked.
+    assert.equal(nameFor('帮我修复登录页面的错误并添加单元测试吧'), '帮我修复登录页面的错误并添加单元测试吧');
+    // Twenty take exactly the 40 there are, and stay whole; one more does not fit.
+    assert.equal(nameFor('错'.repeat(20)), '错'.repeat(20));
+    assert.equal(nameFor('错'.repeat(21)), `${'错'.repeat(19)}…`);
+    assert.equal(nameFor('x'.repeat(40)), 'x'.repeat(40));
+    assert.equal(nameFor('x'.repeat(41)), `${'x'.repeat(39)}…`);
+
+    const stored = sessionsService.createAppSession('claude', '/tmp/session-name-project', '错'.repeat(3000));
+    assert.equal(sessionsDb.getSessionById(stored.sessionId)?.custom_name, `${'错'.repeat(19)}…`);
+  });
+});
+
+test('flags, keycaps and kana beyond the basic plane count as two columns', { concurrency: false }, async () => {
+  await withIsolatedDatabase(() => {
+    // 39 letters and one of these is 41 columns, one too many for the name.
+    assert.equal(nameFor(`${'x'.repeat(39)}🇺🇸`), `${'x'.repeat(39)}…`);
+    assert.equal(nameFor(`${'x'.repeat(39)}1️⃣`), `${'x'.repeat(39)}…`);
+    assert.equal(nameFor('𛀀'.repeat(21)), `${'𛀀'.repeat(19)}…`);
+    // 38 letters and one of them is exactly 40, and fits.
+    assert.equal(nameFor(`${'x'.repeat(38)}🇺🇸`), `${'x'.repeat(38)}🇺🇸`);
+    // A flag is two code points and is never cut in half.
+    assert.equal(nameFor('🇺🇸'.repeat(30)), `${'🇺🇸'.repeat(19)}…`);
+    assert.equal(nameFor('👨‍👩‍👧'.repeat(30)), `${'👨‍👩‍👧'.repeat(19)}…`);
+  });
+});
+
+test('a first message of megabytes without a space is named without reading all of it', { concurrency: false }, async () => {
+  await withIsolatedDatabase(() => {
+    // Pasted encoded data or a minified file. Every character of it used to be
+    // walked several times while the session was created, which took seconds
+    // here and held up every other request. Now it takes a few milliseconds;
+    // the limit below is far above that and far below what it took before.
+    const word = 'a'.repeat(4 * 1024 * 1024);
+    const startedAt = performance.now();
+
+    assert.equal(nameFor(`${word} and three more`), `${'a'.repeat(39)}…`);
+    assert.equal(nameFor(`fix ${word}`), 'fix');
+    assert.ok(performance.now() - startedAt < 1_000, 'naming must not depend on the length of the message');
+
+    // A word of very long characters: what was measured may end inside one.
+    const stacked = `e${'\u0301'.repeat(150)}`;
+    const stackedName = nameFor(stacked.repeat(30));
+    assert.ok(stackedName.endsWith('…'));
+    // 13 of them are whole in the 2,000 code units that are measured; the 14th is cut and left off.
+    assert.equal(stackedName.slice(0, -1), stacked.repeat(13));
+  });
+});
+
+test('a pasted link or path is cut instead of becoming a name of any length', { concurrency: false }, async () => {
+  await withIsolatedDatabase(() => {
+    const link = `https://example.com/${'a'.repeat(500)}`;
+
+    assert.equal(nameFor(link), `${link.slice(0, 39)}…`);
+    // An emoji made of several code points stays whole at the cut.
+    assert.equal(nameFor(`${'x'.repeat(37)}👨‍👩‍👧‍👦👨‍👩‍👧‍👦`), `${'x'.repeat(37)}👨‍👩‍👧‍👦…`);
+  });
+});
+
+test('words that do not fit the width are left off whole, never cut', { concurrency: false }, async () => {
+  await withIsolatedDatabase(() => {
+    assert.equal(nameFor('fix the login bug on the settings page'), 'fix the login bug');
+    assert.equal(nameFor('Refactor authentication middleware implementation now'), 'Refactor authentication middleware');
+    // Korean separates words with spaces; its letters are wide.
+    assert.equal(nameFor('로그인 화면의 버그를 수정해 주세요'), '로그인 화면의 버그를 수정해');
+    assert.equal(nameFor('这个函数为什么会报错？ 请帮我看一下 然后修复它 并且补上测试'), '这个函数为什么会报错？ 请帮我看一下');
   });
 });
 

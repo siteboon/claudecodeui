@@ -324,21 +324,30 @@ export function useShellTerminal({
         (event.ctrlKey || event.metaKey) &&
         event.key?.toLowerCase() === 'v'
       ) {
-        // Block native paste so data is only injected after clipboard-read resolves.
+        // Without the Clipboard API (a page served over plain HTTP) the
+        // browser's own paste is the only way in. xterm takes the text from
+        // the paste event that follows this key, so the key is only kept
+        // from being typed as ^V.
+        if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+          return false;
+        }
+
+        // Block native paste so the text is pasted once, after the clipboard read resolves.
         event.preventDefault();
         event.stopPropagation();
 
-        if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
-          navigator.clipboard
-            .readText()
-            .then((text) => {
-              sendSocketMessage(wsRef.current, {
-                type: 'input',
-                data: text,
-              });
-            })
-            .catch(() => {});
-        }
+        navigator.clipboard
+          .readText()
+          .then((text) => {
+            if (text.length > 0) {
+              // Through xterm rather than straight to the socket: it marks
+              // the text as a paste when the program asked for that and turns
+              // line ends into CR, so several lines arrive as one paste and
+              // not as lines typed and entered one at a time.
+              nextTerminal.paste(text);
+            }
+          })
+          .catch(() => {});
 
         return false;
       }
