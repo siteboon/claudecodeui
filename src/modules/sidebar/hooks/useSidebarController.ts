@@ -609,7 +609,11 @@ export function useSidebarController({
         notifyRecentRequestChanged();
         setIsRecentConversationsLoading(false);
         setIsLoadingMoreRecentConversations(false);
-        setHasRecentConversationsSettled(true);
+        // Hiding the list cancels its read, which is no answer. A timeout ends in
+        // the error state, so it counts as one.
+        if (!signal.aborted || signal.reason === timeoutError) {
+          setHasRecentConversationsSettled(true);
+        }
       }
     });
   }, [notifyRecentRequestChanged]);

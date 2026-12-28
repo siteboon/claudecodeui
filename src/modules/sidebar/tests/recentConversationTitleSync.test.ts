@@ -1161,6 +1161,23 @@ test('reopening the sidebar refreshes the retained depth even if the previous re
   assert.equal(result.current.recentConversationsError, false);
 });
 
+test('leaving Conversations before the first answer does not count its recent list as answered', async () => {
+  recentConversationsResponse.mockImplementationOnce(() => new Promise(() => {}));
+  const { result } = renderController([]);
+
+  act(() => result.current.setSearchMode('conversations'));
+  await waitFor(() => assert.equal(recentConversationsResponse.mock.calls.length, 1));
+  await act(async () => result.current.setSearchMode('projects'));
+  assert.equal(result.current.isRecentConversationsLoading, false);
+  // "New Session" names a project from this list once it is answered. The
+  // cancelled read said nothing about which project was used last.
+  assert.equal(result.current.hasRecentConversationsSettled, false);
+
+  act(() => result.current.setSearchMode('conversations'));
+  await waitFor(() => assert.equal(result.current.recentConversations.length, 2));
+  assert.equal(result.current.hasRecentConversationsSettled, true);
+});
+
 test('a fetch rejection after hiding the live sidebar is silent', async () => {
   const { result, rerender } = await openConversationsTab([]);
   let failRead!: (error: Error) => void;
