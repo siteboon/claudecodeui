@@ -221,7 +221,7 @@ Ya. CloudCLI menyediakan lingkungan, bukan AI. Anda menggunakan langganan Claude
 <details>
 <summary>Bisakah saya menggunakan CloudCLI UI di ponsel?</summary>
 
-Ya. Untuk self-hosted, jalankan server di mesin Anda lalu buka `[yourip]:port` di browser apa pun pada jaringan Anda. Untuk CloudCLI Cloud, buka dari perangkat apa pun — tanpa VPN, tanpa port forwarding, tanpa setup. Aplikasi native juga sedang dikembangkan.
+Ya. Untuk self-hosted, jalankan server di mesin Anda lalu buka `[yourip]:port` di browser apa pun pada jaringan Anda. Untuk CloudCLI Cloud, buka dari perangkat apa pun — tanpa VPN, tanpa port forwarding, tanpa setup. Anda juga bisa memakai [aplikasi Android](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile), yang memerlukan akun CloudCLI. Aplikasi ini tidak terhubung ke server self-hosted.
 
 </details>
 

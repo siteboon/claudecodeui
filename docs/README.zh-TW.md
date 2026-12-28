@@ -113,7 +113,7 @@ CloudCLI UI 是 CloudCLI Cloud 的開源 UI 層。你可以在本機上自架它
 | **存取方式** | 透過 `[yourip]:port` 在瀏覽器中存取 | 瀏覽器、任意 IDE、REST API、n8n |
 | **設定** | `npx @cloudcli-ai/cloudcli` | 無需設定 |
 | **機器需保持開機嗎** | 是 | 否 |
-| **行動裝置存取** | 網路內任意瀏覽器 | 任意裝置（原生應用程式即將推出） |
+| **行動裝置存取** | 網路內任意瀏覽器 | 任意裝置（另有 Android 應用程式） |
 | **可用工作階段** | 自動發現 `~/.claude` 中的所有工作階段 | 雲端環境內的工作階段 |
 | **支援的 Agents** | Claude Code、Cursor CLI、Codex | Claude Code、Cursor CLI、Codex |
 | **檔案瀏覽與 Git** | 內建於 UI | 內建於 UI |
@@ -204,7 +204,7 @@ CloudCLI UI 與 CloudCLI Cloud 是對 Claude Code 的擴充，而非旁觀 — M
 <details>
 <summary>能在手機上使用 CloudCLI UI 嗎？</summary>
 
-可以。自架時，在你的裝置上執行伺服器，然後在網路中的任意瀏覽器開啟 `[yourip]:port`。CloudCLI Cloud 可從任意裝置存取，內建原生應用程式也在開發中。
+可以。自架時，在你的裝置上執行伺服器，然後在網路中的任意瀏覽器開啟 `[yourip]:port`。CloudCLI Cloud 可從任意裝置存取，也可以使用 [Android 應用程式](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile)。該應用程式需要 CloudCLI 帳號，無法連線到自架伺服器。
 
 </details>
 

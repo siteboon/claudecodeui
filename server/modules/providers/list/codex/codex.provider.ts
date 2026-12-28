@@ -7,6 +7,7 @@ import { CodexMcpProvider } from '@/modules/providers/list/codex/codex-mcp.provi
 import { CodexSessionSynchronizer } from '@/modules/providers/list/codex/codex-session-synchronizer.provider.js';
 import { CodexSessionsProvider } from '@/modules/providers/list/codex/codex-sessions.provider.js';
 import { CodexSkillsProvider } from '@/modules/providers/list/codex/codex-skills.provider.js';
+import { createCliModelListingStore } from '@/modules/providers/shared/models/cli-model-listing.js';
 import type {
   IProviderAuth,
   IProviderFork,
@@ -19,7 +20,9 @@ import type {
 
 export class CodexProvider extends AbstractProvider {
   readonly runtime: IProviderRuntime = codexRuntime;
-  readonly models: IProviderModels = new CodexProviderModels();
+  readonly models: IProviderModels = new CodexProviderModels({
+    listingStore: createCliModelListingStore('codex'),
+  });
   readonly mcp = new CodexMcpProvider();
   readonly auth: IProviderAuth = new CodexProviderAuth();
   readonly skills: IProviderSkills = new CodexSkillsProvider();

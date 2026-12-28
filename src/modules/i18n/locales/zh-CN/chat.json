@@ -87,7 +87,9 @@
     "needsInput": "{{agent}} 需要你的输入",
     "dismiss": "拒绝",
     "alwaysAllow": "始终允许",
-    "alwaysAllowCovers": "“始终允许”适用于"
+    "alwaysAllowCovers": "“始终允许”适用于",
+    "denyReason": "告诉{{agent}}应该改做什么（可选）",
+    "theAgent": "智能体"
   },
   "permissions": {
     "grant": "授予 {{tool}} 权限",
@@ -468,6 +470,7 @@
     "modelDeleteFailed": "无法删除此模型。",
     "cancelEditing": "取消编辑",
     "userDeniedTool": "用户拒绝了工具调用",
+    "userDeniedToolAndSaid": "用户拒绝了工具调用，并说：{{reason}}",
     "showTokenUsage": "显示 Token 用量",
     "fallbackCommands": {
       "models": "浏览当前供应商的可用模型。",
