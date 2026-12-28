@@ -111,9 +111,23 @@ describe('html export', () => {
   });
 
   it('falls back to English with no direction when the page sets neither', async () => {
-    const html = await buildTranscriptExport('html', input, exportedAt);
+    const root = document.documentElement;
+    const savedLang = root.lang;
+    const savedDir = root.getAttribute('dir');
+    root.removeAttribute('lang');
+    root.removeAttribute('dir');
+    try {
+      const html = await buildTranscriptExport('html', input, exportedAt);
 
-    expect(html).toContain('<html lang="en" class=');
+      expect(html).toContain('<html lang="en" class=');
+    } finally {
+      root.lang = savedLang;
+      if (savedDir === null) {
+        root.removeAttribute('dir');
+      } else {
+        root.setAttribute('dir', savedDir);
+      }
+    }
   });
 
   it('keeps the default font when none was chosen', async () => {
