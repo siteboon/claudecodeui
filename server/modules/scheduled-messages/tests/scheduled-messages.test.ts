@@ -852,3 +852,31 @@ test('a session\'s next due message stays pending while its earlier send is goin
     assert.equal(await dispatchDueScheduledMessages(runtime), 0);
   });
 });
+
+test('a queued steer goes over background work only when that stops none of it', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    // What the composer queues when a steer arrived after its turn had ended.
+    sessionDraftsDb.saveDraft(userId, SESSION_ID, {
+      text: '',
+      queuedMessage: { content: 'steered too late', options: { model: 'model-1', joinHeldWork: true } },
+    });
+    let takesOver = false;
+    const asked: Array<Record<string, unknown>> = [];
+    const runs: RunCall[] = [];
+    const runtime = Object.assign(createRuntime(runs, 'ok', [], () => true) as object, {
+      canTakeOver: (_provider: string, _sessionId: string, options: Record<string, unknown>) => {
+        asked.push(options);
+        return takesOver;
+      },
+    }) as never;
+
+    // Another model, say: starting a turn would replace the process.
+    assert.equal(await dispatchQueuedMessages(runtime), 0);
+    assert.equal(runs.length, 0);
+
+    takesOver = true;
+    assert.equal(await dispatchQueuedMessages(runtime), 1);
+    assert.equal(runs[0].command, 'steered too late');
+    assert.equal(asked.at(-1)?.model, 'model-1', 'judged with the options it would run with');
+  });
+});

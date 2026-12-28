@@ -157,3 +157,35 @@ test('an empty steer is refused before it reaches the runtime', async () => {
     assert.equal(socket.frames.at(-1)?.code, 'MESSAGE_REQUIRED');
   });
 });
+
+test('a steer that names a model passes it to the runtime and records it on the session', async () => {
+  await withGateway({ accepts: true, running: true }, async ({ socket, steers }) => {
+    socket.emit('message', JSON.stringify({ type: 'chat.steer', sessionId: SESSION_ID, messageId: MESSAGE_ID, content: 'on opus now', options: { model: 'opus' } }));
+    await settle();
+
+    assert.equal(steers.length, 1);
+    assert.equal(steers[0].options.model, 'opus');
+    assert.equal(sessionsDb.getSessionById(SESSION_ID)?.model, 'opus');
+  });
+});
+
+test('a blank model on a steer counts as no model', async () => {
+  await withGateway({ accepts: true, running: true }, async ({ socket, steers }) => {
+    socket.emit('message', JSON.stringify({ type: 'chat.steer', sessionId: SESSION_ID, messageId: MESSAGE_ID, content: 'hi', options: { model: '  ' } }));
+    await settle();
+
+    assert.equal(steers.length, 1);
+    assert.equal('model' in steers[0].options, false);
+  });
+});
+
+test('a steer without a model leaves the model alone', async () => {
+  await withGateway({ accepts: true, running: true }, async ({ socket, steers }) => {
+    socket.emit('message', JSON.stringify({ type: 'chat.steer', sessionId: SESSION_ID, messageId: MESSAGE_ID, content: 'hi' }));
+    await settle();
+
+    assert.equal(steers.length, 1);
+    assert.equal('model' in steers[0].options, false);
+    assert.equal(sessionsDb.getSessionById(SESSION_ID)?.model ?? null, null);
+  });
+});
