@@ -249,3 +249,39 @@ test('ordinal snapshots validate the child boundary independently of a smaller o
     assert.deepEqual(history.messages.map((message) => message.content), ['first']);
   });
 });
+
+for (const [change, later] of [['a gap in', { ordinal: 6 }], ['missing', {}]] as const) {
+  test(`complete ordinal snapshots ignore ${change} later source ordinals`, async () => {
+    await withRollouts(async (root) => {
+      const source = await rollout(root, 'source', turn('turn-a', 'first'));
+      await numberRollout(source);
+      await rollout(root, 'fork', turn('turn-child', 'child'), await reference('source', source));
+      // The snapshot ends at row 4, so this row is outside the inherited prefix.
+      await appendFile(source, encode([{ ...turn('turn-later', 'must not leak')[0], ...later }]));
+      const provider = new CodexSessionsProvider();
+      const history = await provider.fetchHistory('fork');
+      assert.deepEqual(history.messages.map((message) => message.content), [
+        'first', 'answer: first', 'child', 'answer: child',
+      ]);
+      assert.equal((await provider.resolveEditAnchor('fork', 'turn-a')).found, true);
+      assert.equal((await provider.resolveEditAnchor('fork', 'turn-later')).found, false);
+    });
+  });
+}
+
+for (const ordinal of [-1, 0.5, '0', null]) {
+  test(`explicitly invalid parent ordinal ${JSON.stringify(ordinal)} is rejected instead of using the byte boundary`, async () => {
+    await withRollouts(async (root) => {
+      const source = await rollout(root, 'source', turn('turn-a', 'first'));
+      await numberRollout(source);
+      const rows = (await readFile(source, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+      rows[0].ordinal = ordinal;
+      await writeFile(source, encode(rows));
+      // The byte offset is usable, so falling back to it would hide the damage.
+      await rollout(root, 'fork', [], await reference('source', source));
+      const provider = new CodexSessionsProvider();
+      await assert.rejects(provider.fetchHistory('fork'), { code: 'CODEX_HISTORY_SOURCE_INVALID' });
+      await assert.rejects(provider.resolveEditAnchor('fork', 'turn-a'), { code: 'CODEX_HISTORY_SOURCE_INVALID' });
+    });
+  });
+}

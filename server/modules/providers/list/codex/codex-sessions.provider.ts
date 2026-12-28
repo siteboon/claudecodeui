@@ -191,7 +191,8 @@ async function findCodexHistorySource(filePath: string, threadId: string): Promi
  * of copying it. Prefer the stable ordinal boundary when the source has ordinals;
  * native rewrites can change byte positions without changing row identities.
  * Legacy sources without ordinals still use the recorded byte boundary,
- * then the child's own rows. `forked_from_id` alone also appears on copied
+ * then the child's own rows. An ordinal that is present but invalid marks a
+ * damaged source and is rejected. `forked_from_id` alone also appears on copied
  * legacy rollouts and must never cause history to be included twice.
  */
 async function* readCodexRolloutLines(
@@ -213,8 +214,13 @@ async function* readCodexRolloutLines(
       return row?.type === 'session_meta' ? { ordinal: row.ordinal } : null;
     },
   );
-  const ordinalLimit = metadata && Number.isSafeInteger(metadata.ordinal) && metadata.ordinal >= 0
-    ? endOrdinalExclusive : undefined;
+  const sourceOrdinal = metadata?.ordinal;
+  if (sourceOrdinal !== undefined && (!Number.isSafeInteger(sourceOrdinal) || sourceOrdinal < 0)) {
+    throw new AppError('Codex fork history has invalid or missing source ordinals.', {
+      code: 'CODEX_HISTORY_SOURCE_INVALID', statusCode: 502,
+    });
+  }
+  const ordinalLimit = sourceOrdinal === undefined ? undefined : endOrdinalExclusive;
   const byteLimit = ordinalLimit === undefined ? endByteOffset : undefined;
   if (byteLimit !== undefined) {
     if ((await fsp.stat(canonicalPath)).size < byteLimit) {
@@ -280,6 +286,8 @@ async function* readCodexRolloutLines(
         lastOrdinal = ordinal;
       }
       yield line;
+      // The snapshot is complete; rows written to the source afterwards are not part of it.
+      if (ordinalLimit !== undefined && lastOrdinal === ordinalLimit - 1) return;
     }
     if (ordinalLimit !== undefined && (lastOrdinal === undefined || lastOrdinal < ordinalLimit - 1)) {
       throw new AppError('The source transcript is shorter than the Codex fork snapshot.', {
