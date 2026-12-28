@@ -540,7 +540,11 @@ export function useChatSessionState({
     if (!container) return;
     const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
     const restsOnBottom = distanceFromBottom <= BOTTOM_REST_TOLERANCE_PX;
-    if (isOpen && !restsOnBottom) setIsUserScrolledUp(true);
+    if (isOpen && !restsOnBottom) {
+      setIsUserScrolledUp(true);
+      // A session just opened is still being held to the bottom frame by frame.
+      pendingInitialScrollRef.current = false;
+    }
     if (!isOpen && restsOnBottom) setIsUserScrolledUp(false);
   }, []);
 

@@ -516,6 +516,37 @@ describe('following a row that grows in place', () => {
     expect(container.writes).toContain(container.scrollHeight);
   });
 
+  it('leaves the view on an activity group opened while a session is still scrolling to its end', async () => {
+    // The writer the other tests silence is the one under test here.
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, [buildMessage(0, '2026-01-01T00:00:00.000Z')]]]);
+    const store = createStore(messages);
+    const { result, rerender } = await renderChatSessionState({ session: { id: SESSION_A } as ProjectSession, store });
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    messages.set(SESSION_A, [buildMessage(0, '2026-01-01T00:00:00.000Z'), buildMessage(1, '2026-01-01T00:00:01.000Z')]);
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession });
+    });
+    container.writes.length = 0;
+    act(() => {
+      frames.shift()?.(0);
+    });
+    assert.deepEqual(container.writes, [5000], 'the session is being held to its end');
+    container.writes.length = 0;
+
+    act(() => {
+      container.resizeBelow(600);
+      result.current.handleActivityToggled(true);
+    });
+    act(() => {
+      while (frames.length > 0) frames.shift()?.(0);
+      vi.advanceTimersByTime(400);
+    });
+    assert.deepEqual(container.writes, [], 'the opened rows must not be scrolled away');
+  });
+
   it('keeps following when an opened activity group leaves the bottom in view', async () => {
     const { container, result, stream } = await openStreamingSession();
 
