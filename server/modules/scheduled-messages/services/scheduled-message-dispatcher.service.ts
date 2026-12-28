@@ -1,7 +1,12 @@
 import { scheduledMessagesDb, sessionDraftsDb } from '@/modules/database/index.js';
 import type { QueuedSessionMessageRecord, ScheduledMessageRow } from '@/modules/database/index.js';
 import { announceScheduledMessagesChanged } from '@/modules/scheduled-messages/services/scheduled-messages.service.js';
-import { chatRunRegistry, onRunSettled, runDetachedChatTurn } from '@/modules/websocket/index.js';
+import {
+  canStartTurnWithoutStoppingWork,
+  chatRunRegistry,
+  onRunSettled,
+  runDetachedChatTurn,
+} from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import { readQueuedChatMessage } from '@/shared/utils.js';
 
@@ -22,12 +27,19 @@ const POLL_INTERVAL_MS = 30_000;
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let unsubscribeRunSettled: (() => void) | null = null;
+let startedRuntime: ProviderRuntimeGateway | null = null;
 /**
  * Sessions whose scheduled sends are still going, from this pass or an
  * earlier one. Their next due rows stay pending (and keep their banner) until
  * those sends finish, so they neither overtake nor interrupt them.
  */
 const sessionsSending = new Set<string>();
+/**
+ * Sessions whose queued turn failed before the provider got it. It is queued
+ * again, but waits until it can start without stopping work, or it would fail
+ * the same way on every poll.
+ */
+const sessionsHeldBack = new Set<string>();
 
 function readOptions(raw: string): Record<string, unknown> {
   try {
@@ -56,6 +68,11 @@ async function sendClaimedQueuedMessage(
       userId: candidate.userId,
       content: message.content,
       options: { ...message.options, attachments: message.attachments },
+      // Before the run ends: its end would send a message queued meanwhile first.
+      onNotSent: () => {
+        sessionsHeldBack.add(candidate.sessionId);
+        sessionDraftsDb.restoreQueuedMessage(candidate);
+      },
     },
     { runtime },
   );
@@ -85,6 +102,28 @@ function isSessionBusy(sessionId: string, runtime: ProviderRuntimeGateway): bool
 }
 
 /**
+ * A queued turn marked `joinHeldWork` is a steer that arrived after its turn
+ * had ended. It does not wait for background work, as long as starting it now
+ * would stop none of it.
+ */
+function queuedTurnHasToWait(candidate: QueuedSessionMessageRecord, runtime: ProviderRuntimeGateway): boolean {
+  const message = readQueuedChatMessage(candidate.queuedMessage);
+  if (message?.options?.joinHeldWork !== true && isSessionBusy(candidate.sessionId, runtime)) {
+    return true;
+  }
+  if (!message || (message.options?.joinHeldWork !== true && !sessionsHeldBack.has(candidate.sessionId))) {
+    return false;
+  }
+  return chatRunRegistry.isProcessing(candidate.sessionId)
+    || sessionsSending.has(candidate.sessionId)
+    || !canStartTurnWithoutStoppingWork(
+      candidate.sessionId,
+      { ...message.options, attachments: message.attachments },
+      runtime,
+    );
+}
+
+/**
  * Sends every persisted queued turn whose session is currently idle.
  *
  * With a `sessionId`, only that session's queued turn is looked at: a run that
@@ -98,13 +137,14 @@ export async function dispatchQueuedMessages(
   let claimed = 0;
 
   await Promise.all(candidates.map(async (candidate) => {
-    if (isSessionBusy(candidate.sessionId, runtime)) {
+    if (queuedTurnHasToWait(candidate, runtime)) {
       return;
     }
     if (!sessionDraftsDb.claimQueuedMessage(candidate)) {
       return;
     }
     claimed += 1;
+    sessionsHeldBack.delete(candidate.sessionId);
     await sendClaimedQueuedMessage(candidate, runtime);
   }));
 
@@ -239,6 +279,7 @@ export function initializeScheduledMessageDispatcher(runtime: ProviderRuntimeGat
   if (pollTimer) {
     return;
   }
+  startedRuntime = runtime;
 
   const poll = () => {
     void runDispatchPass(runtime);
@@ -269,6 +310,7 @@ export function initializeScheduledMessageDispatcher(runtime: ProviderRuntimeGat
 }
 
 export function closeScheduledMessageDispatcher(): void {
+  startedRuntime = null;
   if (unsubscribeRunSettled) {
     unsubscribeRunSettled();
     unsubscribeRunSettled = null;
@@ -277,4 +319,16 @@ export function closeScheduledMessageDispatcher(): void {
     clearInterval(pollTimer);
     pollTimer = null;
   }
+}
+
+/**
+ * Looks at a session's queued turn right away, for one that does not wait for a
+ * run to settle. Deferred, so the request that stored it is answered first.
+ */
+export function requestQueuedDispatch(sessionId: string): void {
+  setImmediate(() => {
+    if (startedRuntime) {
+      void dispatchQueuedMessages(startedRuntime, sessionId).catch(logPassFailure);
+    }
+  });
 }
