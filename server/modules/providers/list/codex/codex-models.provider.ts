@@ -290,12 +290,16 @@ const formatCodexDisplayName = (name: string): string => name.replace(/^(GPT-\d+
 /**
  * The models the Codex CLI lists for its picker (`visibility: list`), in its
  * own order, as rows. Labels, descriptions and effort levels, with the effort
- * default, are the CLI's.
+ * default, are the CLI's. Throws on a catalog without a model list, so it counts
+ * as a failed listing and does not replace the last good one.
  */
 const buildCodexListedModelOptions = (cliCatalog: unknown): ProviderModelOption[] => {
   const models: unknown = readObjectRecord(cliCatalog)?.models;
+  if (!Array.isArray(models)) {
+    throw new Error('The Codex CLI printed a catalog without a model list.');
+  }
   const options: ProviderModelOption[] = [];
-  for (const entry of Array.isArray(models) ? models : []) {
+  for (const entry of models) {
     const model = readObjectRecord(entry);
     const id = readOptionalString(model?.slug);
     if (!isListedModelId(id) || model?.visibility !== 'list') {

@@ -427,6 +427,28 @@ test('Codex lists again on an explicit refresh', async () => {
   assert.ok(ids(refreshed.OPTIONS).includes('gpt-6.3-astra'));
 });
 
+test('Codex keeps its last good listing when the CLI prints a catalog without a model list', async () => {
+  let catalog: unknown = CODEX_CLI_CATALOG;
+  let saves = 0;
+  const models = new CodexProviderModels({
+    readBedrockTarget: async () => null,
+    readCliCatalog: async () => catalog,
+    listingStore: { load: () => null, save: () => { saves += 1; } },
+  });
+  const listed = await models.getSupportedModels();
+  assert.ok(ids(listed.OPTIONS).includes('gpt-6.3-astra'));
+
+  for (catalog of [{}, { models: null }, [], null]) {
+    assert.deepEqual(await models.refreshSupportedModels(), listed);
+  }
+  assert.equal(saves, 1);
+
+  // An empty model list is an answer: the CLI offers nothing beyond the built-in models.
+  catalog = { models: [] };
+  assert.equal(await models.refreshSupportedModels(), CODEX_PREDEFINED_MODELS);
+  assert.equal(saves, 2);
+});
+
 test('the Claude and Codex providers keep their listing in the database across a restart', async () => {
   const previousDatabasePath = process.env.DATABASE_PATH;
   const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'cli-model-listing-'));
