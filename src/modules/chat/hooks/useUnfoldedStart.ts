@@ -28,12 +28,12 @@ export function useUnfoldedStart({ chatMessages, sessionId, activity, isUserScro
   const isHeld = isUserScrolledUp && held !== null && held.sessionId === sessionId;
 
   // A session with only background tasks left has no response in flight.
-  const startedAt = activity && !activity.background ? activity.startedAt : undefined;
-  const liveStart = useMemo(() => (startedAt === undefined
-    ? undefined
-    // Read off either clock: the browser's until the server reports the run.
-    : findLiveTurnStart(chatMessages, Math.min(startedAt, toServerTimeMs(startedAt)))),
-  [chatMessages, startedAt]);
+  const running = activity && !activity.background ? activity : null;
+  const startedAt = running?.isStartEstimated ? toServerTimeMs(running.startedAt) : running?.startedAt;
+  const liveStart = useMemo(
+    () => (startedAt === undefined ? undefined : findLiveTurnStart(chatMessages, startedAt)),
+    [chatMessages, startedAt],
+  );
 
   useLayoutEffect(() => {
     if (isHeld) return;

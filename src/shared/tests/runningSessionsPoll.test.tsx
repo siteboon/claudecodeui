@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, test, vi } from 'vitest';
 
@@ -85,4 +85,20 @@ test('one task entry in a shape the client does not read hides only itself', asy
 
   await waitFor(() => assert.ok(result.current.get('held-session')));
   assert.deepEqual(result.current.get('held-session')?.tasks?.map((task) => task.taskId), ['w1']);
+});
+
+test('a run\'s start is the browser\'s estimate until the poll brings the server\'s', async () => {
+  const { useSessionProtection } = await import('@/shared/hooks/useSessionProtection');
+  const { result } = renderHook(() => useSessionProtection());
+  act(() => result.current.markSessionProcessing('s1'));
+  assert.equal(result.current.getSessionActivity('s1')?.isStartEstimated, true);
+  act(() => result.current.markSessionProcessing('s1', { statusText: 'Working' }));
+  assert.equal(result.current.getSessionActivity('s1')?.isStartEstimated, true);
+
+  const startedAt = Date.now() - 1_000;
+  act(() => result.current.syncProcessingSessions([{ sessionId: 's1', startedAt }]));
+  assert.equal(result.current.getSessionActivity('s1')?.startedAt, startedAt);
+  assert.equal(result.current.getSessionActivity('s1')?.isStartEstimated, undefined);
+  act(() => result.current.markSessionProcessing('s1', { statusText: 'Still working' }));
+  assert.equal(result.current.getSessionActivity('s1')?.isStartEstimated, undefined);
 });

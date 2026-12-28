@@ -7,6 +7,7 @@ import { test, vi } from 'vitest';
 import { useUnfoldedStart } from '@/modules/chat/hooks/useUnfoldedStart';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
 import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
+import { noteServerTime, resetServerClock } from '@/shared/serverClock';
 import type { ChatMessage } from '@/shared/types';
 
 /**
@@ -40,6 +41,8 @@ type TranscriptProps = {
   chatMessages: ChatMessage[];
   /** When the run in progress began; undefined when the session is idle. */
   runStartedAt?: number;
+  /** Whether that time was read off the browser's clock. */
+  isStartEstimated?: boolean;
   isUserScrolledUp?: boolean;
   sessionId?: string;
   visibleMessageCount?: number;
@@ -48,9 +51,9 @@ type TranscriptProps = {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /** The pane fed by the hook that tells it what stays unfolded, as the chat interface does. */
-function Transcript({ chatMessages, runStartedAt, isUserScrolledUp = false, sessionId = 'session-1', visibleMessageCount = 1000, onActivityToggled = noop }: TranscriptProps) {
+function Transcript({ chatMessages, runStartedAt, isStartEstimated, isUserScrolledUp = false, sessionId = 'session-1', visibleMessageCount = 1000, onActivityToggled = noop }: TranscriptProps) {
   const isProcessing = runStartedAt !== undefined;
-  const activity = isProcessing ? { statusText: null, canInterrupt: true, startedAt: runStartedAt } : null;
+  const activity = isProcessing ? { statusText: null, canInterrupt: true, startedAt: runStartedAt, isStartEstimated } : null;
   const unfoldedStart = useUnfoldedStart({ chatMessages, sessionId, activity, isUserScrolledUp });
   return (
     <ChatMessagesPane
@@ -179,6 +182,24 @@ test('a queued message sent when a run ends does not unfold the run before it', 
   const sent = { ...user('Run the tests.'), timestamp: next[0].timestamp };
   view.rerender(transcript({ chatMessages: [...finished, sent, ...next, text('Tested.')] }));
   assert.equal(foldedGroups(view.container), 2);
+});
+
+test('a browser clock that runs ahead moves no run', { timeout: 30_000 }, () => {
+  const AHEAD_MS = 60_000;
+  const finished = [user('Fix the bug.'), text('Looking.'), tool('Read'), tool('Edit'), text('Fixed.')];
+  const run = [user('Now add a test.'), text('Adding it.'), tool('Read'), tool('Bash')];
+  const startedAt = timeOf(run[0]);
+  noteServerTime(startedAt, startedAt + AHEAD_MS);
+  try {
+    // Just sent: the browser's reading is a minute late, and none of the run's steps is before it.
+    const view = render(transcript({ chatMessages: [...finished, ...run], runStartedAt: startedAt + AHEAD_MS, isStartEstimated: true }));
+    assert.equal(foldedGroups(view.container), 1);
+    // The server's own time needs no correction: a queued run leaves the turn before it folded.
+    view.rerender(transcript({ chatMessages: finished, runStartedAt: startedAt }));
+    assert.equal(foldedGroups(view.container), 1);
+  } finally {
+    resetServerClock();
+  }
 });
 
 test('a run that ends while the reader is scrolled up folds once they are back at the bottom', { timeout: 30_000 }, () => {

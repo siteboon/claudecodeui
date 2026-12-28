@@ -215,6 +215,8 @@ export type SessionActivity = {
    * For background-only work it is the earliest task's start.
    */
   startedAt: number;
+  /** Set while `startedAt` is this browser's own reading; the running-sessions poll replaces it with the server's. */
+  isStartEstimated?: boolean;
   /**
    * Set when no response is being produced and only background tasks keep
    * the session busy. The composer stays usable: the CLI accepts a new turn
