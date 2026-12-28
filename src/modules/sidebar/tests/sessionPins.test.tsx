@@ -57,10 +57,11 @@ const listProps: SidebarProjectListProps = {
   onToggleSessionSelected: noop, onCancelSessionSelection: noop, onDeleteSelectedSessions: noop, t,
 };
 const contentProps = (mode: 'projects' | 'conversations'): ComponentProps<typeof SidebarContent> => ({
-  isPWA: false, isMobile: false, isLoading: false, projects: PROJECTS, runningSessionsCount: 0,
+  isPWA: false, isMobile: false, isLoading: false, projects: PROJECTS, sortedProjects: PROJECTS, runningSessionsCount: 0,
   archivedProjects: [], archivedSessions: [], archivedSessionsCount: 0, isArchivedSessionsLoading: false,
   recentConversations: [A, B], recentConversationsTotal: 2, recentConversationsHasMore: false,
   isRecentConversationsLoading: false, isLoadingMoreRecentConversations: false, recentConversationsError: false,
+  hasRecentConversationsSettled: true,
   searchFilter: '', onSearchFilterChange: noop, onClearSearchFilter: noop, searchMode: mode,
   onSearchModeChange: noop, conversationResults: null, isSearching: false, searchProgress: null,
   onRestoreArchivedProject: noop, onLoadMoreRecentConversations: noop, onRetryRecentConversations: noop,
@@ -82,6 +83,52 @@ beforeEach(() => {
   mocks.compact = false;
   mocks.load.mockReset().mockResolvedValue(response([A]));
   mocks.save.mockReset().mockResolvedValue(response([]));
+});
+
+test('the new-session button of Conversations goes by the order of the Projects tab', () => {
+  mocks.load.mockResolvedValue(response([]));
+  const starred: Project = { ...PROJECTS[0], projectId: 'project-2', displayName: 'Starred', fullPath: '/workspace/two', sessions: [] };
+  const started: string[] = [];
+  // Loaded in one order, listed in another: a starred project comes first.
+  const props = {
+    ...contentProps('conversations'),
+    projects: [PROJECTS[0], starred],
+    sortedProjects: [starred, PROJECTS[0]],
+    recentConversations: [],
+    projectListProps: { ...listProps, onNewSession: (project: Project) => started.push(project.displayName) },
+  };
+  render(<SessionPinsProvider projects={EMPTY_PROJECTS}><SidebarContent {...props} /></SessionPinsProvider>);
+
+  fireEvent.click(within(screen.getByTestId('conversations-new-session')).getAllByRole('button')[0]);
+
+  assert.deepEqual(started, ['Starred']);
+});
+
+test.each(['/home/dev/.cloudcli-bots/', '/workspace/one-worktrees/bot-'])('the new-session button of Conversations passes over hidden bot folders in %s', (root) => {
+  mocks.load.mockResolvedValue(response([]));
+  const folder = `${root}00000000-0000-4000-8000-000000000001`;
+  const bot: Project = { ...PROJECTS[0], projectId: 'bot', displayName: 'Bot folder', fullPath: folder, sessions: [] };
+  const other: Project = { ...PROJECTS[0], projectId: 'project-2', displayName: 'Project two', fullPath: '/workspace/two', sessions: [] };
+  const started: string[] = [];
+  // The bot's chat is open and its folder is listed first: neither makes it the target.
+  const props = {
+    ...contentProps('conversations'),
+    projects: [bot, PROJECTS[0], other],
+    sortedProjects: [bot, PROJECTS[0], other],
+    recentConversations: [],
+    projectListProps: { ...listProps, selectedProject: bot, onNewSession: (project: Project) => started.push(project.displayName) },
+  };
+  const { rerender } = render(<SessionPinsProvider projects={EMPTY_PROJECTS}><SidebarContent {...props} /></SessionPinsProvider>);
+  const row = within(screen.getByTestId('conversations-new-session'));
+  fireEvent.click(row.getAllByRole('button')[0]);
+  assert.deepEqual(started, ['Project one']);
+  fireEvent.click(row.getByRole('button', { name: 'New Session in another project' }));
+  assert.deepEqual(screen.getAllByRole('menuitem').map((item) => item.textContent), ['Project two']);
+
+  // With bot projects shown, the open one is offered like any other.
+  rerender(<SessionPinsProvider projects={EMPTY_PROJECTS}><SidebarContent {...props} showBotProjects /></SessionPinsProvider>);
+  fireEvent.click(within(screen.getByTestId('conversations-new-session')).getAllByRole('button')[0]);
+  assert.deepEqual(started, ['Project one', 'Bot folder']);
 });
 
 test('Projects places pins inside their own project; Conversations collects pins first without a heading or duplicates', async () => {

@@ -9,6 +9,7 @@ import { formatCompactAge, getAllSessions } from '@/modules/sidebar/utils/sideba
 import SidebarFooter from '@/modules/sidebar/SidebarFooter';
 import SidebarHeader from '@/modules/sidebar/SidebarHeader';
 import SidebarProjectList from '@/modules/sidebar/SidebarProjectList';
+import SidebarNewConversation from '@/modules/sidebar/SidebarNewConversation';
 import SidebarRecentConversations from '@/modules/sidebar/SidebarRecentConversations';
 import SidebarPinnedSessions from '@/modules/sidebar/SidebarPinnedSessions';
 import SessionPinButton from '@/modules/sidebar/SessionPinButton';
@@ -90,6 +91,8 @@ type SidebarContentProps = {
   isLoading: boolean;
   projects: Project[];
   showBotProjects?: boolean;
+  /** The same projects in the order the Projects tab lists them: starred first, then the chosen sort. */
+  sortedProjects: Project[];
   runningSessionsCount: number;
   archivedProjects: ArchivedProjectListItem[];
   archivedSessions: ArchivedSessionListItem[];
@@ -101,6 +104,8 @@ type SidebarContentProps = {
   isRecentConversationsLoading: boolean;
   isLoadingMoreRecentConversations: boolean;
   recentConversationsError: boolean;
+  /** The recent conversations have been answered at least once, with a list or an error. */
+  hasRecentConversationsSettled: boolean;
   searchFilter: string;
   onOpenBotChat?: (sessionId: string) => void;
   onSearchFilterChange: (value: string) => void;
@@ -141,6 +146,7 @@ export default function SidebarContent({
   isLoading,
   projects,
   showBotProjects = false,
+  sortedProjects,
   runningSessionsCount,
   archivedProjects,
   archivedSessions,
@@ -152,6 +158,7 @@ export default function SidebarContent({
   isRecentConversationsLoading,
   isLoadingMoreRecentConversations,
   recentConversationsError,
+  hasRecentConversationsSettled,
   searchFilter,
   onOpenBotChat,
   onSearchFilterChange,
@@ -192,6 +199,10 @@ export default function SidebarContent({
     && !/(?:\/\.cloudcli-bots\/|-worktrees\/bot-)[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\/?$/i.test(fullPath.replace(/\\/g, '/'));
   const ordinaryProjects = projects.filter(ordinary);
   const visibleProjects = showBotProjects ? projects : ordinaryProjects;
+  // Starting a session in a hidden bot folder would leave it out of Conversations and Projects alike.
+  const newSessionProjects = showBotProjects ? sortedProjects : sortedProjects.filter(ordinary);
+  const openProject = projectListProps.selectedProject;
+  const newSessionProject = openProject && (showBotProjects || ordinary(openProject)) ? openProject : null;
   const showConversationSearch = searchMode === 'conversations' && searchFilter.trim().length >= 2;
   const showPinsAboveLists = (searchMode === 'projects' || searchMode === 'conversations') && !searchFilter.trim();
   const hasSearchResults = Boolean(
@@ -259,6 +270,17 @@ export default function SidebarContent({
       />
 
       <ScrollArea className="flex-1 overflow-y-auto overscroll-contain md:px-1.5 md:py-2">
+        {searchMode === 'conversations' && !searchFilter.trim() && (
+          <SidebarNewConversation
+            projects={newSessionProjects}
+            selectedProject={newSessionProject}
+            recentConversations={recentConversations}
+            hasLoadedRecentConversations={hasRecentConversationsSettled}
+            onNewSession={projectListProps.onNewSession}
+            onShowAllProjects={() => onSearchModeChange('projects')}
+            t={t}
+          />
+        )}
         {(showPinsAboveLists || showConversationSearch) && (
           <SidebarPinnedSessions
             showSessions={showPinsAboveLists && searchMode === 'conversations'}

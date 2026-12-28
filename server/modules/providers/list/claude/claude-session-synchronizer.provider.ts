@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { readFile } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import {
@@ -17,6 +17,39 @@ type ParsedSession = {
   projectPath: string;
   sessionName?: string;
 };
+
+// How much of a transcript's end is searched for Claude's title rows.
+const PROVIDER_TITLE_TAIL_BYTES = 2 * 1024 * 1024;
+
+// How much of a transcript's end is searched for the last turn. The search
+// stops at the first turn it meets from the end, so this bounds the rare case
+// of a long run of rows that are not turns.
+const LAST_TURN_TAIL_BYTES = 512 * 1024;
+
+/**
+ * Reads the end of a transcript as whole rows, or undefined when the file is
+ * missing or unreadable. A transcript shorter than `tailBytes` is read in full.
+ */
+async function readTranscriptTail(filePath: string, tailBytes: number): Promise<string | undefined> {
+  try {
+    const handle = await open(filePath, 'r');
+    try {
+      const { size } = await handle.stat();
+      // One byte more than the tail: when that byte is a line break, the tail
+      // starts on a whole row, and the cut below keeps it.
+      const start = Math.max(0, size - tailBytes - 1);
+      const buffer = Buffer.alloc(size - start);
+      await handle.read(buffer, 0, buffer.length, start);
+      const content = buffer.toString('utf8');
+      // Drop what is left of the row the read started in.
+      return start > 0 ? content.slice(content.indexOf('\n') + 1) : content;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Session indexer for Claude transcript artifacts.
@@ -64,17 +97,9 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
         continue;
       }
 
-      const timestamps = await readFileTimestamps(filePath);
-      sessionsDb.createSession(
-        parsed.sessionId,
-        this.provider,
-        parsed.projectPath,
-        parsed.sessionName,
-        timestamps.createdAt,
-        timestamps.updatedAt,
-        filePath
-      );
-      processed += 1;
+      if (await this.indexSession(parsed, filePath)) {
+        processed += 1;
+      }
     }
 
     return processed;
@@ -97,16 +122,97 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       return null;
     }
 
-    const timestamps = await readFileTimestamps(filePath);
+    return this.indexSession(parsed, filePath);
+  }
+
+  /**
+   * Upserts the row of a parsed transcript and returns its session id.
+   *
+   * The chat may have been cleared while the transcript was being read, so
+   * whether it is retired is asked once more, with nothing awaited between the
+   * answer and the write. Returns null, writing no session, when it is.
+   */
+  private async indexSession(parsed: ParsedSession, filePath: string): Promise<string | null> {
+    const [timestamps, lastTurnAt] = await Promise.all([
+      readFileTimestamps(filePath),
+      this.readLastTurnTimestamp(filePath),
+    ]);
+    if (this.skipRetiredTranscript(parsed.sessionId, filePath)) {
+      return null;
+    }
+
     return sessionsDb.createSession(
       parsed.sessionId,
       this.provider,
       parsed.projectPath,
       parsed.sessionName,
       timestamps.createdAt,
-      timestamps.updatedAt,
+      lastTurnAt ?? timestamps.updatedAt,
       filePath
     );
+  }
+
+  /**
+   * When the conversation last moved: the time of the last user or assistant
+   * row in the transcript, or undefined when its end holds none.
+   *
+   * The file's modification time is not that. A CLI that still has the session
+   * open keeps appending rows that are no part of the conversation (its cost,
+   * its permission mode, its owner) for hours after the last turn. Dating the
+   * session by the file moved a chat nobody had touched to the top of the
+   * sidebar, and could take it out of the archive.
+   */
+  private async readLastTurnTimestamp(filePath: string): Promise<string | undefined> {
+    const content = await readTranscriptTail(filePath, LAST_TURN_TAIL_BYTES);
+    if (!content) {
+      return undefined;
+    }
+
+    let lineEnd = content.length;
+    while (lineEnd > 0) {
+      const lineStart = content.lastIndexOf('\n', lineEnd - 1) + 1;
+      const line = content.slice(lineStart, lineEnd);
+      lineEnd = lineStart - 1;
+
+      // Cheap filter: the rows a CLI appends while idle carry no timestamp.
+      if (!line.includes('"timestamp"')) {
+        continue;
+      }
+
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      if ((data.type !== 'user' && data.type !== 'assistant') || data.isMeta === true) {
+        continue;
+      }
+      if (typeof data.timestamp === 'string' && !Number.isNaN(Date.parse(data.timestamp))) {
+        return data.timestamp;
+      }
+    }
+
+    return undefined;
+  }
+
+  /**
+   * Whether a session's context was cleared off this transcript.
+   *
+   * Such a transcript stays on disk as an earlier part of that conversation.
+   * Re-indexing it would list it as a session of its own — and for a session
+   * discovered from disk, whose app id is that transcript's id, it would hand
+   * the row back to the context the user cleared.
+   */
+  private skipRetiredTranscript(providerSessionId: string, filePath: string): boolean {
+    if (!sessionsDb.isProviderSessionSuperseded(providerSessionId, this.provider)) {
+      return false;
+    }
+
+    // Cleared before this file was ever indexed: its path is not on record
+    // yet, and the history reader needs it to show that part.
+    sessionsDb.recordSupersededTranscriptPath(providerSessionId, this.provider, filePath);
+    return true;
   }
 
   /**
@@ -135,15 +241,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       return null;
     }
 
-    // A transcript a session's context was cleared off stays on disk as an
-    // earlier part of that conversation. Re-indexing it would list it as a
-    // session of its own — and for a session discovered from disk, whose app
-    // id is that transcript's id, it would hand the row back to the context
-    // the user cleared.
-    if (sessionsDb.isProviderSessionSuperseded(parsed.sessionId, this.provider)) {
-      // Cleared before this file was ever indexed: its path is not on record
-      // yet, and the history reader needs it to show that part.
-      sessionsDb.recordSupersededTranscriptPath(parsed.sessionId, this.provider, filePath);
+    if (this.skipRetiredTranscript(parsed.sessionId, filePath)) {
       return null;
     }
 
@@ -152,6 +250,18 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     const existingSession = sessionsDb.getSessionByProviderSessionId(parsed.sessionId)
       ?? sessionsDb.getSessionById(parsed.sessionId);
     const existingSessionName = existingSession?.custom_name;
+    // A session started from CloudCLI is named after the first words of its
+    // first message until Claude titles the conversation. That title, or one
+    // set with /rename, replaces the placeholder once. A prompt is never a
+    // replacement: it would be one placeholder for another.
+    if (existingSession?.name_is_provisional) {
+      const providerTitle = await this.extractProviderTitle(filePath, parsed.sessionId);
+      if (providerTitle) {
+        const sessionName = normalizeSessionName(providerTitle, 'Untitled Claude Session');
+        sessionsDb.adoptProviderSessionTitle(existingSession.session_id, parsed.sessionId, sessionName);
+        return { ...parsed, sessionName };
+      }
+    }
     if (existingSessionName && existingSessionName !== 'Untitled Claude Session') {
       return {
         ...parsed,
@@ -168,6 +278,51 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       ...parsed,
       sessionName: normalizeSessionName(sessionName, 'Untitled Claude Session'),
     };
+  }
+
+  /**
+   * Returns the title Claude or the user gave a session, read from the end of
+   * its transcript: the last `custom-title` (a manual `/rename`), else the
+   * last `ai-title`. Never a prompt.
+   *
+   * This runs on every change to the transcript of a session whose name is
+   * still a placeholder, so it reads a bounded tail instead of the whole file.
+   * Claude repeats its title rows as a conversation goes on, and a transcript
+   * shorter than the tail is read in full.
+   */
+  private async extractProviderTitle(filePath: string, sessionId: string): Promise<string | undefined> {
+    const content = await readTranscriptTail(filePath, PROVIDER_TITLE_TAIL_BYTES);
+    if (content === undefined) {
+      // Ignore missing/unreadable files so sync can continue.
+      return undefined;
+    }
+
+    let customTitle: string | undefined;
+    let aiTitle: string | undefined;
+    for (const line of content.split(/\r?\n/)) {
+      // Cheap filter: almost every row is a message, and those are not parsed.
+      if (!line.includes('-title"')) {
+        continue;
+      }
+
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      if (data.sessionId !== sessionId) {
+        continue;
+      }
+
+      if (data.type === 'custom-title' && typeof data.customTitle === 'string' && data.customTitle.trim()) {
+        customTitle = data.customTitle;
+      } else if (data.type === 'ai-title' && typeof data.aiTitle === 'string' && data.aiTitle.trim()) {
+        aiTitle = data.aiTitle;
+      }
+    }
+
+    return customTitle || aiTitle;
   }
 
   /**
