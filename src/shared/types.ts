@@ -215,7 +215,7 @@ export type SessionActivity = {
    * For background-only work it is the earliest task's start.
    */
   startedAt: number;
-  /** Set while `startedAt` is this browser's own reading; the running-sessions poll replaces it with the server's. */
+  /** Set while `startedAt` is this browser's own reading; a subscribe ack or the running-sessions poll replaces it with the server's. */
   isStartEstimated?: boolean;
   /**
    * Set when no response is being produced and only background tasks keep
@@ -233,7 +233,8 @@ export type SessionActivityMap = ReadonlyMap<string, SessionActivity>;
 /** Marks a session as producing a response; call it as soon as a send is dispatched so the UI reacts immediately. */
 export type MarkSessionProcessing = (
   sessionId?: string | null,
-  activity?: { statusText?: string | null; canInterrupt?: boolean },
+  /** `startedAt` is the server's own record of when the run began, where the caller has it. */
+  activity?: { statusText?: string | null; canInterrupt?: boolean; startedAt?: number },
 ) => void;
 
 /** Marks a session's response as finished; `ifStartedBefore` lets a late acknowledgement clear only a stale run. Leaves background-only work alone, which it says nothing about. */

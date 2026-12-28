@@ -90,12 +90,32 @@ test('a tab that subscribes during background work receives the run\'s later eve
     // Not processing — the composer stays usable — but attached.
     assert.equal(newTab.frames[0]?.kind, 'chat_subscribed');
     assert.equal(newTab.frames[0]?.isProcessing, false);
+    assert.equal(newTab.frames[0]?.startedAt, undefined, 'the run is over');
 
     run.writer.send({ kind: 'task_status', provider: 'claude', sessionId: 'native-1', event: 'notification', taskId: 't1', status: 'completed' } as never);
     assert.ok(
       newTab.frames.some((frame) => frame.kind === 'task_status'),
       'the task event must reach the tab that subscribed after the turn ended',
     );
+  });
+});
+
+test('a tab that subscribes to a running session learns when its run started', async () => {
+  await withIsolatedDatabase(async () => {
+    const run = chatRunRegistry.startRun({
+      appSessionId: SESSION_ID, provider: 'claude', providerSessionId: 'native-1', connection: createFakeSocket() as never, userId: 1,
+    });
+    assert.ok(run);
+    const newTab = createFakeSocket();
+    handleChatConnection(
+      newTab as never,
+      { user: { id: 1 } } as never,
+      { runtime: { hasBackgroundWork: () => false, getPendingApprovalsForSession: () => [] } as never },
+    );
+    newTab.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: SESSION_ID, lastSeq: 0 }] }));
+    await settle();
+    assert.equal(newTab.frames[0]?.isProcessing, true);
+    assert.equal(newTab.frames[0]?.startedAt, run.startedAt);
   });
 });
 

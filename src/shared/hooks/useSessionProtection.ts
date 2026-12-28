@@ -22,6 +22,7 @@ const sessionActivitiesMatch = (left: SessionActivity, right: SessionActivity): 
   left.statusText === right.statusText
   && left.canInterrupt === right.canInterrupt
   && left.startedAt === right.startedAt
+  && Boolean(left.isStartEstimated) === Boolean(right.isStartEstimated)
   && Boolean(left.background) === Boolean(right.background)
   && backgroundTasksKey(left.tasks) === backgroundTasksKey(right.tasks);
 
@@ -78,18 +79,14 @@ export function useSessionProtection() {
         statusText:
           activity?.statusText !== undefined ? activity.statusText : continuing?.statusText ?? null,
         canInterrupt: activity?.canInterrupt ?? continuing?.canInterrupt ?? true,
-        startedAt: continuing?.startedAt ?? Date.now(),
-        ...(!continuing || continuing.isStartEstimated ? { isStartEstimated: true } : {}),
+        startedAt: activity?.startedAt ?? continuing?.startedAt ?? Date.now(),
+        ...(activity?.startedAt === undefined && (!continuing || continuing.isStartEstimated) ? { isStartEstimated: true } : {}),
         // The tasks keep running under the new turn; they are reported again
         // when it ends.
         ...(existing?.tasks ? { tasks: existing.tasks } : {}),
       };
 
-      if (
-        continuing
-        && continuing.statusText === next.statusText
-        && continuing.canInterrupt === next.canInterrupt
-      ) {
+      if (continuing && sessionActivitiesMatch(continuing, next)) {
         return prev;
       }
 

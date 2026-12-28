@@ -17,6 +17,7 @@ import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 
 const renderHandlers = () => {
   let listener: ((event: ServerEvent) => void) | null = null;
+  const processing: unknown[][] = [];
   let pending: PendingPermissionRequest[] = [];
 
   renderHook(() => useChatRealtimeHandlers({
@@ -37,12 +38,13 @@ const renderHandlers = () => {
     accumulatedStreamsRef: { current: new Map() },
     lastSeqRef: { current: new Map() },
     statusCheckSentAtRef: { current: new Map() },
+    onSessionProcessing: (...args) => { processing.push(args); },
     requestLatestMessages: async () => {},
     sessionStore: { appendRealtime: () => {} } as unknown as SessionStore,
   }));
 
   const dispatch = (event: ServerEvent) => listener?.(event);
-  return { dispatch, getPending: () => pending };
+  return { dispatch, getPending: () => pending, processing };
 };
 
 const requestEvent = (requestId: string, seq: number): ServerEvent => ({
@@ -118,4 +120,12 @@ test('a prompt replayed after a refresh keeps the context its panel reads', () =
     { patterns: ['git status'], always: ['git status *'] },
     { patterns: ['src/app.ts'], always: ['*'] },
   ]);
+});
+
+test('a subscribe ack passes on when the server started the run', () => {
+  const { dispatch, processing } = renderHandlers();
+  const ack = { kind: 'chat_subscribed', sessionId: 'viewed-session', isProcessing: true, pendingPermissions: [] };
+  dispatch({ ...ack, startedAt: 1_700_000_000_000 } as unknown as ServerEvent);
+  dispatch(ack as unknown as ServerEvent);
+  assert.deepEqual(processing, [['viewed-session', { startedAt: 1_700_000_000_000 }], ['viewed-session', undefined]]);
 });

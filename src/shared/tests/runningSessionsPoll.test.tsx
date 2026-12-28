@@ -102,3 +102,18 @@ test('a run\'s start is the browser\'s estimate until the poll brings the server
   act(() => result.current.markSessionProcessing('s1', { statusText: 'Still working' }));
   assert.equal(result.current.getSessionActivity('s1')?.isStartEstimated, undefined);
 });
+
+test('the server\'s start is taken as such when it equals the estimate, and from a subscribe ack', async () => {
+  const { useSessionProtection } = await import('@/shared/hooks/useSessionProtection');
+  const { result } = renderHook(() => useSessionProtection());
+  act(() => result.current.markSessionProcessing('s1'));
+  const estimate = result.current.getSessionActivity('s1');
+  assert.ok(estimate);
+  act(() => result.current.syncProcessingSessions([{ sessionId: 's1', startedAt: estimate.startedAt }]));
+  assert.equal(result.current.getSessionActivity('s1')?.isStartEstimated, undefined);
+
+  act(() => result.current.markSessionProcessing('s2'));
+  act(() => result.current.markSessionProcessing('s2', { startedAt: 1_700_000_000_000 }));
+  assert.equal(result.current.getSessionActivity('s2')?.startedAt, 1_700_000_000_000);
+  assert.equal(result.current.getSessionActivity('s2')?.isStartEstimated, undefined);
+});

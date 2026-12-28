@@ -642,6 +642,46 @@ describe('search jump ownership', () => {
       'and must not flash the search highlight on one of its rows',
     );
   });
+
+  it.each(['loads', 'fails'])('ends when the next session is opened before the transcript to search in %s', async (outcome) => {
+    const messages = new Map<string, NormalizedMessage[]>([
+      [SESSION_A, [buildMessage(0, '2026-01-01T00:00:00.000Z')]],
+      [SESSION_B, [buildMessage(0, '2026-01-01T00:00:05.000Z')]],
+    ]);
+    const store = createStore(messages);
+    let settleSearchLoad: () => void = () => undefined;
+    store.fetchFromServer.mockImplementation(((sessionId: string, options?: { limit: number | null }) => (options?.limit === null
+      ? new Promise((resolve, reject) => {
+        settleSearchLoad = () => (outcome === 'loads' ? resolve(null) : reject(new Error('offline')));
+      })
+      : Promise.resolve(store.getSessionSlot(sessionId)))) as never);
+    const { result, rerender } = await renderChatSessionState({
+      session: {
+        id: SESSION_A, __searchTargetSnippet: 'message 0', __searchTargetTimestamp: '2026-01-01T00:00:00.000Z',
+      } as unknown as ProjectSession,
+      store,
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    assert.ok(store.fetchFromServer.mock.calls.some((call) => (call as unknown[])[0] === SESSION_A), 'the search must be loading');
+
+    const container = createContainer(5000, 500);
+    // What the search would settle for in session B is a step folded there.
+    const group = container.element.appendChild(document.createElement('details'));
+    const step = group.appendChild(document.createElement('span'));
+    step.setAttribute('data-activity-anchor', '');
+    step.setAttribute('data-message-timestamp', '2026-01-01T00:00:05.000Z');
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    await act(async () => {
+      rerender({ session: { id: SESSION_B } as ProjectSession });
+    });
+    await act(async () => {
+      settleSearchLoad();
+      await vi.advanceTimersByTimeAsync(3400);
+    });
+    assert.equal(group.open, false, 'nothing in the new session may be opened');
+  });
 });
 
 describe('older-history restore', () => {

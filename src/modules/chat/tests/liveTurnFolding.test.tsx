@@ -7,7 +7,6 @@ import { test, vi } from 'vitest';
 import { useUnfoldedStart } from '@/modules/chat/hooks/useUnfoldedStart';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
 import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
-import { noteServerTime, resetServerClock } from '@/shared/serverClock';
 import type { ChatMessage } from '@/shared/types';
 
 /**
@@ -184,22 +183,15 @@ test('a queued message sent when a run ends does not unfold the run before it', 
   assert.equal(foldedGroups(view.container), 2);
 });
 
-test('a browser clock that runs ahead moves no run', { timeout: 30_000 }, () => {
-  const AHEAD_MS = 60_000;
+test('a run found already going keeps its steps while its start is only estimated', { timeout: 30_000 }, () => {
   const finished = [user('Fix the bug.'), text('Looking.'), tool('Read'), tool('Edit'), text('Fixed.')];
-  const run = [user('Now add a test.'), text('Adding it.'), tool('Read'), tool('Bash')];
-  const startedAt = timeOf(run[0]);
-  noteServerTime(startedAt, startedAt + AHEAD_MS);
-  try {
-    // Just sent: the browser's reading is a minute late, and none of the run's steps is before it.
-    const view = render(transcript({ chatMessages: [...finished, ...run], runStartedAt: startedAt + AHEAD_MS, isStartEstimated: true }));
-    assert.equal(foldedGroups(view.container), 1);
-    // The server's own time needs no correction: a queued run leaves the turn before it folded.
-    view.rerender(transcript({ chatMessages: finished, runStartedAt: startedAt }));
-    assert.equal(foldedGroups(view.container), 1);
-  } finally {
-    resetServerClock();
-  }
+  const run = [user('Now add a test.'), tool('Read'), tool('Bash'), text('Half done.')];
+  const chatMessages = [...finished, ...run];
+  // Read off the browser's clock when it learned of the run, after all of these steps.
+  const view = render(transcript({ chatMessages, runStartedAt: timeOf(run[3]) + 1_000, isStartEstimated: true }));
+  assert.equal(foldedGroups(view.container), 1);
+  view.rerender(transcript({ chatMessages, runStartedAt: timeOf(run[0]) }));
+  assert.equal(foldedGroups(view.container), 1);
 });
 
 test('a run that ends while the reader is scrolled up folds once they are back at the bottom', { timeout: 30_000 }, () => {

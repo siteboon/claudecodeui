@@ -1,7 +1,6 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
 
 import { findLiveTurnStart } from '@/modules/chat/utils/toolGrouping';
-import { toServerTimeMs } from '@/shared/serverClock';
 import type { ChatMessage, SessionActivity } from '@/shared/types';
 
 const timeOf = (message: ChatMessage): number => new Date(message.timestamp).getTime();
@@ -29,7 +28,9 @@ export function useUnfoldedStart({ chatMessages, sessionId, activity, isUserScro
 
   // A session with only background tasks left has no response in flight.
   const running = activity && !activity.background ? activity : null;
-  const startedAt = running?.isStartEstimated ? toServerTimeMs(running.startedAt) : running?.startedAt;
+  // The browser's estimate can be later than the run's first steps, so only the
+  // server's time is used to tell them from an earlier turn.
+  const startedAt = running?.isStartEstimated ? -Infinity : running?.startedAt;
   const liveStart = useMemo(
     () => (startedAt === undefined ? undefined : findLiveTurnStart(chatMessages, startedAt)),
     [chatMessages, startedAt],

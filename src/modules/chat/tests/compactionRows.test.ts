@@ -129,6 +129,8 @@ describe('compaction rows', () => {
 
     expect(converted.map((message) => message.type)).toEqual(['user', 'assistant']);
     expect(converted[1].compactSummary).toBe('The summary body');
+    expect(normalizedToChatMessages([boundary(), summary(), { ...userEcho }]).map((message) => message.type))
+      .toEqual(['assistant', 'user']);
   });
 
   it('keeps a running compaction, and its phase, so the row can say so', () => {

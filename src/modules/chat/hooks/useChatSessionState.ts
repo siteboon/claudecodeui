@@ -1020,6 +1020,8 @@ export function useChatSessionState({
                 && activeSessionIdRef.current === selectedSession.id
               ),
             });
+            // Another session was opened meanwhile; the target is not in it.
+            if (activeSessionIdRef.current !== selectedSession.id) return;
             if (slot) {
               // Fetch the whole transcript so an old hit can be found, but do
               // not render all of it — the window below is widened to exactly
@@ -1035,6 +1037,7 @@ export function useChatSessionState({
               return;
             }
           } catch {
+            if (activeSessionIdRef.current !== selectedSession.id) return;
             // Fall through and scroll in current messages
           }
       }

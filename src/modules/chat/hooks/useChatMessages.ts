@@ -127,8 +127,9 @@ function appendCompactionRow(
   const content = msg.content || '';
   const text = content.trim();
 
-  // The second copy of a summary already folded into a row above.
-  if (text && state.foldedSummaries.has(text)) {
+  // The second copy of a summary already folded into a row above. A user who
+  // pastes the same text is not one.
+  if (text && msg.role !== 'user' && state.foldedSummaries.has(text)) {
     return true;
   }
 
