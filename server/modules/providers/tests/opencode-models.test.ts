@@ -591,6 +591,34 @@ test('OpenCode keeps serving the last good listing when a refresh fails', async 
   );
 });
 
+test('OpenCode lists again on an explicit refresh, and keeps the last good listing when that fails', async () => {
+  await withOpenCodeHome(
+    (homeDir) => writeOpenCodeAuth(homeDir, { anthropic: { type: 'api', key: 'test' } }),
+    async () => {
+      let listing = ['anthropic/claude-sonnet-5', 'openai/gpt-6'];
+      let readCount = 0;
+      const adapter = new OpenCodeProviderModels({
+        readModels: async () => { readCount += 1; return listing; },
+        now: () => 0,
+      });
+      const values = (catalog: { OPTIONS: { value: string }[] }) => catalog.OPTIONS.map((option) => option.value);
+
+      assert.deepEqual(values(await adapter.getSupportedModels()), ['anthropic/claude-sonnet-5']);
+
+      // The cache is fresh, so a read would not ask the CLI. Only connected providers are listed.
+      listing = ['anthropic/claude-opus-5', 'openai/gpt-6'];
+      assert.deepEqual(values(await adapter.refreshSupportedModels()), ['anthropic/claude-opus-5']);
+      assert.equal(readCount, 2);
+      assert.deepEqual(values(await adapter.getSupportedModels()), ['anthropic/claude-opus-5']);
+      assert.equal(readCount, 2);
+
+      listing = [];
+      assert.deepEqual(values(await adapter.refreshSupportedModels()), ['anthropic/claude-opus-5']);
+      assert.equal(readCount, 3);
+    },
+  );
+});
+
 test('OpenCode answers at once after a failed first listing, also while the retry hangs', async () => {
   await withOpenCodeHome(
     (homeDir) => writeOpenCodeAuth(homeDir, { anthropic: { type: 'api', key: 'test' } }),

@@ -268,8 +268,8 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
 
   /**
    * Has the adapter list its models again where it lists them from outside
-   * the source tree (Claude and Codex, from their CLI or Amazon Bedrock), and
-   * returns the merged catalog. For every other adapter this reads the catalog as usual.
+   * the source tree (Claude, Codex and OpenCode, from their CLI or Amazon
+   * Bedrock), and returns the merged catalog. For every other adapter this reads the catalog as usual.
    */
   const refreshProviderModels = async (provider: LLMProvider): Promise<ProviderModelsDefinition> => {
     const models = resolveProvider(provider).models;

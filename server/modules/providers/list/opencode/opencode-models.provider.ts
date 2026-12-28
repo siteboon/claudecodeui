@@ -644,9 +644,18 @@ export class OpenCodeProviderModels implements IProviderModels {
   }
 
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
+    return this.readCatalog(false);
+  }
+
+  /** Runs `opencode models` again and returns the catalog built from it. */
+  async refreshSupportedModels(): Promise<ProviderModelsDefinition> {
+    return this.readCatalog(true);
+  }
+
+  private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
     const [connectedProviderIds, modelReferences] = await Promise.all([
       readConnectedOpenCodeProviderIds(),
-      this.cliModels.read(),
+      refresh ? this.cliModels.refresh() : this.cliModels.read(),
     ]);
     const discovered = createDiscoveredOpenCodeModels(modelReferences ?? [], connectedProviderIds);
     if (discovered) {

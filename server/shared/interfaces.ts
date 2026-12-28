@@ -146,9 +146,10 @@ export interface IProviderModels {
 
   /**
    * Rebuilds a catalog that the adapter lists from outside the source tree,
-   * and returns it. Only Claude and Codex implement it: they list the models
-   * their CLI reports, or Amazon Bedrock's while the CLI runs on it. The
-   * Providers service falls back to `getSupportedModels()` for the rest.
+   * and returns it. Claude, Codex and OpenCode implement it: they list the
+   * models their CLI reports, or for Claude and Codex Amazon Bedrock's while
+   * the CLI runs on it. The Providers service falls back to
+   * `getSupportedModels()` for the rest.
    */
   refreshSupportedModels?(): Promise<ProviderModelsDefinition>;
 
