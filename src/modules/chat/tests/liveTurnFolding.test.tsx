@@ -4,20 +4,21 @@ import { createRef } from 'react';
 import { render, waitFor } from '@testing-library/react';
 import { test, vi } from 'vitest';
 
-import { useLiveTurnStart } from '@/modules/chat/hooks/useLiveTurnStart';
+import { useUnfoldedStart } from '@/modules/chat/hooks/useUnfoldedStart';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
 import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
-import type { ChatMessage, SessionActivityMap } from '@/shared/types';
+import type { ChatMessage } from '@/shared/types';
 
 /**
  * The run in progress renders as it streams; activity folds once the run is
- * over. A prompt steered into the run is a user row like any other, and must
- * not fold the part of the run before it while the run is still going.
+ * over, or, for a reader who has scrolled up, once they are back at the
+ * bottom. A message steered into the run must not fold the part before it.
  */
 
 let clock = 0;
 const at = () => new Date(Date.UTC(2026, 0, 1, 0, 0, clock++)).toISOString();
 const user = (content: string): ChatMessage => ({ type: 'user', content, timestamp: at() });
+const steer = (content: string): ChatMessage => ({ ...user(content), isSteered: true });
 const text = (content: string): ChatMessage => ({ type: 'assistant', content, timestamp: at() });
 const tool = (toolName: string): ChatMessage => ({
   type: 'tool', content: '', timestamp: at(), isToolUse: true, toolName, toolInput: JSON.stringify({ command: 'true' }),
@@ -35,28 +36,27 @@ const stable = {
   onGrantToolPermission: () => ({ success: true }),
 };
 
-/** The sessions that have a response in flight. */
-const running = (...sessionIds: string[]): SessionActivityMap =>
-  new Map(sessionIds.map((id) => [id, { statusText: null, canInterrupt: true, startedAt: 0 }]));
-
 type TranscriptProps = {
   chatMessages: ChatMessage[];
-  processingSessions: SessionActivityMap;
+  /** When the run in progress began; undefined when the session is idle. */
+  runStartedAt?: number;
+  isUserScrolledUp?: boolean;
   sessionId?: string;
   visibleMessageCount?: number;
   onActivityToggled?: (isOpen: boolean) => void;
 };
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-/** The pane fed by the hook that tells it where the run started, as the chat interface does. */
-function Transcript({ chatMessages, processingSessions, sessionId = 'session-1', visibleMessageCount = 1000, onActivityToggled = noop }: TranscriptProps) {
-  const liveTurnStart = useLiveTurnStart({ chatMessages, sessionId, processingSessions });
-  const isProcessing = processingSessions.has(sessionId);
+/** The pane fed by the hook that tells it what stays unfolded, as the chat interface does. */
+function Transcript({ chatMessages, runStartedAt, isUserScrolledUp = false, sessionId = 'session-1', visibleMessageCount = 1000, onActivityToggled = noop }: TranscriptProps) {
+  const isProcessing = runStartedAt !== undefined;
+  const activity = isProcessing ? { statusText: null, canInterrupt: true, startedAt: runStartedAt } : null;
+  const unfoldedStart = useUnfoldedStart({ chatMessages, sessionId, activity, isUserScrolledUp });
   return (
     <ChatMessagesPane
       {...({
         ...stable,
-        liveTurnStart,
+        unfoldedStart,
         selectedSession: { id: sessionId },
         onWheel: noop,
         onTouchMove: noop,
@@ -97,7 +97,7 @@ function Transcript({ chatMessages, processingSessions, sessionId = 'session-1',
 
 const transcript = (props: TranscriptProps) => <UiPreferencesProvider><Transcript {...props} /></UiPreferencesProvider>;
 const pane = (chatMessages: ChatMessage[], isProcessing: boolean, visibleMessageCount?: number, onActivityToggled?: (isOpen: boolean) => void) =>
-  transcript({ chatMessages, processingSessions: isProcessing ? running('session-1') : running(), visibleMessageCount, onActivityToggled });
+  transcript({ chatMessages, runStartedAt: isProcessing ? 0 : undefined, visibleMessageCount, onActivityToggled });
 
 const foldedGroups = (container: HTMLElement) => container.querySelectorAll('details.chat-message').length;
 
@@ -109,7 +109,7 @@ test('a steered prompt does not fold the run in progress; the run folds when it 
   // Only the finished turn is folded; the running one shows its steps.
   assert.equal(foldedGroups(view.container), 1);
 
-  const steered = [...inProgress, user('Also cover the empty case.'), tool('Edit'), tool('Bash')];
+  const steered = [...inProgress, steer('Also cover the empty case.'), tool('Edit'), tool('Bash')];
   view.rerender(pane(steered, true));
   assert.equal(foldedGroups(view.container), 1);
 
@@ -126,7 +126,7 @@ test('a run longer than the visible window stays unfolded when its prompt leaves
   assert.equal(foldedGroups(view.container), 1);
 
   // The message steered in is also what pushes the prompt out of the window.
-  const steered = [...inProgress, ...steps(3), user('Also cover the empty case.')];
+  const steered = [...inProgress, ...steps(3), steer('Also cover the empty case.')];
   view.rerender(pane(steered, true, 10));
   assert.equal(foldedGroups(view.container), 0);
 
@@ -158,30 +158,78 @@ test('opening and closing a folded group is reported once its rows are in place'
   assert.deepEqual(rowsShown, [true, false]);
 });
 
-test('looking at another session does not fold the run that goes on in the first', { timeout: 30_000 }, () => {
-  const finishedTurn = [user('Fix the bug.'), text('Looking.'), tool('Read'), tool('Edit'), text('Fixed.')];
-  const inProgress = [...finishedTurn, user('Now add a test.'), text('Adding it.'), tool('Read'), tool('Bash')];
-  const steered = [...inProgress, user('Also cover the empty case.'), tool('Edit')];
-  const other = { chatMessages: [user('Hi.'), text('Hello.')], sessionId: 'session-2' };
+const timeOf = (message: ChatMessage) => new Date(message.timestamp).getTime();
 
-  const view = render(transcript({ chatMessages: inProgress, processingSessions: running('session-1') }));
-  view.rerender(transcript({ chatMessages: steered, processingSessions: running('session-1') }));
-  assert.equal(foldedGroups(view.container), 1);
-
-  view.rerender(transcript({ ...other, processingSessions: running('session-1') }));
+test('a queued message sent when a run ends does not unfold the run before it', { timeout: 30_000 }, () => {
+  const first = [user('Fix the bug.'), text('Looking.'), tool('Read'), tool('Edit')];
+  const view = render(transcript({ chatMessages: first, runStartedAt: timeOf(first[0]) }));
   assert.equal(foldedGroups(view.container), 0);
-
-  // Back again, with the rows fetched anew and one more step.
-  const refetched = [...steered.map((message) => ({ ...message })), tool('Bash')];
-  view.rerender(transcript({ chatMessages: refetched, processingSessions: running('session-1') }));
+  const finished = [...first, text('Fixed.')];
+  view.rerender(transcript({ chatMessages: finished }));
   assert.equal(foldedGroups(view.container), 1);
 
-  // The run ends while the other session is shown, and a new one starts: only
-  // the new one is in progress now.
-  view.rerender(transcript({ ...other, processingSessions: running() }));
-  const nextRun = [...refetched, text('Added both tests.'), user('Thanks, now the docs.'), tool('Read'), tool('Edit')];
-  view.rerender(transcript({ chatMessages: nextRun, processingSessions: running('session-1') }));
-  assert.equal(foldedGroups(view.container), 3);
+  // The server sent the queued message; its prompt is not in this transcript yet.
+  const next = [tool('Read'), tool('Bash')];
+  const queuedRun = timeOf(next[0]);
+  view.rerender(transcript({ chatMessages: finished, runStartedAt: queuedRun }));
+  assert.equal(foldedGroups(view.container), 1);
+  view.rerender(transcript({ chatMessages: [...finished, ...next], runStartedAt: queuedRun }));
+  assert.equal(foldedGroups(view.container), 1);
+  // It ends, and the saved transcript that replaces the stream has the prompt.
+  const sent = { ...user('Run the tests.'), timestamp: next[0].timestamp };
+  view.rerender(transcript({ chatMessages: [...finished, sent, ...next, text('Tested.')] }));
+  assert.equal(foldedGroups(view.container), 2);
+});
+
+test('a run that ends while the reader is scrolled up folds once they are back at the bottom', { timeout: 30_000 }, () => {
+  const finishedTurn = [user('Fix the bug.'), text('Looking.'), tool('Read'), tool('Edit'), text('Fixed.')];
+  const run = [user('Now add a test.'), text('Adding it.'), tool('Read'), tool('Bash')];
+  const inProgress = [...finishedTurn, ...run];
+  const runStartedAt = timeOf(run[0]);
+  const view = render(transcript({ chatMessages: inProgress, runStartedAt }));
+  view.rerender(transcript({ chatMessages: inProgress, runStartedAt, isUserScrolledUp: true }));
+  assert.equal(foldedGroups(view.container), 1);
+
+  const ended = [...inProgress, text('Added the test.')];
+  view.rerender(transcript({ chatMessages: ended, isUserScrolledUp: true }));
+  assert.equal(foldedGroups(view.container), 1);
+  // The saved copies replace the streamed rows; a prompt's is stamped a little later than its echo.
+  const saved = ended.map((message) => ({
+    ...message, timestamp: new Date(timeOf(message) + (message.type === 'user' ? 200 : 0)).toISOString(),
+  }));
+  view.rerender(transcript({ chatMessages: saved, isUserScrolledUp: true }));
+  assert.equal(foldedGroups(view.container), 1);
+  // Nor does the next run take the rows away.
+  const next = [...saved, user('Thanks, now the docs.'), tool('Read'), tool('Edit')];
+  view.rerender(transcript({ chatMessages: next, runStartedAt: timeOf(next[9]), isUserScrolledUp: true }));
+  assert.equal(foldedGroups(view.container), 1);
+
+  view.rerender(transcript({ chatMessages: next, runStartedAt: timeOf(next[9]) }));
+  assert.equal(foldedGroups(view.container), 2);
+});
+
+test('history loaded by a reader who is scrolled up folds above the run they are reading', { timeout: 30_000 }, () => {
+  const earlier = [user('Fix the bug.'), text('Looking.'), tool('Read'), tool('Edit'), text('Fixed.'), user('Now add a test.')];
+  const page = [text('Adding it.'), tool('Read'), tool('Bash')];
+  const runStartedAt = timeOf(earlier[5]);
+  const view = render(transcript({ chatMessages: page, runStartedAt, isUserScrolledUp: true }));
+  view.rerender(transcript({ chatMessages: [...earlier, ...page], runStartedAt, isUserScrolledUp: true }));
+  assert.equal(foldedGroups(view.container), 1);
+  view.rerender(transcript({ chatMessages: [...earlier, ...page, text('Added the test.')], isUserScrolledUp: true }));
+  assert.equal(foldedGroups(view.container), 1);
+});
+
+test('scrolling up holds nothing open in a finished transcript or in another session', { timeout: 30_000 }, () => {
+  const finishedTurn = [user('Fix the bug.'), text('Looking.'), tool('Read'), tool('Edit'), text('Fixed.')];
+  const view = render(transcript({ chatMessages: finishedTurn, isUserScrolledUp: true }));
+  assert.equal(foldedGroups(view.container), 1);
+
+  const run = [...finishedTurn, user('Now add a test.'), tool('Read'), tool('Bash')];
+  view.rerender(transcript({ chatMessages: run, runStartedAt: timeOf(run[5]), isUserScrolledUp: true }));
+  assert.equal(foldedGroups(view.container), 1);
+  const other = [user('Hi.'), tool('Read'), tool('Bash'), text('Hello.')];
+  view.rerender(transcript({ chatMessages: other, sessionId: 'session-2', isUserScrolledUp: true }));
+  assert.equal(foldedGroups(view.container), 1);
 });
 
 test('an opened group stays open when older history adds steps to it', { timeout: 30_000 }, async () => {

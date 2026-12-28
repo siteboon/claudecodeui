@@ -1679,11 +1679,12 @@ async function queryClaudeSDK(
             steerFollowUpTimer = null;
           }
           // Shown now, where Claude read it, on every tab watching the run.
-          for (const steered of context.normalizeMessage(transformMessage(message), capturedSessionId || sessionId || null)) {
+          for (const echoed of context.normalizeMessage(transformMessage(message), capturedSessionId || sessionId || null)) {
             // A message read mid-turn is stored as an attachment of the turn,
             // not a user row of its own, so it is no anchor for editing.
-            delete steered.transcriptAnchorId;
-            ws.send(steered);
+            delete echoed.transcriptAnchorId;
+            echoed.steered = true;
+            ws.send(echoed);
           }
         }
         continue;

@@ -455,6 +455,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
               type: 'user',
               content,
               timestamp: msg.timestamp,
+              isSteered: msg.steered,
               images,
               files,
               ...sharedMetadata,

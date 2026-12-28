@@ -1256,13 +1256,12 @@ export class ClaudeSessionsProvider implements IProviderSessions {
     const raw = readObjectRecord(rawMessage);
     // An attachment row (a message steered into a running turn) is part of the
     // turn it joined, not a turn of its own, so it is no place to edit from.
-    const anchorId = raw?.type !== 'attachment' && typeof raw?.uuid === 'string' && raw.uuid ? raw.uuid : null;
-    if (anchorId) {
-      for (const message of messages) {
-        if (message.role === 'user') {
-          message.transcriptAnchorId = anchorId;
-        }
-      }
+    const isSteered = raw?.type === 'attachment';
+    const anchorId = !isSteered && typeof raw?.uuid === 'string' && raw.uuid ? raw.uuid : null;
+    for (const message of messages) {
+      if (message.role !== 'user') continue;
+      if (isSteered) message.steered = true;
+      if (anchorId) message.transcriptAnchorId = anchorId;
     }
 
     return messages;

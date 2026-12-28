@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
-import { groupConsecutiveTools, groupTranscriptActivity, isToolGroupItem, locateLiveTurn } from '@/modules/chat/utils/toolGrouping';
+import { findLiveTurnStart, groupConsecutiveTools, groupTranscriptActivity, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
 import type { ChatMessage, NormalizedMessage } from '@/shared/types';
 
 /**
@@ -336,7 +336,7 @@ function runningTranscript() {
 test('the run in progress shows every step as it streams and folds once it completes', () => {
   const { finished, currentPrompt, progress, steps, transcript } = runningTranscript();
 
-  const { start } = locateLiveTurn(transcript, null);
+  const start = findLiveTurnStart(transcript, 0);
   assert.equal(start, transcript.indexOf(currentPrompt) + 1);
   const live = groupTranscriptActivity(transcript, true, start);
   // Earlier turns fold as usual; the running one renders as before this
@@ -359,67 +359,52 @@ test('a stopped last turn keeps what it was doing in view until the next prompt'
   assert.deepEqual(groupTranscriptActivity([...transcript, next], true).slice(4), [progress, steps, next]);
 });
 
-test('prompts steered into a run, side questions and task reports do not restart it', () => {
-  const { currentPrompt, transcript } = runningTranscript();
-  const first = locateLiveTurn(transcript, null);
-
-  // A steered message is a prompt row; the run still starts where it did.
-  const steer = prompt('Also cover the empty case.');
-  const steered = [...transcript, steer, toolMessage('Edit', {})];
-  const second = locateLiveTurn(steered, first.anchor);
-  assert.equal(second.start, first.start);
-  assert.deepEqual(second.anchor, { prompt: currentPrompt });
-
-  // The optimistic prompt replaced by the saved one: found again by its words,
-  // also when the steered message turns up in the same render.
-  const savedPrompt = { ...currentPrompt, id: 'saved' };
-  const saved = steered.map((message) => (message === currentPrompt ? savedPrompt : message));
-  assert.equal(locateLiveTurn(saved, second.anchor).start, first.start);
-  assert.deepEqual(locateLiveTurn(saved, first.anchor), { start: first.start, anchor: { prompt: savedPrompt } });
-
-  // Neither a side question nor a task report is a new prompt.
-  const aside: ChatMessage = { ...prompt('Quick question?'), sideQuestion: { sideQuestionId: 'q', sessionId: 's', status: 'done' } };
-  const report: ChatMessage = { ...prompt('Task finished.'), isTaskNotification: true };
-  assert.equal(locateLiveTurn([...transcript, aside, report], null).start, first.start);
-
-  // Still loading: no guess, the next call decides.
-  assert.deepEqual(locateLiveTurn([], null), { start: 0, anchor: null });
-  // Unchanged: the same anchor object, so the caller has nothing to store.
-  assert.equal(locateLiveTurn(steered, second.anchor).anchor, second.anchor);
+test('a last turn that ends in an error or a failed call keeps the steps that led to it in view', () => {
+  const { progress, steps, transcript } = runningTranscript();
+  const error: ChatMessage = { ...textMessage('The connection was lost.'), type: 'error' };
+  const failedCall = { ...toolMessage('Bash', {}), toolResult: { isError: true, content: 'Exit code 1' } };
+  const aside: ChatMessage = { ...prompt('What happened?'), sideQuestion: { sideQuestionId: 'q', sessionId: 's', status: 'done' } };
+  const answer: ChatMessage = { ...textMessage('It lost the connection.'), sideQuestion: aside.sideQuestion };
+  for (const ending of [[error], [failedCall], [failedCall, error], [error, aside, answer]]) {
+    assert.deepEqual(groupTranscriptActivity([...transcript, ...ending], true).slice(4),
+      [progress, ...groupConsecutiveTools([...steps, ...ending], true)]);
+    // The next prompt makes it history.
+    const next = prompt('Try again.');
+    assert.deepEqual(groupTranscriptActivity([...transcript, ...ending, next], true).slice(4), [progress, steps, ...ending, next]);
+  }
 });
 
-test('a run whose prompt is not loaded keeps its start when messages are steered into it', () => {
-  const at = (minute: number, message: ChatMessage): ChatMessage =>
-    ({ ...message, timestamp: new Date(Date.UTC(2026, 0, 1, 10, minute)).toISOString() });
-  const page = [at(10, toolMessage('Read', {})), at(11, toolMessage('Bash', {}))];
-  const opened = locateLiveTurn(page, null);
-  assert.equal(opened.start, 0);
+const at = (minute: number, message: ChatMessage): ChatMessage =>
+  ({ ...message, timestamp: new Date(Date.UTC(2026, 0, 1, 10, minute)).toISOString() });
+const minute = (value: number) => Date.UTC(2026, 0, 1, 10, value);
 
-  const steered = [...page, at(12, prompt('Also cover the empty case.')), at(13, toolMessage('Edit', {}))];
-  const afterSteer = locateLiveTurn(steered, opened.anchor);
-  assert.equal(afterSteer.start, 0);
-
-  // An older page brings the prompt in, after a finished turn.
-  const older = [
-    at(1, prompt('Fix the bug.')), at(2, textMessage('Fixed.')),
-    at(3, prompt('Now add a test.')), at(4, toolMessage('Read', {})),
+test('a run starts after the prompt that began it, not after what was sent while it ran', () => {
+  const steered = [
+    at(0, prompt('Fix the bug.')), at(1, textMessage('Fixed.')),
+    at(5, prompt('Now add a test.')), at(6, toolMessage('Read', {})),
+    at(7, { ...prompt('Also cover the empty case.'), isSteered: true }), at(8, toolMessage('Edit', {})),
+    at(9, { ...prompt('Quick question?'), sideQuestion: { sideQuestionId: 'q', sessionId: 's', status: 'done' } }),
+    at(10, { ...prompt('Task finished.'), isTaskNotification: true }), at(11, toolMessage('Bash', {})),
   ];
-  const located = locateLiveTurn([...older, ...steered], afterSteer.anchor);
-  assert.equal(located.start, 3);
-
-  // The transcript is reset to its latest page: the prompt is gone again, and
-  // the steered message left on that page must not pass for it.
-  assert.equal(locateLiveTurn(steered.map((message) => ({ ...message })), located.anchor).start, 0);
+  assert.equal(findLiveTurnStart(steered, minute(5)), 3);
+  // A session worked on in a terminal reports when the CLI was started, which can be many turns ago.
+  assert.equal(findLiveTurnStart(steered, minute(-60)), 3);
+  // The prompt is on a page that is not loaded: all there is belongs to the run.
+  assert.equal(findLiveTurnStart(steered.slice(3), minute(5)), 0);
+  assert.equal(findLiveTurnStart([], minute(5)), 0);
 });
 
-test('of two prompts with the same words, the replaced one is the closer in time', () => {
-  const at = (second: number, message: ChatMessage): ChatMessage =>
-    ({ ...message, timestamp: new Date(Date.UTC(2026, 0, 1, 10, 0, second)).toISOString() });
-  const transcript = [at(0, prompt('continue')), at(1, textMessage('Done.')), at(60, prompt('continue')), at(61, toolMessage('Read', {}))];
-  const { start, anchor } = locateLiveTurn(transcript, null);
-  assert.equal(start, 3);
-  const saved = [...transcript.slice(0, 2), at(62, prompt('continue')), at(63, toolMessage('Read', {})), at(90, prompt('continue'))];
-  assert.equal(locateLiveTurn(saved, anchor).start, 3);
+test('a run whose prompt never reached this transcript starts after the turn before it', () => {
+  const finished = [at(0, prompt('Fix the bug.')), at(1, toolMessage('Read', {})), at(2, toolMessage('Edit', {})), at(3, textMessage('Fixed.'))];
+  assert.equal(findLiveTurnStart(finished, minute(5)), 4);
+  assert.equal(findLiveTurnStart([...finished, at(6, toolMessage('Read', {})), at(7, toolMessage('Bash', {}))], minute(5)), 4);
+});
+
+test('a message steered into a turn is told apart from a prompt', () => {
+  const row = (id: string, message: Partial<NormalizedMessage>): NormalizedMessage =>
+    ({ id, sessionId: 's', provider: 'claude', timestamp: '2026-01-01T10:00:00.000Z', kind: 'text', role: 'user', ...message } as NormalizedMessage);
+  const rows = normalizedToChatMessages([row('1', { content: 'Add a test.' }), row('2', { content: 'Also the empty case.', steered: true })]);
+  assert.deepEqual(rows.map((message) => Boolean(message.isSteered)), [false, true]);
 });
 
 test('what a background task returned stays out of the activity group that follows it', () => {

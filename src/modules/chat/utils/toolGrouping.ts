@@ -1,6 +1,5 @@
 import type { ChatMessage, ToolGroupItem } from '@/shared/types';
 import { getToolConfig } from '@/modules/chat/tools/configs/toolConfigs';
-import { LOCAL_USER_DEDUPE_WINDOW_MS } from '@/modules/chat/utils/sessionMessageReconciliation';
 import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
 
 export const TOOL_GROUP_THRESHOLD = 2;
@@ -185,81 +184,30 @@ function isActivityBoundary(message: ChatMessage): boolean {
       || (message.toolName && STANDALONE_TOOLS.has(message.toolName)));
 }
 
-/** A prompt the user sent, which starts a turn (side questions and task reports don't). */
+/** A prompt that starts a turn: not one steered into a running turn, nor a side question or a task report. */
 function startsTurn(message: ChatMessage): boolean {
-  return message.type === 'user' && !message.sideQuestion && !message.isTaskNotification;
+  return message.type === 'user' && !message.isSteered && !message.sideQuestion && !message.isTaskNotification;
 }
 
-const timeOf = (message: ChatMessage): number => new Date(message.timestamp).getTime();
-
-/**
- * What `locateLiveTurn`'s caller carries between renders: the prompt that
- * started the run in progress or, when it was not among the loaded messages
- * from the start (a long run opened midway), the time of the oldest message
- * that was.
- */
-export type LiveTurnAnchor =
-  | { prompt: ChatMessage }
-  | { prompt: null; oldestLoaded: number };
-
-/**
- * Finds a prompt again after its row was replaced: an optimistic echo by the
- * saved message, or a saved message by a newly fetched copy. The words are the
- * same either way, and the time is close: an echo is only retired by a saved
- * message within the same window.
- */
-function findReplacedPrompt(messages: ChatMessage[], prompts: number[], prompt: ChatMessage): number | undefined {
-  const text = String(prompt.content ?? '').trim();
-  const distanceTo = (index: number) => Math.abs(timeOf(messages[index]) - timeOf(prompt));
-  return prompts
-    .filter((index) => String(messages[index].content ?? '').trim() === text
-      && distanceTo(index) <= LOCAL_USER_DEDUPE_WINDOW_MS)
-    .sort((left, right) => distanceTo(left) - distanceTo(right))[0];
+/** Prose the agent wrote as part of a turn: a progress note or, when it is the latest, the reply. */
+function isProse(message: ChatMessage): boolean {
+  return !message.isToolUse && !message.isThinking && !isActivityBoundary(message);
 }
 
 /**
- * Finds where the run in progress starts: the row after the prompt that began it.
+ * The index of the first row of the run in progress: the one after the prompt
+ * that started it. `runStartedAt` is on the server's clock, like the rows.
  *
- * Messages steered into a running turn arrive as prompts too, so the start
- * can't be re-read as "the last prompt" on every render. The first call (no
- * `previous`) takes the last prompt; later calls keep that one.
- *
- * When the run's prompt is not loaded, everything that is belongs to the run
- * (start 0), and a prompt that arrives later was steered into it. If the prompt
- * was never seen, only one from before the oldest loaded message, on a page
- * loaded since, can be it.
- *
- * Pass every loaded message, not the rendered window: a prompt that merely
- * scrolled out of the window still marks the start.
+ * That prompt can be missing. A message the server sent from the queue, or one
+ * sent from another tab, is not echoed while its run streams, so the last
+ * prompt here may belong to an earlier turn. The rows of that turn are older
+ * than the run and are skipped.
  */
-export function locateLiveTurn(
-  messages: ChatMessage[],
-  previous: LiveTurnAnchor | null,
-): { start: number; anchor: LiveTurnAnchor | null } {
-  // An empty transcript is still loading and says nothing about the run.
-  if (!messages.length) return { start: 0, anchor: previous };
-
-  const prompts: number[] = [];
-  messages.forEach((message, index) => {
-    if (startsTurn(message)) prompts.push(index);
-  });
-
-  let index: number | undefined;
-  if (!previous) {
-    index = prompts.at(-1);
-  } else if (previous.prompt) {
-    const known = messages.indexOf(previous.prompt);
-    index = known >= 0 ? known : findReplacedPrompt(messages, prompts, previous.prompt);
-  } else {
-    const { oldestLoaded } = previous;
-    index = prompts.filter((promptIndex) => timeOf(messages[promptIndex]) < oldestLoaded).at(-1);
-  }
-
-  if (index === undefined) {
-    return { start: 0, anchor: previous ?? { prompt: null, oldestLoaded: timeOf(messages[0]) } };
-  }
-  const prompt = messages[index];
-  return { start: index + 1, anchor: previous?.prompt === prompt ? previous : { prompt } };
+export function findLiveTurnStart(messages: ChatMessage[], runStartedAt: number): number {
+  let start = messages.length;
+  while (start > 0 && !startsTurn(messages[start - 1])) start -= 1;
+  while (start < messages.length && new Date(messages[start].timestamp).getTime() < runStartedAt) start += 1;
+  return start;
 }
 
 /**
@@ -268,24 +216,19 @@ export function locateLiveTurn(
  * it. Earlier prose separated from it by tools or reasoning is progress.
  * An array is a mixed activity group; opening it shows the individual steps.
  *
- * Rows from `liveFrom` on (the run in progress, see `locateLiveTurn`) are left
- * as they always were, only same-tool runs grouped, so thinking and tool calls
- * stay in view as they stream; they fold once the run completes. The last
- * turn of the transcript ending in activity rather than a reply was cut off
- * (stopped, or it failed): what it was doing then stays in view until the
- * next prompt.
+ * Rows from `unfoldedFrom` on (see `useUnfoldedStart`) are left as they always
+ * were, only same-tool runs grouped, so the steps of the run in progress stay
+ * in view as they stream. So are the rows after the last reply of the last
+ * turn: a turn that was stopped or failed ends in what it was doing, which
+ * stays in view until the next prompt.
  */
 export function groupTranscriptActivity(
   messages: ChatMessage[],
   showThinking: boolean,
-  liveFrom?: number,
+  unfoldedFrom: number = messages.length,
 ): (MessageListItem | ChatMessage[])[] {
-  if (liveFrom !== undefined) {
-    return [
-      ...groupTranscriptActivity(messages.slice(0, liveFrom), showThinking),
-      ...groupConsecutiveTools(messages.slice(liveFrom), showThinking),
-    ];
-  }
+  let foldedEnd = unfoldedFrom;
+  while (foldedEnd > 0 && !startsTurn(messages[foldedEnd - 1]) && !isProse(messages[foldedEnd - 1])) foldedEnd -= 1;
 
   const items: (MessageListItem | ChatMessage[])[] = [];
   let run: ChatMessage[] = [];
@@ -306,32 +249,30 @@ export function groupTranscriptActivity(
     }
   }
 
-  function flush(endOfTranscript = false) {
+  function flush() {
     appendActivity(run.slice(0, replyStart));
     for (let i = replyStart; i < replyEnd; i++) items.push(run[i]);
-    if (endOfTranscript) {
-      items.push(...groupConsecutiveTools(run.slice(replyEnd), showThinking));
-    } else {
-      appendActivity(run.slice(replyEnd));
-    }
+    appendActivity(run.slice(replyEnd));
     run = [];
     replyStart = 0;
     replyEnd = 0;
   }
 
-  for (const message of messages) {
+  for (const message of messages.slice(0, foldedEnd)) {
     if (rendersNothing(message, showThinking)) continue;
     if (isActivityBoundary(message)) {
       flush();
       items.push(message);
       continue;
     }
-    if (!message.isToolUse && !message.isThinking) {
+    if (isProse(message)) {
       if (replyEnd !== run.length) replyStart = run.length;
       replyEnd = run.length + 1;
     }
     run.push(message);
   }
-  flush(true);
+  flush();
+  const unfolded = messages.slice(foldedEnd).filter((message) => !rendersNothing(message, showThinking));
+  items.push(...groupConsecutiveTools(unfolded, showThinking));
   return items;
 }

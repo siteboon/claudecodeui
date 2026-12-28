@@ -41,8 +41,8 @@ type ChatMessagesPaneProps = {
   /** True while ChatComposer's floating activity/stop tab is rendered above the input. */
   hasActivityIndicator?: boolean;
   chatMessages: ChatMessage[];
-  /** Index in `chatMessages` of the first row of the run in progress; undefined when there is none. Its steps stay unfolded. */
-  liveTurnStart?: number;
+  /** Index in `chatMessages` from which activity stays unfolded, for the run in progress; undefined when everything folds. */
+  unfoldedStart?: number;
   selectedSession: ProjectSession | null;
   currentSessionId: string | null;
   provider: LLMProvider;
@@ -120,7 +120,7 @@ function ChatMessagesPane({
   isProcessing = false,
   hasActivityIndicator = false,
   chatMessages,
-  liveTurnStart,
+  unfoldedStart,
   selectedSession,
   currentSessionId,
   provider,
@@ -168,12 +168,12 @@ function ChatMessagesPane({
   const { t } = useTranslation('chat');
   const lazyRows = useLazyRowObserver(scrollContainerRef);
   // `visibleMessages` is a tail slice; a run that started above it fills it.
-  const liveFrom = liveTurnStart === undefined
+  const unfoldedFrom = unfoldedStart === undefined
     ? undefined
-    : Math.max(0, liveTurnStart - (chatMessages.length - visibleMessages.length));
+    : Math.max(0, unfoldedStart - (chatMessages.length - visibleMessages.length));
   const groupedVisibleMessages = useMemo(
-    () => groupTranscriptActivity(visibleMessages, Boolean(showThinking), liveFrom),
-    [visibleMessages, showThinking, liveFrom],
+    () => groupTranscriptActivity(visibleMessages, Boolean(showThinking), unfoldedFrom),
+    [visibleMessages, showThinking, unfoldedFrom],
   );
 
   // Stable, deterministic keys for the messages rendered this pass.
