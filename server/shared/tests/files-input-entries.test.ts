@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { appendFilesInputTag, parseFilesInputTag } from '@/shared/image-attachments.js';
+import { appendFilesInputTag, appendImagesInputTag, parseFilesInputTag, parseImagesInputTag } from '@/shared/image-attachments.js';
 
 /**
  * After a reload a message listed more files than were sent, with odd names:
@@ -25,4 +25,27 @@ test('the Windows-flattened single-line form still splits only at real entries',
     { path: 'C:/a/1-2-x.pdf', name: 'Часть 1. План.pdf' },
     { path: 'C:/a/3-4-y.txt', name: 'y.txt' },
   ]);
+});
+
+test('both flattened blocks keep relative paths and numbers inside names', () => {
+  const blocks = [
+    { append: appendFilesInputTag, parse: parseFilesInputTag },
+    { append: appendImagesInputTag, parse: parseImagesInputTag },
+  ];
+  const cases = [
+    [{ path: '.cloudcli/assets/shot.png' }],
+    [{ path: 'a.png' }, { path: 'b.png', name: 'b.png' }],
+    [{ path: 'C:/s/a.png' }, { path: 'b.png' }],
+    [{ path: 'C:/a/x.pdf', name: 'Ver 2. ~draft.pdf' }],
+    [{ path: 'C:/a/x.pdf', name: 'Ver 2. ~draft.pdf' }, { path: 'C:/a/y.pdf', name: 'Ver 3. C:/z.pdf' }],
+    // The block says there is one file, so its own " 2. " starts nothing.
+    [{ path: 'C:/My 2. docs/a.png' }],
+  ];
+  for (const { append, parse } of blocks) {
+    for (const files of cases) {
+      const parsed = parse(append('Look', files).replace(/\n/g, ' '));
+      assert.equal(parsed.text, 'Look');
+      assert.deepEqual(parsed.attachments, files);
+    }
+  }
 });

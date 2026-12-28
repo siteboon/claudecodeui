@@ -251,12 +251,31 @@ export function appendFilesInputTag(prompt: string, files: unknown): string {
 
 // One numbered entry per line in the block the runtime writes.
 const ENTRY_LINE_PATTERN = /^\s*\d+\.\s+(.+?)\s*$/;
-// The Windows-flattened single-line form: an entry starts at ` N. ` followed
-// by a path, so " 2. " inside an original file name does not start one.
-const PATH_START = '(?:[A-Za-z]:[\\\\/]|[\\\\/~])';
-const FLATTENED_ENTRY_PATTERN = new RegExp(`\\d+\\.\\s+(${PATH_START}.+?)(?=\\s+\\d+\\.\\s+${PATH_START}|\\s*$)`, 'g');
-
 const ORIGINAL_NAME_SUFFIX_PATTERN = /\(original name: ([^)]*)\)\s*$/;
+
+/**
+ * Reads the entries of a block whose lines a Windows shim joined into one.
+ *
+ * Entries are numbered from 1 and the block says how many there are, so the
+ * only thing that ends entry N is ` N+1. `, and nothing ends the last one but
+ * the block itself. An original name goes up to its closing parenthesis (the
+ * writer drops parentheses from names), whatever numbers it holds.
+ */
+function readFlattenedEntries(inner: string): string[] {
+  const count = Number(/attached (\d+) (?:image|file)\(s\)/.exec(inner)?.[1] ?? Infinity);
+  const first = /(?:^|\s)1\.\s+/.exec(inner);
+  const entries: string[] = [];
+  let rest = first ? inner.slice(first.index + first[0].length) : '';
+  while (rest.trim()) {
+    const next = entries.length + 2;
+    const end = next <= count ? `(?:\\s+${next}\\.\\s+|\\s*$)` : '\\s*$';
+    const match = new RegExp(`^(.+?(?:\\(original name: [^)]*\\))?)${end}`).exec(rest);
+    if (!match) break;
+    entries.push(match[1]);
+    rest = rest.slice(match[0].length);
+  }
+  return entries;
+}
 
 function parseNumberedImageEntries(inner: string): ParsedImageAttachment[] {
   const attachments: ParsedImageAttachment[] = [];
@@ -267,9 +286,7 @@ function parseNumberedImageEntries(inner: string): ParsedImageAttachment[] {
   const lineEntries = inner.split(/\r?\n/)
     .map((line) => ENTRY_LINE_PATTERN.exec(line)?.[1])
     .filter((entry): entry is string => Boolean(entry));
-  const entries = lineEntries.length > 0
-    ? lineEntries
-    : [...inner.matchAll(FLATTENED_ENTRY_PATTERN)].map((match) => match[1]);
+  const entries = lineEntries.length > 0 ? lineEntries : readFlattenedEntries(inner);
   for (const entry of entries) {
     let entryText = entry.trim();
     let name: string | undefined;
