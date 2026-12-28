@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
 import { api } from '@/shared/api';
+import { setProjectsForSpokenNames } from '@/shared/spokenSessionNames';
 import type { ServerEvent,
   AppTab,
   LLMProvider,
@@ -302,7 +303,8 @@ const upsertSessionIntoProject = (project: Project, event: SessionUpsertedEvent)
 
   const next: Project = { ...project, sessions: nextSessions };
   if (inserted) {
-    const total = Number(project.sessionMeta?.total ?? 0) + 1;
+    const wasAncestor = sessions.some((session) => session.forkAncestors?.some((ancestor) => aliasIds.has(ancestor.id)));
+    const total = Number(project.sessionMeta?.total ?? 0) + (wasAncestor ? 0 : 1);
     next.sessionMeta = {
       ...project.sessionMeta,
       total,
@@ -326,10 +328,18 @@ const projectFromRegistration = (project: Project): Project => ({
 
 const removeSessionFromProject = (project: Project, sessionIdToDelete: string): Project => {
   const sessions = project.sessions ?? [];
-  const nextSessions = sessions.filter((session) => session.id !== sessionIdToDelete);
-  if (nextSessions.length === sessions.length) {
-    return project;
-  }
+  let changed = false;
+  const nextSessions = sessions.filter((session) => {
+    if (session.id !== sessionIdToDelete) return true;
+    changed = true;
+    return false;
+  }).map((session) => {
+    const ancestors = session.forkAncestors;
+    if (!ancestors?.some((ancestor) => ancestor.id === sessionIdToDelete)) return session;
+    changed = true;
+    return { ...session, forkAncestors: ancestors.filter((ancestor) => ancestor.id !== sessionIdToDelete) };
+  });
+  if (!changed) return project;
 
   const updatedProject: Project = {
     ...project,
@@ -351,14 +361,21 @@ const removeSessionFromProject = (project: Project, sessionIdToDelete: string): 
 // the sidebar list does not re-render for projects the rename did not touch.
 const renameSessionInProject = (project: Project, sessionIdToRename: string, summary: string): Project => {
   const sessions = project.sessions ?? [];
-  const existingIndex = sessions.findIndex((session) => session.id === sessionIdToRename);
-  if (existingIndex < 0 || sessions[existingIndex].summary === summary) {
-    return project;
-  }
-
-  const nextSessions = [...sessions];
-  nextSessions[existingIndex] = { ...sessions[existingIndex], summary };
-  return { ...project, sessions: nextSessions };
+  let changed = false;
+  const nextSessions = sessions.map((session) => {
+    let next = session;
+    if (session.id === sessionIdToRename && session.summary !== summary) {
+      next = { ...next, summary };
+    }
+    if (session.forkAncestors?.some((ancestor) => ancestor.id === sessionIdToRename && ancestor.summary !== summary)) {
+      next = { ...next, forkAncestors: session.forkAncestors.map((ancestor) => (
+        ancestor.id === sessionIdToRename ? { ...ancestor, summary } : ancestor
+      )) };
+    }
+    if (next !== session) changed = true;
+    return next;
+  });
+  return changed ? { ...project, sessions: nextSessions } : project;
 };
 
 const VALID_TABS: Set<string> = new Set(['chat', 'files', 'shell', 'git', 'tasks', 'browser']);
@@ -455,6 +472,15 @@ export function useProjectsState({
   projectsRef.current = projects;
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
+
+  // Chat holds only the viewed session, so the spoken session names read this
+  // list to name the run end of any loaded session. Withdrawn on unmount, so a
+  // later user never hears an earlier user's session names.
+  useEffect(() => {
+    setProjectsForSpokenNames(projects);
+    return () => setProjectsForSpokenNames([]);
+  }, [projects]);
+
   /** URL session id whose backend lookup already ran (or is in flight) — one attempt per id. */
   const sessionLookupRef = useRef<string | null>(null);
   /**
@@ -761,6 +787,8 @@ export function useProjectsState({
         && event.kind !== 'chat_subscribed'
         && event.kind !== 'loading_progress'
         && event.kind !== 'session_upserted'
+        // A change to the session's scheduled messages is not new activity in it.
+        && event.kind !== 'scheduled_messages_changed'
         && event.kind !== 'status'
         && event.kind !== 'stream_end'
         && event.kind !== 'permission_resolved'
@@ -1078,7 +1106,7 @@ export function useProjectsState({
     (sessionIdToDelete: string) => {
       clearSessionAttention(sessionIdToDelete);
 
-      if (selectedSession?.id === sessionIdToDelete) {
+      if (selectedSessionRef.current?.id === sessionIdToDelete) {
         setSelectedSession(null);
         navigate('/');
       }
@@ -1087,7 +1115,7 @@ export function useProjectsState({
         prevProjects.map((project) => removeSessionFromProject(project, sessionIdToDelete)),
       );
     },
-    [clearSessionAttention, navigate, selectedSession?.id],
+    [clearSessionAttention, navigate],
   );
 
   const handleSidebarRefresh = useCallback(async () => {
@@ -1235,9 +1263,11 @@ export function useProjectsState({
 
   // `projectId` is the DB identifier passed from the sidebar's delete flow
   // after the migration away from folder-derived project names.
+  // Both delete handlers compare against the selection *now* (refs), not the one they were created with: callers such
+  // as plugin UIs may hold a callback across an await and even outlive their own mount.
   const handleProjectDelete = useCallback(
     (projectId: string) => {
-      if (selectedProject?.projectId === projectId) {
+      if (selectedProjectRef.current?.projectId === projectId) {
         setSelectedProject(null);
         setSelectedSession(null);
         navigate('/');
@@ -1245,7 +1275,7 @@ export function useProjectsState({
 
       setProjects((prevProjects) => prevProjects.filter((project) => project.projectId !== projectId));
     },
-    [navigate, selectedProject?.projectId],
+    [navigate],
   );
 
   const sidebarSharedProps = useMemo(

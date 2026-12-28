@@ -1,7 +1,7 @@
 <div align="center">
  <img src="../public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>Cloud CLI (Claude Code UI olarak da bilinir)</h1>
- <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a> için masaüstü ve mobil arayüz.<br>Yerel ya da uzaktan kullanarak aktif projelerine ve oturumlarına her yerden erişebilirsin.</p>
+ <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a>, <a href="https://opencode.ai">OpenCode</a> için masaüstü ve mobil arayüz.<br>Yerel ya da uzaktan kullanarak aktif projelerine ve oturumlarına her yerden erişebilirsin.</p>
 </div>
 
 <p align="center">
@@ -38,14 +38,6 @@
 <em>Dokunma gezinmesiyle duyarlı mobil tasarım</em>
 </td>
 </tr>
-<tr>
-<td align="center" colspan="2">
-<h3>CLI Seçimi</h3>
-<img src="../public/screenshots/cli-selection.png" alt="CLI Seçimi" width="400">
-<br>
-<em>Claude Code, Cursor CLI ve Codex arasında seçim yap</em>
-</td>
-</tr>
 </table>
 
 
@@ -69,7 +61,7 @@
 
 ### CloudCLI Cloud (Önerilen)
 
-Başlamanın en hızlı yolu — yerel kurulum yok. Web, mobil uygulama, API veya favori IDE'nden erişilebilen, tam yönetilen, konteyner tabanlı bir geliştirme ortamına sahip ol.
+Başlamanın en hızlı yolu — yerel kurulum yok. [Web, mobil uygulama, API veya favori IDE'nden](https://cloudcli.ai/cross-device) erişilebilen, tam yönetilen, [konteyner tabanlı bir geliştirme ortamına](https://cloudcli.ai/cloud-environments) sahip ol.
 
 **[CloudCLI Cloud ile başla](https://cloudcli.ai)**
 
@@ -110,22 +102,22 @@ Claude Code ve Codex'i destekler. Kurulum ve gelişmiş seçenekler için [sandb
 
 ## Hangi seçenek sana uygun?
 
-CloudCLI UI, CloudCLI Cloud'u güçlendiren açık kaynak arayüz katmanıdır. Kendi makinende barındırabilir, izolasyon için Docker sandbox'ta çalıştırabilir veya tam yönetilen ortam için CloudCLI Cloud kullanabilirsin.
+CloudCLI UI, CloudCLI Cloud'u güçlendiren [açık kaynak](https://cloudcli.ai/open-source) arayüz katmanıdır. Kendi makinende barındırabilir, izolasyon için Docker sandbox'ta çalıştırabilir veya tam yönetilen ortam için CloudCLI Cloud kullanabilirsin.
 
 | | Kendin Barındır (npm) | Kendin Barındır (Docker Sandbox) *(Deneysel)* | CloudCLI Cloud |
 |---|---|---|---|
-| **En iyi şunun için** | Kendi makinende yerel ajan oturumları | Web/mobil IDE ile izole ajanlar | Ajanlarını bulutta isteyen ekipler |
-| **Nasıl erişilir** | `[yourip]:port` üzerinden tarayıcıda | `localhost:port` üzerinden tarayıcıda | Tarayıcı, herhangi bir IDE, REST API, n8n |
+| **En iyi şunun için** | Kendi makinende yerel ajan oturumları | Web/mobil IDE ile izole ajanlar | [Ajanlarını bulutta isteyen ekipler](https://cloudcli.ai/teams) |
+| **Nasıl erişilir** | `[yourip]:port` üzerinden tarayıcıda | `localhost:port` üzerinden tarayıcıda | Tarayıcı, herhangi bir IDE, [REST API, n8n](https://cloudcli.ai/integrations) |
 | **Kurulum** | `npx @cloudcli-ai/cloudcli` | `npx @cloudcli-ai/cloudcli@latest sandbox ~/project` | Kurulum gerekmez |
 | **İzolasyon** | Kendi host'unda çalışır | Hipervizör seviyesi sandbox (microVM) | Tam bulut izolasyonu |
 | **Makinenin açık kalması gerek** | Evet | Evet | Hayır |
-| **Mobil erişim** | Ağındaki herhangi bir tarayıcı | Ağındaki herhangi bir tarayıcı | Herhangi bir cihaz, native uygulama yolda |
-| **Desteklenen ajanlar** | Claude Code, Cursor CLI, Codex | Claude Code, Codex | Claude Code, Cursor CLI, Codex |
+| **Mobil erişim** | Ağındaki herhangi bir tarayıcı | Ağındaki herhangi bir tarayıcı | Herhangi bir cihaz, ayrıca Android uygulaması |
+| **Desteklenen ajanlar** | Claude Code, Cursor CLI, Codex, OpenCode | Claude Code, Codex | [Claude Code, Cursor CLI, Codex, OpenCode](https://cloudcli.ai/ai-coding-agents) |
 | **Dosya gezgini ve Git** | Evet | Evet | Evet |
 | **MCP yapılandırması** | `~/.claude` ile senkron | UI üzerinden yönetilir | UI üzerinden yönetilir |
 | **REST API** | Evet | Evet | Evet |
 | **Ekip paylaşımı** | Hayır | Hayır | Evet |
-| **Platform maliyeti** | Ücretsiz, açık kaynak | Ücretsiz, açık kaynak | Aylık 7 €'dan başlar |
+| **Platform maliyeti** | Ücretsiz, açık kaynak | Ücretsiz, açık kaynak | [Aylık 7 €'dan başlar](https://cloudcli.ai/pricing) |
 
 > Tüm seçenekler kendi AI aboneliklerini (Claude, Cursor, vb.) kullanır — CloudCLI AI'ı değil, ortamı sağlar.
 
@@ -133,24 +125,12 @@ CloudCLI UI, CloudCLI Cloud'u güçlendiren açık kaynak arayüz katmanıdır. 
 
 ## Güvenlik ve Araç Yapılandırması
 
-**🔒 Önemli Uyarı**: Tüm Claude Code araçları **varsayılan olarak devre dışıdır**. Bu, potansiyel olarak zararlı işlemlerin otomatik çalışmasını önler.
+Hiçbir araca önceden izin verilmez. Ajan bir aracı kullanmadan önce sohbette sorar; bir kez izin verebilir ya da **Her zaman izin ver** seçeneğini seçebilirsin.
 
-### Araçları Etkinleştirme
-
-Claude Code'un tam işlevselliğinden yararlanmak için araçları manuel olarak etkinleştirmen gerekir:
-
-1. **Araç Ayarlarını Aç** — Kenar çubuğundaki dişli simgesine tıkla
-2. **Seçerek Etkinleştir** — Yalnızca ihtiyacın olan araçları aç
-3. **Ayarları Uygula** — Tercihlerin yerel olarak kaydedilir
-
-<div align="center">
-
-![Araç Ayarları Modalı](../public/screenshots/tools-modal.png)
-*Araç Ayarları arayüzü — yalnızca ihtiyacın olanı etkinleştir*
-
-</div>
-
-**Önerilen yaklaşım**: Temel araçlarla başla ve gerektikçe daha fazlasını ekle. Bu ayarları sonra her zaman değiştirebilirsin.
+- **İzin modu**: mesaj kutusundaki menü, işlemlerin nasıl onaylanacağını belirler: **Varsayılan Mod** (önce sorar), **Düzenlemeleri Kabul Et**, **İzinleri Atla** veya **Plan Modu**. Mesaj kutusunda Tab tuşuna basarak mod değiştirebilirsin. Hangi modların sunulduğu ajana göre değişir.
+- **İzin verilen ve engellenen araçlar**: Ayarlar → Ajanlar → İzinler sayfasında **İzin Verilen Araçlar** (sormadan çalışır) ve **Engellenen Araçlar** listeleri vardır; örneğin `Bash(git log:*)` veya `Bash(rm:*)`. Sohbette **Her zaman izin ver** seçilince araç **İzin Verilen Araçlar** listesine eklenir.
+- **İzin istemlerini atla**: aynı sayfadaki bu anahtar her aracı sormadan çalıştırır. Dikkatli kullan.
+- **API ile başlatılan çalıştırmalar** (`/api/agent`) onay beklemez: istek başka bir `permissionMode` belirtmezse `bypassPermissions` kullanılır.
 
 ---
 
@@ -170,12 +150,15 @@ CloudCLI, kendi frontend UI'sı ve isteğe bağlı Node.js arka ucu olan özel s
 | **[Token Cost Calculator](https://github.com/NightmareAway/cloudcli-plugin-token-cost-calculator)** | Model fiyatları ve token kullanımından API maliyetlerini hesaplar; model fiyatı hazır ayarlarını destekler |
 | **[Task Queue](https://github.com/TadMSTR/cloudcli-plugin-task-queue)** | Ajan görevlerini görüntülemek, filtrelemek ve başlatmak için görev kuyruğu paneli |
 | **[GitHub Issues Board](https://github.com/szmidtpiotr/claude-github-issue)** | GitHub Issues için Kanban panosu; çift yönlü TaskMaster senkronizasyonu ve /github-task CLI becerisi otomatik kurulumu içerir |
+| **[ccx](https://github.com/AaronWong1999/cloudcli-plugin-ccx)** | Claude ve Codex kullanımını gösterir ve açık oturumu konuşma geçmişiyle birlikte diğer ajana devreder (macOS, ccx gerekir) |
+| **[CoAgent](https://github.com/hectorqin/cloudcli-plugin-coagent)** | Bir Claude veya Codex oturumunun, her iki sağlayıcıdaki çalışan oturumlarını yönetmesini sağlar (her yazıcı çalışan kendi git worktree'sinde); plan, inceleme ve birleştirme onayları bir zaman çizelgesi sekmesinde yapılır |
+| **[Bedrock Usage](https://github.com/aichholzer/cloudcli-plugin-bedrock-usage)** | Amazon Bedrock üzerindeki Claude Code ve Codex için token kullanımı ve AWS fiyat listesine göre tahmini maliyet; isteğe bağlı olarak Cost Explorer faturasıyla karşılaştırma |
 
 ### Kendi Eklentini Yaz
 
 **[Plugin Starter Şablonu →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)** — kendi eklentini oluşturmak için bu repo'yu fork'la. Frontend render, canlı bağlam güncellemeleri ve arka uç sunucusuyla RPC iletişimi içeren çalışan bir örnek içerir.
 
-**[Plugin Dokümantasyonu →](https://cloudcli.ai/docs/plugin-overview)** — plugin API'sı, manifest formatı, güvenlik modeli ve daha fazlası için tam rehber.
+**[Plugin Dokümantasyonu →](https://cloudcli.ai/docs/plugins/plugin-overview)** — plugin API'sı, manifest formatı, güvenlik modeli ve daha fazlası için tam rehber.
 
 ---
 ## Sık Sorulan Sorular
@@ -191,7 +174,7 @@ Pratikte bu ne demek:
 
 - **Tek oturum değil, tüm oturumların** — CloudCLI UI, `~/.claude` klasöründeki her oturumu otomatik keşfeder. Remote Control yalnızca tek aktif oturumu Claude mobil uygulamasına açar.
 - **Ayarların sana ait** — UI'da değiştirdiğin MCP sunucuları, araç izinleri ve proje yapılandırması doğrudan Claude Code yapılandırmana yazılır ve anında etkili olur; tersi de geçerli.
-- **Daha fazla ajanla çalışır** — Sadece Claude Code değil; Cursor CLI ve Codex de.
+- **Daha fazla ajanla çalışır** — Sadece Claude Code değil; Cursor CLI, Codex ve OpenCode da.
 - **Sadece sohbet penceresi değil, tam UI** — dosya gezgini, Git entegrasyonu, MCP yönetimi ve shell terminali hepsi yerleşik.
 - **CloudCLI Cloud bulutta çalışır** — laptop'unu kapat, ajan çalışmaya devam eder. Beklemen gereken terminal yok, uyanık tutman gereken makine yok.
 
@@ -207,7 +190,7 @@ Evet. CloudCLI AI'yi değil, ortamı sağlar. Kendi Claude, Cursor veya Codex ab
 <details>
 <summary>CloudCLI UI'yi telefonumda kullanabilir miyim?</summary>
 
-Evet. Kendin barındırdığında, sunucuyu makinende çalıştır ve ağındaki herhangi bir tarayıcıda `[yourip]:port` adresini aç. CloudCLI Cloud için, herhangi bir cihazdan aç — VPN yok, port yönlendirme yok, kurulum yok. Native bir uygulama da hazırlanıyor.
+Evet. Kendin barındırdığında, sunucuyu makinende çalıştır ve ağındaki herhangi bir tarayıcıda `[yourip]:port` adresini aç. CloudCLI Cloud için, herhangi bir cihazdan aç — VPN yok, port yönlendirme yok, kurulum yok. Ayrıca [Android uygulaması](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile) da var; bir CloudCLI hesabı gerektirir ve kendi barındırdığın sunuculara bağlanmaz.
 
 </details>
 
@@ -241,6 +224,7 @@ CloudCLI UI — (https://cloudcli.ai).
 - **[Claude Code](https://docs.anthropic.com/en/docs/claude-code)** — Anthropic'in resmi CLI'ı
 - **[Cursor CLI](https://docs.cursor.com/en/cli/overview)** — Cursor'un resmi CLI'ı
 - **[Codex](https://developers.openai.com/codex)** — OpenAI Codex
+- **[OpenCode](https://opencode.ai)** — Açık kaynaklı kodlama ajanı
 - **[React](https://react.dev/)** — Kullanıcı arayüzü kütüphanesi
 - **[Vite](https://vitejs.dev/)** — Hızlı derleme aracı ve geliştirme sunucusu
 - **[Tailwind CSS](https://tailwindcss.com/)** — Utility-first CSS framework

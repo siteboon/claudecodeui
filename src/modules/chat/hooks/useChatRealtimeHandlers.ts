@@ -1,12 +1,14 @@
 import { useEffect, useRef } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
-import type { ServerEvent,MarkSessionIdle,MarkSessionProcessing,PendingPermissionRequest,ProjectSession,LLMProvider,NormalizedMessage,GetSessionActivity,MarkSessionBackground } from '@/shared/types';
+import type { ServerEvent,MarkSessionIdle,MarkSessionProcessing,PendingPermissionRequest,ProjectSession,LLMProvider,NormalizedMessage,GetSessionActivity,MarkSessionBackground,SideQuestionEvent,SteerOutcome } from '@/shared/types';
 import { showCompletionTitleIndicator } from '@/modules/chat/utils/pageTitleNotification';
-import { playChatCompletionSound, playNotificationSound } from '@/shared/utils';
+import { playSessionNotification } from '@/shared/spokenSessionNames';
+import { noteServerTime, serverNowIso } from '@/shared/serverClock';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
-import { collectRunningBackgroundTasks } from '@/modules/chat/utils/backgroundTasks';
+import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
+import { collectRunningBackgroundTasks, listRunningBackgroundLaunches, readBackgroundTaskId, readBackgroundTaskStatus } from '@/modules/chat/utils/backgroundTasks';
 
 const isActionablePermissionRequest = (request: { toolName?: unknown } | null | undefined): boolean => {
   return request?.toolName !== 'ExitPlanMode' && request?.toolName !== 'exit_plan_mode';
@@ -15,6 +17,15 @@ const isActionablePermissionRequest = (request: { toolName?: unknown } | null | 
 const hasActionablePermissionRequests = (requests: Array<{ toolName?: unknown }> | null | undefined): boolean => {
   return Array.isArray(requests) && requests.some((request) => isActionablePermissionRequest(request));
 };
+
+/**
+ * Frame kinds that end the assistant message a session is streaming. Each one
+ * lays down a row of its own, so whatever was streaming before it is a
+ * finished message: without this boundary every reply in a turn keeps growing
+ * into the single row parked at `__streaming_<sessionId>`, and a provider that
+ * never emits `stream_end` (Cursor) shows one merged bubble per turn.
+ */
+const MESSAGE_BOUNDARY_KINDS = new Set(['text', 'thinking', 'tool_use', 'tool_result']);
 
 type UseChatRealtimeHandlersArgs = {
   isActive: boolean;
@@ -25,8 +36,19 @@ type UseChatRealtimeHandlersArgs = {
   setTokenBudget: (budget: Record<string, unknown> | null) => void;
   pendingPermissionRequests: PendingPermissionRequest[];
   setPendingPermissionRequests: Dispatch<SetStateAction<PendingPermissionRequest[]>>;
-  streamTimerRef: MutableRefObject<number | null>;
-  accumulatedStreamRef: MutableRefObject<string>;
+  /**
+   * Pending flush timer per session id. Keyed by session because the row each
+   * flush writes to is already per session: a single timer let a terminal
+   * frame on one session cancel another session's pending flush.
+   */
+  streamTimersRef: MutableRefObject<Map<string, number>>;
+  /**
+   * Text streamed so far for the message each session is currently writing,
+   * keyed by session id. An entry exists exactly while that session has an
+   * open streamed row. A single accumulator flushed a background session's
+   * text into whichever session started the timer.
+   */
+  accumulatedStreamsRef: MutableRefObject<Map<string, string>>;
   /**
    * Highest live `seq` observed per session. Essential for reconnect catch-up:
    * `chat.subscribe` sends this value as `lastSeq` so the server replays only
@@ -44,6 +66,12 @@ type UseChatRealtimeHandlersArgs = {
   onWebSocketReconnect?: () => void;
   requestLatestMessages: (sessionId: string, allowNetwork?: boolean) => Promise<void>;
   sessionStore: SessionStore;
+  /**
+   * Reports what became of a message sent into a running turn, so the
+   * composer can settle its card: the server's acceptance or refusal, and —
+   * for every live user message, steered or not — `delivered` with its id.
+   */
+  onSteerOutcome?: (sessionId: string, messageId: string, outcome: SteerOutcome) => void;
 };
 
 /* ------------------------------------------------------------------ */
@@ -68,8 +96,8 @@ export function useChatRealtimeHandlers({
   setTokenBudget,
   pendingPermissionRequests,
   setPendingPermissionRequests,
-  streamTimerRef,
-  accumulatedStreamRef,
+  streamTimersRef,
+  accumulatedStreamsRef,
   lastSeqRef,
   statusCheckSentAtRef,
   onSessionProcessing,
@@ -79,6 +107,7 @@ export function useChatRealtimeHandlers({
   onWebSocketReconnect,
   requestLatestMessages,
   sessionStore,
+  onSteerOutcome,
 }: UseChatRealtimeHandlersArgs) {
   // Session switches can send `chat.subscribe` before this effect has a chance
   // to rebind the websocket listener. Read the visible session id from a ref
@@ -107,6 +136,26 @@ export function useChatRealtimeHandlers({
       onSessionBackground?.(sid, collectRunningBackgroundTasks(normalizedToChatMessages(sessionStore.getMessages(sid))));
     };
 
+    /**
+     * Ends the message a session is streaming. Closing has to go through
+     * `finalizeStreaming`: it re-ids the row away from `__streaming_<sid>`, so
+     * the next message's first delta starts a fresh row instead of replacing
+     * the one just finished.
+     */
+    const closeStreamedMessage = (streamSessionId: string) => {
+      const pendingFlush = streamTimersRef.current.get(streamSessionId);
+      if (pendingFlush) {
+        clearTimeout(pendingFlush);
+        streamTimersRef.current.delete(streamSessionId);
+      }
+      const streamedText = accumulatedStreamsRef.current.get(streamSessionId);
+      if (streamedText) {
+        sessionStore.updateStreaming(streamSessionId, streamedText, provider);
+      }
+      accumulatedStreamsRef.current.delete(streamSessionId);
+      sessionStore.finalizeStreaming(streamSessionId);
+    };
+
     const handleEvent = (msg: ServerEvent) => {
       if (!msg.kind) {
         return;
@@ -114,6 +163,9 @@ export function useChatRealtimeHandlers({
 
       const activeViewSessionId = activeViewSessionIdRef.current;
       const sid = (typeof msg.sessionId === 'string' && msg.sessionId) || activeViewSessionId;
+      // The notification sound may name only the event's own session: the
+      // fallback to the viewed session above would name the wrong one.
+      const soundSessionId = (typeof msg.sessionId === 'string' && msg.sessionId) || undefined;
 
       // Record replay progress for every sequenced live event.
       if (sid && typeof msg.seq === 'number') {
@@ -139,6 +191,10 @@ export function useChatRealtimeHandlers({
         }
 
         case 'chat_subscribed': {
+          // The server stamps this ack as it sends it, which makes it the
+          // measure of how far the browser's clock is from the server's.
+          noteServerTime(msg.timestamp);
+
           // Ack for chat.subscribe: authoritative processing state plus any
           // pending tool-permission prompts for the run.
           if (!sid) return;
@@ -163,27 +219,74 @@ export function useChatRealtimeHandlers({
             setPendingPermissionRequests(nextPendingPermissionRequests);
 
             if (hasPendingActionablePermissionRequests && !hadActionablePermissionRequests) {
-              void playNotificationSound();
+              void playSessionNotification({ event: 'attention', sessionId: soundSessionId });
             }
           }
           return;
         }
 
+        case 'chat_steer_accepted': {
+          // Only the tab that sent the message gets this; it is not a
+          // transcript row.
+          if (sid && typeof msg.messageId === 'string') {
+            onSteerOutcome?.(sid, msg.messageId, 'accepted');
+          }
+          return;
+        }
+
         case 'protocol_error': {
+          // A message sent into a turn that had already ended. The run is not
+          // failing — it finished — so nothing is shown or idled here; the
+          // composer sends the message as the next turn instead.
+          if (sid && msg.code === 'STEER_UNAVAILABLE' && typeof msg.messageId === 'string') {
+            onSteerOutcome?.(sid, msg.messageId, 'refused');
+            return;
+          }
           console.error('[Chat] Protocol error:', msg.code, msg.error);
+          // The ✕ on a task whose end never reached this client (its process
+          // went away, say): settle its card and chip instead of reporting a
+          // failure the user can do nothing about.
+          if (sid && msg.code === 'NO_SUCH_TASK' && typeof msg.taskId === 'string') {
+            const rows = normalizedToChatMessages(sessionStore.getMessages(sid))
+              .filter((message) => readBackgroundTaskId(message) === msg.taskId);
+            // A resumed agent can name the task on more than one running row.
+            const launches = listRunningBackgroundLaunches(rows);
+            for (const launch of launches) {
+              handleEvent({
+                kind: 'task_status',
+                event: 'updated',
+                id: `task_gone_${launch.toolId}`,
+                sessionId: sid,
+                provider,
+                timestamp: serverNowIso(),
+                taskId: msg.taskId,
+                toolUseId: launch.toolId,
+                status: 'stopped',
+              });
+            }
+            if (launches.length > 0) {
+              return;
+            }
+            // Its end arrived before the refusal: the card has settled already.
+            if (rows.some((message) => {
+              const status = readBackgroundTaskStatus(message);
+              return status !== undefined && status !== 'running';
+            })) {
+              return;
+            }
+          }
           if (sid) {
             // Surface the failure in the conversation and stop the spinner —
             // the run never started (or was rejected), so no `complete` follows.
-            // A refused stop request is not about the run: the task had
-            // already settled, and idling here would drop a response in
-            // flight on that session.
-            if (msg.code !== 'NO_SUCH_TASK' && msg.code !== 'TASK_ID_REQUIRED') {
+            // A refused or failed stop request is not about the run, and
+            // idling here would drop a response in flight on that session.
+            if (msg.code !== 'NO_SUCH_TASK' && msg.code !== 'TASK_ID_REQUIRED' && msg.code !== 'TASK_STOP_FAILED') {
               onSessionIdle?.(sid);
             }
             sessionStore.appendRealtime(sid, {
               id: `protocol_error_${Date.now()}`,
               sessionId: sid,
-              timestamp: new Date().toISOString(),
+              timestamp: serverNowIso(),
               provider,
               kind: 'error',
               content: String(msg.error || 'Request failed'),
@@ -192,9 +295,20 @@ export function useChatRealtimeHandlers({
           return;
         }
 
+        case 'side_question': {
+          // A side question never touches the session's transcript: it goes
+          // to the side-question store, for whichever session it names, and
+          // never falls through to the message-kind handling below.
+          sideQuestionStore.applyEvent(msg as unknown as SideQuestionEvent);
+          return;
+        }
+
         // Sidebar/global events — owned by useProjectsState.
         case 'session_upserted':
         case 'loading_progress':
+        // Owned by useScheduledMessages, which reads the composer banner's
+        // list again. Not a transcript row.
+        case 'scheduled_messages_changed':
           return;
 
         default:
@@ -208,36 +322,38 @@ export function useChatRealtimeHandlers({
       // --- Streaming: buffer for performance ---
       if (msg.kind === 'stream_delta') {
         const text = (msg.content as string) || '';
-        if (!text) return;
-        accumulatedStreamRef.current += text;
-        if (!streamTimerRef.current) {
-          streamTimerRef.current = window.setTimeout(() => {
-            streamTimerRef.current = null;
-            if (sid) {
-              sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
-            }
-          }, 100);
-        }
-        // Also route to store for non-active sessions
-        if (sid && sid !== activeViewSessionId) {
-          sessionStore.appendRealtime(sid, msg as unknown as NormalizedMessage);
+        if (!text || !sid) return;
+        // The buffered row `updateStreaming` writes is per session, so the
+        // buffer feeding it is too — and it covers background sessions as
+        // well, which is why the raw delta frames are not appended on top.
+        accumulatedStreamsRef.current.set(sid, (accumulatedStreamsRef.current.get(sid) ?? '') + text);
+        if (!streamTimersRef.current.has(sid)) {
+          streamTimersRef.current.set(sid, window.setTimeout(() => {
+            streamTimersRef.current.delete(sid);
+            sessionStore.updateStreaming(sid, accumulatedStreamsRef.current.get(sid) ?? '', provider);
+          }, 100));
         }
         return;
       }
 
       if (msg.kind === 'stream_end') {
-        if (streamTimerRef.current) {
-          clearTimeout(streamTimerRef.current);
-          streamTimerRef.current = null;
-        }
         if (sid) {
-          if (accumulatedStreamRef.current) {
-            sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
-          }
-          sessionStore.finalizeStreaming(sid);
+          closeStreamedMessage(sid);
         }
-        accumulatedStreamRef.current = '';
         return;
+      }
+
+      // --- Message boundary: the streamed row ends where a new row starts ---
+      // A subagent's rows are the exception. They go inside the card of the
+      // call that started it, and a background subagent keeps sending them
+      // while the main thread is mid-sentence, so they end nothing.
+      if (
+        sid
+        && accumulatedStreamsRef.current.has(sid)
+        && MESSAGE_BOUNDARY_KINDS.has(msg.kind)
+        && !msg.parentToolUseId
+      ) {
+        closeStreamedMessage(sid);
       }
 
       // --- All other messages: route to store ---
@@ -252,19 +368,20 @@ export function useChatRealtimeHandlers({
         sessionStore.appendRealtime(sid, msg as unknown as NormalizedMessage);
       }
 
+      // A user message on the live stream is a steered message the agent just
+      // read (the turn's own prompt is never echoed); the composer drops its
+      // card if it is one of its own.
+      if (sid && msg.kind === 'text' && msg.role === 'user' && typeof msg.id === 'string') {
+        onSteerOutcome?.(sid, msg.id, 'delivered');
+      }
+
       // --- UI side effects for specific kinds ---
       switch (msg.kind) {
         case 'complete': {
-          // Flush any remaining streaming state
-          if (streamTimerRef.current) {
-            clearTimeout(streamTimerRef.current);
-            streamTimerRef.current = null;
+          // Flush any remaining streaming state for the session that ended.
+          if (sid) {
+            closeStreamedMessage(sid);
           }
-          if (sid && accumulatedStreamRef.current) {
-            sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
-            sessionStore.finalizeStreaming(sid);
-          }
-          accumulatedStreamRef.current = '';
 
           // `complete` is the unified terminal event — every provider run ends
           // with exactly one, regardless of success, failure, or abort. The
@@ -292,7 +409,7 @@ export function useChatRealtimeHandlers({
           // Celebrate only successful runs (failed runs end with success: false).
           if (msg.success !== false) {
             showCompletionTitleIndicator();
-            void playChatCompletionSound();
+            void playSessionNotification({ event: 'finished', sessionId: soundSessionId });
           }
 
           // The session id is stable for the whole conversation (allocated
@@ -312,7 +429,7 @@ export function useChatRealtimeHandlers({
         case 'permission_request': {
           if (!msg.requestId) break;
           if (isActionablePermissionRequest({ toolName: msg.toolName })) {
-            void playNotificationSound();
+            void playSessionNotification({ event: 'attention', sessionId: soundSessionId });
           }
 
           if (sid === activeViewSessionId) {
@@ -407,8 +524,8 @@ export function useChatRealtimeHandlers({
     setTokenBudget,
     pendingPermissionRequests,
     setPendingPermissionRequests,
-    streamTimerRef,
-    accumulatedStreamRef,
+    streamTimersRef,
+    accumulatedStreamsRef,
     lastSeqRef,
     statusCheckSentAtRef,
     onSessionProcessing,
@@ -418,5 +535,6 @@ export function useChatRealtimeHandlers({
     onWebSocketReconnect,
     requestLatestMessages,
     sessionStore,
+    onSteerOutcome,
   ]);
 }

@@ -27,6 +27,13 @@ type ChatRun = {
   appSessionId: string;
   provider: LLMProvider;
   providerSessionId: string | null;
+  /**
+   * Set when this run replaces the session's provider session instead of
+   * continuing it (an edit of the very first prompt). The row moves only once
+   * the new session announces itself, so a run that dies first leaves the
+   * conversation where it was.
+   */
+  replacesProviderSession: boolean;
   status: ChatRunStatus;
   lastSeq: number;
   events: NormalizedMessage[];
@@ -124,6 +131,7 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
     run.status = 'completed';
     run.completedAt = Date.now();
     evictRunLater(run);
+    notifyRunSettled(run.appSessionId);
   }
 
   run.events.push(outbound);
@@ -132,6 +140,40 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
   }
 
   return outbound;
+}
+
+/**
+ * Fired when a run reaches its terminal `complete` and the session goes idle.
+ *
+ * The queued-message dispatcher subscribes so a message the user queued during
+ * a turn is sent as soon as that turn ends, instead of waiting for the next
+ * poll. Listeners run on a microtask so a throwing subscriber cannot break the
+ * event that settled the run.
+ */
+const settledListeners = new Set<(appSessionId: string) => void>();
+
+export function onRunSettled(listener: (appSessionId: string) => void): () => void {
+  settledListeners.add(listener);
+  return () => {
+    settledListeners.delete(listener);
+  };
+}
+
+function notifyRunSettled(appSessionId: string): void {
+  for (const listener of settledListeners) {
+    queueMicrotask(() => {
+      // Unsubscribed between the settle and this microtask: stay quiet.
+      if (!settledListeners.has(listener)) {
+        return;
+      }
+      try {
+        listener(appSessionId);
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error('[ChatRunRegistry] run-settled listener failed', { error: message });
+      }
+    });
+  }
 }
 
 /**
@@ -151,7 +193,11 @@ function recordProviderSessionId(run: ChatRun, providerSessionId: string): void 
   run.providerSessionId = providerSessionId;
 
   try {
-    sessionsDb.assignProviderSessionId(run.appSessionId, providerSessionId);
+    if (run.replacesProviderSession) {
+      sessionsDb.replaceProviderSession(run.appSessionId, providerSessionId);
+    } else {
+      sessionsDb.assignProviderSessionId(run.appSessionId, providerSessionId);
+    }
     void broadcastSessionUpserted(run.appSessionId).catch((error) => {
       const message = error instanceof Error ? error.message : String(error);
       console.error('[ChatRunRegistry] Failed to broadcast canonical session mapping', {
@@ -210,6 +256,7 @@ export const chatRunRegistry = {
       appSessionId: input.appSessionId,
       provider: input.provider,
       providerSessionId: input.providerSessionId,
+      replacesProviderSession: false,
       status: 'running',
       lastSeq: 0,
       events: [],

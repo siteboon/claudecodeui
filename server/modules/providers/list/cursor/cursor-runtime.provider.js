@@ -56,6 +56,10 @@ async function spawnCursor(command, options = {}, ws, context) {
     // per run. Cursor surfaces completion twice (the `result` JSON line and
     // the process close), so the first emission wins.
     let completeSent = false;
+    // True while assistant text has been streamed that no `stream_end` has
+    // closed yet. Cursor never says where a message ends, so the next tool call
+    // is what closes it.
+    let assistantMessageOpen = false;
 
     // Use tools settings passed from frontend, or defaults
     const settings = toolsSettings || {
@@ -123,7 +127,7 @@ async function spawnCursor(command, options = {}, ws, context) {
       let stdoutLineBuffer = '';
       let terminalNotificationSent = false;
 
-      const notifyTerminalState = ({ code = null, error = null } = {}) => {
+      const notifyTerminalState = ({ code = null, error = null, aborted = false } = {}) => {
         if (terminalNotificationSent) {
           return;
         }
@@ -132,6 +136,19 @@ async function spawnCursor(command, options = {}, ws, context) {
 
         // Notifications are app-facing, so they carry the app session id.
         const finalSessionId = sessionId || capturedSessionId || processKey;
+        // A user abort kills the CLI with SIGTERM, so it exits with code null;
+        // that is a cancellation, not a failure.
+        if (aborted) {
+          notifyRunStopped({
+            userId: ws?.userId || null,
+            provider: 'cursor',
+            sessionId: finalSessionId,
+            sessionName: sessionSummary,
+            stopReason: 'aborted'
+          });
+          return;
+        }
+
         if (code === 0 && !error) {
           notifyRunStopped({
             userId: ws?.userId || null,
@@ -224,6 +241,19 @@ async function spawnCursor(command, options = {}, ws, context) {
               if (response.message && response.message.content && response.message.content.length > 0) {
                 const normalized = context.normalizeMessage(response, capturedSessionId || sessionId || null);
                 for (const msg of normalized) ws.send(msg);
+                assistantMessageOpen = assistantMessageOpen || normalized.length > 0;
+              }
+              break;
+
+            case 'tool_call':
+              // Cursor reports a tool call as an event of its own, between the
+              // assistant messages around it. The call itself is not drawn
+              // live, but it is where the message before it ends: without this
+              // the reply before a tool call and the one after it are streamed
+              // into a single row ("Let me check the file.Found it.").
+              if (assistantMessageOpen) {
+                assistantMessageOpen = false;
+                ws.send(createNormalizedMessage({ kind: 'stream_end', sessionId: capturedSessionId || sessionId || null, provider: 'cursor' }));
               }
               break;
 
@@ -319,10 +349,10 @@ async function spawnCursor(command, options = {}, ws, context) {
         }
 
         if (code === 0) {
-          notifyTerminalState({ code });
+          notifyTerminalState({ code, aborted: Boolean(cursorProcess.aborted) });
           settleOnce(() => resolve());
         } else {
-          notifyTerminalState({ code });
+          notifyTerminalState({ code, aborted: Boolean(cursorProcess.aborted) });
           settleOnce(() => reject(new Error(`Cursor CLI exited with code ${code}`)));
         }
       });
@@ -346,7 +376,7 @@ async function spawnCursor(command, options = {}, ws, context) {
           completeSent = true;
           ws.send(createCompleteMessage({ provider: 'cursor', sessionId: capturedSessionId || sessionId || null, exitCode: 1 }));
         }
-        notifyTerminalState({ error });
+        notifyTerminalState({ error, aborted: Boolean(cursorProcess.aborted) });
 
         settleOnce(() => reject(error));
       });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import nodeFs from 'node:fs';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -7,7 +8,7 @@ import test from 'node:test';
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-sessions.provider.js';
 import { ClaudeSessionSynchronizer } from '@/modules/providers/list/claude/claude-session-synchronizer.provider.js';
-import { buildLookupMap } from '@/shared/utils.js';
+import { buildLookupMap, extractFirstValidJsonlData } from '@/shared/utils.js';
 
 async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
@@ -181,6 +182,37 @@ async function writeClaudeSubagentSession(projectDirectory: string): Promise<str
 
   return parentPath;
 }
+
+test('Claude history keeps a message that holds a Unicode line separator, and the turns around it', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-line-separator-'));
+  // Pasted text often carries U+2028. JSON.stringify writes it raw, as the CLI
+  // does, and a reader that ends lines there loses the whole row.
+  const pasted = 'first paragraph\u2028second paragraph';
+
+  try {
+    const transcriptPath = path.join(tempRoot, `${SESSION_ID}.jsonl`);
+    const rows = [
+      { type: 'user', uuid: 'u1', parentUuid: null, sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:00.000Z', message: { role: 'user', content: 'hello' } },
+      { type: 'assistant', uuid: 'a1', parentUuid: 'u1', sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:01.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'hi there' }] } },
+      { type: 'user', uuid: 'u2', parentUuid: 'a1', sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:02.000Z', message: { role: 'user', content: pasted } },
+      { type: 'assistant', uuid: 'a2', parentUuid: 'u2', sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:03.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'got both paragraphs' }] } },
+    ];
+    await writeFile(transcriptPath, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`, 'utf8');
+    assert.ok((await readFile(transcriptPath, 'utf8')).includes('\u2028'), 'the separator must be raw in the file');
+
+    await withIsolatedDatabase(async () => {
+      const now = new Date().toISOString();
+      sessionsDb.createSession(SESSION_ID, 'claude', tempRoot, 'Pasted text', now, now, transcriptPath);
+
+      const history = await new ClaudeSessionsProvider().fetchHistory(SESSION_ID, { providerSessionId: SESSION_ID });
+      const texts = history.messages.filter((message) => message.kind === 'text').map((message) => message.content);
+
+      assert.deepEqual(texts, ['hello', 'hi there', pasted, 'got both paragraphs']);
+    });
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
 
 test('Claude history attaches a subagent transcript stored under the session directory', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-subagent-'));
@@ -666,6 +698,93 @@ test('a live SDK tool result caps the strings inside its structured output', () 
   assert.equal(forwarded?.filePath, '/repo/big.ts');
   assert.ok(forwarded?.originalFile && forwarded.originalFile.length < 50_000, 'the file body must be capped');
   assert.match(forwarded?.originalFile ?? '', /… 10000 more characters$/);
+});
+
+// What a browser or design tool answers with: a line of text and a screenshot.
+const SCREENSHOT_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAA'.repeat(5_000);
+const screenshotResultParts = () => [
+  { type: 'text', text: 'Took a screenshot of the page' },
+  { type: 'image', source: { type: 'base64', media_type: 'image/png', data: SCREENSHOT_BASE64 } },
+];
+
+test('a live tool result with a screenshot is sent without the image data', () => {
+  const [normalized] = new ClaudeSessionsProvider().normalizeMessage({
+    type: 'user',
+    session_id: SESSION_ID,
+    parent_tool_use_id: null,
+    uuid: 'screenshot-result-live',
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 'toolu_screenshot', content: screenshotResultParts() }],
+    },
+    tool_use_result: screenshotResultParts(),
+  }, SESSION_ID);
+
+  const content = String(normalized?.content);
+  assert.ok(content.length < 500, `the row must not carry the image, got ${content.length} characters`);
+  const parts = JSON.parse(content) as Array<{ type: string; text?: string; source?: { media_type?: string; data?: string } }>;
+  assert.equal(parts[0].text, 'Took a screenshot of the page');
+  assert.equal(parts[1].source?.media_type, 'image/png');
+  assert.equal(parts[1].source?.data, '[encoded data omitted: 88 KB]');
+
+  const structured = normalized?.toolUseResult as Array<{ source?: { data?: string } }>;
+  assert.equal(structured[1].source?.data, '[encoded data omitted: 88 KB]');
+});
+
+test('a tool result that is a data URL in a plain string is sent as a note too', () => {
+  const dataUrl = `data:image/png;base64,${SCREENSHOT_BASE64}`;
+  const [normalized] = new ClaudeSessionsProvider().normalizeMessage({
+    type: 'user',
+    session_id: SESSION_ID,
+    parent_tool_use_id: null,
+    uuid: 'data-url-result-live',
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 'toolu_screenshot', content: dataUrl }],
+    },
+  }, SESSION_ID);
+
+  assert.equal(normalized?.content, '[image/png data omitted: 88 KB]');
+
+  // Ordinary text is passed on as it is.
+  const [plain] = new ClaudeSessionsProvider().normalizeMessage({
+    type: 'user',
+    session_id: SESSION_ID,
+    parent_tool_use_id: null,
+    uuid: 'plain-result-live',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_read', content: 'The file has been updated.' }] },
+  }, SESSION_ID);
+  assert.equal(plain?.content, 'The file has been updated.');
+});
+
+test('Claude history shows a screenshot result as its text and a note, not as cut-off image data', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-screenshot-'));
+
+  try {
+    const transcriptPath = path.join(tempRoot, `${SESSION_ID}.jsonl`);
+    const rows = [
+      { type: 'user', uuid: 'u1', parentUuid: null, sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:00.000Z', message: { role: 'user', content: 'take a screenshot' } },
+      { type: 'assistant', uuid: 'a1', parentUuid: 'u1', sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:01.000Z', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_screenshot', name: 'mcp__browser__browser_take_screenshot', input: {} }] } },
+      { type: 'user', uuid: 'r1', parentUuid: 'a1', sessionId: SESSION_ID, timestamp: '2026-08-21T10:00:02.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_screenshot', content: screenshotResultParts() }] }, toolUseResult: screenshotResultParts() },
+    ];
+    await writeFile(transcriptPath, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`, 'utf8');
+
+    await withIsolatedDatabase(async () => {
+      const now = new Date().toISOString();
+      sessionsDb.createSession(SESSION_ID, 'claude', tempRoot, 'Screenshot', now, now, transcriptPath);
+
+      const history = await new ClaudeSessionsProvider().fetchHistory(SESSION_ID, { providerSessionId: SESSION_ID });
+      const call = history.messages.find((message) => message.kind === 'tool_use' && message.toolId === 'toolu_screenshot');
+      const content = String(call?.toolResult?.content);
+
+      assert.ok(content.length < 500, `the card must not hold the image, got ${content.length} characters`);
+      assert.doesNotThrow(() => JSON.parse(content), 'the result must still be whole');
+      assert.match(content, /Took a screenshot of the page/);
+      assert.ok(JSON.stringify(history.messages).length < 5_000, 'no row of the page may carry the image');
+    });
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
 });
 
 const WORKFLOW_SESSION_ID = 'claude-workflow-session';
@@ -2187,5 +2306,259 @@ test('synchronizeFile skips non-jsonl files', { concurrency: false }, async () =
     const synchronizer = new ClaudeSessionSynchronizer();
     const result = await synchronizer.synchronizeFile('/tmp/not-a-jsonl.txt');
     assert.equal(result, null);
+  });
+});
+
+// Regression tests: a single malformed JSONL line must not discard the rest of
+// the file, and extractFirstValidJsonlData must release the file handle on
+// every exit path. Both helpers back the per-provider session synchronizers.
+
+test('buildLookupMap keeps entries after a malformed line instead of stopping there', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'jsonl-lookup-'));
+
+  try {
+    const filePath = path.join(tempRoot, 'history.jsonl');
+    await writeFile(
+      filePath,
+      [
+        JSON.stringify({ sessionId: 'session-before', title: 'Before the bad line' }),
+        '{ this is not valid json',
+        JSON.stringify({ sessionId: 'session-after', title: 'After the bad line' }),
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const lookup = await buildLookupMap(filePath, 'sessionId', 'title');
+
+    assert.equal(lookup.get('session-before'), 'Before the bad line');
+    assert.equal(lookup.get('session-after'), 'After the bad line', 'the entry after a malformed line must survive');
+    assert.equal(lookup.size, 2);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('extractFirstValidJsonlData skips a malformed line and returns a later valid row', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'jsonl-extract-'));
+
+  try {
+    const filePath = path.join(tempRoot, 'session.jsonl');
+    await writeFile(
+      filePath,
+      [
+        '{ half-written line',
+        JSON.stringify({ type: 'summary', sessionId: 'session-xyz' }),
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const result = await extractFirstValidJsonlData(filePath, (row) => {
+      const record = row as Record<string, unknown>;
+      return typeof record.sessionId === 'string' ? record.sessionId : null;
+    });
+
+    assert.equal(result, 'session-xyz');
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('extractFirstValidJsonlData closes the file stream on the no-match path', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'jsonl-fd-'));
+  // Assert the helper calls close() explicitly rather than checking `destroyed`:
+  // the no-match fixture reaches EOF and Node destroys the stream there anyway,
+  // so `destroyed` stays true even without the finally block. Counting close()
+  // calls is what actually fails if the cleanup is removed.
+  let closeCalls = 0;
+  let createdStreams = 0;
+  const originalCreateReadStream = nodeFs.createReadStream;
+  (nodeFs as { createReadStream: typeof nodeFs.createReadStream }).createReadStream = ((
+    ...args: Parameters<typeof nodeFs.createReadStream>
+  ) => {
+    const stream = originalCreateReadStream(...args);
+    createdStreams += 1;
+    const originalClose = stream.close.bind(stream);
+    stream.close = ((...closeArgs: Parameters<typeof stream.close>) => {
+      closeCalls += 1;
+      return originalClose(...closeArgs);
+    }) as typeof stream.close;
+    return stream;
+  }) as typeof nodeFs.createReadStream;
+
+  try {
+    const filePath = path.join(tempRoot, 'session.jsonl');
+    // Only malformed rows, so the extractor never matches and the function
+    // returns null without ever hitting the success branch that used to be the
+    // only place the stream was closed.
+    await writeFile(filePath, ['{ bad one', '{ bad two', ''].join('\n'), 'utf8');
+
+    const result = await extractFirstValidJsonlData(filePath, () => 'never');
+
+    assert.equal(result, null);
+    assert.equal(createdStreams, 1);
+    assert.equal(closeCalls, 1, 'the read stream must be closed even when no row matches');
+  } finally {
+    (nodeFs as { createReadStream: typeof nodeFs.createReadStream }).createReadStream = originalCreateReadStream;
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// A session started from CloudCLI: the placeholder name and Claude's title
+// ---------------------------------------------------------------------------
+
+/**
+ * Sets up a session the way a chat started in CloudCLI leaves it: an app row
+ * named after the first words of the first message, mapped to the provider
+ * session whose transcript holds `transcriptRows`.
+ */
+async function withAppStartedSession(
+  transcriptRows: string[],
+  runTest: (context: { transcriptPath: string; synchronizer: ClaudeSessionSynchronizer }) => Promise<void>,
+): Promise<void> {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'claude-sync-placeholder-'));
+  const workspacePath = path.join(tmp, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tmp);
+
+  try {
+    await mkdir(path.join(tmp, '.claude'), { recursive: true });
+    const transcriptPath = await writeSessionJsonl(workspacePath, 'test-session-1.jsonl', transcriptRows);
+
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createAppSession('app-session-1', 'claude', workspacePath, 'Look into the most', true);
+      sessionsDb.assignProviderSessionId('app-session-1', 'test-session-1');
+      await runTest({ transcriptPath, synchronizer: new ClaudeSessionSynchronizer() });
+    });
+  } finally {
+    restoreHomeDir();
+    await rm(tmp, { recursive: true, force: true });
+  }
+}
+
+test('a session started from CloudCLI takes the title Claude writes', { concurrency: false }, async () => {
+  await withAppStartedSession([
+    JSON.stringify({ type: 'ai-title', aiTitle: 'Triage open GitHub issues', sessionId: 'test-session-1' }),
+    JSON.stringify({ type: 'last-prompt', lastPrompt: 'use a new branch', sessionId: 'test-session-1' }),
+  ], async ({ transcriptPath, synchronizer }) => {
+    assert.equal(await synchronizer.synchronizeFile(transcriptPath), 'app-session-1');
+
+    const session = sessionsDb.getSessionById('app-session-1');
+    assert.equal(session?.custom_name, 'Triage open GitHub issues');
+    assert.equal(session?.name_is_provisional, 0);
+  });
+});
+
+test('a chat cleared while its transcript is being read does not come back as a second session', { concurrency: false }, async (t) => {
+  const title = JSON.stringify({ type: 'ai-title', aiTitle: 'Triage open GitHub issues', sessionId: 'test-session-1' });
+
+  for (const transcriptRows of [[title], []]) {
+    await withAppStartedSession(transcriptRows, async ({ transcriptPath, synchronizer }) => {
+      // The row is looked up after the first check for a cleared chat and
+      // before the title is read, so clearing here lands between the two.
+      const findSession = sessionsDb.getSessionByProviderSessionId;
+      const lookup = t.mock.method(sessionsDb, 'getSessionByProviderSessionId', (id: string) => {
+        const session = findSession(id);
+        sessionsDb.clearProviderSessionContext('app-session-1');
+        return session;
+      });
+      try {
+        assert.equal(await synchronizer.synchronizeFile(transcriptPath), null);
+      } finally {
+        lookup.mock.restore();
+      }
+
+      assert.equal(sessionsDb.getSessionById('test-session-1'), null);
+      assert.equal(sessionsDb.getSessionById('app-session-1')?.custom_name, 'Look into the most');
+      // The earlier part of the conversation can still be read back.
+      assert.equal(sessionsDb.getClearedContextSegments('app-session-1')[0]?.jsonlPath, transcriptPath);
+    });
+  }
+});
+
+test('a /rename in the transcript wins over the generated title', { concurrency: false }, async () => {
+  await withAppStartedSession([
+    JSON.stringify({ type: 'custom-title', customTitle: 'Issue sweep', sessionId: 'test-session-1' }),
+    JSON.stringify({ type: 'ai-title', aiTitle: 'Triage open GitHub issues', sessionId: 'test-session-1' }),
+  ], async ({ transcriptPath, synchronizer }) => {
+    await synchronizer.synchronizeFile(transcriptPath);
+
+    assert.equal(sessionsDb.getSessionById('app-session-1')?.custom_name, 'Issue sweep');
+  });
+});
+
+test('the placeholder stays while the transcript has no title, and a prompt never replaces it', { concurrency: false }, async () => {
+  await withAppStartedSession([
+    JSON.stringify({ type: 'last-prompt', lastPrompt: 'use a new branch', sessionId: 'test-session-1' }),
+  ], async ({ transcriptPath, synchronizer }) => {
+    await synchronizer.synchronizeFile(transcriptPath);
+
+    const session = sessionsDb.getSessionById('app-session-1');
+    assert.equal(session?.custom_name, 'Look into the most');
+    // Still a placeholder, so the title is taken when Claude writes it later.
+    assert.equal(session?.name_is_provisional, 1);
+
+    await appendFile(
+      transcriptPath,
+      `${JSON.stringify({ type: 'ai-title', aiTitle: 'Triage open GitHub issues', sessionId: 'test-session-1' })}\n`,
+      'utf8',
+    );
+    await synchronizer.synchronizeFile(transcriptPath);
+
+    assert.equal(sessionsDb.getSessionById('app-session-1')?.custom_name, 'Triage open GitHub issues');
+  });
+});
+
+test('a name typed in CloudCLI is kept when Claude titles the conversation afterwards', { concurrency: false }, async () => {
+  await withAppStartedSession([
+    JSON.stringify({ type: 'ai-title', aiTitle: 'Triage open GitHub issues', sessionId: 'test-session-1' }),
+  ], async ({ transcriptPath, synchronizer }) => {
+    sessionsDb.updateSessionCustomName('app-session-1', 'My own name');
+
+    await synchronizer.synchronizeFile(transcriptPath);
+
+    assert.equal(sessionsDb.getSessionById('app-session-1')?.custom_name, 'My own name');
+  });
+});
+
+test('the title is found at the end of a transcript far longer than the part that is read', { concurrency: false }, async () => {
+  // Three megabytes of conversation, then the title: only the tail is read.
+  const longReply = JSON.stringify({
+    type: 'assistant',
+    sessionId: 'test-session-1',
+    message: { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(64 * 1024) }] },
+  });
+  await withAppStartedSession([
+    JSON.stringify({ type: 'ai-title', aiTitle: 'An early title', sessionId: 'test-session-1' }),
+    ...Array.from({ length: 48 }, () => longReply),
+    JSON.stringify({ type: 'ai-title', aiTitle: 'The latest title', sessionId: 'test-session-1' }),
+    JSON.stringify({ type: 'last-prompt', lastPrompt: 'last words', sessionId: 'test-session-1' }),
+  ], async ({ transcriptPath, synchronizer }) => {
+    await synchronizer.synchronizeFile(transcriptPath);
+
+    assert.equal(sessionsDb.getSessionById('app-session-1')?.custom_name, 'The latest title');
+  });
+});
+
+test('a title row that starts exactly where the read tail starts is kept', { concurrency: false }, async () => {
+  // The read covers the last 2 MB. The rename is its very first row, and the
+  // generated title after it must not win because the rename was cut off.
+  const tailBytes = 2 * 1024 * 1024;
+  const rename = JSON.stringify({ type: 'custom-title', customTitle: 'Issue sweep', sessionId: 'test-session-1' });
+  const generated = JSON.stringify({ type: 'ai-title', aiTitle: 'Triage open GitHub issues', sessionId: 'test-session-1' });
+  const reply = (text: string) => JSON.stringify({ type: 'assistant', sessionId: 'test-session-1', text });
+
+  await withAppStartedSession([reply('before the tail')], async ({ transcriptPath, synchronizer }) => {
+    const head = `${(await readFile(transcriptPath, 'utf8')).trimEnd()}\n`;
+    const fixedBytes = Buffer.byteLength(`${rename}\n${reply('')}\n${generated}\n`);
+    const tail = `${rename}\n${reply('x'.repeat(tailBytes - fixedBytes))}\n${generated}\n`;
+    assert.equal(Buffer.byteLength(tail), tailBytes);
+    await writeFile(transcriptPath, head + tail);
+
+    await synchronizer.synchronizeFile(transcriptPath);
+
+    assert.equal(sessionsDb.getSessionById('app-session-1')?.custom_name, 'Issue sweep');
   });
 });

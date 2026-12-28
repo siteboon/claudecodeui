@@ -1,7 +1,7 @@
 <div align="center">
  <img src="../public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>Cloud CLI（又名 Claude Code UI）</h1>
- <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>、<a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>、<a href="https://developers.openai.com/codex">Codex</a> 的桌面和行動裝置 UI。可在本機或遠端使用，從任何地方查看您的專案與工作階段。</p>
+ <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>、<a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>、<a href="https://developers.openai.com/codex">Codex</a>、<a href="https://opencode.ai">OpenCode</a> 的桌面和行動裝置 UI。可在本機或遠端使用，從任何地方查看您的專案與工作階段。</p>
 </div>
 
 <p align="center">
@@ -38,14 +38,6 @@
 <em>具有觸控導覽的響應式行動裝置設計</em>
 </td>
 </tr>
-<tr>
-<td align="center" colspan="2">
-<h3>CLI 選擇</h3>
-<img src="../public/screenshots/cli-selection.png" alt="CLI 選擇" width="400">
-<br>
-<em>在 Claude Code、Cursor CLI 與 Codex 之間進行選擇</em>
-</td>
-</tr>
 </table>
 
 </div>
@@ -66,7 +58,7 @@
 
 ### CloudCLI Cloud（推薦）
 
-無需本機設定即可快速啟動。提供可透過網路瀏覽器、行動應用程式、API 或慣用的 IDE 存取的完全容器化託管開發環境。
+無需本機設定即可快速啟動。提供可透過[網路瀏覽器、行動應用程式、API 或慣用的 IDE](https://cloudcli.ai/cross-device) 存取的[完全容器化託管開發環境](https://cloudcli.ai/cloud-environments)。
 
 **[立即開始 CloudCLI Cloud](https://cloudcli.ai)**
 
@@ -105,24 +97,24 @@ npx @cloudcli-ai/cloudcli@latest sandbox ~/my-project
 
 ## 哪個選項更適合你？
 
-CloudCLI UI 是 CloudCLI Cloud 的開源 UI 層。你可以在本機上自架它，也可以使用提供團隊功能與深入整合的 CloudCLI Cloud。
+CloudCLI UI 是 CloudCLI Cloud 的[開源 UI 層](https://cloudcli.ai/open-source)。你可以在本機上自架它，也可以使用提供團隊功能與深入整合的 CloudCLI Cloud。
 
 | | CloudCLI UI（自架） | CloudCLI Cloud |
 |---|---|---|
-| **適合對象** | 需要為本機代理工作階段提供完整 UI 的開發者 | 需要部署在雲端，隨時從任何地方存取代理的團隊與開發者 |
-| **存取方式** | 透過 `[yourip]:port` 在瀏覽器中存取 | 瀏覽器、任意 IDE、REST API、n8n |
+| **適合對象** | 需要為本機代理工作階段提供完整 UI 的開發者 | 需要部署在雲端，隨時從任何地方存取代理的[團隊](https://cloudcli.ai/teams)與開發者 |
+| **存取方式** | 透過 `[yourip]:port` 在瀏覽器中存取 | 瀏覽器、任意 IDE、[REST API、n8n](https://cloudcli.ai/integrations) |
 | **設定** | `npx @cloudcli-ai/cloudcli` | 無需設定 |
 | **機器需保持開機嗎** | 是 | 否 |
-| **行動裝置存取** | 網路內任意瀏覽器 | 任意裝置（原生應用程式即將推出） |
+| **行動裝置存取** | 網路內任意瀏覽器 | 任意裝置（另有 Android 應用程式） |
 | **可用工作階段** | 自動發現 `~/.claude` 中的所有工作階段 | 雲端環境內的工作階段 |
-| **支援的 Agents** | Claude Code、Cursor CLI、Codex | Claude Code、Cursor CLI、Codex |
+| **支援的 Agents** | Claude Code、Cursor CLI、Codex、OpenCode | [Claude Code、Cursor CLI、Codex、OpenCode](https://cloudcli.ai/ai-coding-agents) |
 | **檔案瀏覽與 Git** | 內建於 UI | 內建於 UI |
 | **MCP 設定** | UI 管理，與本機 `~/.claude` 設定同步 | UI 管理 |
 | **IDE 存取** | 本機 IDE | 任何連線到雲端環境的 IDE |
 | **REST API** | 是 | 是 |
 | **n8n 節點** | 否 | 是 |
 | **團隊共享** | 否 | 是 |
-| **平台費用** | 免費開源 | 起價 €7/月 |
+| **平台費用** | 免費開源 | [起價 €7/月](https://cloudcli.ai/pricing) |
 
 > 兩種方式都使用你自己的 AI 訂閱（Claude、Cursor 等）— CloudCLI 提供環境，而非 AI。
 
@@ -130,22 +122,12 @@ CloudCLI UI 是 CloudCLI Cloud 的開源 UI 層。你可以在本機上自架它
 
 ## 安全與工具設定
 
-**🔒 重要提示**：所有 Claude Code 工具預設**停用**，可防止潛在的有害操作自動執行。
+預設不會事先允許任何工具。智慧代理在使用工具前會先在聊天中詢問，你可以只允許這一次，或選擇 **一律允許**。
 
-### 啟用工具
-
-1. **開啟工具設定** — 點擊側邊欄齒輪圖示
-2. **選擇性啟用** — 僅啟用所需工具
-3. **套用設定** — 偏好設定儲存在本機
-
-<div align="center">
-
-![工具設定彈出視窗](../public/screenshots/tools-modal.png)
-*工具設定介面 — 只啟用你需要的內容*
-
-</div>
-
-**建議做法**：先啟用基礎工具，再根據需要新增其他工具。隨時可以調整。
+- **權限模式**：訊息框中的選單決定操作如何核准：**預設模式**（先詢問）、**編輯模式**、**無限制模式** 或 **計畫模式**。在訊息框中按 Tab 鍵切換。可選的模式依智慧代理而定。
+- **允許與停用的工具**：設定 → 智慧代理 → 權限 中有 **允許的工具**（不詢問即可執行）與 **停用的工具** 兩份清單，項目如 `Bash(git log:*)` 或 `Bash(rm:*)`。在聊天中選擇 **一律允許** 會把該工具加入 **允許的工具**。
+- **略過權限提示**：同一頁面上的開關，開啟後所有工具都會不經詢問直接執行。請謹慎使用。
+- **透過 API 啟動的執行**（`/api/agent`）不會等待核准：除非請求指定其他 `permissionMode`，否則使用 `bypassPermissions`。
 
 ---
 
@@ -165,12 +147,15 @@ CloudCLI 配備外掛系統，允許你新增帶有自訂前端 UI 和選用 Nod
 | **[Token Cost Calculator](https://github.com/NightmareAway/cloudcli-plugin-token-cost-calculator)** | 根據模型價格與 token 用量計算 API 成本，並支援模型價格預設 |
 | **[Task Queue](https://github.com/TadMSTR/cloudcli-plugin-task-queue)** | 用於檢視、篩選和啟動代理任務的任務佇列儀表板 |
 | **[GitHub Issues Board](https://github.com/szmidtpiotr/claude-github-issue)** | 用於 GitHub Issues 的看板，支援 TaskMaster 雙向同步和 /github-task CLI 技能自動安裝 |
+| **[ccx](https://github.com/AaronWong1999/cloudcli-plugin-ccx)** | 顯示 Claude 和 Codex 的用量，並將目前開啟的工作階段連同對話紀錄交給另一個代理繼續（macOS，需要 ccx） |
+| **[CoAgent](https://github.com/hectorqin/cloudcli-plugin-coagent)** | 讓 Claude 或 Codex 工作階段作為主導，指揮兩種提供者的工作階段協作（每個寫入型工作階段使用各自的 git worktree），並在時間軸分頁中核准計畫、審查與合併 |
+| **[Bedrock Usage](https://github.com/aichholzer/cloudcli-plugin-bedrock-usage)** | 依 AWS 價格表估算 Amazon Bedrock 上 Claude Code 與 Codex 的權杖用量與成本，並可選擇與 Cost Explorer 帳單比對 |
 
 ### 自行建構
 
 **[Plugin Starter Template →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)** — Fork 該儲存庫以建構自己的外掛。範例包括前端渲染、即時上下文更新和 RPC 通訊。
 
-**[外掛文件 →](https://cloudcli.ai/docs/plugin-overview)** — 提供外掛 API、清單格式、安全模型等完整指南。
+**[外掛文件 →](https://cloudcli.ai/docs/plugins/plugin-overview)** — 提供外掛 API、清單格式、安全模型等完整指南。
 
 ---
 
@@ -185,7 +170,7 @@ CloudCLI UI 與 CloudCLI Cloud 是對 Claude Code 的擴充，而非旁觀 — M
 
 - **涵蓋全部工作階段** — CloudCLI UI 會自動掃描 `~/.claude` 資料夾中的每個工作階段。Remote Control 只暴露目前活動的工作階段。
 - **設定統一** — 在 CloudCLI UI 中修改的 MCP、工具權限等設定會立即寫入 Claude Code。
-- **支援更多 Agents** — Claude Code、Cursor CLI、Codex。
+- **支援更多 Agents** — Claude Code、Cursor CLI、Codex、OpenCode。
 - **完整 UI** — 除了聊天介面，還包括檔案瀏覽器、Git 整合、MCP 管理和 Shell 終端機。
 - **CloudCLI Cloud 持續運作於雲端** — 關閉本機裝置也不會中斷代理執行，無需監控終端機。
 
@@ -201,7 +186,7 @@ CloudCLI UI 與 CloudCLI Cloud 是對 Claude Code 的擴充，而非旁觀 — M
 <details>
 <summary>能在手機上使用 CloudCLI UI 嗎？</summary>
 
-可以。自架時，在你的裝置上執行伺服器，然後在網路中的任意瀏覽器開啟 `[yourip]:port`。CloudCLI Cloud 可從任意裝置存取，內建原生應用程式也在開發中。
+可以。自架時，在你的裝置上執行伺服器，然後在網路中的任意瀏覽器開啟 `[yourip]:port`。CloudCLI Cloud 可從任意裝置存取，也可以使用 [Android 應用程式](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile)。該應用程式需要 CloudCLI 帳號，無法連線到自架伺服器。
 
 </details>
 
@@ -233,6 +218,7 @@ GNU Affero 通用公共授權條款 v3.0 或更高版本 (AGPL-3.0-or-later) —
 - **[Claude Code](https://docs.anthropic.com/en/docs/claude-code)** — Anthropic 官方 CLI
 - **[Cursor CLI](https://docs.cursor.com/en/cli/overview)** — Cursor 官方 CLI
 - **[Codex](https://developers.openai.com/codex)** — OpenAI Codex
+- **[OpenCode](https://opencode.ai)** — 開源程式設計智慧代理
 - **[React](https://react.dev/)** — 使用者介面函式庫
 - **[Vite](https://vitejs.dev/)** — 快速建構工具與開發伺服器
 - **[Tailwind CSS](https://tailwindcss.com/)** — 實用優先 CSS 框架

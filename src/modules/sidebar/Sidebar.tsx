@@ -12,6 +12,7 @@ import type { LLMProvider, LoadingProgress, MCPServerStatus, Project, ProjectSes
 import SidebarCollapsed from '@/modules/sidebar/SidebarCollapsed';
 import SidebarContent from '@/modules/sidebar/SidebarContent';
 import SidebarModals from '@/modules/sidebar/SidebarModals';
+import { SessionPinsProvider } from '@/modules/sidebar/SessionPinsProvider';
 
 type SidebarProps = {
   projects: Project[];
@@ -99,6 +100,7 @@ function Sidebar({
     pendingDeletion,
     showVersionModal,
     filteredProjects,
+    sortedProjects,
     archivedProjects,
     archivedSessions,
     archivedSessionsCount,
@@ -109,6 +111,7 @@ function Sidebar({
     isRecentConversationsLoading,
     isLoadingMoreRecentConversations,
     recentConversationsError,
+    hasRecentConversationsSettled,
     reloadRecentConversations,
     loadMoreRecentConversations,
     toggleProject,
@@ -124,6 +127,7 @@ function Sidebar({
     cancelRename,
     saveProjectName,
     showDeleteSessionConfirmation,
+    archiveSession,
     confirmDeleteSession,
     sessionSelection,
     setProjectSessionSelection,
@@ -164,6 +168,7 @@ function Sidebar({
     setCurrentProject,
     setSidebarVisible: (visible) => setPreference('sidebarVisible', visible),
     sidebarVisible,
+    keepProjectsExpanded: preferences.keepProjectsExpanded,
   });
 
   useEffect(() => {
@@ -221,6 +226,7 @@ function Sidebar({
     onSaveProjectName: handleSaveProjectName,
     onDeleteProject: requestProjectDelete,
     onSessionSelect: handleSessionClick,
+    onArchiveSession: archiveSession,
     onDeleteSession: showDeleteSessionConfirmation,
     onForkSession: forkSession,
     onLoadMoreSessions: loadMoreSessionsForProject,
@@ -237,7 +243,7 @@ function Sidebar({
   };
 
   return (
-    <>
+    <SessionPinsProvider projects={projects}>
         <SidebarModals
           projects={projects}
         showSettings={showSettings}
@@ -276,6 +282,7 @@ function Sidebar({
             isMobile={isMobile}
             isLoading={isLoading}
             projects={projects}
+            sortedProjects={sortedProjects}
             runningSessionsCount={runningSessionsCount}
             archivedProjects={archivedProjects}
             archivedSessions={archivedSessions}
@@ -287,6 +294,7 @@ function Sidebar({
             isRecentConversationsLoading={isRecentConversationsLoading}
             isLoadingMoreRecentConversations={isLoadingMoreRecentConversations}
             recentConversationsError={recentConversationsError}
+            hasRecentConversationsSettled={hasRecentConversationsSettled}
             searchFilter={searchFilter}
             onSearchFilterChange={setSearchFilter}
             onClearSearchFilter={() => setSearchFilter('')}
@@ -304,11 +312,7 @@ function Sidebar({
             onArchivedSessionClick={openArchivedSession}
             onRestoreArchivedSession={restoreArchivedSession}
             onDeleteArchivedSession={(session) => {
-              showDeleteSessionConfirmation(
-                session.sessionId,
-                session.sessionTitle,
-                { isArchived: true },
-              );
+              showDeleteSessionConfirmation(session.sessionId, session.sessionTitle);
             }}
             onConversationResultClick={(projectId: string | null, sessionId: string, provider: string, messageTimestamp?: string | null, messageSnippet?: string | null) => {
               // `projectId` (DB key) is the canonical identifier post-migration.
@@ -356,7 +360,7 @@ function Sidebar({
         </>
       )}
 
-    </>
+    </SessionPinsProvider>
   );
 }
 
