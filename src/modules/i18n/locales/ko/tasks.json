@@ -133,10 +133,26 @@
   "priorities": {
     "high": "높음",
     "medium": "중간",
-    "low": "낮음"
+    "low": "낮음",
+    "highTitle": "높은 우선순위",
+    "mediumTitle": "보통 우선순위",
+    "lowTitle": "낮은 우선순위"
   },
   "noMatchingTasks": {
     "title": "필터와 일치하는 작업이 없습니다",
     "description": "검색어나 필터 조건을 조정해보세요."
+  },
+  "banner": {
+    "initialize": "초기화",
+    "hideDetails": "세부 정보 숨기기",
+    "whatIsTaskmaster": "TaskMaster란?",
+    "detailAiPowered": "- AI로 작업, 의존 관계, 하위 작업을 관리합니다.",
+    "detailPrdDriven": "- PRD에서 작업을 생성해 프로젝트를 빠르게 시작할 수 있습니다.",
+    "detailKanbanList": "- 칸반 보드와 목록에서 일상적인 작업을 관리할 수 있습니다.",
+    "startTask": "작업 시작",
+    "viewTaskDetails": "작업 세부 정보 보기",
+    "viewAllTasks": "모든 작업 보기",
+    "allComplete": "모든 작업 완료",
+    "noPending": "대기 중인 작업 없음"
   }
 }

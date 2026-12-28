@@ -160,6 +160,10 @@
     "runningPlaceholder": "Search running sessions..."
   },
   "recent": {
+    "newSession": "New Session",
+    "newSessionIn": "New Session in {{project}}",
+    "newSessionChooseProject": "New Session in another project",
+    "newSessionAllProjects": "All projects",
     "title": "Recent conversations",
     "emptyTitle": "No conversations yet",
     "emptyDescription": "Your most recently updated conversations will appear here.",
@@ -206,6 +210,8 @@
     "emptyDescription": "Archived workspaces and sessions will appear here when you hide them from the active list.",
     "title": "Archive",
     "restoreHint": "Restore items whenever you need them",
+    "collapseProject": "Collapse {{project}}",
+    "expandProject": "Expand {{project}}",
     "restoreProject": "Restore workspace",
     "restoreAction": "Restore",
     "restore": "Restore session",

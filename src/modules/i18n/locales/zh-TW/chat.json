@@ -137,7 +137,8 @@
     "queue": {
       "append": "加入排隊訊息",
       "notCombinable": "無法將訊息加入排隊：斜線指令會單獨執行，因此無法與排隊訊息合併。請在排隊訊息送出後再傳送。"
-    }
+    },
+    "routeSessionUnresolved": "這個對話還在載入中。請稍等一下，或從側邊欄重新開啟它，然後再傳送。"
   },
   "thinkingMode": {
     "selector": {
@@ -281,6 +282,14 @@
     "editAndResend": "編輯並重新傳送",
     "forkFromHere": "從此處分支",
     "answeredBy": "由 {{model}} 回答"
+  },
+  "quote": {
+    "reply": "在回覆中引用",
+    "replyInNewSession": "在新工作階段中引用",
+    "copy": "複製",
+    "menuLabel": "所選文字的動作",
+    "goToSource": "前往被引用的訊息",
+    "untitledSource": "先前的工作階段"
   },
   "composer": {
     "permissionHeading": "如何核准 {{provider}} 的操作？",

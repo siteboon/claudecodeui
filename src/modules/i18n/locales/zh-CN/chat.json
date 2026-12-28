@@ -87,7 +87,9 @@
     "needsInput": "{{agent}} 需要你的输入",
     "dismiss": "拒绝",
     "alwaysAllow": "始终允许",
-    "alwaysAllowCovers": "“始终允许”适用于"
+    "alwaysAllowCovers": "“始终允许”适用于",
+    "denyReason": "告诉{{agent}}应该改做什么（可选）",
+    "theAgent": "智能体"
   },
   "permissions": {
     "grant": "授予 {{tool}} 权限",
@@ -161,6 +163,7 @@
       "edit": "编辑排队消息",
       "delete": "删除排队消息"
     },
+    "routeSessionUnresolved": "这个对话还在加载中。请稍等一下，或从侧边栏重新打开它，然后再发送。",
     "attachmentRejected": {
       "title_one": "{{count}} 个文件无法添加为附件",
       "title_other": "{{count}} 个文件无法添加为附件",
@@ -307,6 +310,14 @@
     "editAndResend": "编辑并重新发送",
     "forkFromHere": "从此处派生",
     "answeredBy": "由 {{model}} 回答"
+  },
+  "quote": {
+    "reply": "在回复中引用",
+    "replyInNewSession": "在新会话中引用",
+    "copy": "复制",
+    "menuLabel": "所选文本操作",
+    "goToSource": "跳转到被引用的消息",
+    "untitledSource": "之前的会话"
   },
   "composer": {
     "permissionHeading": "如何批准 {{provider}} 的操作？",
@@ -459,6 +470,7 @@
     "modelDeleteFailed": "无法删除此模型。",
     "cancelEditing": "取消编辑",
     "userDeniedTool": "用户拒绝了工具调用",
+    "userDeniedToolAndSaid": "用户拒绝了工具调用，并说：{{reason}}",
     "showTokenUsage": "显示 Token 用量",
     "fallbackCommands": {
       "models": "浏览当前供应商的可用模型。",
@@ -493,6 +505,7 @@
     "clearContextConfirm": "清空此会话的上下文？聊天记录会保留，但下一条消息将不再携带之前的上下文。",
     "clearContextEmpty": "上下文已经是空的。",
     "clearContextFailed": "无法清空上下文：{{message}}",
+    "forkFailed": "无法从这条消息派生：{{message}}",
     "clearContextUnsupported": "此供应商不支持清空上下文。",
     "compactionSummary": "完整摘要",
     "expandImage": "展开 {{name}}",

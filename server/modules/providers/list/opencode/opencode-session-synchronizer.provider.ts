@@ -9,7 +9,6 @@ import {
   getOpenCodeDatabasePath,
   normalizeProviderTimestamp,
   normalizeSessionName,
-  normalizeAutoSessionName,
   readJsonRecord,
   readOptionalString,
   unwrapJsonStringLiteral,
@@ -242,10 +241,7 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
     if (existingName && existingName !== fallbackTitle) {
       nextName = existingName;
     } else {
-      nextName = normalizeAutoSessionName(
-        readOptionalString(row.title) ?? this.readFirstUserText(db, sessionId),
-        fallbackTitle,
-      );
+      nextName = readOptionalString(row.title) ?? this.readFirstUserText(db, sessionId);
     }
 
     // OpenCode stores every session in one shared sqlite database, so jsonl_path

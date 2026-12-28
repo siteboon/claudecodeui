@@ -256,7 +256,13 @@ export async function generateClaudeSessionTitle(
   options: TitleGenerationOptions = {},
 ): Promise<string | null> {
   const prompt = firstMessage.trim();
-  if (!prompt || measureTitleWidth(prompt) < MIN_PROMPT_WIDTH) {
+  if (!prompt) {
+    return null;
+  }
+  // Only the text actually sent to the model is measured: segmenting a
+  // multi-megabyte pasted message synchronously would block session creation.
+  const boundedPrompt = prompt.slice(0, MAX_PROMPT_CHARS);
+  if (measureTitleWidth(boundedPrompt) < MIN_PROMPT_WIDTH) {
     return null;
   }
 
@@ -271,7 +277,7 @@ export async function generateClaudeSessionTitle(
   const timer = setTimeout(() => abortController.abort(), TITLE_TIMEOUT_MS);
 
   const runPrompt = options.runPrompt ?? runSdkTitlePrompt;
-  const titlePrompt = `Message:\n${prompt.slice(0, MAX_PROMPT_CHARS)}`;
+  const titlePrompt = `Message:\n${boundedPrompt}`;
   const systemPrompt = buildTitleSystemPrompt();
 
   try {

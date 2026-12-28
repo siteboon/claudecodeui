@@ -2,7 +2,7 @@ import { memo, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bot, GitBranchIcon, PencilIcon, XIcon } from 'lucide-react';
 
-import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LLMProvider,DiffLine,Project } from '@/shared/types';
+import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LLMProvider,DiffLine,Project,QuoteReference } from '@/shared/types';
 import { formatUsageLimitText, stripProposedPlanEnvelope } from '@/modules/chat/utils/chatFormatting';
 import { ToolRenderer, ToolErrorDisplay, SubagentPanel, WorkflowPanel, shouldHideToolResult } from '@/modules/chat/tools';
 import { LLMProviderLogo, Shimmer } from '@/shared/ui';
@@ -40,6 +40,11 @@ type MessageComponentProps = {
    * Absent when the provider cannot copy a transcript prefix.
    */
   onForkFromMessage?: (message: ChatMessage) => void;
+  /**
+   * Goes to the reply a quote in this turn was taken from. The message comes
+   * along because the source is looked for among the replies before it.
+   */
+  onOpenQuoteSource?: (reference: QuoteReference, message: ChatMessage) => void;
 };
 
 const COPY_HIDDEN_TOOL_NAMES = new Set(['Bash', 'Edit', 'Write', 'ApplyPatch']);
@@ -63,7 +68,7 @@ function SideQuestionDismissButton({ label, onDismiss }: { label: string; onDism
  * Rendered by chat's ChatMessagesPane and ToolGroupContainer to draw one
  * transcript entry — user turn, assistant turn, or a tool call and its result.
  */
-const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage }: MessageComponentProps) => {
+const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource }: MessageComponentProps) => {
   const { t } = useTranslation('chat');
   // A side question never groups with its neighbours: it is drawn as its own
   // tinted aside regardless of what came before or after it.
@@ -103,6 +108,14 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
   // also pull in browser-only voice state that a document render has no
   // provider for.
   const isExporting = useIsExportingTranscript();
+  // Stable across stream ticks, since it is part of what the memoized markdown
+  // render is keyed on. An exported document has no transcript to scroll.
+  const handleQuoteClick = useMemo(
+    () => (onOpenQuoteSource && !isExporting
+      ? (reference: QuoteReference) => onOpenQuoteSource(reference, message)
+      : undefined),
+    [isExporting, message, onOpenQuoteSource],
+  );
   const shouldShowUserCopyControl = !isExporting && message.type === 'user' && userCopyContent.trim().length > 0;
   const shouldShowAssistantCopyControl = !isExporting &&
     message.type === 'assistant' &&
@@ -140,7 +153,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
               {isPendingAnswer ? (
                 <Shimmer>{t('sideQuestion.pending')}</Shimmer>
               ) : (
-                <Markdown className="prose prose-sm prose-gray max-w-none font-serif dark:prose-invert">
+                <Markdown className="prose prose-sm prose-gray max-w-none font-chat dark:prose-invert">
                   {formattedMessageContent}
                 </Markdown>
               )}
@@ -159,9 +172,9 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
             <div className="mt-1.5 flex justify-end">
               <div
                 dir="auto"
-                className="max-w-[85%] break-words rounded-2xl rounded-br-md border border-border bg-muted px-3 py-2 font-serif text-sm text-foreground shadow-sm dark:bg-gray-800"
+                className="max-w-[85%] break-words rounded-2xl rounded-br-md border border-border bg-muted px-3 py-2 font-chat text-sm text-foreground shadow-sm dark:bg-gray-800"
               >
-                <Markdown breaks className="prose prose-sm max-w-none font-serif dark:prose-invert">
+                <Markdown breaks className="prose prose-sm max-w-none font-chat dark:prose-invert">
                   {message.content}
                 </Markdown>
               </div>
@@ -193,10 +206,11 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
             )}
             {userCopyContent.trim().length > 0 || (!message.images?.length && !message.files?.length) ? (
               <div className="group max-w-full rounded-2xl rounded-br-md border border-border/60 bg-muted/60 px-3 py-2 text-foreground shadow-sm dark:bg-gray-800/60 sm:px-4">
-                <div dir="auto" className="break-words font-serif text-sm">
+                <div dir="auto" className="break-words font-chat text-sm">
                   <Markdown
                     breaks
-                    className="prose prose-sm max-w-none font-serif dark:prose-invert"
+                    className="prose prose-sm max-w-none font-chat dark:prose-invert"
+                    onQuoteClick={handleQuoteClick}
                   >
                     {message.content}
                   </Markdown>
@@ -275,7 +289,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                 {t('chat:misc.compactionSummary', 'full summary')}
               </summary>
               <div className="mt-1">
-                <Markdown className="prose prose-sm prose-gray max-w-none font-serif dark:prose-invert">
+                <Markdown className="prose prose-sm prose-gray max-w-none font-chat dark:prose-invert">
                   {message.compactSummary}
                 </Markdown>
               </div>
@@ -359,7 +373,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
               <>
                 <div className="flex flex-col">
                   <div className="flex flex-col">
-                    <Markdown className="prose prose-sm max-w-none font-serif dark:prose-invert">
+                    <Markdown className="prose prose-sm max-w-none font-chat dark:prose-invert">
                       {String(message.displayText || '')}
                     </Markdown>
                   </div>
@@ -418,7 +432,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
               <Reasoning defaultOpen={isExporting}>
                 <ReasoningTrigger />
                 <ReasoningContent>
-                  <Markdown className="prose prose-sm prose-gray max-w-none font-serif dark:prose-invert">
+                  <Markdown className="prose prose-sm prose-gray max-w-none font-chat dark:prose-invert">
                     {message.content}
                   </Markdown>
                   {!isExporting && (
@@ -482,7 +496,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                     <StreamingMarkdown
                       content={content}
                       isStreaming={Boolean(message.isStreaming)}
-                      className="prose prose-sm prose-gray max-w-none font-serif dark:prose-invert"
+                      className="prose prose-sm prose-gray max-w-none font-chat dark:prose-invert"
                     />
                   ) : (
                     <div className="whitespace-pre-wrap">

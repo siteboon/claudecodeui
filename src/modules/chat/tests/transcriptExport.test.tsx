@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
+import { writeChatFontFamily } from '@/shared/chatFont';
 import type { ChatMessage } from '@/shared/types';
+import { resetUserPreferences } from '@/shared/userSettings';
 import { buildTranscriptExport, toExportFileStem } from '@/modules/chat/utils/chatExport';
 import { createCachedDiffCalculator } from '@/modules/chat/utils/messageTransforms';
 
@@ -81,6 +83,22 @@ describe('markdown export', () => {
 
     // A three-backtick fence would be closed early by the payload itself.
     expect(markdown).toContain('````');
+  });
+});
+
+describe('html export', () => {
+  afterEach(() => resetUserPreferences());
+
+  it('carries the message font the user chose', async () => {
+    writeChatFontFamily('Microsoft YaHei, sans-serif');
+
+    const html = await buildTranscriptExport('html', input, exportedAt);
+
+    expect(html).toContain(':root { --chat-font-family: "Microsoft YaHei", sans-serif; }');
+  });
+
+  it('keeps the default font when none was chosen', async () => {
+    expect(await buildTranscriptExport('html', input, exportedAt)).not.toContain('--chat-font-family:');
   });
 });
 

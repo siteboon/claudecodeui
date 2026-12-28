@@ -51,7 +51,7 @@ async function waitForStoredName(sessionId: string, expected: string): Promise<s
 
 test('the model title replaces the truncated first message', { concurrency: false }, async () => {
   await withIsolatedDatabase(async () => {
-    sessionsDb.createAppSession('session-title-1', 'claude', '/tmp/session-title-project', '聊天会话加载延时问题：在有 queue 会话的情况');
+    sessionsDb.createAppSession('session-title-1', 'claude', '/tmp/session-title-project', '聊天会话加载延时问题：在有 queue 会话的情况', true);
 
     scheduleSessionTitleGeneration({
       sessionId: 'session-title-1',
@@ -67,7 +67,7 @@ test('the model title replaces the truncated first message', { concurrency: fals
 
 test('a name the user already typed is left alone', { concurrency: false }, async () => {
   await withIsolatedDatabase(async () => {
-    sessionsDb.createAppSession('session-title-2', 'claude', '/tmp/session-title-project', '会议纪要');
+    sessionsDb.createAppSession('session-title-2', 'claude', '/tmp/session-title-project', '会议纪要', true);
     sessionsDb.updateSessionCustomName('session-title-2', '我自己起的名字');
 
     scheduleSessionTitleGeneration({
@@ -86,7 +86,7 @@ test('a name the user already typed is left alone', { concurrency: false }, asyn
 
 test('providers without a query path are never asked', { concurrency: false }, async () => {
   await withIsolatedDatabase(async () => {
-    sessionsDb.createAppSession('session-title-3', 'codex', '/tmp/session-title-project', '排查构建失败');
+    sessionsDb.createAppSession('session-title-3', 'codex', '/tmp/session-title-project', '排查构建失败', true);
 
     let called = 0;
     scheduleSessionTitleGeneration({
@@ -105,7 +105,7 @@ test('providers without a query path are never asked', { concurrency: false }, a
 
 test('a failed naming leaves the truncated name in place', { concurrency: false }, async () => {
   await withIsolatedDatabase(async () => {
-    sessionsDb.createAppSession('session-title-4', 'claude', '/tmp/session-title-project', '重构登录流程');
+    sessionsDb.createAppSession('session-title-4', 'claude', '/tmp/session-title-project', '重构登录流程', true);
 
     scheduleSessionTitleGeneration({
       sessionId: 'session-title-4',
@@ -221,7 +221,7 @@ test('title generation falls back to the caller model when the small model fails
 
 test('scheduleSessionTitleGeneration forwards the session model as fallback', { concurrency: false }, async () => {
   await withIsolatedDatabase(async () => {
-    sessionsDb.createAppSession('session-title-model', 'claude', '/tmp/session-title-project', '调查红包发放资质…');
+    sessionsDb.createAppSession('session-title-model', 'claude', '/tmp/session-title-project', '调查红包发放资质…', true);
     let forwardedModel: string | undefined;
 
     scheduleSessionTitleGeneration({

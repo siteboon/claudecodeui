@@ -6,12 +6,12 @@ import type { LLMProvider } from '@/shared/index.js';
 /**
  * Asks the model for a readable name for a freshly created session.
  *
- * A session is created with the truncated first message as its name so the
- * sidebar has something to show immediately. This then replaces it with a
- * title the model wrote from that message — the same thing the Claude CLI does
- * for sessions it starts itself, and the reason its own `/resume` list is
- * readable. Naming never blocks creation and never fails it: any error leaves
- * the truncated name in place.
+ * A session is created with a placeholder name made from the first message so
+ * the sidebar has something to show immediately. This then replaces it with a
+ * title the model wrote from that message, before the provider's own title is
+ * adopted from the transcript. Naming never blocks creation and never fails
+ * it: any error leaves the placeholder in place, and the Claude synchronizer
+ * may still adopt the title Claude writes later.
  */
 
 /** Sessions whose naming request is already running, so a retry cannot double-charge. */
@@ -72,8 +72,9 @@ async function generateAndStore(
     }
 
     const current = sessionsDb.getSessionById(request.sessionId);
-    // Renamed while the model was thinking: that name is the user's, not ours.
-    if (!current || current.custom_name !== request.initialName) {
+    // Renamed or titled meanwhile — by the user, or by the provider title
+    // adopted from the transcript — so that name is final and not ours to replace.
+    if (!current || !current.name_is_provisional || current.custom_name !== request.initialName) {
       return;
     }
 
