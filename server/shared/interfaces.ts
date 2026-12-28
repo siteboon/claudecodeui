@@ -11,6 +11,7 @@ import type {
   ProviderSkillListOptions,
   ProviderAuthStatus,
   ProviderCurrentActiveModel,
+  ProviderModelOption,
   ProviderModelsDefinition,
   ProviderMcpServer,
   ProviderSkillCreateInput,
@@ -150,6 +151,19 @@ export interface IProviderModels {
    * back to `getSupportedModels()` for the rest.
    */
   refreshSupportedModels?(): Promise<ProviderModelsDefinition>;
+
+  /**
+   * Reads the provider's own model restrictions and returns a filter that
+   * leaves out the models they do not allow.
+   *
+   * `getSupportedModels()` already has them left out. The Providers service
+   * applies the filter to the user's custom models, so one that names a
+   * restricted model is not offered either. A model the adapter cannot place
+   * must be kept. The filter itself is synchronous, so the service can read
+   * rows, filter them and write in one step that no other request interrupts.
+   * Only adapters whose CLI enforces such restrictions implement it: Claude.
+   */
+  readModelFilter?(): Promise<(options: ProviderModelOption[]) => ProviderModelOption[]>;
 
   /**
    * Reads the model the provider itself believes one session is running with.

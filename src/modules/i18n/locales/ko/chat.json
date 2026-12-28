@@ -79,7 +79,9 @@
     "needsInput": "{{agent}}에서 입력이 필요합니다",
     "dismiss": "거절",
     "alwaysAllow": "항상 허용",
-    "alwaysAllowCovers": "'항상 허용' 적용 대상"
+    "alwaysAllowCovers": "'항상 허용' 적용 대상",
+    "denyReason": "대신 무엇을 할지 {{agent}}에게 알려주기 (선택 사항)",
+    "theAgent": "에이전트"
   },
   "permissions": {
     "grant": "{{tool}}에 대한 권한 부여",
@@ -460,6 +462,7 @@
     "modelDeleteFailed": "이 모델을 삭제하지 못했습니다.",
     "cancelEditing": "편집 취소",
     "userDeniedTool": "사용자가 도구 사용을 거부했습니다",
+    "userDeniedToolAndSaid": "사용자가 도구 사용을 거부하고 다음과 같이 말했습니다. {{reason}}",
     "showTokenUsage": "토큰 사용량 표시",
     "fallbackCommands": {
       "models": "현재 제공자에서 사용할 수 있는 모델을 살펴봅니다.",
