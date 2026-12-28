@@ -136,6 +136,17 @@ export class ChatSessionWriter {
    * method it stands in for, so runtime adapters keep working unchanged —
    * but it adds rather than replaces.
    */
+  /**
+   * Takes over the sockets watching an earlier run of the same session. A run
+   * the server starts itself has none of its own, and what it streams (replies,
+   * background events, permission requests) is meant for the same tabs.
+   */
+  inheritConnections(previous: ChatSessionWriter): void {
+    for (const connection of previous.connections) {
+      this.connections.add(connection);
+    }
+  }
+
   updateWebSocket(newConnection: RealtimeClientConnection): void {
     this.connections.add(newConnection);
   }

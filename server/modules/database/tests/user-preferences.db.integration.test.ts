@@ -179,6 +179,21 @@ test('follow-ups queued while one waits are appended in order, not overwritten',
   });
 });
 
+test('a message that may not join a waiting one is refused and changes nothing', async () => {
+  await withDatabase(() => {
+    const alone = { refuseIfWaiting: true };
+    const relay = { content: 'for the subagent', options: { joinHeldWork: true }, attachments: [] };
+    const own = { content: 'A', attachments: [] };
+    sessionDraftsDb.appendQueuedMessage(USER_ID, 'session-a', own);
+
+    assert.equal(sessionDraftsDb.appendQueuedMessage(USER_ID, 'session-a', relay, alone), null);
+    assert.deepEqual(queuedIn('session-a'), own);
+
+    assert.equal(sessionDraftsDb.appendQueuedMessage(USER_ID, 'session-b', relay, alone)?.appended, false);
+    assert.deepEqual(queuedIn('session-b'), relay, 'taken where nothing waits');
+  });
+});
+
 test('a follow-up queued after the dispatcher claimed the waiting message is queued on its own', async () => {
   await withDatabase(() => {
     sessionDraftsDb.appendQueuedMessage(USER_ID, 'session-a', { content: 'A', attachments: [] });
