@@ -65,6 +65,10 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+        env:
+          # @vscode/ripgrep's postinstall hits the GitHub API, which rate-limits
+          # unauthenticated requests from CI runners with a 403.
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Typecheck
         run: npm run typecheck
