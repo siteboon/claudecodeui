@@ -38,14 +38,6 @@
 <em>具有觸控導覽的響應式行動裝置設計</em>
 </td>
 </tr>
-<tr>
-<td align="center" colspan="2">
-<h3>原始碼控制</h3>
-<img src="../public/screenshots/desktop-git.png" alt="原始碼控制" width="400">
-<br>
-<em>在 Source Control 分頁中檢視代理的變更</em>
-</td>
-</tr>
 </table>
 
 </div>
@@ -66,7 +58,7 @@
 
 ### CloudCLI Cloud（推薦）
 
-無需本機設定即可快速啟動。提供可透過網路瀏覽器、行動應用程式、API 或慣用的 IDE 存取的完全容器化託管開發環境。
+無需本機設定即可快速啟動。提供可透過[網路瀏覽器、行動應用程式、API 或慣用的 IDE](https://cloudcli.ai/cross-device) 存取的[完全容器化託管開發環境](https://cloudcli.ai/cloud-environments)。
 
 **[立即開始 CloudCLI Cloud](https://cloudcli.ai)**
 
@@ -105,24 +97,24 @@ npx @cloudcli-ai/cloudcli@latest sandbox ~/my-project
 
 ## 哪個選項更適合你？
 
-CloudCLI UI 是 CloudCLI Cloud 的開源 UI 層。你可以在本機上自架它，也可以使用提供團隊功能與深入整合的 CloudCLI Cloud。
+CloudCLI UI 是 CloudCLI Cloud 的[開源 UI 層](https://cloudcli.ai/open-source)。你可以在本機上自架它，也可以使用提供團隊功能與深入整合的 CloudCLI Cloud。
 
 | | CloudCLI UI（自架） | CloudCLI Cloud |
 |---|---|---|
-| **適合對象** | 需要為本機代理工作階段提供完整 UI 的開發者 | 需要部署在雲端，隨時從任何地方存取代理的團隊與開發者 |
-| **存取方式** | 透過 `[yourip]:port` 在瀏覽器中存取 | 瀏覽器、任意 IDE、REST API、n8n |
+| **適合對象** | 需要為本機代理工作階段提供完整 UI 的開發者 | 需要部署在雲端，隨時從任何地方存取代理的[團隊](https://cloudcli.ai/teams)與開發者 |
+| **存取方式** | 透過 `[yourip]:port` 在瀏覽器中存取 | 瀏覽器、任意 IDE、[REST API、n8n](https://cloudcli.ai/integrations) |
 | **設定** | `npx @cloudcli-ai/cloudcli` | 無需設定 |
 | **機器需保持開機嗎** | 是 | 否 |
 | **行動裝置存取** | 網路內任意瀏覽器 | 任意裝置（另有 Android 應用程式） |
 | **可用工作階段** | 自動發現 `~/.claude` 中的所有工作階段 | 雲端環境內的工作階段 |
-| **支援的 Agents** | Claude Code、Cursor CLI、Codex、OpenCode | Claude Code、Cursor CLI、Codex、OpenCode |
+| **支援的 Agents** | Claude Code、Cursor CLI、Codex、OpenCode | [Claude Code、Cursor CLI、Codex、OpenCode](https://cloudcli.ai/ai-coding-agents) |
 | **檔案瀏覽與 Git** | 內建於 UI | 內建於 UI |
 | **MCP 設定** | UI 管理，與本機 `~/.claude` 設定同步 | UI 管理 |
 | **IDE 存取** | 本機 IDE | 任何連線到雲端環境的 IDE |
 | **REST API** | 是 | 是 |
 | **n8n 節點** | 否 | 是 |
 | **團隊共享** | 否 | 是 |
-| **平台費用** | 免費開源 | 起價 €7/月 |
+| **平台費用** | 免費開源 | [起價 €7/月](https://cloudcli.ai/pricing) |
 
 > 兩種方式都使用你自己的 AI 訂閱（Claude、Cursor 等）— CloudCLI 提供環境，而非 AI。
 
@@ -163,7 +155,7 @@ CloudCLI 配備外掛系統，允許你新增帶有自訂前端 UI 和選用 Nod
 
 **[Plugin Starter Template →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)** — Fork 該儲存庫以建構自己的外掛。範例包括前端渲染、即時上下文更新和 RPC 通訊。
 
-**[外掛文件 →](https://cloudcli.ai/docs/plugin-overview)** — 提供外掛 API、清單格式、安全模型等完整指南。
+**[外掛文件 →](https://cloudcli.ai/docs/plugins/plugin-overview)** — 提供外掛 API、清單格式、安全模型等完整指南。
 
 ---
 

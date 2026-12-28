@@ -38,14 +38,6 @@
 <em>Responsive mobile design with touch navigation</em>
 </td>
 </tr>
-<tr>
-<td align="center" colspan="2">
-<h3>Source Control</h3>
-<img src="public/screenshots/desktop-git.png" alt="Source Control" width="400">
-<br>
-<em>Review the agent's changes in the Source Control tab</em>
-</td>
-</tr>
 </table>
 
 
@@ -70,7 +62,7 @@
 
 ### CloudCLI Cloud (Recommended)
 
-The fastest way to get started — no local setup required. Get a fully managed, containerized development environment accessible from the web, mobile app, API, or your favorite IDE.
+The fastest way to get started — no local setup required. Get a fully managed, [containerized development environment](https://cloudcli.ai/cloud-environments) accessible from [the web, mobile app, API, or your favorite IDE](https://cloudcli.ai/cross-device).
 
 **[Get started with CloudCLI Cloud](https://cloudcli.ai)**
 
@@ -127,23 +119,23 @@ The app does not connect to a self-hosted CloudCLI UI server. If you self-host, 
 
 ## Which option is right for you?
 
-CloudCLI UI is the open source UI layer that powers CloudCLI Cloud. You can self-host it on your own machine, run it in a Docker sandbox for isolation, or use CloudCLI Cloud for a fully managed environment.
+CloudCLI UI is the [open source UI layer](https://cloudcli.ai/open-source) that powers CloudCLI Cloud. You can self-host it on your own machine, run it in a Docker sandbox for isolation, or use CloudCLI Cloud for a fully managed environment.
 
 | | Self-Hosted (npm) | Self-Hosted (Docker Sandbox) *(Experimental)* | CloudCLI Cloud |
 |---|---|---|---|
-| **Best for** | Local agent sessions on your own machine | Isolated agents with web/mobile IDE | Teams who want agents in the cloud |
-| **How you access it** | Browser via `[yourip]:port` | Browser via `localhost:port` | Browser, any IDE, REST API, n8n |
+| **Best for** | Local agent sessions on your own machine | Isolated agents with web/mobile IDE | [Teams who want agents in the cloud](https://cloudcli.ai/teams) |
+| **How you access it** | Browser via `[yourip]:port` | Browser via `localhost:port` | Browser, any IDE, [REST API, n8n](https://cloudcli.ai/integrations) |
 | **Setup** | `npx @cloudcli-ai/cloudcli` | `npx @cloudcli-ai/cloudcli@latest sandbox ~/project` | No setup required |
 | **Isolation** | Runs on your host | Hypervisor-level sandbox (microVM) | Full cloud isolation |
 | **Machine needs to stay on** | Yes | Yes | No |
 | **Mobile access** | Any browser on your network | Any browser on your network | Any device, plus the Android app |
 | **Desktop companion** | Optional. Choose Local CloudCLI | Optional. Choose Local CloudCLI | Optional. Opens cloud environments |
-| **Agents supported** | Claude Code, Cursor CLI, Codex, OpenCode | Claude Code, Codex | Claude Code, Cursor CLI, Codex, OpenCode |
+| **Agents supported** | Claude Code, Cursor CLI, Codex, OpenCode | Claude Code, Codex | [Claude Code, Cursor CLI, Codex, OpenCode](https://cloudcli.ai/ai-coding-agents) |
 | **File explorer and Git** | Yes | Yes | Yes |
 | **MCP configuration** | Synced with `~/.claude` | Managed via UI | Managed via UI |
 | **REST API** | Yes | Yes | Yes |
 | **Team sharing** | No | No | Yes |
-| **Platform cost** | Free, open source | Free, open source | Starts at €7/month |
+| **Platform cost** | Free, open source | Free, open source | [Starts at €7/month](https://cloudcli.ai/pricing) |
 
 > All options use your own AI subscriptions (Claude, Cursor, etc.) — CloudCLI provides the environment, not the AI.
 
@@ -184,7 +176,7 @@ CloudCLI has a plugin system that lets you add custom tabs with their own fronte
 
 **[Plugin Starter Template →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)** — fork this repo to create your own plugin. It includes a working example with frontend rendering, live context updates, and RPC communication to a backend server.
 
-**[Plugin Documentation →](https://cloudcli.ai/docs/plugin-overview)** — full guide to the plugin API, manifest format, security model, and more.
+**[Plugin Documentation →](https://cloudcli.ai/docs/plugins/plugin-overview)** — full guide to the plugin API, manifest format, security model, and more.
 
 ### Private Repositories
 

@@ -38,14 +38,6 @@
 <em>Responsives mobiles Design mit Touch-Navigation</em>
 </td>
 </tr>
-<tr>
-<td align="center" colspan="2">
-<h3>Quellcodeverwaltung</h3>
-<img src="../public/screenshots/desktop-git.png" alt="Quellcodeverwaltung" width="400">
-<br>
-<em>Prüfe die Änderungen des Agenten im Tab „Source Control“</em>
-</td>
-</tr>
 </table>
 
 
@@ -69,7 +61,7 @@
 
 ### CloudCLI Cloud (Empfohlen)
 
-Der schnellste Einstieg – keine lokale Einrichtung erforderlich. Erhalte eine vollständig verwaltete, containerisierte Entwicklungsumgebung, die über Web, Mobile App, API oder deine bevorzugte IDE erreichbar ist.
+Der schnellste Einstieg – keine lokale Einrichtung erforderlich. Erhalte eine vollständig verwaltete, [containerisierte Entwicklungsumgebung](https://cloudcli.ai/cloud-environments), die über [Web, Mobile App, API oder deine bevorzugte IDE](https://cloudcli.ai/cross-device) erreichbar ist.
 
 **[Mit CloudCLI Cloud starten](https://cloudcli.ai)**
 
@@ -109,24 +101,24 @@ Unterstützt Claude Code und Codex. Weitere Details in der [Sandbox-Dokumentatio
 
 ## Welche Option passt zu dir?
 
-CloudCLI UI ist die Open-Source-UI-Schicht, die CloudCLI Cloud antreibt. Du kannst es auf deinem eigenen Rechner selbst hosten oder CloudCLI Cloud nutzen, das darauf aufbaut und eine vollständig verwaltete Cloud-Umgebung, Team-Funktionen und tiefere Integrationen bietet.
+CloudCLI UI ist die [Open-Source-UI-Schicht](https://cloudcli.ai/open-source), die CloudCLI Cloud antreibt. Du kannst es auf deinem eigenen Rechner selbst hosten oder CloudCLI Cloud nutzen, das darauf aufbaut und eine vollständig verwaltete Cloud-Umgebung, Team-Funktionen und tiefere Integrationen bietet.
 
 | | CloudCLI UI (Self-hosted) | CloudCLI Cloud |
 |---|---|---|
-| **Am besten für** | Entwickler:innen, die eine vollständige UI für lokale Agent-Sitzungen auf ihrem eigenen Rechner möchten | Teams und Entwickler:innen, die Agents in der Cloud betreiben möchten, überall erreichbar |
-| **Zugriff** | Browser via `[deineIP]:port` | Browser, jede IDE, REST API, n8n |
+| **Am besten für** | Entwickler:innen, die eine vollständige UI für lokale Agent-Sitzungen auf ihrem eigenen Rechner möchten | [Teams](https://cloudcli.ai/teams) und Entwickler:innen, die Agents in der Cloud betreiben möchten, überall erreichbar |
+| **Zugriff** | Browser via `[deineIP]:port` | Browser, jede IDE, [REST API, n8n](https://cloudcli.ai/integrations) |
 | **Einrichtung** | `npx @cloudcli-ai/cloudcli` | Keine Einrichtung erforderlich |
 | **Rechner muss laufen** | Ja | Nein |
 | **Mobiler Zugriff** | Jeder Browser im Netzwerk | Jedes Gerät, dazu die Android-App |
 | **Verfügbare Sitzungen** | Alle Sitzungen automatisch aus `~/.claude` erkannt | Alle Sitzungen in deiner Cloud-Umgebung |
-| **Unterstützte Agents** | Claude Code, Cursor CLI, Codex, OpenCode | Claude Code, Cursor CLI, Codex, OpenCode |
+| **Unterstützte Agents** | Claude Code, Cursor CLI, Codex, OpenCode | [Claude Code, Cursor CLI, Codex, OpenCode](https://cloudcli.ai/ai-coding-agents) |
 | **Datei-Explorer und Git** | Ja, direkt in der UI | Ja, direkt in der UI |
 | **MCP-Konfiguration** | Über UI verwaltet, synchronisiert mit lokalem `~/.claude` | Über UI verwaltet |
 | **IDE-Zugriff** | Deine lokale IDE | Jede IDE, die mit deiner Cloud-Umgebung verbunden ist |
 | **REST API** | Ja | Ja |
 | **n8n-Node** | Nein | Ja |
 | **Team-Sharing** | Nein | Ja |
-| **Plattformkosten** | Kostenlos, Open Source | Ab €7/Monat |
+| **Plattformkosten** | Kostenlos, Open Source | [Ab €7/Monat](https://cloudcli.ai/pricing) |
 
 > Beide Optionen verwenden deine eigenen KI-Abonnements (Claude, Cursor usw.) – CloudCLI stellt die Umgebung bereit, nicht die KI.
 
@@ -167,7 +159,7 @@ CloudCLI verfügt über ein Plugin-System, mit dem benutzerdefinierte Tabs mit e
 
 **[Plugin-Starter-Vorlage →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)** – Forke dieses Repository, um ein eigenes Plugin zu erstellen. Es enthält ein funktionierendes Beispiel mit Frontend-Rendering, Live-Kontext-Updates und RPC-Kommunikation zu einem Backend-Server.
 
-**[Plugin-Dokumentation →](https://cloudcli.ai/docs/plugin-overview)** – Vollständige Anleitung zur Plugin-API, zum Manifest-Format, zum Sicherheitsmodell und mehr.
+**[Plugin-Dokumentation →](https://cloudcli.ai/docs/plugins/plugin-overview)** – Vollständige Anleitung zur Plugin-API, zum Manifest-Format, zum Sicherheitsmodell und mehr.
 
 ---
 ## FAQ

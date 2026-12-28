@@ -38,14 +38,6 @@
 <em>Dokunma gezinmesiyle duyarlı mobil tasarım</em>
 </td>
 </tr>
-<tr>
-<td align="center" colspan="2">
-<h3>Kaynak Kontrolü</h3>
-<img src="../public/screenshots/desktop-git.png" alt="Kaynak Kontrolü" width="400">
-<br>
-<em>Ajanın değişikliklerini Source Control sekmesinde inceleyin</em>
-</td>
-</tr>
 </table>
 
 
@@ -69,7 +61,7 @@
 
 ### CloudCLI Cloud (Önerilen)
 
-Başlamanın en hızlı yolu — yerel kurulum yok. Web, mobil uygulama, API veya favori IDE'nden erişilebilen, tam yönetilen, konteyner tabanlı bir geliştirme ortamına sahip ol.
+Başlamanın en hızlı yolu — yerel kurulum yok. [Web, mobil uygulama, API veya favori IDE'nden](https://cloudcli.ai/cross-device) erişilebilen, tam yönetilen, [konteyner tabanlı bir geliştirme ortamına](https://cloudcli.ai/cloud-environments) sahip ol.
 
 **[CloudCLI Cloud ile başla](https://cloudcli.ai)**
 
@@ -110,22 +102,22 @@ Claude Code ve Codex'i destekler. Kurulum ve gelişmiş seçenekler için [sandb
 
 ## Hangi seçenek sana uygun?
 
-CloudCLI UI, CloudCLI Cloud'u güçlendiren açık kaynak arayüz katmanıdır. Kendi makinende barındırabilir, izolasyon için Docker sandbox'ta çalıştırabilir veya tam yönetilen ortam için CloudCLI Cloud kullanabilirsin.
+CloudCLI UI, CloudCLI Cloud'u güçlendiren [açık kaynak](https://cloudcli.ai/open-source) arayüz katmanıdır. Kendi makinende barındırabilir, izolasyon için Docker sandbox'ta çalıştırabilir veya tam yönetilen ortam için CloudCLI Cloud kullanabilirsin.
 
 | | Kendin Barındır (npm) | Kendin Barındır (Docker Sandbox) *(Deneysel)* | CloudCLI Cloud |
 |---|---|---|---|
-| **En iyi şunun için** | Kendi makinende yerel ajan oturumları | Web/mobil IDE ile izole ajanlar | Ajanlarını bulutta isteyen ekipler |
-| **Nasıl erişilir** | `[yourip]:port` üzerinden tarayıcıda | `localhost:port` üzerinden tarayıcıda | Tarayıcı, herhangi bir IDE, REST API, n8n |
+| **En iyi şunun için** | Kendi makinende yerel ajan oturumları | Web/mobil IDE ile izole ajanlar | [Ajanlarını bulutta isteyen ekipler](https://cloudcli.ai/teams) |
+| **Nasıl erişilir** | `[yourip]:port` üzerinden tarayıcıda | `localhost:port` üzerinden tarayıcıda | Tarayıcı, herhangi bir IDE, [REST API, n8n](https://cloudcli.ai/integrations) |
 | **Kurulum** | `npx @cloudcli-ai/cloudcli` | `npx @cloudcli-ai/cloudcli@latest sandbox ~/project` | Kurulum gerekmez |
 | **İzolasyon** | Kendi host'unda çalışır | Hipervizör seviyesi sandbox (microVM) | Tam bulut izolasyonu |
 | **Makinenin açık kalması gerek** | Evet | Evet | Hayır |
 | **Mobil erişim** | Ağındaki herhangi bir tarayıcı | Ağındaki herhangi bir tarayıcı | Herhangi bir cihaz, ayrıca Android uygulaması |
-| **Desteklenen ajanlar** | Claude Code, Cursor CLI, Codex, OpenCode | Claude Code, Codex | Claude Code, Cursor CLI, Codex, OpenCode |
+| **Desteklenen ajanlar** | Claude Code, Cursor CLI, Codex, OpenCode | Claude Code, Codex | [Claude Code, Cursor CLI, Codex, OpenCode](https://cloudcli.ai/ai-coding-agents) |
 | **Dosya gezgini ve Git** | Evet | Evet | Evet |
 | **MCP yapılandırması** | `~/.claude` ile senkron | UI üzerinden yönetilir | UI üzerinden yönetilir |
 | **REST API** | Evet | Evet | Evet |
 | **Ekip paylaşımı** | Hayır | Hayır | Evet |
-| **Platform maliyeti** | Ücretsiz, açık kaynak | Ücretsiz, açık kaynak | Aylık 7 €'dan başlar |
+| **Platform maliyeti** | Ücretsiz, açık kaynak | Ücretsiz, açık kaynak | [Aylık 7 €'dan başlar](https://cloudcli.ai/pricing) |
 
 > Tüm seçenekler kendi AI aboneliklerini (Claude, Cursor, vb.) kullanır — CloudCLI AI'ı değil, ortamı sağlar.
 
@@ -166,7 +158,7 @@ CloudCLI, kendi frontend UI'sı ve isteğe bağlı Node.js arka ucu olan özel s
 
 **[Plugin Starter Şablonu →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)** — kendi eklentini oluşturmak için bu repo'yu fork'la. Frontend render, canlı bağlam güncellemeleri ve arka uç sunucusuyla RPC iletişimi içeren çalışan bir örnek içerir.
 
-**[Plugin Dokümantasyonu →](https://cloudcli.ai/docs/plugin-overview)** — plugin API'sı, manifest formatı, güvenlik modeli ve daha fazlası için tam rehber.
+**[Plugin Dokümantasyonu →](https://cloudcli.ai/docs/plugins/plugin-overview)** — plugin API'sı, manifest formatı, güvenlik modeli ve daha fazlası için tam rehber.
 
 ---
 ## Sık Sorulan Sorular

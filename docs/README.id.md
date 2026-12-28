@@ -38,14 +38,6 @@
 <em>Desain mobile responsif dengan navigasi sentuh</em>
 </td>
 </tr>
-<tr>
-<td align="center" colspan="2">
-<h3>Source Control</h3>
-<img src="../public/screenshots/desktop-git.png" alt="Source Control" width="400">
-<br>
-<em>Tinjau perubahan agen di tab Source Control</em>
-</td>
-</tr>
 </table>
 
 
@@ -70,7 +62,7 @@
 
 ### CloudCLI Cloud (Direkomendasikan)
 
-Cara tercepat untuk memulai — tanpa setup lokal. Dapatkan lingkungan pengembangan berbasis container yang dikelola sepenuhnya dan dapat diakses melalui web, aplikasi mobile, API, atau IDE favorit Anda.
+Cara tercepat untuk memulai — tanpa setup lokal. Dapatkan [lingkungan pengembangan berbasis container](https://cloudcli.ai/cloud-environments) yang dikelola sepenuhnya dan dapat diakses melalui [web, aplikasi mobile, API, atau IDE favorit Anda](https://cloudcli.ai/cross-device).
 
 **[Mulai dengan CloudCLI Cloud](https://cloudcli.ai)**
 
@@ -120,23 +112,23 @@ Gunakan untuk membuka lingkungan CloudCLI Cloud, berpindah antara workspace loka
 
 ## Opsi mana yang tepat untuk Anda?
 
-CloudCLI UI adalah lapisan UI open source yang menjadi dasar CloudCLI Cloud. Anda dapat menjalankannya secara self-hosted di mesin sendiri, menjalankannya dalam Docker sandbox untuk isolasi, atau menggunakan CloudCLI Cloud untuk lingkungan yang dikelola sepenuhnya.
+CloudCLI UI adalah [lapisan UI open source](https://cloudcli.ai/open-source) yang menjadi dasar CloudCLI Cloud. Anda dapat menjalankannya secara self-hosted di mesin sendiri, menjalankannya dalam Docker sandbox untuk isolasi, atau menggunakan CloudCLI Cloud untuk lingkungan yang dikelola sepenuhnya.
 
 | | Self-Hosted (npm) | Self-Hosted (Docker Sandbox) *(Eksperimental)* | CloudCLI Cloud |
 |---|---|---|---|
-| **Paling cocok untuk** | Session agent lokal di mesin Anda sendiri | Agent terisolasi dengan IDE web/mobile | Tim yang ingin menjalankan agent di cloud |
-| **Cara mengakses** | Browser melalui `[yourip]:port` | Browser melalui `localhost:port` | Browser, IDE apa pun, REST API, n8n |
+| **Paling cocok untuk** | Session agent lokal di mesin Anda sendiri | Agent terisolasi dengan IDE web/mobile | [Tim yang ingin menjalankan agent di cloud](https://cloudcli.ai/teams) |
+| **Cara mengakses** | Browser melalui `[yourip]:port` | Browser melalui `localhost:port` | Browser, IDE apa pun, [REST API, n8n](https://cloudcli.ai/integrations) |
 | **Setup** | `npx @cloudcli-ai/cloudcli` | `npx @cloudcli-ai/cloudcli@latest sandbox ~/project` | Tidak perlu setup |
 | **Isolasi** | Berjalan di host Anda | Sandbox tingkat hypervisor (microVM) | Isolasi cloud penuh |
 | **Mesin harus tetap menyala** | Ya | Ya | Tidak |
 | **Akses mobile** | Browser apa pun di jaringan Anda | Browser apa pun di jaringan Anda | Perangkat apa pun |
 | **Aplikasi pendamping desktop** | Opsional. Pilih Local CloudCLI | Opsional. Pilih Local CloudCLI | Opsional. Membuka lingkungan cloud |
-| **Agent yang didukung** | Claude Code, Cursor CLI, Codex, OpenCode | Claude Code, Codex | Claude Code, Cursor CLI, Codex, OpenCode |
+| **Agent yang didukung** | Claude Code, Cursor CLI, Codex, OpenCode | Claude Code, Codex | [Claude Code, Cursor CLI, Codex, OpenCode](https://cloudcli.ai/ai-coding-agents) |
 | **File explorer dan Git** | Ya | Ya | Ya |
 | **Konfigurasi MCP** | Disinkronkan dengan `~/.claude` | Dikelola melalui UI | Dikelola melalui UI |
 | **REST API** | Ya | Ya | Ya |
 | **Berbagi dengan tim** | Tidak | Tidak | Ya |
-| **Biaya platform** | Gratis, open source | Gratis, open source | Mulai €7/bulan |
+| **Biaya platform** | Gratis, open source | Gratis, open source | [Mulai €7/bulan](https://cloudcli.ai/pricing) |
 
 > Semua opsi menggunakan langganan AI Anda sendiri (Claude, Cursor, dll.) — CloudCLI menyediakan lingkungan, bukan AI.
 
@@ -177,7 +169,7 @@ CloudCLI memiliki sistem plugin yang memungkinkan Anda menambahkan tab kustom de
 
 **[Template Plugin Starter →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)** — fork repository ini untuk membuat plugin Anda sendiri. Template ini menyertakan contoh yang berfungsi dengan rendering frontend, pembaruan konteks secara langsung, dan komunikasi RPC ke server backend.
 
-**[Dokumentasi Plugin →](https://cloudcli.ai/docs/plugin-overview)** — panduan lengkap untuk API plugin, format manifest, model keamanan, dan lainnya.
+**[Dokumentasi Plugin →](https://cloudcli.ai/docs/plugins/plugin-overview)** — panduan lengkap untuk API plugin, format manifest, model keamanan, dan lainnya.
 
 ---
 ## FAQ

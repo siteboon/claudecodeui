@@ -38,14 +38,6 @@
 <em>タッチ操作に対応したレスポンシブなモバイルデザイン</em>
 </td>
 </tr>
-<tr>
-<td align="center" colspan="2">
-<h3>ソース管理</h3>
-<img src="../public/screenshots/desktop-git.png" alt="ソース管理" width="400">
-<br>
-<em>Source Control タブでエージェントの変更を確認</em>
-</td>
-</tr>
 </table>
 
 
@@ -66,7 +58,7 @@
 
 ### CloudCLI Cloud（推奨）
 
-最速で始める方法 — ローカルのセットアップは不要です。Web、モバイルアプリ、API、またはお気に入りの IDE からアクセスできる、フルマネージドでコンテナ化された開発環境を利用できます。
+最速で始める方法 — ローカルのセットアップは不要です。[Web、モバイルアプリ、API、またはお気に入りの IDE](https://cloudcli.ai/cross-device) からアクセスできる、フルマネージドで[コンテナ化された開発環境](https://cloudcli.ai/cloud-environments)を利用できます。
 
 **[CloudCLI Cloud を始める](https://cloudcli.ai)**
 
@@ -105,24 +97,24 @@ Claude Code、Codex に対応。詳細は[サンドボックスのドキュメ�
 
 ## どちらの選択肢が適していますか？
 
-CloudCLI UI は、CloudCLI Cloud を支えるオープンソースの UI レイヤーです。自分のマシンにセルフホストすることも、フルマネージドのクラウド環境、チーム機能、より深い統合を備えた CloudCLI Cloud を使うこともできます。
+CloudCLI UI は、CloudCLI Cloud を支える[オープンソースの UI レイヤー](https://cloudcli.ai/open-source)です。自分のマシンにセルフホストすることも、フルマネージドのクラウド環境、チーム機能、より深い統合を備えた CloudCLI Cloud を使うこともできます。
 
 | | CloudCLI UI（セルフホスト） | CloudCLI Cloud |
 |---|---|---|
-| **対象ユーザー** | 自分のマシン上でローカルの agent セッションに対してフル UI を使いたい開発者 | クラウド上で動く agents をどこからでも利用したいチーム／開発者 |
-| **アクセス方法** | ブラウザ（`[yourip]:port`） | ブラウザ、任意の IDE、REST API、n8n |
+| **対象ユーザー** | 自分のマシン上でローカルの agent セッションに対してフル UI を使いたい開発者 | クラウド上で動く agents をどこからでも利用したい[チーム](https://cloudcli.ai/teams)／開発者 |
+| **アクセス方法** | ブラウザ（`[yourip]:port`） | ブラウザ、任意の IDE、[REST API、n8n](https://cloudcli.ai/integrations) |
 | **セットアップ** | `npx @cloudcli-ai/cloudcli` | セットアップ不要 |
 | **マシンの稼働継続** | はい | いいえ |
 | **モバイルアクセス** | 同一ネットワーク内の任意のブラウザ | 任意のデバイス（Android アプリもあり） |
 | **利用可能なセッション** | `~/.claude` から全セッションを自動検出 | クラウド環境内の全セッション |
-| **対応エージェント** | Claude Code、Cursor CLI、Codex、OpenCode | Claude Code、Cursor CLI、Codex、OpenCode |
+| **対応エージェント** | Claude Code、Cursor CLI、Codex、OpenCode | [Claude Code、Cursor CLI、Codex、OpenCode](https://cloudcli.ai/ai-coding-agents) |
 | **ファイルエクスプローラとGit** | はい（UI に内蔵） | はい（UI に内蔵） |
 | **MCP設定** | UI で管理し、ローカルの `~/.claude` 設定と同期 | UI で管理 |
 | **IDEアクセス** | ローカル IDE | クラウド環境に接続された任意の IDE |
 | **REST API** | はい | はい |
 | **n8n ノード** | いいえ | はい |
 | **チーム共有** | いいえ | はい |
-| **料金プラン** | 無料（オープンソース） | 月 €7〜 |
+| **料金プラン** | 無料（オープンソース） | [月 €7〜](https://cloudcli.ai/pricing) |
 
 > どちらの選択肢でも、AI のサブスクリプション（Claude、Cursor など）はご自身のものを使用します — CloudCLI が提供するのは環境であり、AI そのものではありません。
 
@@ -163,7 +155,7 @@ CloudCLI にはプラグインシステムがあり、独自のフロントエ�
 
 **[Plugin Starter Template →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)** — このリポジトリを fork して独自プラグインを作れます。フロントエンド描画、ライブコンテキスト更新、バックエンドサーバーへの RPC 通信を含む動作例が入っています。
 
-**[プラグインのドキュメント →](https://cloudcli.ai/docs/plugin-overview)** — プラグイン API、manifest 形式、セキュリティモデルなどの完全ガイド。
+**[プラグインのドキュメント →](https://cloudcli.ai/docs/plugins/plugin-overview)** — プラグイン API、manifest 形式、セキュリティモデルなどの完全ガイド。
 
 ---
 ## FAQ

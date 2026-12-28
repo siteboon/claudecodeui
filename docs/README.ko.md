@@ -38,14 +38,6 @@
 <em>터치 내비게이션이 포함된 반응형 모바일 디자인</em>
 </td>
 </tr>
-<tr>
-<td align="center" colspan="2">
-<h3>소스 제어</h3>
-<img src="../public/screenshots/desktop-git.png" alt="소스 제어" width="400">
-<br>
-<em>Source Control 탭에서 에이전트의 변경 사항 확인</em>
-</td>
-</tr>
 </table>
 
 </div>
@@ -66,7 +58,7 @@
 
 ### CloudCLI Cloud (추천)
 
-가장 빠르게 시작하는 방법 — 로컬 설정 없이도 가능합니다. 웹, 모바일 앱, API 또는 선호하는 IDE에서 이용할 수 있는 완전 관리형 컨테이너화된 개발 환경을 제공합니다.
+가장 빠르게 시작하는 방법 — 로컬 설정 없이도 가능합니다. [웹, 모바일 앱, API 또는 선호하는 IDE](https://cloudcli.ai/cross-device)에서 이용할 수 있는 완전 관리형 [컨테이너화된 개발 환경](https://cloudcli.ai/cloud-environments)을 제공합니다.
 
 **[CloudCLI Cloud 시작하기](https://cloudcli.ai)**
 
@@ -105,24 +97,24 @@ Claude Code, Codex를 지원합니다. 자세한 내용은 [샌드박스 문서]
 
 ## 어느 옵션이 적합한가요?
 
-CloudCLI UI는 CloudCLI Cloud를 구동하는 오픈 소스 UI 계층입니다. 로컬 머신에서 직접 셀프 호스트하거나, CloudCLI Cloud(완전 관리형 클라우드 환경, 팀 기능, 심화 통합 제공)를 사용할 수 있습니다.
+CloudCLI UI는 CloudCLI Cloud를 구동하는 [오픈 소스 UI 계층](https://cloudcli.ai/open-source)입니다. 로컬 머신에서 직접 셀프 호스트하거나, CloudCLI Cloud(완전 관리형 클라우드 환경, 팀 기능, 심화 통합 제공)를 사용할 수 있습니다.
 
 | | CloudCLI UI (셀프 호스트) | CloudCLI Cloud |
 |---|---|---|
-| **적합한 대상** | 로컬 에이전트 세션을 위한 전체 UI가 필요한 개발자 | 어디서든 접근 가능한 클라우드에서 에이전트를 운영하고자 하는 팀 및 개발자 |
-| **접근 방법** | `[yourip]:port`를 통해 브라우저 접속 | 브라우저, IDE, REST API, n8n |
+| **적합한 대상** | 로컬 에이전트 세션을 위한 전체 UI가 필요한 개발자 | 어디서든 접근 가능한 클라우드에서 에이전트를 운영하고자 하는 [팀](https://cloudcli.ai/teams) 및 개발자 |
+| **접근 방법** | `[yourip]:port`를 통해 브라우저 접속 | 브라우저, IDE, [REST API, n8n](https://cloudcli.ai/integrations) |
 | **설정** | `npx @cloudcli-ai/cloudcli` | 설정 불필요 |
 | **기기 유지 필요 여부** | 예 (머신 켜둬야 함) | 아니오 |
 | **모바일 접근** | 네트워크 내 브라우저 | 모든 기기 (Android 앱 제공) |
 | **세션 접근** | `~/.claude`에서 자동 발견 | 클라우드 환경 내 세션 |
-| **지원 에이전트** | Claude Code, Cursor CLI, Codex, OpenCode | Claude Code, Cursor CLI, Codex, OpenCode |
+| **지원 에이전트** | Claude Code, Cursor CLI, Codex, OpenCode | [Claude Code, Cursor CLI, Codex, OpenCode](https://cloudcli.ai/ai-coding-agents) |
 | **파일 탐색기 및 Git** | UI에 통합됨 | UI에 통합됨 |
 | **MCP 구성** | UI에서 관리, 로컬 `~/.claude` 설정과 동기화됨 | UI에서 관리 |
 | **IDE 접근** | 로컬 IDE | 클라우드 환경에 연결된 모든 IDE |
 | **REST API** | 예 | 예 |
 | **n8n 노드** | 아니오 | 예 |
 | **팀 공유** | 아니오 | 예 |
-| **플랫폼 비용** | 무료, 오픈 소스 | 월 €7부터 |
+| **플랫폼 비용** | 무료, 오픈 소스 | [월 €7부터](https://cloudcli.ai/pricing) |
 
 > 둘 다 자체 AI 구독(Claude, Cursor 등)을 그대로 사용합니다 — CloudCLI는 환경만 제공합니다.
 
@@ -163,7 +155,7 @@ CloudCLI는 커스텀 탭과 선택적 Node.js 백엔드가 포함된 플러그�
 
 **[Plugin Starter Template →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)** — 이 저장소를 포크하여 플러그인 구축. 프런트엔드 렌더링, 실시간 컨텍스트 업데이트, RPC 통신 예제 포함.
 
-**[플러그인 문서 →](https://cloudcli.ai/docs/plugin-overview)** — 플러그인 API, 매니페스트 포맷, 보안 모델 등을 설명.
+**[플러그인 문서 →](https://cloudcli.ai/docs/plugins/plugin-overview)** — 플러그인 API, 매니페스트 포맷, 보안 모델 등을 설명.
 
 ---
 
