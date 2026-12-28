@@ -1655,8 +1655,9 @@ export function isReleaseVersion(version: string): boolean {
  * not newer, so callers never act on a guess.
  *
  * Used by the providers module's CLI update service (whether npm has a newer
- * release) and its Codex CLI resolver (whether CloudCLI's bundled Codex is
- * newer than the user's own install).
+ * release), its Codex CLI resolver (whether CloudCLI's bundled Codex is
+ * newer than the user's own install), and the CLI module's `cloudcli update`
+ * check (whether npm has a newer CloudCLI).
  */
 export function isNewerVersion(candidate: string, current: string): boolean {
   const next = RELEASE_VERSION_PATTERN.exec(candidate);
