@@ -27,6 +27,16 @@ test('the Windows-flattened single-line form still splits only at real entries',
   ]);
 });
 
+test('a long flattened block is read without searching it again and again', () => {
+  const open = '(original name: '.repeat(30_000);
+  const many = Array.from({ length: 5_000 }, (_, index) => `${index + 1}. f${index}.png`).join(' ');
+  for (const entries of [`1. ${open} 2. b.png`, many]) {
+    const started = performance.now();
+    parseFilesInputTag(`Look <files_input> ${entries} </files_input>`);
+    assert.ok(performance.now() - started < 1_000);
+  }
+});
+
 test('both flattened blocks keep relative paths and numbers inside names', () => {
   const blocks = [
     { append: appendFilesInputTag, parse: parseFilesInputTag },
@@ -40,6 +50,9 @@ test('both flattened blocks keep relative paths and numbers inside names', () =>
     [{ path: 'C:/a/x.pdf', name: 'Ver 2. ~draft.pdf' }, { path: 'C:/a/y.pdf', name: 'Ver 3. C:/z.pdf' }],
     // The block says there is one file, so its own " 2. " starts nothing.
     [{ path: 'C:/My 2. docs/a.png' }],
+    [{ path: 'C:/My 2. docs/a.png', name: 'a.png' }, { path: 'C:/b.png', name: 'b.png' }],
+    [{ path: 'a.png' }, { path: 'b.png', name: 'Ver 3. b.png' }, { path: 'c.png' }],
+    [{ path: 'C:/line\u2028break.png' }, { path: 'C:/b.png' }],
   ];
   for (const { append, parse } of blocks) {
     for (const files of cases) {

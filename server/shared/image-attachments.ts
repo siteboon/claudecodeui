@@ -250,29 +250,47 @@ export function appendFilesInputTag(prompt: string, files: unknown): string {
 }
 
 // One numbered entry per line in the block the runtime writes.
-const ENTRY_LINE_PATTERN = /^\s*\d+\.\s+(.+?)\s*$/;
-const ORIGINAL_NAME_SUFFIX_PATTERN = /\(original name: ([^)]*)\)\s*$/;
+const ENTRY_LINE_PATTERN = /^\s*\d+\.\s+(\S.*)$/s;
+const ORIGINAL_NAME_START = '(original name: ';
 
 /**
  * Reads the entries of a block whose lines a Windows shim joined into one.
  *
- * Entries are numbered from 1 and the block says how many there are, so the
- * only thing that ends entry N is ` N+1. `, and nothing ends the last one but
- * the block itself. An original name goes up to its closing parenthesis (the
- * writer drops parentheses from names), whatever numbers it holds.
+ * Entries are numbered from 1 and the block says how many there are, so entry
+ * N ends where ` N+1. ` follows, and the last one with the block. An entry with
+ * an original name ends right after its closing parenthesis (the writer drops
+ * parentheses from names), so numbers inside its path or name end nothing.
  */
 function readFlattenedEntries(inner: string): string[] {
   const count = Number(/attached (\d+) (?:image|file)\(s\)/.exec(inner)?.[1] ?? Infinity);
-  const first = /(?:^|\s)1\.\s+/.exec(inner);
+  const first = /(?:^|\s)1\.\s/.exec(inner);
   const entries: string[] = [];
-  let rest = first ? inner.slice(first.index + first[0].length) : '';
-  while (rest.trim()) {
+  let position = first ? first.index + first[0].length : inner.length;
+  // Found once and kept until passed, so a long block is not searched again for each entry.
+  let nameStart = -1;
+  let nameEnd = -1;
+  while (position < inner.length) {
     const next = entries.length + 2;
-    const end = next <= count ? `(?:\\s+${next}\\.\\s+|\\s*$)` : '\\s*$';
-    const match = new RegExp(`^(.+?(?:\\(original name: [^)]*\\))?)${end}`).exec(rest);
-    if (!match) break;
-    entries.push(match[1]);
-    rest = rest.slice(match[0].length);
+    if (next > count) {
+      entries.push(inner.slice(position).trim());
+      break;
+    }
+    if (nameStart < position) {
+      nameStart = inner.indexOf(ORIGINAL_NAME_START, position);
+      if (nameStart < 0) nameStart = inner.length;
+      nameEnd = inner.indexOf(')', nameStart);
+    }
+    const boundary = new RegExp(`\\s${next}\\.\\s`, 'g');
+    // The next name can belong to a later entry; it is this one's only if the
+    // next number follows it.
+    boundary.lastIndex = nameEnd < 0 ? position : nameEnd + 1;
+    let end = nameEnd < 0 ? null : boundary.exec(inner);
+    if (!end || inner.slice(nameEnd + 1, end.index).trim()) {
+      boundary.lastIndex = position;
+      end = boundary.exec(inner);
+    }
+    entries.push(inner.slice(position, end?.index).trim());
+    position = end ? end.index + end[0].length : inner.length;
   }
   return entries;
 }
@@ -291,10 +309,11 @@ function parseNumberedImageEntries(inner: string): ParsedImageAttachment[] {
     let entryText = entry.trim();
     let name: string | undefined;
 
-    const nameMatch = ORIGINAL_NAME_SUFFIX_PATTERN.exec(entryText);
-    if (nameMatch) {
-      name = nameMatch[1].trim() || undefined;
-      entryText = entryText.slice(0, nameMatch.index).trim();
+    // The name holds no parentheses, so its suffix is the last one there is.
+    const nameStart = entryText.endsWith(')') ? entryText.lastIndexOf(ORIGINAL_NAME_START) : -1;
+    if (nameStart >= 0 && entryText.indexOf(')', nameStart) === entryText.length - 1) {
+      name = entryText.slice(nameStart + ORIGINAL_NAME_START.length, -1).trim() || undefined;
+      entryText = entryText.slice(0, nameStart).trim();
     }
 
     if (entryText) {
