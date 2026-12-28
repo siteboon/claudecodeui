@@ -183,3 +183,22 @@ test('looking at another session does not fold the run that goes on in the first
   view.rerender(transcript({ chatMessages: nextRun, processingSessions: running('session-1') }));
   assert.equal(foldedGroups(view.container), 3);
 });
+
+test('an opened group stays open when older history adds steps to it', { timeout: 30_000 }, async () => {
+  const page = [tool('Read'), tool('Edit'), tool('Bash'), text('Fixed.')];
+  const earlier = [
+    { ...user('Fix the bug.'), timestamp: '2025-12-31T23:59:00.000Z' },
+    { ...text('Looking.'), timestamp: '2025-12-31T23:59:01.000Z' },
+  ];
+  const view = render(pane(page, false));
+  const group = () => view.container.querySelector<HTMLDetailsElement>('details.chat-message');
+  const opened = group();
+  assert.ok(opened);
+  opened.open = true;
+  await waitFor(() => assert.equal(opened.querySelectorAll('[data-activity-anchor]').length, 0));
+
+  view.rerender(pane([...earlier, ...page], false));
+  assert.ok(group() === opened, 'the group must not be mounted anew');
+  assert.equal(opened.open, true);
+  assert.ok(opened.textContent?.includes('Looking.'));
+});

@@ -380,7 +380,9 @@ function ChatMessagesPane({
                 prevMessage = item[item.length - 1];
                 return (
                   <ChatActivityGroup
-                    key={`activity-${selectedSession?.id || currentSessionId}-${getMessageKey(item[0])}`}
+                    // Named after its last step: older history, or the window
+                    // moving on, changes which step comes first.
+                    key={`activity-${selectedSession?.id || currentSessionId}-${getMessageKey(item[item.length - 1])}`}
                     steps={item}
                     onToggled={onActivityToggled}
                     renderSteps={() => item.map((step, stepIndex) =>
