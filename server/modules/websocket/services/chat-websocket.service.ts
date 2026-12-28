@@ -337,6 +337,9 @@ async function dispatchRun(
     sessionId,
     cwd: clientOptions.cwd ?? session.project_path ?? undefined,
     projectPath: session.project_path ?? clientOptions.projectPath,
+    // A chat shows a reply while it is written. The runtime's other callers
+    // (/api/agent, commit messages) read finished messages and do not ask.
+    streamsText: true,
   };
 
   let failure: string | null = null;

@@ -568,6 +568,13 @@ export type NormalizedMessage = {
    */
   transcriptAnchorId?: string;
   /**
+   * On a finished assistant `text`: it is the whole of what the `stream_delta`
+   * frames before it showed, and takes the place of the streamed row.
+   */
+  replacesStreamedText?: boolean;
+  /** On a `stream_delta`: the message was begun again, so the text streamed of it so far is void. */
+  restartsStreamedText?: boolean;
+  /**
    * Set only on the client-side optimistic echo of an edited message, naming
    * the anchor that echo replaces. Never sent by the backend.
    *

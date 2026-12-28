@@ -311,3 +311,25 @@ test('startRun rejects a second concurrent run for the same session', async () =
     assert.ok(third);
   });
 });
+
+test('a replay brings a finished message once, without the pieces it was streamed in', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('app-run-stream', 'claude', '/workspace/demo');
+    const run = chatRunRegistry.startRun({
+      appSessionId: 'app-run-stream', provider: 'claude', providerSessionId: null, connection: new FakeConnection(), userId: 'user-1',
+    });
+    assert.ok(run);
+    const send = (fields: Record<string, unknown>) => run.writer.send({ provider: 'claude', sessionId: 'native', ...fields } as never);
+
+    send({ kind: 'stream_delta', content: 'Let me ' });
+    send({ kind: 'stream_delta', content: 'check.' });
+    send({ kind: 'text', role: 'assistant', content: 'Let me check.', replacesStreamedText: true });
+    send({ kind: 'stream_delta', content: 'Still being ' });
+
+    const replayed = (afterSeq: number) => chatRunRegistry.replayEvents('app-run-stream', afterSeq).map((event) => `${event.seq} ${event.kind} ${event.content}`);
+    // The message being written has only its pieces so far, so those stay.
+    assert.deepEqual(replayed(0), ['3 text Let me check.', '4 stream_delta Still being ']);
+    // A client that left in the middle of the first message gets it whole.
+    assert.deepEqual(replayed(1), ['3 text Let me check.', '4 stream_delta Still being ']);
+  });
+});

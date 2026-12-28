@@ -110,6 +110,32 @@ describe('streamed message boundaries', () => {
     ]);
   });
 
+  it('puts the finished message in place of its streamed text', () => {
+    const { dispatch, rows } = renderChat();
+
+    dispatch(event({ kind: 'stream_delta', content: 'Let me check ' }));
+    assert.deepEqual(rows(), ['stream_delta:Let me check '], 'the text shows while it is written');
+
+    // The rest never streamed: the connection was away while it was written.
+    dispatch(event({ kind: 'text', role: 'assistant', content: 'Let me check the file.', replacesStreamedText: true }));
+    dispatch(event({ kind: 'tool_use', toolName: 'Read', toolId: 'call-1' }));
+    dispatch(event({ kind: 'stream_delta', content: 'Found it.' }));
+    dispatch(event({ kind: 'text', role: 'assistant', content: 'Found it.', replacesStreamedText: true }));
+    dispatch(event({ kind: 'complete', success: true }));
+
+    assert.deepEqual(rows(), ['text:Let me check the file.', 'tool_use:Read', 'text:Found it.']);
+  });
+
+  it('starts the text over when the provider begins the message again', () => {
+    const { dispatch, rows } = renderChat();
+
+    dispatch(event({ kind: 'stream_delta', content: 'The answer i' }));
+    dispatch(event({ kind: 'stream_delta', content: 'It is ', restartsStreamedText: true }));
+    dispatch(event({ kind: 'stream_delta', content: 'four.' }));
+
+    assert.deepEqual(rows(), ['stream_delta:It is four.']);
+  });
+
   it('keeps each live session\'s text in its own row', () => {
     const { dispatch, rows } = renderChat();
 

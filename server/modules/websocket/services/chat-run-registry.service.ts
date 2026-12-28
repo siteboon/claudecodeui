@@ -106,6 +106,9 @@ function evictRunLater(run: ChatRun): void {
  * 2. Assign the next `seq` so clients can detect/replay gaps.
  * 3. Buffer the event for `chat.subscribe` replay.
  * 4. Flip the run to `completed` when the terminal `complete` event passes by.
+ * 5. Forget the streamed pieces of a message once the message itself is in the
+ *    log. A replay then brings each finished message once, and the pieces of a
+ *    long reply do not push older events out of the bounded buffer.
  */
 function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): NormalizedMessage | null {
   // Exactly-one-complete contract: when a run is aborted the chat handler
@@ -134,6 +137,9 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
     notifyRunSettled(run.appSessionId);
   }
 
+  if (message.replacesStreamedText) {
+    run.events = run.events.filter((event) => event.kind !== 'stream_delta');
+  }
   run.events.push(outbound);
   if (run.events.length > MAX_BUFFERED_EVENTS_PER_RUN) {
     run.events.splice(0, run.events.length - MAX_BUFFERED_EVENTS_PER_RUN);

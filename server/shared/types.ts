@@ -602,6 +602,18 @@ export type NormalizedMessage = {
    * has to survive a reload — never a value this app synthesized.
    */
   transcriptAnchorId?: string;
+  /**
+   * On a finished assistant `text`: this is the whole of what the preceding
+   * `stream_delta` events showed as it was written, so it takes their place
+   * instead of following them. Set by a runtime that sends a message both
+   * ways (today: Claude); a provider that only streams never sets it.
+   */
+  replacesStreamedText?: boolean;
+  /**
+   * On a `stream_delta`: the provider began the message again after a broken
+   * attempt, so what was streamed of it so far is void and this text starts it.
+   */
+  restartsStreamedText?: boolean;
   sessionId: string;
   timestamp: string;
   provider: LLMProvider;
