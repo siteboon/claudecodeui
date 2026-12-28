@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { createRef } from 'react';
-import { render } from '@testing-library/react';
+import { fireEvent, render, waitFor } from '@testing-library/react';
 import { test, vi } from 'vitest';
 
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
@@ -51,6 +51,7 @@ const assistantRow = (index: number): ChatMessage => ({
 function buildHistory(): ChatMessage[] {
   const rows: ChatMessage[] = [];
   for (let index = 0; index < TOOL_GROUP_COUNT; index += 1) {
+    rows.push({ ...assistantRow(index), type: 'user', content: `Review batch ${index}.` });
     for (let call = 0; call < TOOL_RUN_LENGTH; call += 1) {
       rows.push(toolRow(index, call));
     }
@@ -143,4 +144,23 @@ test('a stream tick re-renders the growing row, not the collapsed tool groups ab
     [1, 1, 1],
     `only the streaming row may re-render per flush; got ${JSON.stringify(perFlush)}`,
   );
+});
+
+test('an activity disclosure keeps progress out of the transcript until opened and stays open as the reply streams', async () => {
+  const progress = assistantRow(0);
+  const read = toolRow(0, 0);
+  const answer = { ...assistantRow(1), content: 'Here are the results.' };
+  const view = render(pane([progress, read, answer]));
+  const toggle = view.container.querySelector('details > summary');
+  assert.ok(toggle);
+  assert.ok(view.queryByText(answer.content));
+  assert.ok(!view.queryByText(progress.content!));
+  fireEvent.click(toggle);
+  await waitFor(() => assert.ok(view.queryByText(progress.content!)));
+
+  view.rerender(pane([progress, read, { ...answer, content: 'Here are all the results.' }]));
+  assert.ok(view.queryByText(progress.content!));
+  fireEvent.click(toggle);
+  await waitFor(() => assert.ok(!view.queryByText(progress.content!)));
+  assert.ok(view.queryByText('Here are all the results.'));
 });

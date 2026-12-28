@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 
 import { test } from 'vitest';
 
-import { groupConsecutiveTools, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
-import type { ChatMessage } from '@/shared/types';
+import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
+import { findLiveTurnStart, groupConsecutiveTools, groupTranscriptActivity, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
+import type { ChatMessage, NormalizedMessage } from '@/shared/types';
 
 /**
  * The collapsed group's summary line is built here rather than in
@@ -33,6 +34,50 @@ const thinkingMessage = (): ChatMessage => ({
   content: 'deliberating',
   timestamp: '2024-01-01T00:00:00.000Z',
   isThinking: true,
+});
+
+test('mixed tool calls, thinking and narration fold together while every part of the last reply stays visible', () => {
+  const progress = textMessage('Reading the implementation.');
+  const read = toolMessage('Read', {});
+  const thought = thinkingMessage();
+  const edit = toolMessage('Edit', {});
+  const first = textMessage('Implemented the change.');
+  const second = textMessage('The tests passed.');
+  const transcript = [progress, read, thought, edit, first, second];
+
+  assert.deepEqual(groupTranscriptActivity(transcript, true), [[progress, read, thought, edit], first, second]);
+  assert.deepEqual(groupTranscriptActivity(transcript, false), [[progress, read, edit], first, second]);
+  assert.deepEqual(groupTranscriptActivity([first, second], true), [first, second]);
+  assert.deepEqual(groupTranscriptActivity([thought], false), []);
+});
+
+test('keeps the latest update visible while tools run, including when no further reply arrives', () => {
+  const first = textMessage('Checking the code.');
+  const read = toolMessage('Read', {});
+  const latest = textMessage('The change is in place.');
+  const bash = toolMessage('Bash', {});
+  assert.deepEqual(groupTranscriptActivity([first, read, latest, bash], true), [[first, read], latest, bash]);
+});
+
+test('new turns, errors, questions and background cards split activity into independent sections', () => {
+  const read = toolMessage('Read', {});
+  const bash = toolMessage('Bash', {});
+  const answer = textMessage('Result.');
+  const boundaries = [
+    { ...answer, type: 'user' },
+    { ...answer, type: 'error' },
+    { ...bash, toolResult: { isError: true, content: 'Permission denied' } },
+    { ...bash, toolStatus: 'failed' },
+    toolMessage('AskUserQuestion', {}),
+    toolMessage('ExitPlanMode', {}),
+    { ...read, isSubagentContainer: true },
+    { ...answer, contextCleared: true },
+    { ...answer, sideQuestion: { sessionId: 's', sideQuestionId: 'q', status: 'done' as const } },
+  ];
+  for (const boundary of boundaries) {
+    assert.deepEqual(groupTranscriptActivity([read, bash, boundary, read, bash, answer], true),
+      [[read, bash], boundary, [read, bash], answer]);
+  }
 });
 
 test('a run of same-tool calls is grouped and carries a precomputed preview', () => {
@@ -272,4 +317,108 @@ test('a run that grew, changed rows, or changed showThinking is rebuilt', () => 
   const [rehidden] = groupConsecutiveTools([first, thinkingMessage(), second], false);
   assert.ok(isToolGroupItem(rehidden));
   assert.notEqual(rehidden, initial);
+});
+
+const prompt = (content: string): ChatMessage => ({ type: 'user', content, timestamp: '2024-01-01T00:00:00.000Z' });
+
+/** A finished turn, a new prompt, and the activity streaming in after it. */
+function runningTranscript() {
+  const earlierPrompt = prompt('Fix the bug.');
+  const earlierSteps = [textMessage('Looking.'), toolMessage('Read', {}), toolMessage('Edit', {})];
+  const earlierReply = textMessage('Fixed.');
+  const currentPrompt = prompt('Now add a test.');
+  const progress = textMessage('Adding it.');
+  const steps = [thinkingMessage(), toolMessage('Read', {}), toolMessage('Read', {}), toolMessage('Bash', {})];
+  const finished = [earlierPrompt, earlierSteps, earlierReply, currentPrompt];
+  return { finished, currentPrompt, progress, steps, transcript: [earlierPrompt, ...earlierSteps, earlierReply, currentPrompt, progress, ...steps] };
+}
+
+test('the run in progress shows every step as it streams and folds once it completes', () => {
+  const { finished, currentPrompt, progress, steps, transcript } = runningTranscript();
+
+  const start = findLiveTurnStart(transcript, 0);
+  assert.equal(start, transcript.indexOf(currentPrompt) + 1);
+  const live = groupTranscriptActivity(transcript, true, start);
+  // Earlier turns fold as usual; the running one renders as before this
+  // feature: every row in view, only the same-tool run merged.
+  assert.deepEqual(live.slice(0, 4), finished);
+  assert.deepEqual(live.slice(4), groupConsecutiveTools([progress, ...steps], true));
+  assert.equal(live.length, 8);
+
+  // Completed with a reply: the whole turn folds behind it.
+  const reply = textMessage('Added the test.');
+  assert.deepEqual(groupTranscriptActivity([...transcript, reply], true).slice(4), [[progress, ...steps], reply]);
+});
+
+test('a stopped last turn keeps what it was doing in view until the next prompt', () => {
+  const { progress, steps, transcript } = runningTranscript();
+  // Stopped mid-run: no reply after the steps, so they stay as they streamed.
+  assert.deepEqual(groupTranscriptActivity(transcript, true).slice(4), [progress, ...groupConsecutiveTools(steps, true)]);
+  // Once something else is asked, the stopped turn is history and folds.
+  const next = prompt('Try again.');
+  assert.deepEqual(groupTranscriptActivity([...transcript, next], true).slice(4), [progress, steps, next]);
+});
+
+test('a last turn that ends in an error or a failed call keeps the steps that led to it in view', () => {
+  const { progress, steps, transcript } = runningTranscript();
+  const error: ChatMessage = { ...textMessage('The connection was lost.'), type: 'error' };
+  const failedCall = { ...toolMessage('Bash', {}), toolResult: { isError: true, content: 'Exit code 1' } };
+  const aside: ChatMessage = { ...prompt('What happened?'), sideQuestion: { sideQuestionId: 'q', sessionId: 's', status: 'done' } };
+  const answer: ChatMessage = { ...textMessage('It lost the connection.'), sideQuestion: aside.sideQuestion };
+  for (const ending of [[error], [failedCall], [failedCall, error], [error, aside, answer]]) {
+    assert.deepEqual(groupTranscriptActivity([...transcript, ...ending], true).slice(4),
+      [progress, ...groupConsecutiveTools([...steps, ...ending], true)]);
+    // The next prompt makes it history.
+    const next = prompt('Try again.');
+    assert.deepEqual(groupTranscriptActivity([...transcript, ...ending, next], true).slice(4), [progress, steps, ...ending, next]);
+  }
+});
+
+const at = (minute: number, message: ChatMessage): ChatMessage =>
+  ({ ...message, timestamp: new Date(Date.UTC(2026, 0, 1, 10, minute)).toISOString() });
+const minute = (value: number) => Date.UTC(2026, 0, 1, 10, value);
+
+test('a run starts after the prompt that began it, not after what was sent while it ran', () => {
+  const steered = [
+    at(0, prompt('Fix the bug.')), at(1, textMessage('Fixed.')),
+    at(5, prompt('Now add a test.')), at(6, toolMessage('Read', {})),
+    at(7, { ...prompt('Also cover the empty case.'), isSteered: true }), at(8, toolMessage('Edit', {})),
+    at(9, { ...prompt('Quick question?'), sideQuestion: { sideQuestionId: 'q', sessionId: 's', status: 'done' } }),
+    at(10, { ...prompt('Task finished.'), isTaskNotification: true }), at(11, toolMessage('Bash', {})),
+  ];
+  assert.equal(findLiveTurnStart(steered, minute(5)), 3);
+  // A session worked on in a terminal reports when the CLI was started, which can be many turns ago.
+  assert.equal(findLiveTurnStart(steered, minute(-60)), 3);
+  // The prompt is on a page that is not loaded: all there is belongs to the run.
+  assert.equal(findLiveTurnStart(steered.slice(3), minute(5)), 0);
+  assert.equal(findLiveTurnStart([], minute(5)), 0);
+});
+
+test('a run whose prompt never reached this transcript starts after the turn before it', () => {
+  const finished = [at(0, prompt('Fix the bug.')), at(1, toolMessage('Read', {})), at(2, toolMessage('Edit', {})), at(3, textMessage('Fixed.'))];
+  assert.equal(findLiveTurnStart(finished, minute(5)), 4);
+  assert.equal(findLiveTurnStart([...finished, at(6, toolMessage('Read', {})), at(7, toolMessage('Bash', {}))], minute(5)), 4);
+});
+
+test('a message steered into a turn is told apart from a prompt', () => {
+  const row = (id: string, message: Partial<NormalizedMessage>): NormalizedMessage =>
+    ({ id, sessionId: 's', provider: 'claude', timestamp: '2026-01-01T10:00:00.000Z', kind: 'text', role: 'user', ...message } as NormalizedMessage);
+  const rows = normalizedToChatMessages([row('1', { content: 'Add a test.' }), row('2', { content: 'Also the empty case.', steered: true })]);
+  assert.deepEqual(rows.map((message) => Boolean(message.isSteered)), [false, true]);
+});
+
+test('what a background task returned stays out of the activity group that follows it', () => {
+  const report = '<task-notification><task-id>t1</task-id><status>completed</status><summary>Agent "review" completed</summary><result>Two problems found.</result></task-notification>';
+  const row = (id: string, message: Partial<NormalizedMessage>): NormalizedMessage =>
+    ({ id, sessionId: 's', provider: 'claude', timestamp: '2026-01-01T10:00:00.000Z', ...message } as NormalizedMessage);
+  const rows = normalizedToChatMessages([
+    row('1', { kind: 'text', role: 'user', content: report }),
+    row('2', { kind: 'tool_use', toolName: 'Read', toolId: 'r', toolInput: {} }),
+    row('3', { kind: 'thinking', content: 'Check both.' }),
+    row('4', { kind: 'text', role: 'assistant', content: 'Fixed both.' }),
+  ]);
+  assert.equal(rows.length, 5);
+  const [summary, result, read, thinking, reply] = rows;
+  assert.equal(result.content, 'Two problems found.');
+  assert.deepEqual(groupTranscriptActivity(rows, true), [summary, result, [read, thinking], reply]);
 });

@@ -127,8 +127,9 @@ function appendCompactionRow(
   const content = msg.content || '';
   const text = content.trim();
 
-  // The second copy of a summary already folded into a row above.
-  if (text && state.foldedSummaries.has(text)) {
+  // The second copy of a summary already folded into a row above. A user who
+  // pastes the same text is not one.
+  if (text && msg.role !== 'user' && state.foldedSummaries.has(text)) {
     return true;
   }
 
@@ -446,6 +447,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
                 type: 'assistant',
                 content: formatUsageLimitText(taskNotif.result),
                 timestamp: msg.timestamp,
+                isTaskNotificationResult: true,
                 ...sharedMetadata,
               });
             }
@@ -454,6 +456,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
               type: 'user',
               content,
               timestamp: msg.timestamp,
+              isSteered: msg.steered,
               images,
               files,
               ...sharedMetadata,

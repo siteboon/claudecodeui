@@ -23,3 +23,21 @@ test('subagent tool traffic is kept', () => {
     false,
   );
 });
+
+test('the summary of a compacted subagent is suppressed', () => {
+  // Written for the subagent, not by it: its timeline is what it said and did.
+  assert.equal(
+    isSubagentPromptEcho({
+      kind: 'text', role: 'assistant', isCompactSummary: true, parentToolUseId: 'toolu_1', content: 'Summary',
+    }),
+    true,
+  );
+  assert.equal(
+    isSubagentPromptEcho({ kind: 'text', role: 'assistant', isCompactSummary: true, content: 'Summary' }),
+    false,
+  );
+  assert.equal(
+    isSubagentPromptEcho({ kind: 'text', role: 'assistant', parentToolUseId: 'toolu_1', content: 'Found it' }),
+    false,
+  );
+});

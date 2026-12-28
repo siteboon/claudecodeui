@@ -172,6 +172,7 @@ test('a steered message is written into the running turn and shown when Claude r
     assert.equal(shown[0].id, STEER_ID, 'carries the id the transcript stores it under');
     assert.equal(shown[0].content, 'skip the rest');
     assert.equal(shown[0].transcriptAnchorId, undefined, 'a mid-turn message is no edit anchor');
+    assert.equal(shown[0].steered, true, 'tells the client it starts no turn');
 
     script.emit(result());
     await settle();
@@ -247,6 +248,12 @@ test('history shows a message read mid-turn as the user\'s, under the id it was 
   assert.equal(messages[0].content, 'skip the rest');
   assert.equal(messages[0].id, STEER_ID, 'matches the live echo, so the two reconcile');
   assert.equal(messages[0].transcriptAnchorId, undefined);
+  assert.equal(messages[0].steered, true);
+
+  const [prompt] = sessions.normalizeMessage({
+    type: 'user', uuid: row.uuid, timestamp: row.timestamp, message: { role: 'user', content: 'run four commands' },
+  }, SESSION_ID);
+  assert.equal(prompt.steered, undefined, 'a prompt of its own starts a turn');
 });
 
 test('history leaves the CLI\'s own queued notes out', () => {

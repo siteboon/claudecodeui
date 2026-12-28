@@ -215,6 +215,8 @@ export type SessionActivity = {
    * For background-only work it is the earliest task's start.
    */
   startedAt: number;
+  /** Set while `startedAt` is this browser's own reading; a subscribe ack or the running-sessions poll replaces it with the server's. */
+  isStartEstimated?: boolean;
   /**
    * Set when no response is being produced and only background tasks keep
    * the session busy. The composer stays usable: the CLI accepts a new turn
@@ -231,7 +233,8 @@ export type SessionActivityMap = ReadonlyMap<string, SessionActivity>;
 /** Marks a session as producing a response; call it as soon as a send is dispatched so the UI reacts immediately. */
 export type MarkSessionProcessing = (
   sessionId?: string | null,
-  activity?: { statusText?: string | null; canInterrupt?: boolean },
+  /** `startedAt` is the server's own record of when the run began, where the caller has it. */
+  activity?: { statusText?: string | null; canInterrupt?: boolean; startedAt?: number },
 ) => void;
 
 /** Marks a session's response as finished; `ifStartedBefore` lets a late acknowledgement clear only a stale run. Leaves background-only work alone, which it says nothing about. */
@@ -388,6 +391,8 @@ export type ChatMessage = {
    * Claude; it is the anchor "edit this message" and "fork from here" send back.
    */
   transcriptAnchorId?: string;
+  /** Set on a user message that was sent into a running turn (steering): part of that turn, not the start of one. */
+  isSteered?: boolean;
   /**
    * Set on the optimistic echo of a message being sent as a replacement for an
    * already-sent one, naming the anchor it replaces. Local to this client.
@@ -431,6 +436,8 @@ export type ChatMessage = {
   /** Set on the row that stands for a background task's completion report, with the status it reported. */
   isTaskNotification?: boolean;
   taskNotificationStatus?: string;
+  /** Set on the row below a completion report that holds what the task returned. It draws as an ordinary reply but belongs to the report. */
+  isTaskNotificationResult?: boolean;
   /** Stored memory this reply drew on, shown as a footnote beneath it. */
   memoryCitations?: MemoryCitation[];
   /** Lifecycle the provider reported for this tool call, when it reports one; otherwise the status is inferred from whether a result has arrived. */
@@ -567,6 +574,8 @@ export type NormalizedMessage = {
    * anchor for "edit this message" and "fork from here".
    */
   transcriptAnchorId?: string;
+  /** Set by the backend on a user message that was sent into a running turn (steering) and read there. */
+  steered?: boolean;
   /**
    * Set only on the client-side optimistic echo of an edited message, naming
    * the anchor that echo replaces. Never sent by the backend.

@@ -1,5 +1,6 @@
 import type { ChatMessage, ToolGroupItem } from '@/shared/types';
 import { getToolConfig } from '@/modules/chat/tools/configs/toolConfigs';
+import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
 
 export const TOOL_GROUP_THRESHOLD = 2;
 
@@ -166,5 +167,112 @@ export function groupConsecutiveTools(
     index = nextIndex;
   }
 
+  return items;
+}
+
+// These cards carry decisions or independently changing status. They stay in
+// the main conversation and also end the surrounding run of progress updates.
+const STANDALONE_TOOLS = new Set(['AskUserQuestion', MCP_ELICITATION_TOOL_NAME, 'ExitPlanMode', 'exit_plan_mode', 'Workflow']);
+
+function isActivityBoundary(message: ChatMessage): boolean {
+  return (message.type !== 'assistant' && !message.isToolUse)
+    || Boolean(message.sideQuestion || message.isTaskNotification || message.isTaskNotificationResult
+      || message.isSubagentContainer
+      || message.taskStatus || message.compact || message.contextCleared || message.isCompactSummary
+      || message.isLocalCommand || message.isLocalCommandStdout || message.commandName
+      || message.toolResult?.isError || message.toolStatus === 'failed'
+      || (message.toolName && STANDALONE_TOOLS.has(message.toolName)));
+}
+
+/** A prompt that starts a turn: not one steered into a running turn, nor a side question or a task report. */
+function startsTurn(message: ChatMessage): boolean {
+  return message.type === 'user' && !message.isSteered && !message.sideQuestion && !message.isTaskNotification;
+}
+
+/** Prose the agent wrote as part of a turn: a progress note or, when it is the latest, the reply. */
+function isProse(message: ChatMessage): boolean {
+  return !message.isToolUse && !message.isThinking && !isActivityBoundary(message);
+}
+
+/**
+ * The index of the first row of the run in progress: the one after the prompt
+ * that started it. `runStartedAt` is on the server's clock, like the rows.
+ *
+ * That prompt can be missing. A message the server sent from the queue, or one
+ * sent from another tab, is not echoed while its run streams, so the last
+ * prompt here may belong to an earlier turn. The rows of that turn are older
+ * than the run and are skipped.
+ */
+export function findLiveTurnStart(messages: ChatMessage[], runStartedAt: number): number {
+  let start = messages.length;
+  while (start > 0 && !startsTurn(messages[start - 1])) start -= 1;
+  while (start < messages.length && new Date(messages[start].timestamp).getTime() < runStartedAt) start += 1;
+  return start;
+}
+
+/**
+ * Compacts the on-screen transcript. Providers don't always mark final text:
+ * retain the latest contiguous reply in each run, including when tools follow
+ * it. Earlier prose separated from it by tools or reasoning is progress.
+ * An array is a mixed activity group; opening it shows the individual steps.
+ *
+ * Rows from `unfoldedFrom` on (see `useUnfoldedStart`) are left as they always
+ * were, only same-tool runs grouped, so the steps of the run in progress stay
+ * in view as they stream. So are the rows after the last reply of the last
+ * turn: a turn that was stopped or failed ends in what it was doing, which
+ * stays in view until the next prompt.
+ */
+export function groupTranscriptActivity(
+  messages: ChatMessage[],
+  showThinking: boolean,
+  unfoldedFrom: number = messages.length,
+): (MessageListItem | ChatMessage[])[] {
+  let foldedEnd = unfoldedFrom;
+  while (foldedEnd > 0 && !startsTurn(messages[foldedEnd - 1]) && !isProse(messages[foldedEnd - 1])) foldedEnd -= 1;
+
+  const items: (MessageListItem | ChatMessage[])[] = [];
+  let run: ChatMessage[] = [];
+  let replyStart = 0;
+  let replyEnd = 0;
+
+  function appendActivity(steps: ChatMessage[]) {
+    if (!steps.length) return;
+    // A single row or an existing same-tool group already takes just one row.
+    const first = steps[0];
+    if (steps.length === 1) {
+      items.push(first);
+    } else if (steps.every((step): step is ChatMessage & { toolName: string } =>
+      isGroupableToolMessage(step) && step.toolName === first.toolName)) {
+      items.push(getToolGroup(steps, showThinking));
+    } else {
+      items.push(steps);
+    }
+  }
+
+  function flush() {
+    appendActivity(run.slice(0, replyStart));
+    for (let i = replyStart; i < replyEnd; i++) items.push(run[i]);
+    appendActivity(run.slice(replyEnd));
+    run = [];
+    replyStart = 0;
+    replyEnd = 0;
+  }
+
+  for (const message of messages.slice(0, foldedEnd)) {
+    if (rendersNothing(message, showThinking)) continue;
+    if (isActivityBoundary(message)) {
+      flush();
+      items.push(message);
+      continue;
+    }
+    if (isProse(message)) {
+      if (replyEnd !== run.length) replyStart = run.length;
+      replyEnd = run.length + 1;
+    }
+    run.push(message);
+  }
+  flush();
+  const unfolded = messages.slice(foldedEnd).filter((message) => !rendersNothing(message, showThinking));
+  items.push(...groupConsecutiveTools(unfolded, showThinking));
   return items;
 }

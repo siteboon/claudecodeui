@@ -81,12 +81,23 @@ function createContainer(initialScrollHeight: number, clientHeight: number) {
     element.dispatchEvent(new Event('scroll'));
   };
 
+  /**
+   * Something below the top of the view opens or closes: the height changes and
+   * the view stays put, without a scroll event. Only a view left past the new
+   * end is moved back to it.
+   */
+  const resizeBelow = (by: number) => {
+    scrollHeight += by;
+    scrollTop = Math.min(scrollTop, scrollHeight - clientHeight);
+  };
+
   return {
     element: element as HTMLDivElement,
     writes,
     get scrollHeight() { return scrollHeight; },
     userScrollTo,
     layoutShift,
+    resizeBelow,
   };
 }
 
@@ -480,6 +491,86 @@ describe('following a row that grows in place', () => {
     assert.equal(session.result.current.isUserScrolledUp, false);
   });
 
+  it('leaves the view on an activity group opened while a reply streams in', async () => {
+    const { container, result, stream } = await openStreamingSession();
+
+    act(() => {
+      container.resizeBelow(600);
+      result.current.handleActivityToggled(true);
+    });
+    stream('The first words, and more');
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    assert.deepEqual(container.writes, [], 'the opened rows must not be scrolled away');
+    assert.equal(result.current.isUserScrolledUp, true);
+
+    // Closed again: back on the bottom edge, so the reply is followed again.
+    act(() => {
+      container.resizeBelow(-600);
+      result.current.handleActivityToggled(false);
+    });
+    assert.equal(result.current.isUserScrolledUp, false);
+    container.writes.length = 0;
+    stream('The first words, and more, and more again');
+    expect(container.writes).toContain(container.scrollHeight);
+  });
+
+  it('leaves the view on an activity group opened while a session is still scrolling to its end', async () => {
+    // The writer the other tests silence is the one under test here.
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, [buildMessage(0, '2026-01-01T00:00:00.000Z')]]]);
+    const store = createStore(messages);
+    const { result, rerender } = await renderChatSessionState({ session: { id: SESSION_A } as ProjectSession, store });
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    messages.set(SESSION_A, [buildMessage(0, '2026-01-01T00:00:00.000Z'), buildMessage(1, '2026-01-01T00:00:01.000Z')]);
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession });
+    });
+    container.writes.length = 0;
+    act(() => {
+      frames.shift()?.(0);
+    });
+    assert.deepEqual(container.writes, [5000], 'the session is being held to its end');
+    container.writes.length = 0;
+
+    act(() => {
+      container.resizeBelow(600);
+      result.current.handleActivityToggled(true);
+    });
+    act(() => {
+      while (frames.length > 0) frames.shift()?.(0);
+      vi.advanceTimersByTime(400);
+    });
+    assert.deepEqual(container.writes, [], 'the opened rows must not be scrolled away');
+  });
+
+  it('keeps following when an opened activity group leaves the bottom in view', async () => {
+    const { container, result, stream } = await openStreamingSession();
+
+    act(() => {
+      result.current.handleActivityToggled(true);
+    });
+    assert.equal(result.current.isUserScrolledUp, false);
+    stream('The first words, and more');
+    expect(container.writes).toContain(container.scrollHeight);
+  });
+
+  it('does not resume the following when a group is closed away from the bottom', async () => {
+    const { container, result } = await openStreamingSession();
+
+    await act(async () => {
+      container.userScrollTo(2000);
+    });
+    act(() => {
+      container.resizeBelow(-300);
+      result.current.handleActivityToggled(false);
+    });
+    assert.equal(result.current.isUserScrolledUp, true);
+  });
+
   it('follows again once the reader scrolls back down to the bottom', async () => {
     const { container, result, stream } = await openStreamingSession();
 
@@ -551,12 +642,56 @@ describe('search jump ownership', () => {
       'and must not flash the search highlight on one of its rows',
     );
   });
+
+  it.each(['loads', 'fails'])('ends when the next session is opened before the transcript to search in %s', async (outcome) => {
+    const messages = new Map<string, NormalizedMessage[]>([
+      [SESSION_A, [buildMessage(0, '2026-01-01T00:00:00.000Z')]],
+      [SESSION_B, [buildMessage(0, '2026-01-01T00:00:05.000Z')]],
+    ]);
+    const store = createStore(messages);
+    let settleSearchLoad: () => void = () => undefined;
+    store.fetchFromServer.mockImplementation(((sessionId: string, options?: { limit: number | null }) => (options?.limit === null
+      ? new Promise((resolve, reject) => {
+        settleSearchLoad = () => (outcome === 'loads' ? resolve(null) : reject(new Error('offline')));
+      })
+      : Promise.resolve(store.getSessionSlot(sessionId)))) as never);
+    const { result, rerender } = await renderChatSessionState({
+      session: {
+        id: SESSION_A, __searchTargetSnippet: 'message 0', __searchTargetTimestamp: '2026-01-01T00:00:00.000Z',
+      } as unknown as ProjectSession,
+      store,
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    assert.ok(store.fetchFromServer.mock.calls.some((call) => (call as unknown[])[0] === SESSION_A), 'the search must be loading');
+
+    const container = createContainer(5000, 500);
+    // What the search would settle for in session B is a step folded there.
+    const group = container.element.appendChild(document.createElement('details'));
+    const step = group.appendChild(document.createElement('span'));
+    step.setAttribute('data-activity-anchor', '');
+    step.setAttribute('data-message-timestamp', '2026-01-01T00:00:05.000Z');
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    await act(async () => {
+      rerender({ session: { id: SESSION_B } as ProjectSession });
+    });
+    await act(async () => {
+      settleSearchLoad();
+      await vi.advanceTimersByTimeAsync(3400);
+    });
+    assert.equal(group.open, false, 'nothing in the new session may be opened');
+  });
 });
 
 describe('older-history restore', () => {
   // Issue #1574: the position to restore was captured when the request went
   // out, so the prepend undid whatever the reader scrolled while it loaded.
-  it('keeps the scrolling the reader did while the older page was loading', async () => {
+  it.each([
+    ['a row of its own', false],
+    // The older page adds its steps to the group, above the one being read.
+    ['a step inside an open activity group', true],
+  ])('keeps the scrolling the reader did while the older page was loading, on %s', async (_, inGroup) => {
     const olderPage = Array.from({ length: 20 }, (_, index) => (
       buildMessage(index, new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString())
     ));
@@ -611,7 +746,16 @@ describe('older-history restore', () => {
       const top = rowContentTop - pane.scrollTop;
       return { top, bottom: top + 300, height: 300, width: 400 } as DOMRect;
     };
-    pane.appendChild(row);
+    if (inGroup) {
+      const group = document.createElement('details');
+      group.className = 'chat-message';
+      group.open = true;
+      group.getBoundingClientRect = () => ({ top: -pane.scrollTop, bottom: 5000 - pane.scrollTop, height: 5000, width: 400 }) as DOMRect;
+      group.appendChild(row);
+      pane.appendChild(group);
+    } else {
+      pane.appendChild(row);
+    }
     document.body.appendChild(pane);
     (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
 

@@ -596,6 +596,11 @@ export type NormalizedMessage = {
    * has to survive a reload — never a value this app synthesized.
    */
   transcriptAnchorId?: string;
+  /**
+   * Set on a user message that was sent into a running turn (steering) and
+   * read there: it belongs to that turn instead of starting one.
+   */
+  steered?: boolean;
   sessionId: string;
   timestamp: string;
   provider: LLMProvider;

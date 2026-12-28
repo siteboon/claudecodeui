@@ -29,6 +29,7 @@ const SEARCH_TARGET_CONTEXT_MESSAGES = 20;
  */
 const SEARCH_SCROLL_RETRIES = 20;
 const SEARCH_SCROLL_RETRY_DELAY_MS = 150;
+const REVEAL_SCROLL_RETRIES = 10;
 
 /**
  * How far above the bottom edge still counts as resting on it. Scroll offsets
@@ -47,16 +48,21 @@ const BOTTOM_REST_TOLERANCE_PX = 2;
  * because a hit on the second or later call of a collapsed tool group has no row
  * of its own; groupConsecutiveTools stamps the group with the run's FIRST
  * timestamp, so the group row is the nearest, not an exact, match.
+ *
+ * A step folded into an activity group has no row until the group is open. The
+ * lookup opens it and returns 'opened': the row is on its way, so the caller
+ * starts its retries over instead of spending what is left of them.
  */
 function findRenderedMessageElement(
   container: HTMLElement,
   timestamp: unknown,
   allowNearest: boolean,
-): HTMLElement | null {
+): HTMLElement | 'opened' | null {
   const targetTimestamp = String(timestamp);
   const targetTime = new Date(targetTimestamp).getTime();
   const candidates = container.querySelectorAll<HTMLElement>('[data-message-timestamp]');
 
+  let foldedStep: HTMLElement | null = null;
   let nearest: HTMLElement | null = null;
   let nearestDistance = Infinity;
 
@@ -66,10 +72,14 @@ function findRenderedMessageElement(
       continue;
     }
     if (candidateTimestamp === targetTimestamp) {
-      return candidate;
+      // One saved message can hold a step and the reply after it, and they
+      // share its timestamp: the row in view wins over the folded one.
+      if (!candidate.hasAttribute('data-activity-anchor')) return candidate;
+      foldedStep ??= candidate;
+      continue;
     }
 
-    if (!allowNearest) {
+    if (!allowNearest || candidate.hasAttribute('data-activity-anchor')) {
       continue;
     }
 
@@ -83,6 +93,15 @@ function findRenderedMessageElement(
       nearestDistance = distance;
       nearest = candidate;
     }
+  }
+
+  // A folded step only has a lightweight anchor, which stays until React
+  // mounts the rows of the opened group.
+  const group = foldedStep?.closest('details');
+  if (group) {
+    if (group.open) return null;
+    group.open = true;
+    return 'opened';
   }
 
   return nearest;
@@ -128,7 +147,9 @@ type ScrollRestoreState = {
 
 function captureScrollRestoreState(container: HTMLDivElement): ScrollRestoreState {
   const containerBounds = container.getBoundingClientRect();
-  const anchor = Array.from(container.querySelectorAll<HTMLElement>('.chat-message'))
+  // An open activity group is as tall as the rows in it, and older history can
+  // add more of them above the one being read, so the row is what to hold.
+  const anchor = Array.from(container.querySelectorAll<HTMLElement>('.chat-message:not(details[open])'))
     .find((element) => element.getBoundingClientRect().bottom >= containerBounds.top)
     ?? null;
 
@@ -514,6 +535,25 @@ export function useChatSessionState({
     const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
     if (distanceFromBottom - rowOffset > BOTTOM_REST_TOLERANCE_PX) setIsUserScrolledUp(true);
     row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, []);
+
+  // Opening an activity group adds rows below it while the view stays put, and
+  // no scroll event reports that. In a running session the next row would then
+  // pin the view to the bottom and push what was just opened off the top. So
+  // opening a group stops the following, like scrolling up does, unless the
+  // bottom is still in view. Closing one can bring the bottom back, which
+  // resumes it.
+  const handleActivityToggled = useCallback((isOpen: boolean) => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    const restsOnBottom = distanceFromBottom <= BOTTOM_REST_TOLERANCE_PX;
+    if (isOpen && !restsOnBottom) {
+      setIsUserScrolledUp(true);
+      // A session just opened is still being held to the bottom frame by frame.
+      pendingInitialScrollRef.current = false;
+    }
+    if (!isOpen && restsOnBottom) setIsUserScrolledUp(false);
   }, []);
 
   const isNearBottom = useCallback(() => {
@@ -980,6 +1020,8 @@ export function useChatSessionState({
                 && activeSessionIdRef.current === selectedSession.id
               ),
             });
+            // Another session was opened meanwhile; the target is not in it.
+            if (activeSessionIdRef.current !== selectedSession.id) return;
             if (slot) {
               // Fetch the whole transcript so an old hit can be found, but do
               // not render all of it — the window below is widened to exactly
@@ -995,6 +1037,7 @@ export function useChatSessionState({
               return;
             }
           } catch {
+            if (activeSessionIdRef.current !== selectedSession.id) return;
             // Fall through and scroll in current messages
           }
       }
@@ -1050,6 +1093,14 @@ export function useChatSessionState({
           targetTimestamp,
           retriesLeft === 0,
         );
+
+        if (targetElement === 'opened') {
+          searchScrollTimerRef.current = setTimeout(
+            () => scrollToRenderedTarget(SEARCH_SCROLL_RETRIES),
+            SEARCH_SCROLL_RETRY_DELAY_MS,
+          );
+          return;
+        }
 
         if (targetElement) {
           jumpToRow(container, targetElement);
@@ -1267,7 +1318,10 @@ export function useChatSessionState({
       setVisibleMessageCount((prev) => visibleCountToReveal(chatMessages.length, index, prev));
     }
 
+    const sessionId = activeSessionIdRef.current;
     const attempt = (remaining: number) => {
+      // Another session's transcript has taken the pane since.
+      if (activeSessionIdRef.current !== sessionId) return;
       const container = scrollContainerRef.current;
       // The widened window commits after this frame, so the row can be absent
       // on the first attempts; only the last one may settle for the nearest
@@ -1275,6 +1329,10 @@ export function useChatSessionState({
       // timestamp), or the first attempt scrolls to an unrelated row and the
       // retries never run.
       const element = container ? findRenderedMessageElement(container, message.timestamp, remaining === 0) : null;
+      if (element === 'opened') {
+        requestAnimationFrame(() => attempt(REVEAL_SCROLL_RETRIES));
+        return;
+      }
       if (container && element) {
         jumpToRow(container, element);
         return;
@@ -1283,7 +1341,7 @@ export function useChatSessionState({
         requestAnimationFrame(() => attempt(remaining - 1));
       }
     };
-    requestAnimationFrame(() => attempt(10));
+    requestAnimationFrame(() => attempt(REVEAL_SCROLL_RETRIES));
   }, [chatMessages, jumpToRow]);
 
   // Scrolls to the reply a quote in a later turn was taken from, and flashes
@@ -1316,6 +1374,7 @@ export function useChatSessionState({
     loadEarlierMessages,
     revealMessage,
     revealQuoteSource,
+    handleActivityToggled,
     loadAllMessages,
     loadFullTranscript,
     allMessagesLoaded,

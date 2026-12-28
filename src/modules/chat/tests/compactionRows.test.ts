@@ -36,6 +36,15 @@ describe('compaction rows', () => {
     expect(converted[0].compactSummary).toBe('The summary body');
   });
 
+  it('leaves one row of a live compaction: running, then its boundary, then the summary', () => {
+    const running = row({ content: 'Compacting conversation…', compact: { phase: 'running' } });
+    const converted = normalizedToChatMessages([running, boundary(), summary()]);
+
+    expect(converted).toHaveLength(1);
+    expect(converted[0].compact?.phase).toBe('done');
+    expect(converted[0].compactSummary).toBe('The summary body');
+  });
+
   it('draws a summary with no boundary of its own as a compaction all the same', () => {
     const converted = normalizedToChatMessages([summary()]);
 
@@ -120,6 +129,8 @@ describe('compaction rows', () => {
 
     expect(converted.map((message) => message.type)).toEqual(['user', 'assistant']);
     expect(converted[1].compactSummary).toBe('The summary body');
+    expect(normalizedToChatMessages([boundary(), summary(), { ...userEcho }]).map((message) => message.type))
+      .toEqual(['assistant', 'user']);
   });
 
   it('keeps a running compaction, and its phase, so the row can say so', () => {

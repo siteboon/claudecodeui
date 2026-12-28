@@ -26,6 +26,7 @@ import { useScheduledMessages } from '@/modules/chat/composer/useScheduledMessag
 import { useChatSessionState } from '@/modules/chat/hooks/useChatSessionState';
 import { useChatRealtimeHandlers } from '@/modules/chat/hooks/useChatRealtimeHandlers';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
+import { useUnfoldedStart } from '@/modules/chat/hooks/useUnfoldedStart';
 import { useSessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { useEscapeToAbortSession } from '@/modules/chat/hooks/useEscapeToAbortSession';
 import {
@@ -137,6 +138,7 @@ function ChatInterface({
     loadEarlierMessages,
     revealMessage,
     revealQuoteSource,
+    handleActivityToggled,
     loadAllMessages,
     loadFullTranscript,
     allMessagesLoaded,
@@ -163,6 +165,13 @@ function ChatInterface({
     statusCheckSentAtRef,
     lastSeqRef,
     sessionStore,
+  });
+
+  const unfoldedStart = useUnfoldedStart({
+    chatMessages,
+    sessionId: selectedSession?.id || currentSessionId || null,
+    activity: sessionActivity,
+    isUserScrolledUp,
   });
 
   const {
@@ -635,6 +644,7 @@ function ChatInterface({
               isProcessing={isProcessing}
               hasActivityIndicator={hasActivityIndicator}
               chatMessages={chatMessages}
+              unfoldedStart={unfoldedStart}
               selectedSession={selectedSession}
               currentSessionId={currentSessionId}
               provider={provider}
@@ -657,6 +667,7 @@ function ChatInterface({
               visibleMessages={visibleMessages}
               loadEarlierMessages={loadEarlierMessages}
               revealMessage={revealMessage}
+              onActivityToggled={handleActivityToggled}
               backgroundTasks={sessionActivity?.tasks}
               sendMessage={sendMessage}
               loadAllMessages={loadAllMessages}
