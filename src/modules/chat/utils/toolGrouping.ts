@@ -1,5 +1,6 @@
 import type { ChatMessage, ToolGroupItem } from '@/shared/types';
 import { getToolConfig } from '@/modules/chat/tools/configs/toolConfigs';
+import { LOCAL_USER_DEDUPE_WINDOW_MS } from '@/modules/chat/utils/sessionMessageReconciliation';
 import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
 
 export const TOOL_GROUP_THRESHOLD = 2;
@@ -192,26 +193,40 @@ const timeOf = (message: ChatMessage): number => new Date(message.timestamp).get
 
 /**
  * What `locateLiveTurn`'s caller carries between renders: the prompt that
- * started the run in progress or, when that prompt is not among the loaded
- * messages (a long run whose start is on an older page), the time of the
- * oldest message that was loaded when this was noticed.
+ * started the run in progress or, when it was not among the loaded messages
+ * from the start (a long run opened midway), the time of the oldest message
+ * that was.
  */
 export type LiveTurnAnchor =
-  | { prompt: ChatMessage; promptsAfter: number }
+  | { prompt: ChatMessage }
   | { prompt: null; oldestLoaded: number };
+
+/**
+ * Finds a prompt again after its row was replaced: an optimistic echo by the
+ * saved message, or a saved message by a newly fetched copy. The words are the
+ * same either way, and the time is close: an echo is only retired by a saved
+ * message within the same window.
+ */
+function findReplacedPrompt(messages: ChatMessage[], prompts: number[], prompt: ChatMessage): number | undefined {
+  const text = String(prompt.content ?? '').trim();
+  const distanceTo = (index: number) => Math.abs(timeOf(messages[index]) - timeOf(prompt));
+  return prompts
+    .filter((index) => String(messages[index].content ?? '').trim() === text
+      && distanceTo(index) <= LOCAL_USER_DEDUPE_WINDOW_MS)
+    .sort((left, right) => distanceTo(left) - distanceTo(right))[0];
+}
 
 /**
  * Finds where the run in progress starts: the row after the prompt that began it.
  *
  * Messages steered into a running turn arrive as prompts too, so the start
  * can't be re-read as "the last prompt" on every render. The first call (no
- * `previous`) takes the last prompt; later calls keep that row. When it is
- * replaced (an optimistic echo by the saved message), it is found again by
- * counting back past the prompts that came after it.
+ * `previous`) takes the last prompt; later calls keep that one.
  *
  * When the run's prompt is not loaded, everything that is belongs to the run
- * (start 0), and a prompt that arrives later was steered into it. Only one from
- * before the oldest loaded message, on a page loaded since, can be its start.
+ * (start 0), and a prompt that arrives later was steered into it. If the prompt
+ * was never seen, only one from before the oldest loaded message, on a page
+ * loaded since, can be it.
  *
  * Pass every loaded message, not the rendered window: a prompt that merely
  * scrolled out of the window still marks the start.
@@ -233,21 +248,17 @@ export function locateLiveTurn(
     index = prompts.at(-1);
   } else if (previous.prompt) {
     const known = messages.indexOf(previous.prompt);
-    index = known >= 0 ? known : prompts[prompts.length - 1 - previous.promptsAfter];
+    index = known >= 0 ? known : findReplacedPrompt(messages, prompts, previous.prompt);
   } else {
     const { oldestLoaded } = previous;
     index = prompts.filter((promptIndex) => timeOf(messages[promptIndex]) < oldestLoaded).at(-1);
   }
 
   if (index === undefined) {
-    return { start: 0, anchor: previous?.prompt === null ? previous : { prompt: null, oldestLoaded: timeOf(messages[0]) } };
+    return { start: 0, anchor: previous ?? { prompt: null, oldestLoaded: timeOf(messages[0]) } };
   }
-
-  const start = index + 1;
   const prompt = messages[index];
-  const promptsAfter = prompts.filter((promptIndex) => promptIndex >= start).length;
-  const unchanged = previous?.prompt === prompt && previous.promptsAfter === promptsAfter;
-  return { start, anchor: unchanged ? previous : { prompt, promptsAfter } };
+  return { start: index + 1, anchor: previous?.prompt === prompt ? previous : { prompt } };
 }
 
 /**

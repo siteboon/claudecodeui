@@ -4,9 +4,10 @@ import { createRef } from 'react';
 import { render, waitFor } from '@testing-library/react';
 import { test, vi } from 'vitest';
 
+import { useLiveTurnStart } from '@/modules/chat/hooks/useLiveTurnStart';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
 import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
-import type { ChatMessage } from '@/shared/types';
+import type { ChatMessage, SessionActivityMap } from '@/shared/types';
 
 /**
  * The run in progress renders as it streams; activity folds once the run is
@@ -26,7 +27,6 @@ const noop = () => undefined;
 const stable = {
   scrollContainerRef: createRef<HTMLDivElement>(),
   textareaRef: createRef<HTMLTextAreaElement>(),
-  selectedSession: { id: 'session-1' },
   selectedProject: { projectId: 'project-1', name: 'repo', path: '/repo' },
   providerModels: {},
   providerModelCatalog: {},
@@ -35,18 +35,35 @@ const stable = {
   onGrantToolPermission: () => ({ success: true }),
 };
 
+/** The sessions that have a response in flight. */
+const running = (...sessionIds: string[]): SessionActivityMap =>
+  new Map(sessionIds.map((id) => [id, { statusText: null, canInterrupt: true, startedAt: 0 }]));
+
+type TranscriptProps = {
+  chatMessages: ChatMessage[];
+  processingSessions: SessionActivityMap;
+  sessionId?: string;
+  visibleMessageCount?: number;
+  onActivityToggled?: (isOpen: boolean) => void;
+};
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const pane = (chatMessages: ChatMessage[], isProcessing: boolean, visibleMessageCount = 1000, onActivityToggled: (isOpen: boolean) => void = noop) => (
-  <UiPreferencesProvider>
+/** The pane fed by the hook that tells it where the run started, as the chat interface does. */
+function Transcript({ chatMessages, processingSessions, sessionId = 'session-1', visibleMessageCount = 1000, onActivityToggled = noop }: TranscriptProps) {
+  const liveTurnStart = useLiveTurnStart({ chatMessages, sessionId, processingSessions });
+  const isProcessing = processingSessions.has(sessionId);
+  return (
     <ChatMessagesPane
       {...({
         ...stable,
+        liveTurnStart,
+        selectedSession: { id: sessionId },
         onWheel: noop,
         onTouchMove: noop,
         isLoadingSessionMessages: false,
         isProcessing,
         chatMessages,
-        currentSessionId: 'session-1',
+        currentSessionId: sessionId,
         provider: 'claude',
         setProvider: noop,
         setProviderModel: noop,
@@ -74,21 +91,25 @@ const pane = (chatMessages: ChatMessage[], isProcessing: boolean, visibleMessage
         showThinking: true,
       } as any)}
     />
-  </UiPreferencesProvider>
-);
+  );
+}
 /* eslint-enable @typescript-eslint/no-explicit-any */
+
+const transcript = (props: TranscriptProps) => <UiPreferencesProvider><Transcript {...props} /></UiPreferencesProvider>;
+const pane = (chatMessages: ChatMessage[], isProcessing: boolean, visibleMessageCount?: number, onActivityToggled?: (isOpen: boolean) => void) =>
+  transcript({ chatMessages, processingSessions: isProcessing ? running('session-1') : running(), visibleMessageCount, onActivityToggled });
 
 const foldedGroups = (container: HTMLElement) => container.querySelectorAll('details.chat-message').length;
 
 test('a steered prompt does not fold the run in progress; the run folds when it ends', { timeout: 30_000 }, () => {
   const finishedTurn = [user('Fix the bug.'), text('Looking.'), tool('Read'), tool('Edit'), text('Fixed.')];
-  const running = [...finishedTurn, user('Now add a test.'), text('Adding it.'), tool('Read'), tool('Bash')];
+  const inProgress = [...finishedTurn, user('Now add a test.'), text('Adding it.'), tool('Read'), tool('Bash')];
 
-  const view = render(pane(running, true));
+  const view = render(pane(inProgress, true));
   // Only the finished turn is folded; the running one shows its steps.
   assert.equal(foldedGroups(view.container), 1);
 
-  const steered = [...running, user('Also cover the empty case.'), tool('Edit'), tool('Bash')];
+  const steered = [...inProgress, user('Also cover the empty case.'), tool('Edit'), tool('Bash')];
   view.rerender(pane(steered, true));
   assert.equal(foldedGroups(view.container), 1);
 
@@ -100,12 +121,12 @@ test('a steered prompt does not fold the run in progress; the run folds when it 
 test('a run longer than the visible window stays unfolded when its prompt leaves the window', { timeout: 30_000 }, () => {
   const steps = (count: number) => Array.from({ length: count }, (_, index) => tool(index % 2 ? 'Read' : 'Bash'));
   const finishedTurn = [user('Fix the bug.'), text('Looking.'), tool('Read'), tool('Edit'), text('Fixed.')];
-  const running = [...finishedTurn, user('Now add a test.'), ...steps(6)];
-  const view = render(pane(running, true, 10));
+  const inProgress = [...finishedTurn, user('Now add a test.'), ...steps(6)];
+  const view = render(pane(inProgress, true, 10));
   assert.equal(foldedGroups(view.container), 1);
 
   // The message steered in is also what pushes the prompt out of the window.
-  const steered = [...running, ...steps(3), user('Also cover the empty case.')];
+  const steered = [...inProgress, ...steps(3), user('Also cover the empty case.')];
   view.rerender(pane(steered, true, 10));
   assert.equal(foldedGroups(view.container), 0);
 
@@ -135,4 +156,30 @@ test('opening and closing a folded group is reported once its rows are in place'
   group.open = false;
   await waitFor(() => assert.deepEqual(onActivityToggled.mock.calls, [[true], [false]]));
   assert.deepEqual(rowsShown, [true, false]);
+});
+
+test('looking at another session does not fold the run that goes on in the first', { timeout: 30_000 }, () => {
+  const finishedTurn = [user('Fix the bug.'), text('Looking.'), tool('Read'), tool('Edit'), text('Fixed.')];
+  const inProgress = [...finishedTurn, user('Now add a test.'), text('Adding it.'), tool('Read'), tool('Bash')];
+  const steered = [...inProgress, user('Also cover the empty case.'), tool('Edit')];
+  const other = { chatMessages: [user('Hi.'), text('Hello.')], sessionId: 'session-2' };
+
+  const view = render(transcript({ chatMessages: inProgress, processingSessions: running('session-1') }));
+  view.rerender(transcript({ chatMessages: steered, processingSessions: running('session-1') }));
+  assert.equal(foldedGroups(view.container), 1);
+
+  view.rerender(transcript({ ...other, processingSessions: running('session-1') }));
+  assert.equal(foldedGroups(view.container), 0);
+
+  // Back again, with the rows fetched anew and one more step.
+  const refetched = [...steered.map((message) => ({ ...message })), tool('Bash')];
+  view.rerender(transcript({ chatMessages: refetched, processingSessions: running('session-1') }));
+  assert.equal(foldedGroups(view.container), 1);
+
+  // The run ends while the other session is shown, and a new one starts: only
+  // the new one is in progress now.
+  view.rerender(transcript({ ...other, processingSessions: running() }));
+  const nextRun = [...refetched, text('Added both tests.'), user('Thanks, now the docs.'), tool('Read'), tool('Edit')];
+  view.rerender(transcript({ chatMessages: nextRun, processingSessions: running('session-1') }));
+  assert.equal(foldedGroups(view.container), 3);
 });

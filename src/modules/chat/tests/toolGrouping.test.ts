@@ -367,12 +367,14 @@ test('prompts steered into a run, side questions and task reports do not restart
   const steered = [...transcript, steer, toolMessage('Edit', {})];
   const second = locateLiveTurn(steered, first.anchor);
   assert.equal(second.start, first.start);
-  assert.deepEqual(second.anchor, { prompt: currentPrompt, promptsAfter: 1 });
+  assert.deepEqual(second.anchor, { prompt: currentPrompt });
 
-  // The optimistic prompt replaced by the saved one: found again by counting
-  // back past the steered message.
-  const saved = steered.map((message) => (message === currentPrompt ? { ...currentPrompt, id: 'saved' } : message));
+  // The optimistic prompt replaced by the saved one: found again by its words,
+  // also when the steered message turns up in the same render.
+  const savedPrompt = { ...currentPrompt, id: 'saved' };
+  const saved = steered.map((message) => (message === currentPrompt ? savedPrompt : message));
   assert.equal(locateLiveTurn(saved, second.anchor).start, first.start);
+  assert.deepEqual(locateLiveTurn(saved, first.anchor), { start: first.start, anchor: { prompt: savedPrompt } });
 
   // Neither a side question nor a task report is a new prompt.
   const aside: ChatMessage = { ...prompt('Quick question?'), sideQuestion: { sideQuestionId: 'q', sessionId: 's', status: 'done' } };
@@ -407,4 +409,14 @@ test('a run whose prompt is not loaded keeps its start when messages are steered
   // The transcript is reset to its latest page: the prompt is gone again, and
   // the steered message left on that page must not pass for it.
   assert.equal(locateLiveTurn(steered.map((message) => ({ ...message })), located.anchor).start, 0);
+});
+
+test('of two prompts with the same words, the replaced one is the closer in time', () => {
+  const at = (second: number, message: ChatMessage): ChatMessage =>
+    ({ ...message, timestamp: new Date(Date.UTC(2026, 0, 1, 10, 0, second)).toISOString() });
+  const transcript = [at(0, prompt('continue')), at(1, textMessage('Done.')), at(60, prompt('continue')), at(61, toolMessage('Read', {}))];
+  const { start, anchor } = locateLiveTurn(transcript, null);
+  assert.equal(start, 3);
+  const saved = [...transcript.slice(0, 2), at(62, prompt('continue')), at(63, toolMessage('Read', {})), at(90, prompt('continue'))];
+  assert.equal(locateLiveTurn(saved, anchor).start, 3);
 });

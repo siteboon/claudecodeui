@@ -1,6 +1,7 @@
 import type { NormalizedMessage } from '@/shared/types';
 
-const LOCAL_USER_DEDUPE_WINDOW_MS = 5 * 60 * 1000;
+/** How much later than an optimistic user row its saved copy may be stamped. */
+export const LOCAL_USER_DEDUPE_WINDOW_MS = 5 * 60 * 1000;
 const LOCAL_USER_DEDUPE_CLOCK_SKEW_MS = 10_000;
 const LOCAL_ATTACHMENT_ONLY_DEDUPE_WINDOW_MS = 30_000;
 

@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { memo, useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 
 import type { BackgroundTaskSummary,
@@ -12,8 +12,7 @@ import type { BackgroundTaskSummary,
   ProviderModelsDefinition,
   QuoteReference } from '@/shared/types';
 import { getIntrinsicMessageKey } from '@/modules/chat/utils/messageKeys';
-import { groupTranscriptActivity, isToolGroupItem, locateLiveTurn } from '@/modules/chat/utils/toolGrouping';
-import type { LiveTurnAnchor } from '@/modules/chat/utils/toolGrouping';
+import { groupTranscriptActivity, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
 import { useLazyRowObserver } from '@/modules/chat/hooks/useLazyRowObserver';
 import { ChatActivityGroup } from '@/modules/chat/transcript/ChatActivityGroup';
 import LazyMessageRow from '@/modules/chat/transcript/LazyMessageRow';
@@ -42,6 +41,8 @@ type ChatMessagesPaneProps = {
   /** True while ChatComposer's floating activity/stop tab is rendered above the input. */
   hasActivityIndicator?: boolean;
   chatMessages: ChatMessage[];
+  /** Index in `chatMessages` of the first row of the run in progress; undefined when there is none. Its steps stay unfolded. */
+  liveTurnStart?: number;
   selectedSession: ProjectSession | null;
   currentSessionId: string | null;
   provider: LLMProvider;
@@ -119,6 +120,7 @@ function ChatMessagesPane({
   isProcessing = false,
   hasActivityIndicator = false,
   chatMessages,
+  liveTurnStart,
   selectedSession,
   currentSessionId,
   provider,
@@ -165,28 +167,10 @@ function ChatMessagesPane({
 }: ChatMessagesPaneProps) {
   const { t } = useTranslation('chat');
   const lazyRows = useLazyRowObserver(scrollContainerRef);
-  // Where the run in progress started, kept across renders so prompts steered
-  // into it don't fold what it already did. Cleared when the run ends; ignored
-  // when the pane shows another session.
-  const sessionId = selectedSession?.id || currentSessionId;
-  const [liveTurn, setLiveTurn] = useState<{ sessionId: string | null; anchor: LiveTurnAnchor | null } | null>(null);
-  const live = useMemo(
-    () => (isProcessing
-      ? locateLiveTurn(chatMessages, liveTurn?.sessionId === sessionId ? liveTurn.anchor : null)
-      : null),
-    [isProcessing, chatMessages, liveTurn, sessionId],
-  );
-  useLayoutEffect(() => {
-    const next = live ? { sessionId, anchor: live.anchor } : null;
-    const unchanged = next === null
-      ? liveTurn === null
-      : liveTurn?.sessionId === next.sessionId && liveTurn.anchor === next.anchor;
-    if (!unchanged) setLiveTurn(next);
-  }, [live, liveTurn, sessionId]);
   // `visibleMessages` is a tail slice; a run that started above it fills it.
-  const liveFrom = live
-    ? Math.max(0, live.start - (chatMessages.length - visibleMessages.length))
-    : undefined;
+  const liveFrom = liveTurnStart === undefined
+    ? undefined
+    : Math.max(0, liveTurnStart - (chatMessages.length - visibleMessages.length));
   const groupedVisibleMessages = useMemo(
     () => groupTranscriptActivity(visibleMessages, Boolean(showThinking), liveFrom),
     [visibleMessages, showThinking, liveFrom],

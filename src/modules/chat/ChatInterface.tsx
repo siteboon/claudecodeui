@@ -26,6 +26,7 @@ import { useScheduledMessages } from '@/modules/chat/composer/useScheduledMessag
 import { useChatSessionState } from '@/modules/chat/hooks/useChatSessionState';
 import { useChatRealtimeHandlers } from '@/modules/chat/hooks/useChatRealtimeHandlers';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
+import { useLiveTurnStart } from '@/modules/chat/hooks/useLiveTurnStart';
 import { useSessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { useEscapeToAbortSession } from '@/modules/chat/hooks/useEscapeToAbortSession';
 import {
@@ -164,6 +165,12 @@ function ChatInterface({
     statusCheckSentAtRef,
     lastSeqRef,
     sessionStore,
+  });
+
+  const liveTurnStart = useLiveTurnStart({
+    chatMessages,
+    sessionId: selectedSession?.id || currentSessionId || null,
+    processingSessions,
   });
 
   const {
@@ -636,6 +643,7 @@ function ChatInterface({
               isProcessing={isProcessing}
               hasActivityIndicator={hasActivityIndicator}
               chatMessages={chatMessages}
+              liveTurnStart={liveTurnStart}
               selectedSession={selectedSession}
               currentSessionId={currentSessionId}
               provider={provider}
