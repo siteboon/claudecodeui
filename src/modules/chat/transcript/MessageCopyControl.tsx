@@ -14,16 +14,50 @@ type CopyFormatOption = {
   label: string;
 };
 
+/**
+ * Drops the `*` and `_` that mark emphasis in one paragraph and keeps the rest.
+ *
+ * Emphasis goes around words, never inside one: snake_case_names and 2*3*4
+ * stay as written. The runs of delimiters are read once and paired through a
+ * stack, so nested marks (`_**x**_`) come off together and a long text full of
+ * unpaired ones costs no more than any other.
+ */
+const stripEmphasis = (paragraph: string): string => {
+  // Delimiters sit at the odd indexes; what is left of each is what stays.
+  const source = paragraph.split(/(\*+|_+)/);
+  const pieces = [...source];
+  const openers: Record<string, number[]> = { '*': [], _: [] };
+  for (let index = 1; index < source.length; index += 2) {
+    const mark = source[index][0];
+    const letter = mark === '_' ? /[\p{L}\p{N}]/u : /[A-Za-z0-9]/;
+    const before = (source[index - 1] || source[index - 2] || '').slice(-1);
+    const after = (source[index + 1] || source[index + 2] || '').slice(0, 1);
+    const own = openers[mark];
+    const other = openers[mark === '*' ? '_' : '*'];
+    if (/\S/.test(before) && !letter.test(after)) {
+      while (pieces[index] && own.length > 0) {
+        const opener = own[own.length - 1];
+        const width = Math.min(pieces[opener].length, pieces[index].length);
+        pieces[opener] = pieces[opener].slice(width);
+        pieces[index] = pieces[index].slice(width);
+        if (!pieces[opener]) own.pop();
+        // A mark of the other kind opened inside this pair is plain text.
+        while (other.length > 0 && other[other.length - 1] > opener) other.pop();
+      }
+    }
+    if (pieces[index] && /\S/.test(after) && !letter.test(before)) own.push(index);
+  }
+  return pieces.join('');
+};
+
 // Converts markdown into readable plain text for "Copy as text".
 const convertMarkdownToPlainText = (markdown: string): string => {
   let plainText = markdown.replace(/\r\n/g, '\n');
+  // Code is set aside, so nothing below rewrites what is inside it.
   const codeBlocks: string[] = [];
-  plainText = plainText.replace(/```[\w-]*\n([\s\S]*?)```/g, (_match, code: string) => {
-    const placeholder = `@@CODEBLOCK${codeBlocks.length}@@`;
-    codeBlocks.push(code.replace(/\n$/, ''));
-    return placeholder;
-  });
-  plainText = plainText.replace(/`([^`]+)`/g, '$1');
+  const setCodeAside = (code: string) => `@@CODEBLOCK${codeBlocks.push(code) - 1}@@`;
+  plainText = plainText.replace(/```[\w-]*\n([\s\S]*?)```/g, (_match, code: string) => setCodeAside(code.replace(/\n$/, '')));
+  plainText = plainText.replace(/`([^`]+)`/g, (_match, code: string) => setCodeAside(code));
   plainText = plainText.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '$1');
   plainText = plainText.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1');
   plainText = plainText.replace(/^>\s?/gm, '');
@@ -31,10 +65,7 @@ const convertMarkdownToPlainText = (markdown: string): string => {
   // A list keeps its markers: dropping "1." lost the numbering a reader
   // refers to, and bullets become "•" so items stay apart.
   plainText = plainText.replace(/^(\s*)[-*+]\s+/gm, '$1• ');
-  // Emphasis only around words, never inside one: snake_case_names and
-  // 2*3*4 stay as written.
-  plainText = plainText.replace(/(^|[^\w*])(\*\*|__)(?=\S)([\s\S]*?\S)\2(?![\w*])/g, '$1$3');
-  plainText = plainText.replace(/(^|[^\w*])(\*|_)(?=\S)([^\n]*?\S)\2(?![\w*])/g, '$1$3');
+  plainText = plainText.split(/(\n\s*\n)/).map(stripEmphasis).join('');
   plainText = plainText.replace(/~~(.*?)~~/g, '$1');
   plainText = plainText.replace(/<\/?[^>]+(>|$)/g, '');
   plainText = plainText.replace(/\n{3,}/g, '\n\n');

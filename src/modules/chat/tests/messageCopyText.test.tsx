@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import '@/modules/i18n';
 import MessageCopyControl from '@/modules/chat/transcript/MessageCopyControl';
@@ -38,4 +38,27 @@ describe('copying a message', () => {
     const text = await copy('1. First **step**\n2. Edit `my_config_file`\n- a bullet\n\nsnake_case_name stays', 'assistant', 'Copy as text');
     expect(text).toBe('1. First step\n2. Edit my_config_file\n• a bullet\n\nsnake_case_name stays');
   });
+
+  it('takes nested and adjacent emphasis marks off, and leaves every other * and _', async () => {
+    const cases: Array<[string, string]> = [
+      ['_**bold**_ and **_both_**', 'bold and both'],
+      ['**bold**_italic_ ***all***', 'bolditalic all'],
+      ['**bold with *italic* inside**', 'bold with italic inside'],
+      ['2*3*4 and 2 * 3, мой_файл_имя', '2*3*4 and 2 * 3, мой_файл_имя'],
+      ['an unpaired **mark stays', 'an unpaired **mark stays'],
+      ['run `__init__` with `**kwargs`', 'run __init__ with **kwargs'],
+      ['one *a\n\nb* two', 'one *a\n\nb* two'],
+    ];
+    for (const [markdown, text] of cases) {
+      expect(await copy(markdown, 'assistant', 'Copy as text')).toBe(text);
+      cleanup();
+    }
+  });
+
+  it('converts a long reply full of unpaired marks without stalling', async () => {
+    const text = `${'**a '.repeat(20_000)}${'b_ '.repeat(20_000)}`.trim();
+    const started = performance.now();
+    expect(await copy(text, 'assistant', 'Copy as text')).toBe(text);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  }, 60_000);
 });
