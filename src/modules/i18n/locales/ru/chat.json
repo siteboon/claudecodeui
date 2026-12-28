@@ -265,6 +265,14 @@
     "forkFromHere": "Ответвить отсюда",
     "answeredBy": "Ответил {{model}}"
   },
+  "quote": {
+    "reply": "Цитировать в ответе",
+    "replyInNewSession": "Цитировать в новом сеансе",
+    "copy": "Копировать",
+    "menuLabel": "Действия с выделенным текстом",
+    "goToSource": "Перейти к цитируемому сообщению",
+    "untitledSource": "предыдущий сеанс"
+  },
   "composer": {
     "permissionHeading": "Как подтверждать действия {{provider}}?",
     "permissionCycleHint": "Нажмите Tab в поле ввода, чтобы переключить режим",

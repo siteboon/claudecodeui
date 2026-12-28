@@ -975,6 +975,12 @@ export type DiffStats = {
   removed: number;
 };
 
+/** A quote in a sent message, as read off its rendered blockquote when it is clicked: the quoted text, and the session it was taken from when the quote names another one (null when it was said in the session it sits in). Passed up from the markdown renderer so the chat can scroll to the reply the text came from. */
+export type QuoteReference = {
+  quote: string;
+  sessionId: string | null;
+};
+
 // ---------------------------
 
 //----------------- CHAT TOOL RENDERING ------------

@@ -334,6 +334,14 @@
     "editAndResend": "Upravit a znovu odeslat",
     "forkFromHere": "Rozvětvit odsud"
   },
+  "quote": {
+    "reply": "Citovat v odpovědi",
+    "replyInNewSession": "Citovat v nové relaci",
+    "copy": "Kopírovat",
+    "menuLabel": "Akce pro vybraný text",
+    "goToSource": "Přejít na citovanou zprávu",
+    "untitledSource": "dřívější relace"
+  },
   "export": {
     "trigger": "Exportovat konverzaci",
     "heading": "Exportovat jako",

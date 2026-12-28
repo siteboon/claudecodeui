@@ -144,6 +144,22 @@ test('the model library declares effort levels for a new custom model', async ()
   });
 });
 
+test('the model library accepts a model id that contains spaces, but not a tab', async () => {
+  const { actions, created } = createActions();
+  render(<ModelLibraryPanel initialProvider="claude" providerModelCatalog={CATALOG} actions={actions} />);
+
+  fireEvent.change(screen.getByLabelText('Model name'), { target: { value: 'Gateway Sonnet' } });
+  fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'Claude\tSonnet 5.5' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add model' }));
+  await screen.findByText('Model IDs cannot contain line breaks or tabs.');
+  assert.equal(created.length, 0);
+
+  fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'Claude Sonnet 5.5' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add model' }));
+  await waitFor(() => assert.equal(created.length, 1));
+  assert.equal(created[0]?.input.id, 'Claude Sonnet 5.5');
+});
+
 test('editing a custom model keeps its default level and can clear its levels', async () => {
   const { actions, updated } = createActions();
   render(<ModelLibraryPanel initialProvider="claude" providerModelCatalog={CATALOG} actions={actions} />);

@@ -3,7 +3,6 @@ import type { Dirent } from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline';
 import { setImmediate } from 'node:timers/promises';
 
 import TOML from '@iarna/toml';
@@ -28,6 +27,7 @@ import {
   AppError,
   createNormalizedMessage,
   generateMessageId,
+  readNewlineDelimitedLines,
   readObjectRecord,
   sliceTailPage,
   truncateSubagentActivity,
@@ -218,7 +218,7 @@ async function* readCodexRolloutLines(
   const stream = fsSync.createReadStream(canonicalPath, {
     ...(endByteOffset !== undefined ? { end: endByteOffset - 1 } : {}),
   });
-  const lines = readline.createInterface({ input: stream, crlfDelay: Infinity });
+  const lines = readNewlineDelimitedLines(stream);
   let readMetadata = false;
   try {
     for await (const line of lines) {
@@ -255,7 +255,6 @@ async function* readCodexRolloutLines(
       yield { line, inheritedEndOrdinal };
     }
   } finally {
-    lines.close();
     stream.destroy();
   }
 }
@@ -1682,6 +1681,7 @@ async function readCodexSubagentTranscript(
   filePath: string,
   projection: CodexProjectedSubagent | undefined,
   size: number | undefined,
+  dependencies?: HistoryCacheDependencies,
 ): Promise<CodexSubagentTranscript> {
   // Compare against the durable checkpoint, since parent delivery time does
   // not identify a child turn and may reflect a delayed mailbox delivery.
@@ -1826,9 +1826,8 @@ async function readCodexSubagentTranscript(
     }];
   for (const { start, end, projected } of segments) {
     const stream = fsSync.createReadStream(filePath, { start, end });
-    const lines = readline.createInterface({ input: stream, crlfDelay: Infinity });
     try {
-      for await (const line of lines) {
+      for await (const line of readNewlineDelimitedLines(stream)) {
         const entry = parseCodexHistoryRecord(line);
         const payload = readObjectRecord(entry?.payload);
         if (!entry || !payload) {
@@ -2109,8 +2108,15 @@ async function readCodexSubagentTranscript(
           }
         }
       }
+    } catch (error) {
+      // The file can go away, or stop being readable, after it was found. That
+      // is reported by the stream while it is read, not when it is opened. The
+      // agent's panel then shows what was read so far, and the next request
+      // reads the file again instead of reusing this partial history.
+      console.warn(`Error reading Codex subagent rollout ${filePath}:`, error instanceof Error ? error.message : String(error));
+      dependencies?.skip();
+      break;
     } finally {
-      lines.close();
       stream.destroy();
     }
   }
@@ -3190,7 +3196,7 @@ async function attachCodexSubagentTranscripts(
     }
     if (history) selected.set(record.toolCallId, history);
     const transcript = rolloutPath
-      ? await readCodexSubagentTranscript(rolloutPath, history, size).catch(() => {
+      ? await readCodexSubagentTranscript(rolloutPath, history, size, dependencies).catch(() => {
         dependencies?.skip();
         return undefined;
       })

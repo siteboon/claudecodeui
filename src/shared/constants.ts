@@ -78,19 +78,6 @@ export const DEFAULT_EFFORT_VALUE = 'default';
 
 // ---------------------------
 
-//----------------- FILE UPLOAD LIMITS ------------
-
-/** Largest single file the upload endpoint accepts, in megabytes. Source of truth for the two derived limits below. */
-export const MAX_FILE_UPLOAD_SIZE_MB = 200;
-
-/** `MAX_FILE_UPLOAD_SIZE_MB` in bytes, for comparing against `File.size` before uploading. */
-export const MAX_FILE_UPLOAD_SIZE_BYTES = MAX_FILE_UPLOAD_SIZE_MB * 1024 * 1024;
-
-/** Human-readable form of the size limit, shown in the file tree header and in upload errors. */
-export const MAX_FILE_UPLOAD_SIZE_LABEL = `${MAX_FILE_UPLOAD_SIZE_MB}MB`;
-
-// ---------------------------
-
 //----------------- CHAT ATTACHMENT LIMITS ------------
 
 /** Most files the chat composer holds at once; the composer refuses the rest and names them in its rejection notice. */
@@ -238,6 +225,26 @@ export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Record<LLMProvider, UserPrefer
   codex: 'codexPermissions',
   opencode: 'opencodePermissions',
 };
+
+// ---------------------------
+
+//----------------- TEXT INPUT COMPOSITION ------------
+
+/**
+ * How long after an IME composition ends an Enter still belongs to it, in
+ * milliseconds.
+ *
+ * An Enter that confirms an IME candidate must not also submit.
+ * `event.isComposing` alone is not enough: Safari fires `compositionend`
+ * BEFORE the confirming Enter's `keydown`, so the flag is already `false` when
+ * the handler runs. Chrome and Firefox fire it after, which is why the naive
+ * guard looks correct on those two. That Safari sequence is synchronous
+ * (microseconds), while a person pressing Enter a second time takes at least
+ * 100ms and never lands inside this window. Used by the chat composer and by
+ * the deny-reason field of a permission prompt: compare it with the time since
+ * the field's last `compositionend`.
+ */
+export const SAFARI_IME_RACE_WINDOW_MS = 30;
 
 // ---------------------------
 

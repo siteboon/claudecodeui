@@ -100,6 +100,7 @@ function Sidebar({
     pendingDeletion,
     showVersionModal,
     filteredProjects,
+    sortedProjects,
     archivedProjects,
     archivedSessions,
     archivedSessionsCount,
@@ -110,6 +111,7 @@ function Sidebar({
     isRecentConversationsLoading,
     isLoadingMoreRecentConversations,
     recentConversationsError,
+    hasRecentConversationsSettled,
     reloadRecentConversations,
     loadMoreRecentConversations,
     toggleProject,
@@ -280,6 +282,7 @@ function Sidebar({
             isMobile={isMobile}
             isLoading={isLoading}
             projects={projects}
+            sortedProjects={sortedProjects}
             runningSessionsCount={runningSessionsCount}
             archivedProjects={archivedProjects}
             archivedSessions={archivedSessions}
@@ -291,6 +294,7 @@ function Sidebar({
             isRecentConversationsLoading={isRecentConversationsLoading}
             isLoadingMoreRecentConversations={isLoadingMoreRecentConversations}
             recentConversationsError={recentConversationsError}
+            hasRecentConversationsSettled={hasRecentConversationsSettled}
             searchFilter={searchFilter}
             onSearchFilterChange={setSearchFilter}
             onClearSearchFilter={() => setSearchFilter('')}

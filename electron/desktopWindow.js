@@ -20,6 +20,14 @@ function isAllowedPermissionOrigin(sourceUrl, controlPlaneUrl) {
   }
 }
 
+function isSavedServerOrigin(sourceUrl, serverOrigins) {
+  try {
+    return serverOrigins.includes(new URL(sourceUrl).origin);
+  } catch {
+    return false;
+  }
+}
+
 function getWebContentsProcessId(contents) {
   return {
     osProcessId: typeof contents.getOSProcessId === 'function' ? contents.getOSProcessId() : null,
@@ -39,6 +47,7 @@ export class DesktopWindowManager {
     getRemoteEnvironmentMenuItems,
     getCloudState,
     getLocalState,
+    getServerOrigins = () => [],
     actions,
     tabs,
   }) {
@@ -52,6 +61,7 @@ export class DesktopWindowManager {
     this.getRemoteEnvironmentMenuItems = getRemoteEnvironmentMenuItems;
     this.getCloudState = getCloudState;
     this.getLocalState = getLocalState;
+    this.getServerOrigins = getServerOrigins;
     this.actions = actions;
     this.tabs = tabs;
 
@@ -678,18 +688,30 @@ export class DesktopWindowManager {
   }
 
   configurePermissions() {
-    const isAllowedPermission = (webContents, permission) => {
-      const sourceUrl = webContents.getURL();
-      const allowedPermissions = new Set(['clipboard-read', 'media', 'notifications']);
-      return isAllowedPermissionOrigin(sourceUrl, this.getCloudState().controlPlaneUrl) && allowedPermissions.has(permission);
+    const allowedPermissions = new Set(['clipboard-read', 'media', 'notifications']);
+    const isAllowedSource = (sourceUrl, permission, mediaTypes) => {
+      if (isAllowedPermissionOrigin(sourceUrl, this.getCloudState().controlPlaneUrl)) return true;
+      // A saved self-hosted server is an origin the user typed in. It gets the same short list as
+      // Local CloudCLI and cloud environments, minus the camera: the web UI only records audio.
+      return isSavedServerOrigin(sourceUrl, this.getServerOrigins())
+        && !(permission === 'media' && mediaTypes.includes('video'));
+    };
+    // Electron has no prompt of its own, so these handlers are the only gate. The page in the tab
+    // and the frame that is asking (when Electron names it) must both be allowed: a third-party
+    // frame embedded with allow="microphone" does not inherit the page's grant.
+    const isAllowedPermission = (webContents, permission, mediaTypes = [], requestingUrl = '') => {
+      if (!allowedPermissions.has(permission)) return false;
+      return [webContents.getURL(), requestingUrl]
+        .filter(Boolean)
+        .every((sourceUrl) => isAllowedSource(sourceUrl, permission, mediaTypes));
     };
 
-    session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-      callback(isAllowedPermission(webContents, permission));
+    session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      callback(isAllowedPermission(webContents, permission, details?.mediaTypes || [], details?.requestingUrl));
     });
-    session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
+    session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
       if (!webContents) return false;
-      return isAllowedPermission(webContents, permission);
+      return isAllowedPermission(webContents, permission, details?.mediaType ? [details.mediaType] : [], requestingOrigin);
     });
   }
 
