@@ -62,6 +62,7 @@ function findRenderedMessageElement(
   const targetTime = new Date(targetTimestamp).getTime();
   const candidates = container.querySelectorAll<HTMLElement>('[data-message-timestamp]');
 
+  let foldedStep: HTMLElement | null = null;
   let nearest: HTMLElement | null = null;
   let nearestDistance = Infinity;
 
@@ -71,15 +72,11 @@ function findRenderedMessageElement(
       continue;
     }
     if (candidateTimestamp === targetTimestamp) {
-      // A folded step only has a lightweight anchor, which stays until React
-      // mounts the rows of the opened group.
-      if (candidate.hasAttribute('data-activity-anchor')) {
-        const group = candidate.closest('details');
-        if (!group || group.open) return null;
-        group.open = true;
-        return 'opened';
-      }
-      return candidate;
+      // One saved message can hold a step and the reply after it, and they
+      // share its timestamp: the row in view wins over the folded one.
+      if (!candidate.hasAttribute('data-activity-anchor')) return candidate;
+      foldedStep ??= candidate;
+      continue;
     }
 
     if (!allowNearest || candidate.hasAttribute('data-activity-anchor')) {
@@ -96,6 +93,15 @@ function findRenderedMessageElement(
       nearestDistance = distance;
       nearest = candidate;
     }
+  }
+
+  // A folded step only has a lightweight anchor, which stays until React
+  // mounts the rows of the opened group.
+  const group = foldedStep?.closest('details');
+  if (group) {
+    if (group.open) return null;
+    group.open = true;
+    return 'opened';
   }
 
   return nearest;
@@ -141,7 +147,9 @@ type ScrollRestoreState = {
 
 function captureScrollRestoreState(container: HTMLDivElement): ScrollRestoreState {
   const containerBounds = container.getBoundingClientRect();
-  const anchor = Array.from(container.querySelectorAll<HTMLElement>('.chat-message'))
+  // An open activity group is as tall as the rows in it, and older history can
+  // add more of them above the one being read, so the row is what to hold.
+  const anchor = Array.from(container.querySelectorAll<HTMLElement>('.chat-message:not(details[open])'))
     .find((element) => element.getBoundingClientRect().bottom >= containerBounds.top)
     ?? null;
 
@@ -1307,7 +1315,10 @@ export function useChatSessionState({
       setVisibleMessageCount((prev) => visibleCountToReveal(chatMessages.length, index, prev));
     }
 
+    const sessionId = activeSessionIdRef.current;
     const attempt = (remaining: number) => {
+      // Another session's transcript has taken the pane since.
+      if (activeSessionIdRef.current !== sessionId) return;
       const container = scrollContainerRef.current;
       // The widened window commits after this frame, so the row can be absent
       // on the first attempts; only the last one may settle for the nearest

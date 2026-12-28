@@ -174,3 +174,50 @@ test('a folded step that turns up only on the last attempt is still scrolled to'
   assert.equal((revealed.scrollIntoView as ReturnType<typeof vi.fn>).mock.calls.length, 1);
   container.remove();
 });
+
+test('a visible row wins over a folded step saved at the same time', async () => {
+  const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
+  const hook = renderHook(() => useChatSessionState({
+    isActive: true, selectedProject: project, selectedSession: session,
+    ws: null, sendMessage: vi.fn(), resetStreamingState: vi.fn(),
+    statusCheckSentAtRef: { current: new Map() }, lastSeqRef: { current: new Map() }, sessionStore: store as never,
+  }));
+  const reply: ChatMessage = { type: 'assistant', content: 'Fixed.', timestamp: '2026-08-21T10:32:10.000Z' };
+  const thought: ChatMessage = { ...reply, content: 'Check it.', isThinking: true };
+  const view = render(<>
+    <ChatActivityGroup steps={[{ ...thought, timestamp: '2026-08-21T10:31:10.000Z' }, thought]} renderSteps={() => null} />
+    <div data-message-timestamp={reply.timestamp}>{reply.content}</div>
+  </>);
+  assert.ok(view.container instanceof HTMLDivElement);
+  (hook.result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = view.container;
+  const target = view.getByText('Fixed.');
+  target.scrollIntoView = vi.fn();
+  frames.length = 0;
+  act(() => hook.result.current.revealMessage(reply));
+  act(() => frames.shift()?.(0));
+  assert.equal((target.scrollIntoView as ReturnType<typeof vi.fn>).mock.calls.length, 1);
+  assert.equal(view.container.querySelector('details')?.open, false);
+});
+
+test('a reveal still waiting for its row ends when another session is opened', async () => {
+  const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
+  const hook = renderHook(({ selectedSession }) => useChatSessionState({
+    isActive: true, selectedProject: project, selectedSession,
+    ws: null, sendMessage: vi.fn(), resetStreamingState: vi.fn(),
+    statusCheckSentAtRef: { current: new Map() }, lastSeqRef: { current: new Map() }, sessionStore: store as never,
+  }), { initialProps: { selectedSession: session } });
+  const container = document.createElement('div');
+  (hook.result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container;
+  const target: ChatMessage = { type: 'assistant', content: '', timestamp: '2026-08-21T10:32:10.000Z' };
+  frames.length = 0;
+  act(() => hook.result.current.revealMessage(target));
+  const [attempt] = frames.splice(0);
+
+  await act(async () => { hook.rerender({ selectedSession: { ...session, id: 'session-b' } }); });
+  const otherRow = row(target.timestamp as string);
+  container.appendChild(otherRow);
+  frames.length = 0;
+  act(() => attempt(0));
+  assert.equal((otherRow.scrollIntoView as ReturnType<typeof vi.fn>).mock.calls.length, 0);
+  assert.equal(frames.length, 0, 'no further attempts');
+});

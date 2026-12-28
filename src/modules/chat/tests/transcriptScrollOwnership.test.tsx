@@ -647,7 +647,11 @@ describe('search jump ownership', () => {
 describe('older-history restore', () => {
   // Issue #1574: the position to restore was captured when the request went
   // out, so the prepend undid whatever the reader scrolled while it loaded.
-  it('keeps the scrolling the reader did while the older page was loading', async () => {
+  it.each([
+    ['a row of its own', false],
+    // The older page adds its steps to the group, above the one being read.
+    ['a step inside an open activity group', true],
+  ])('keeps the scrolling the reader did while the older page was loading, on %s', async (_, inGroup) => {
     const olderPage = Array.from({ length: 20 }, (_, index) => (
       buildMessage(index, new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString())
     ));
@@ -702,7 +706,16 @@ describe('older-history restore', () => {
       const top = rowContentTop - pane.scrollTop;
       return { top, bottom: top + 300, height: 300, width: 400 } as DOMRect;
     };
-    pane.appendChild(row);
+    if (inGroup) {
+      const group = document.createElement('details');
+      group.className = 'chat-message';
+      group.open = true;
+      group.getBoundingClientRect = () => ({ top: -pane.scrollTop, bottom: 5000 - pane.scrollTop, height: 5000, width: 400 }) as DOMRect;
+      group.appendChild(row);
+      pane.appendChild(group);
+    } else {
+      pane.appendChild(row);
+    }
     document.body.appendChild(pane);
     (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
 
