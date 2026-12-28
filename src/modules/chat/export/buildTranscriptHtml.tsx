@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 
 import { readChatFontFamily, toChatFontFamilyCss } from '@/shared/chatFont';
+import { readChatLineHeight } from '@/shared/chatLayout';
 import type { ChatMessage, DiffLine, LLMProvider, Project } from '@/shared/types';
 import { TranscriptExportDocument } from '@/modules/chat/export/TranscriptExportDocument';
 
@@ -82,6 +83,8 @@ export async function buildTranscriptHtml(input: BuildTranscriptHtmlInput): Prom
   // stylesheet rule, so the styles collected above do not carry it.
   const chatFontFamily = toChatFontFamilyCss(readChatFontFamily());
   const chatFontRule = chatFontFamily ? `:root { --chat-font-family: ${chatFontFamily}; }` : '';
+  const chatLineHeight = readChatLineHeight();
+  const chatLineHeightRule = chatLineHeight === null ? '' : `:root { --chat-line-height: ${chatLineHeight}; }`;
 
   return `<!DOCTYPE html>
 <html lang="en" class="${isDark ? 'dark' : ''}">
@@ -94,6 +97,7 @@ ${styles}
 </style>
 <style>
   ${chatFontRule}
+  ${chatLineHeightRule}
   /* Export-only: the app styles above assume a fixed-height flex shell. */
   html, body { height: auto; overflow: visible; }
   body { background: hsl(var(--background)); color: hsl(var(--foreground)); margin: 0; }

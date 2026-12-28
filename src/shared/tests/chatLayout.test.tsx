@@ -70,6 +70,9 @@ test('line spacing reaches the page, is kept in range, and its slider reads in t
   render(<ChatLayoutSettingsRows />);
   const slider = screen.getByLabelText('Межстрочный интервал') as HTMLInputElement;
   assert.equal(slider.value, '1.71');
+  // A browser rounds the thumb to the step, so the stock value has to be on one.
+  const steps = (Number(slider.value) - Number(slider.min)) / Number(slider.step);
+  assert.ok(Math.abs(steps - Math.round(steps)) < 1e-6, `${steps} steps`);
   fireEvent.change(slider, { target: { value: '1.35' } });
   assert.equal(readChatLineHeight(), 1.35);
   assert.ok(screen.getByText('1,35'));

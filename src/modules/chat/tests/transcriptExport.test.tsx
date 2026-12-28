@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { writeChatFontFamily } from '@/shared/chatFont';
+import { writeChatLineHeight } from '@/shared/chatLayout';
 import type { ChatMessage } from '@/shared/types';
 import { resetUserPreferences } from '@/shared/userSettings';
 import { buildTranscriptExport, toExportFileStem } from '@/modules/chat/utils/chatExport';
@@ -95,6 +96,14 @@ describe('html export', () => {
     const html = await buildTranscriptExport('html', input, exportedAt);
 
     expect(html).toContain(':root { --chat-font-family: "Microsoft YaHei", sans-serif; }');
+  });
+
+  it('carries the line spacing the user chose, and none by default', async () => {
+    expect(await buildTranscriptExport('html', input, exportedAt)).not.toContain(':root { --chat-line-height');
+    writeChatLineHeight(1.35);
+    const html = await buildTranscriptExport('html', input, exportedAt);
+    writeChatLineHeight(null);
+    expect(html).toContain(':root { --chat-line-height: 1.35; }');
   });
 
   it('keeps the default font when none was chosen', async () => {
