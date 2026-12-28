@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 
-import '@/modules/i18n';
+import { i18n } from '@/modules/i18n';
 import { PluginsProvider, usePlugins } from '@/modules/plugins/context/PluginsContext';
 import PluginSettingsTab from '@/modules/plugins/PluginSettingsTab';
 import type { Plugin } from '@/shared/types';
@@ -150,4 +150,38 @@ describe('PluginsContext reads the structured error envelope of every plugin cal
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.pluginsError).toBe(message);
   });
+});
+
+it('localizes installed and recommended plugin cards in Korean', async () => {
+  const previous = i18n.language;
+  await i18n.changeLanguage('ko');
+  stubPluginsApi({
+    '/api/plugins': {
+      status: 200,
+      body: {
+        plugins: [
+          installedPlugin,
+          { ...installedPlugin, name: 'web-terminal', displayName: 'Integrated Terminal', description: 'Terminal manifest text' },
+          { ...installedPlugin, name: 'codex-usage', displayName: 'Codex Usage', description: 'Codex manifest text' },
+        ],
+      },
+    },
+  });
+
+  try {
+    renderPluginSettings();
+    expect(await screen.findByRole('checkbox', { name: '비활성화 터미널' })).toBeTruthy();
+    expect(screen.getByText('CloudCLI에서 셸을 사용할 수 있는 통합 웹 터미널입니다.')).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: '비활성화 Codex 사용량' })).toBeTruthy();
+    expect(screen.getByText('Claude 사용량')).toBeTruthy();
+    expect(screen.getByText('Private Demo')).toBeTruthy();
+    expect(screen.queryByText('tab')).toBeNull();
+
+    await act(() => i18n.changeLanguage('en'));
+    expect(screen.getByRole('checkbox', { name: 'Disable Integrated Terminal' })).toBeTruthy();
+    expect(screen.getByText('Terminal manifest text')).toBeTruthy();
+  } finally {
+    vi.unstubAllGlobals();
+    await act(() => i18n.changeLanguage(previous));
+  }
 });

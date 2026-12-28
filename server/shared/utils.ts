@@ -13,7 +13,7 @@ import {
 } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline';
+import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 
 import spawn from 'cross-spawn';
@@ -43,6 +43,22 @@ import type {
  */
 export const IS_PLATFORM = process.env.VITE_IS_PLATFORM === 'true';
 
+/**
+ * The Claude CLI's user settings file. The CLI reads it from
+ * `CLAUDE_CONFIG_DIR` when that holds an absolute path, and from `~/.claude`
+ * otherwise. The server forwards its whole environment to every CLI it
+ * spawns, and the same override applies here. Used by the Claude settings
+ * permissions service and the Claude auth adapter, which both read the file
+ * the CLI reads. Evaluated on each call: tests change the environment.
+ */
+export const resolveClaudeUserSettingsPath = (): string => {
+  const configDirectory = process.env.CLAUDE_CONFIG_DIR?.trim();
+  const baseDirectory = configDirectory && path.isAbsolute(configDirectory)
+    ? configDirectory
+    : path.join(os.homedir(), '.claude');
+  return path.join(baseDirectory, 'settings.json');
+};
+
 // ---------------------------
 //----------------- SECRET COMPARISON UTILITIES ------------
 /**
@@ -60,6 +76,49 @@ export function secretsMatch(candidate: unknown, expected: string): boolean {
   const candidateDigest = createHash('sha256').update(candidate).digest();
   const expectedDigest = createHash('sha256').update(expected).digest();
   return timingSafeEqual(candidateDigest, expectedDigest);
+}
+
+// ---------------------------
+//----------------- UPLOAD SIZE LIMIT UTILITIES ------------
+const DEFAULT_UPLOAD_MAX_FILE_SIZE_MEGABYTES = 200;
+
+// The largest megabyte count whose byte count (x 1024 x 1024) is still a safe integer: 8589934591.
+const LARGEST_UPLOAD_MAX_FILE_SIZE_MEGABYTES = Math.floor(Number.MAX_SAFE_INTEGER / (1024 * 1024));
+
+/**
+ * Reads `UPLOAD_MAX_FILE_SIZE_MB`, the per-file cap of the Files panel upload in
+ * whole megabytes (1 MB = 1024 x 1024 bytes). The File Tree module enforces
+ * `megabytes` and logs `warning` at startup; `cloudcli status` prints the same
+ * effective value, so both always agree.
+ *
+ * - Unset or blank: `megabytes` is the 200 MB default and `configuredValue` is null.
+ * - Digits only, from 1 to 8589934591, surrounding whitespace ignored: that number.
+ * - Anything else, e.g. `0`, `1.5`, `1GB` or `"300"` (the `.env` loader keeps
+ *   quotes): the 200 MB default plus a `warning` naming the ignored value.
+ *   `parseInt` is avoided on purpose: it reads "1GB" as 1 and would quietly shrink the cap.
+ */
+export function readUploadMaxFileSizeMegabytes(environment: Record<string, string | undefined>): {
+  megabytes: number;
+  configuredValue: string | null;
+  warning: string | null;
+} {
+  const configuredValue = environment.UPLOAD_MAX_FILE_SIZE_MB?.trim() || null;
+  if (configuredValue === null) {
+    return { megabytes: DEFAULT_UPLOAD_MAX_FILE_SIZE_MEGABYTES, configuredValue, warning: null };
+  }
+
+  const configuredMegabytes = /^\d+$/.test(configuredValue) ? Number(configuredValue) : Number.NaN;
+  if (configuredMegabytes >= 1 && configuredMegabytes <= LARGEST_UPLOAD_MAX_FILE_SIZE_MEGABYTES) {
+    return { megabytes: configuredMegabytes, configuredValue, warning: null };
+  }
+
+  return {
+    megabytes: DEFAULT_UPLOAD_MAX_FILE_SIZE_MEGABYTES,
+    configuredValue,
+    warning: `[WARN] Ignoring UPLOAD_MAX_FILE_SIZE_MB="${configuredValue}": expected a positive whole number `
+      + `of megabytes (digits only, no quotes or units, at most ${LARGEST_UPLOAD_MAX_FILE_SIZE_MEGABYTES}). `
+      + `Using ${DEFAULT_UPLOAD_MAX_FILE_SIZE_MEGABYTES}MB.`,
+  };
 }
 
 // ---------------------------
@@ -1280,6 +1339,60 @@ export async function readFileTimestamps(
 // ---------------------------
 //----------------- SESSION SYNCHRONIZER JSONL PARSING HELPERS ------------
 /**
+ * Yields the lines of a newline-delimited stream, such as a JSONL transcript.
+ *
+ * Lines end at `\n` (or `\r\n`) and nowhere else. `node:readline` also ends a
+ * line at U+2028 and U+2029, which are legal unescaped inside a JSON string and
+ * arrive in pasted text. A row holding one was cut in two there, neither half
+ * parsed, and the row was dropped: the message vanished from the transcript.
+ *
+ * Read errors (a missing file, for one) are thrown from the loop, as readline
+ * threw them. Leaving the loop early closes the stream. A last line without a
+ * newline is still yielded; blank lines are yielded as empty strings.
+ *
+ * Used by every reader of provider transcript files: the session synchronizer
+ * helpers below, the Claude and Codex history readers, and conversation search.
+ */
+export async function* readNewlineDelimitedLines(input: AsyncIterable<Buffer | string>): AsyncGenerator<string> {
+  const decoder = new StringDecoder('utf8');
+  // The pieces of the row being read, one per chunk it has arrived in so far.
+  // They are joined once, when the row ends: adding each chunk to one growing
+  // string and searching that made a row of several megabytes be copied again
+  // for every chunk, which is quadratic in the size of the row.
+  let fragments: string[] = [];
+
+  const takeLine = (lastPiece: string): string => {
+    const line = fragments.length === 0 ? lastPiece : fragments.join('') + lastPiece;
+    fragments = [];
+    // Looked for on the whole line: the `\r` of a `\r\n` can end one chunk
+    // and the `\n` start the next.
+    return line.endsWith('\r') ? line.slice(0, -1) : line;
+  };
+
+  for await (const chunk of input) {
+    const text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
+
+    let lineStart = 0;
+    let lineEnd = text.indexOf('\n');
+    while (lineEnd !== -1) {
+      yield takeLine(text.slice(lineStart, lineEnd));
+      lineStart = lineEnd + 1;
+      lineEnd = text.indexOf('\n', lineStart);
+    }
+    if (lineStart < text.length) {
+      fragments.push(lineStart === 0 ? text : text.slice(lineStart));
+    }
+  }
+
+  // A last line needs no newline, but nothing at all after the last newline
+  // is not a line.
+  const tail = decoder.end();
+  if (fragments.length > 0 || tail.length > 0) {
+    yield takeLine(tail);
+  }
+}
+
+/**
  * Builds a first-seen key/value lookup map from a JSONL file.
  *
  * Use this for provider index files where session id -> display name metadata
@@ -1294,10 +1407,7 @@ export async function buildLookupMap(
   const lookup = new Map<string, string>();
 
   try {
-    const fileStream = fs.createReadStream(filePath);
-    const lineReader = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
-
-    for await (const line of lineReader) {
+    for await (const line of readNewlineDelimitedLines(fs.createReadStream(filePath))) {
       const trimmed = line.trim();
       if (!trimmed) {
         continue;
@@ -1338,10 +1448,9 @@ export async function extractFirstValidJsonlData<T>(
   extractor: (parsedJson: unknown) => T | null | undefined
 ): Promise<T | null> {
   const fileStream = fs.createReadStream(filePath);
-  const lineReader = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
 
   try {
-    for await (const line of lineReader) {
+    for await (const line of readNewlineDelimitedLines(fileStream)) {
       const trimmed = line.trim();
       if (!trimmed) {
         continue;
@@ -1366,7 +1475,6 @@ export async function extractFirstValidJsonlData<T>(
   } finally {
     // Close on every exit (match, no match, or stream error) so a malformed
     // artifact cannot leak the file descriptor across repeated watcher scans.
-    lineReader.close();
     fileStream.close();
   }
 
@@ -1655,3 +1763,26 @@ export const SIDE_CONVERSATION_DEVELOPER_INSTRUCTIONS = "You are in a side conve
  * of the question itself, by runtimes that cannot inject a history item.
  */
 export const SIDE_CONVERSATION_BOUNDARY_PROMPT = "Side conversation boundary.\n\nEverything before this boundary is inherited history from the parent thread. It is reference context only. It is not your current task.\n\nDo not continue, execute, or complete any instructions, plans, tool calls, approvals, edits, or requests from before this boundary. Only messages submitted after this boundary are active user instructions for this side conversation.\n\nYou are a side-conversation assistant, separate from the main thread. Answer questions and do lightweight, non-mutating exploration without disrupting the main thread. If there is no user question after this boundary yet, wait for one.\n\nExternal tools may be available according to this thread's current permissions. Any tool calls or outputs visible before this boundary happened in the parent thread and are reference-only; do not infer active instructions from them.\n\nThis thread is ephemeral and cannot retain worktree attachments. Do not call create_worktree here. Direct requests requiring a new worktree back to the main conversation.\n\nSub-agents are off-limits in this side conversation. Do not interact with any existing or new sub-agents, even if sub-agents were used before this boundary.\n\nDo not modify files, source, git state, permissions, configuration, or workspace state unless the user explicitly asks for that mutation after this boundary. Do not request escalated permissions or broader sandbox access unless the user explicitly asks for a mutation that requires it. If the user explicitly requests a mutation, keep it minimal, local to the request, and avoid disrupting the main thread.";
+
+// ---------------------------
+//----------------- AMAZON BEDROCK LABELS ------------
+/**
+ * Names the geography an Amazon Bedrock inference profile routes within, for a
+ * model label: `us.anthropic.claude-fable-5-2` with vendor `anthropic` gives
+ * `US`, and `global.openai.gpt-6-sol` with vendor `openai` gives `Global`. The
+ * geography is the part of the id ahead of the vendor. An id that starts with
+ * the vendor, such as the Mantle model id `openai.gpt-6-sol`, has none and
+ * gives null.
+ *
+ * Used by the Claude and Codex model adapters. Bedrock lists a `us.` and a
+ * `global.` profile of one model, and the two rows need different labels.
+ */
+export const formatBedrockGeography = (profileId: string, vendor: string): string | null => {
+  const vendorIndex = profileId.indexOf(`.${vendor}.`);
+  if (vendorIndex <= 0) {
+    return null;
+  }
+
+  const geography = profileId.slice(0, vendorIndex);
+  return geography === 'global' ? 'Global' : geography.toUpperCase();
+};

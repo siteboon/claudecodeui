@@ -1,7 +1,9 @@
 import { clsx, type ClassValue } from 'clsx';
+import type { i18n as I18n } from 'i18next';
 import { twMerge } from 'tailwind-merge';
 
-import type { Project, ProjectSession, QuickSettingsTab, SlashCommand } from '@/shared/types';
+import { PLUGIN_TRANSLATION_KEYS } from '@/shared/constants';
+import type { Plugin, Project, ProjectSession, QuickSettingsTab, SlashCommand } from '@/shared/types';
 
 //----------------- DEPLOYMENT MODE ------------
 
@@ -217,14 +219,22 @@ export const playChatCompletionSound = (options = {}): Promise<void> => playNoti
 const DEFAULT_PAGE_TITLE = 'CloudCLI UI';
 
 /**
- * Resolves the human-readable label for a session: the persisted `summary` (the custom
- * name the sessions API returns for every provider, Cursor included), else the `name` a
- * Cursor session object may carry locally, else the provider's placeholder. Reads the
- * same fields in the same order as the sidebar row, so the header, document title and
- * sidebar never disagree about a session's name.
+ * Reads a session's own name: the persisted `summary` (the custom name the sessions API
+ * returns for every provider, Cursor included), else the `name` a Cursor session object
+ * may carry locally, else ''. Used by `getSessionTitle` and by the spoken session name,
+ * which says nothing in place of a placeholder.
+ */
+export const getSessionOwnName = (session: ProjectSession): string =>
+  (session.summary as string) || (session.name as string) || '';
+
+/**
+ * Resolves the human-readable label for a session: its own name (`getSessionOwnName`),
+ * else the provider's placeholder. Reads the same fields in the same order as the
+ * sidebar row, so the header, document title and sidebar never disagree about a
+ * session's name.
  */
 export const getSessionTitle = (session: ProjectSession): string => {
-  const title = (session.summary as string) || (session.name as string);
+  const title = getSessionOwnName(session);
   if (session.__provider === 'cursor') {
     return title || 'Untitled Session';
   }
@@ -270,3 +280,26 @@ export const getQuickSettingsTabId = (tab: QuickSettingsTab): string => `quick-s
 
 /** DOM id of the tabpanel a quick settings tab controls; pairs with `getQuickSettingsTabId`. */
 export const getQuickSettingsTabPanelId = (tab: QuickSettingsTab): string => `quick-settings-tabpanel-${tab}`;
+
+// ---------------------------
+
+//----------------- PLUGIN LOCALIZATION ------------
+
+/** Resolves the settings card text and workspace tab label from the same plugin translation. */
+export function getLocalizedPluginText(
+  plugin: Pick<Plugin, 'name' | 'displayName' | 'description'>,
+  i18n: Pick<I18n, 'resolvedLanguage' | 'language' | 'getFixedT'>,
+) {
+  const { displayName, description } = plugin;
+  const locale = i18n.resolvedLanguage ?? i18n.language;
+  if (locale === 'en' || !Object.prototype.hasOwnProperty.call(PLUGIN_TRANSLATION_KEYS, plugin.name)) {
+    return { name: displayName, description };
+  }
+
+  const translationKey = PLUGIN_TRANSLATION_KEYS[plugin.name as keyof typeof PLUGIN_TRANSLATION_KEYS];
+  const t = i18n.getFixedT(locale, 'settings', `pluginSettings.${translationKey}`);
+  return {
+    name: t('name', { defaultValue: displayName, fallbackLng: false }),
+    description: t('description', { defaultValue: description, fallbackLng: false }),
+  };
+}

@@ -171,7 +171,8 @@
       "willSend": "Enviará quando isto terminar",
       "edit": "Editar mensagem enfileirada",
       "delete": "Excluir mensagem enfileirada"
-    }
+    },
+    "routeSessionUnresolved": "Esta conversa ainda está carregando. Aguarde um momento ou reabra-a na barra lateral e envie novamente."
   },
   "composer": {
     "reasoning": "Raciocínio",
@@ -311,6 +312,14 @@
     "editAndResend": "Editar e reenviar",
     "forkFromHere": "Bifurcar a partir daqui",
     "answeredBy": "Respondido por {{model}}"
+  },
+  "quote": {
+    "reply": "Citar na resposta",
+    "replyInNewSession": "Citar em nova sessão",
+    "copy": "Copiar",
+    "menuLabel": "Ações do texto selecionado",
+    "goToSource": "Ir para a mensagem citada",
+    "untitledSource": "sessão anterior"
   },
   "export": {
     "trigger": "Exportar conversa",

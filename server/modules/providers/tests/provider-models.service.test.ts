@@ -23,7 +23,7 @@ const createSessionStore = (
 ) => {
   const sessions = new Map(Object.entries(rows).map(([sessionId, model]) => [
     sessionId,
-    { model, effort: efforts[sessionId] ?? null },
+    { model, effort: efforts[sessionId] ?? null, permission_mode: null as string | null },
   ]));
   return {
     sessions,
@@ -41,6 +41,14 @@ const createSessionStore = (
         session.effort = effort;
       }
     },
+    setSessionPermissionMode: (sessionId: string, permissionMode: string) => {
+      const session = sessions.get(sessionId);
+      if (session) {
+        session.permission_mode = permissionMode;
+      }
+    },
+    // Stands in for "the project's latest session": the last row inserted.
+    getLatestProjectSelection: () => [...sessions.values()].at(-1) ?? null,
   };
 };
 
@@ -563,6 +571,62 @@ test('setSessionEffort ignores sessions that have no row yet', () => {
   assert.equal(sessions.sessions.size, 0);
 });
 
+test('setSessionPermissionMode records a mode the provider offers', () => {
+  const sessions = createSessionStore({ 'session-1': 'opus' });
+  const { service } = createTestService({ sessions });
+
+  const stored = service.setSessionPermissionMode('claude', 'session-1', 'acceptEdits');
+
+  assert.deepEqual(stored, {
+    provider: 'claude',
+    sessionId: 'session-1',
+    permissionMode: 'acceptEdits',
+    source: 'session',
+  });
+  assert.equal(service.readSessionPermissionMode('session-1'), 'acceptEdits');
+});
+
+test('setSessionPermissionMode ignores unsupported modes and sessions without a row', () => {
+  const sessions = createSessionStore({ 'session-1': 'gpt-5.4' });
+  const { service } = createTestService({ sessions });
+
+  // Codex has no plan mode.
+  assert.equal(service.setSessionPermissionMode('codex', 'session-1', 'plan'), null);
+  assert.equal(service.setSessionPermissionMode('codex', 'missing-session', 'acceptEdits'), null);
+  assert.equal(service.readSessionPermissionMode('session-1'), null);
+});
+
+test('setSessionPermissionMode checks the mode against the session row provider', () => {
+  const sessions = createSessionStore({ 'session-1': 'gpt-5.4' });
+  Object.assign(sessions.sessions.get('session-1')!, { provider: 'codex' });
+  const { service } = createTestService({ sessions });
+
+  // A Claude URL cannot store Claude's plan mode on a Codex session.
+  assert.equal(service.setSessionPermissionMode('claude', 'session-1', 'plan'), null);
+  assert.equal(service.readSessionPermissionMode('session-1'), null);
+});
+
+test('resolveProjectSelection returns the latest session selection, or nulls', () => {
+  const empty = createTestService({ sessions: createSessionStore() }).service;
+  assert.deepEqual(empty.resolveProjectSelection('claude', '/repo'), {
+    provider: 'claude',
+    model: null,
+    effort: null,
+    permissionMode: null,
+  });
+
+  const sessions = createSessionStore({ 'session-1': 'opus' }, { 'session-1': 'high' });
+  const { service } = createTestService({ sessions });
+  service.setSessionPermissionMode('claude', 'session-1', 'plan');
+
+  assert.deepEqual(service.resolveProjectSelection('claude', '/repo'), {
+    provider: 'claude',
+    model: 'opus',
+    effort: 'high',
+    permissionMode: 'plan',
+  });
+});
+
 test('resolveSessionModel prefers the recorded session model', async () => {
   const { service } = createTestService({
     sessions: createSessionStore({ 'session-1': 'haiku' }, { 'session-1': 'high' }),
@@ -650,4 +714,120 @@ test('resolveResumeModel never consults provider-global state', async () => {
 
   assert.equal(model, 'gpt-5.5');
   assert.equal(providerLookups, 0);
+});
+
+test('a refresh has an adapter that lists its models from outside list them again, and the merged catalog keeps the Bedrock source', async () => {
+  const catalog = createCatalogStore();
+  catalog.createCustomProviderModel('codex', { id: 'my-model', model: 'My model' });
+  const listed = (refreshedAt: string): ProviderModelsDefinition => ({
+    OPTIONS: [{ value: 'openai.example', label: 'Example' }],
+    DEFAULT: 'openai.example',
+    BEDROCK: { region: 'us-east-1', refreshedAt },
+  });
+  let refreshes = 0;
+  const service = createProviderModelsService({
+    catalog,
+    sessions: createSessionStore(),
+    settings: createSettingsStore(),
+    resolveProvider: () => ({
+      models: {
+        getSupportedModels: async () => listed('2026-12-03T00:00:00.000Z'),
+        refreshSupportedModels: async () => {
+          refreshes += 1;
+          return listed('2026-12-04T00:00:00.000Z');
+        },
+        getCurrentActiveModel: async (): Promise<ProviderCurrentActiveModel> => ({ model: 'openai.example' }),
+      },
+    }),
+  });
+
+  const read = await service.getProviderModels('codex');
+  assert.equal(refreshes, 0);
+  assert.deepEqual(read.BEDROCK, { region: 'us-east-1', refreshedAt: '2026-12-03T00:00:00.000Z' });
+
+  const refreshed = await service.refreshProviderModels('codex');
+  assert.equal(refreshes, 1);
+  assert.deepEqual(refreshed.BEDROCK, { region: 'us-east-1', refreshedAt: '2026-12-04T00:00:00.000Z' });
+  // Merged like any other read: the listed models, then the custom rows.
+  assert.deepEqual(refreshed.OPTIONS.map((option) => option.value), ['openai.example', 'my-model']);
+});
+
+test('a refresh reads the catalog of an adapter with nothing to list again', async () => {
+  const calls: LLMProvider[] = [];
+  const { service } = createTestService({ onCatalogRead: (provider) => calls.push(provider) });
+
+  const models = await service.refreshProviderModels('cursor');
+
+  assert.deepEqual(calls, ['cursor']);
+  assert.equal(models.DEFAULT, 'cursor-default');
+  assert.equal('BEDROCK' in models, false);
+});
+
+test('a custom model the CLI settings do not allow is neither listed nor added', async () => {
+  const catalog = createCatalogStore();
+  const settings = createSettingsStore();
+  // Stands in for the Claude adapter while its settings rule out Opus.
+  let opusDenied = false;
+  const service = createProviderModelsService({
+    catalog,
+    sessions: createSessionStore(),
+    settings,
+    resolveProvider: () => ({
+      models: {
+        getSupportedModels: async () => createModels('default'),
+        readModelFilter: async () => (options) => options.filter((option) => !(opusDenied && option.value.includes('opus'))),
+        getCurrentActiveModel: async () => buildDefaultProviderCurrentActiveModel(createModels('default')),
+      },
+    }),
+  });
+  const listed = async () => (await service.getProviderModels('claude')).OPTIONS.map((option) => option.value);
+  const { model: opus } = await service.createCustomModel('claude', { model: 'My Opus', id: 'claude-opus-5-5' });
+  const { model: gateway } = await service.createCustomModel('claude', { model: 'Gateway', id: 'gateway-model' });
+  assert.deepEqual(await listed(), ['default', 'claude-opus-5-5', 'gateway-model']);
+
+  opusDenied = true;
+  assert.deepEqual(await listed(), ['default', 'gateway-model']);
+
+  const isRestricted = (error: unknown) => error instanceof AppError && error.code === 'MODEL_RESTRICTED';
+  await assert.rejects(service.createCustomModel('claude', { model: 'Opus', id: 'opus' }), isRestricted);
+  await assert.rejects(
+    service.updateCustomModel('claude', gateway.recordId as number, { model: 'Gateway', id: 'opus' }),
+    isRestricted,
+  );
+
+  // Only custom models: the default is the first one that may run, and a
+  // catalog with none left falls back to the built-ins.
+  const onlyCustom = await service.setCustomModelsOnly('claude', true);
+  assert.equal(onlyCustom.DEFAULT, 'gateway-model');
+  const withoutGateway = await service.deleteCustomModel('claude', gateway.recordId as number);
+  assert.deepEqual(catalog.deleteFallbacks, ['default']);
+  assert.deepEqual(withoutGateway.models.OPTIONS.map((option) => option.value), ['default']);
+
+  // The stored row was only left out, and returns with the restriction gone.
+  opusDenied = false;
+  assert.deepEqual(await listed(), [opus.value]);
+});
+
+test('two custom models deleted at the same moment do not become each other\'s fallback', async () => {
+  const catalog = createCatalogStore();
+  const service = createProviderModelsService({
+    catalog,
+    sessions: createSessionStore(),
+    settings: createSettingsStore(),
+    resolveProvider: () => ({
+      models: {
+        getSupportedModels: async () => createModels('default'),
+        readModelFilter: async () => (options) => options,
+        getCurrentActiveModel: async () => buildDefaultProviderCurrentActiveModel(createModels('default')),
+      },
+    }),
+  });
+  await service.setCustomModelsOnly('claude', true);
+  const { model: first } = await service.createCustomModel('claude', { model: 'First', id: 'first' });
+  const { model: second } = await service.createCustomModel('claude', { model: 'Second', id: 'second' });
+
+  await Promise.all([first, second].map((model) => service.deleteCustomModel('claude', model.recordId as number)));
+
+  // The second deletion sees the first one done: only the built-in is left.
+  assert.deepEqual(catalog.deleteFallbacks, ['second', 'default']);
 });

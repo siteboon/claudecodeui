@@ -1,5 +1,6 @@
 import { createElement } from 'react';
 
+import { readChatFontFamily, toChatFontFamilyCss } from '@/shared/chatFont';
 import type { ChatMessage, DiffLine, LLMProvider, Project } from '@/shared/types';
 import { TranscriptExportDocument } from '@/modules/chat/export/TranscriptExportDocument';
 
@@ -77,6 +78,10 @@ export async function buildTranscriptHtml(input: BuildTranscriptHtmlInput): Prom
   const isDark = document.documentElement.classList.contains('dark');
   const exportedAt = escapeHtml(input.exportedAt.toLocaleString());
   const messageCount = input.messages.length;
+  // The chosen message font is a property on the app's own <html>, not a
+  // stylesheet rule, so the styles collected above do not carry it.
+  const chatFontFamily = toChatFontFamilyCss(readChatFontFamily());
+  const chatFontRule = chatFontFamily ? `:root { --chat-font-family: ${chatFontFamily}; }` : '';
 
   return `<!DOCTYPE html>
 <html lang="en" class="${isDark ? 'dark' : ''}">
@@ -88,6 +93,7 @@ export async function buildTranscriptHtml(input: BuildTranscriptHtmlInput): Prom
 ${styles}
 </style>
 <style>
+  ${chatFontRule}
   /* Export-only: the app styles above assume a fixed-height flex shell. */
   html, body { height: auto; overflow: visible; }
   body { background: hsl(var(--background)); color: hsl(var(--foreground)); margin: 0; }
@@ -102,9 +108,6 @@ ${styles}
     border: 1px solid hsl(var(--border)); background: transparent; color: inherit;
     border-radius: 0.5rem; padding: 0.375rem 0.75rem; font-size: 0.75rem; cursor: pointer;
   }
-  /* Off-screen skipping is a scrolling optimisation; in a printed document it
-     leaves blank pages. */
-  .chat-message { content-visibility: visible !important; contain-intrinsic-size: auto !important; }
   @media print {
     .chat-export-theme-toggle { display: none; }
     .chat-export-shell { max-width: none; padding: 0; }
