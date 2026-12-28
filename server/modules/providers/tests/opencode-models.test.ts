@@ -7,11 +7,12 @@ import test, { mock } from 'node:test';
 
 import Database from 'better-sqlite3';
 
-import { closeConnection, initializeDatabase } from '@/modules/database/index.js';
+import { appConfigDb, closeConnection, initializeDatabase } from '@/modules/database/index.js';
 import {
   OpenCodeProviderModels,
   OPENCODE_PREDEFINED_MODELS,
 } from '@/modules/providers/list/opencode/opencode-models.provider.js';
+import { OpenCodeProvider } from '@/modules/providers/list/opencode/opencode.provider.js';
 
 const OPENCODE_ENV_KEYS = [
   'OPENCODE_API_KEY',
@@ -45,7 +46,7 @@ const withOpenCodeHome = async (
 
   try {
     await setUp(homeDir);
-    await runTest(new OpenCodeProviderModels(readModels));
+    await runTest(new OpenCodeProviderModels({ readModels }));
   } finally {
     (os as any).homedir = originalHomedir;
     for (const [key, value] of originalEnv) {
@@ -476,16 +477,16 @@ test('OpenCode caches the CLI model listing and refreshes it in the background',
       let listing = ['anthropic/claude-sonnet-5'];
       const pendingReads: Array<() => void> = [];
       let readCount = 0;
-      const adapter = new OpenCodeProviderModels(
-        () => {
+      const adapter = new OpenCodeProviderModels({
+        readModels: () => {
           readCount += 1;
           const snapshot = listing;
           return new Promise((resolve) => {
             pendingReads.push(() => resolve(snapshot));
           });
         },
-        () => now,
-      );
+        now: () => now,
+      });
       const flushRead = async (): Promise<void> => {
         pendingReads.shift()?.();
         await new Promise((resolve) => setImmediate(resolve));
@@ -524,16 +525,16 @@ test('OpenCode retries a failed CLI listing sooner than a successful one', async
     async () => {
       let now = 0;
       let readCount = 0;
-      const adapter = new OpenCodeProviderModels(
-        async () => {
+      const adapter = new OpenCodeProviderModels({
+        readModels: async () => {
           readCount += 1;
           if (readCount === 1) {
             throw new Error('OpenCode unavailable');
           }
           return ['anthropic/claude-sonnet-5'];
         },
-        () => now,
-      );
+        now: () => now,
+      });
 
       // Failure falls back to the connected-provider slice of the static catalog.
       const fallback = await adapter.getSupportedModels();
@@ -555,8 +556,8 @@ test('OpenCode keeps serving the last good listing when a refresh fails', async 
     async () => {
       let now = 0;
       let readCount = 0;
-      const adapter = new OpenCodeProviderModels(
-        async () => {
+      const adapter = new OpenCodeProviderModels({
+        readModels: async () => {
           readCount += 1;
           // The first refresh times out, as any listing can on a busy host.
           if (readCount === 2) {
@@ -564,8 +565,8 @@ test('OpenCode keeps serving the last good listing when a refresh fails', async 
           }
           return readCount === 1 ? ['anthropic/claude-sonnet-5'] : ['anthropic/claude-opus-5'];
         },
-        () => now,
-      );
+        now: () => now,
+      });
       const listedValues = async (): Promise<string[]> =>
         (await adapter.getSupportedModels()).OPTIONS.map((option) => option.value);
 
@@ -586,6 +587,108 @@ test('OpenCode keeps serving the last good listing when a refresh fails', async 
       await new Promise((resolve) => setImmediate(resolve));
       assert.equal(readCount, 3);
       assert.deepEqual(await listedValues(), ['anthropic/claude-opus-5']);
+    },
+  );
+});
+
+test('OpenCode lists again on an explicit refresh, and keeps the last good listing when that fails', async () => {
+  await withOpenCodeHome(
+    (homeDir) => writeOpenCodeAuth(homeDir, { anthropic: { type: 'api', key: 'test' } }),
+    async () => {
+      let listing = ['anthropic/claude-sonnet-5', 'openai/gpt-6'];
+      let readCount = 0;
+      const adapter = new OpenCodeProviderModels({
+        readModels: async () => { readCount += 1; return listing; },
+        now: () => 0,
+      });
+      const values = (catalog: { OPTIONS: { value: string }[] }) => catalog.OPTIONS.map((option) => option.value);
+
+      assert.deepEqual(values(await adapter.getSupportedModels()), ['anthropic/claude-sonnet-5']);
+
+      // The cache is fresh, so a read would not ask the CLI. Only connected providers are listed.
+      listing = ['anthropic/claude-opus-5', 'openai/gpt-6'];
+      assert.deepEqual(values(await adapter.refreshSupportedModels()), ['anthropic/claude-opus-5']);
+      assert.equal(readCount, 2);
+      assert.deepEqual(values(await adapter.getSupportedModels()), ['anthropic/claude-opus-5']);
+      assert.equal(readCount, 2);
+
+      listing = [];
+      assert.deepEqual(values(await adapter.refreshSupportedModels()), ['anthropic/claude-opus-5']);
+      assert.equal(readCount, 3);
+    },
+  );
+});
+
+test('OpenCode answers at once after a failed first listing, also while the retry hangs', async () => {
+  await withOpenCodeHome(
+    (homeDir) => writeOpenCodeAuth(homeDir, { anthropic: { type: 'api', key: 'test' } }),
+    async () => {
+      let now = 0;
+      let readCount = 0;
+      const adapter = new OpenCodeProviderModels({
+        readModels: () => {
+          readCount += 1;
+          return readCount === 1 ? Promise.resolve([]) : new Promise(() => {});
+        },
+        now: () => now,
+      });
+      const fallback = await adapter.getSupportedModels();
+
+      now = 30_000;
+      mock.timers.enable({ apis: ['setTimeout'] });
+      try {
+        // Never settles if the read waits: the clock does not move.
+        assert.deepEqual(await adapter.getSupportedModels(), fallback);
+        assert.equal(readCount, 2);
+      } finally {
+        mock.timers.reset();
+      }
+    },
+  );
+});
+
+test('OpenCode keeps its listing in the database across a restart', async () => {
+  const previousDatabasePath = process.env.DATABASE_PATH;
+  await withOpenCodeHome(
+    (homeDir) => writeOpenCodeAuth(homeDir, { openrouter: { type: 'api', key: 'test' } }),
+    async () => {
+      closeConnection();
+      process.env.DATABASE_PATH = path.join(os.homedir(), 'auth.db');
+      await writeFile(process.env.DATABASE_PATH, '');
+      await initializeDatabase();
+
+      try {
+        // `+` is allowed in an OpenCode reference, unlike in a Claude or Codex id.
+        const listing = ['openrouter/z-ai/glm-5.3', 'openrouter/vendor/model+fast'];
+        // The provider as the registry builds it, asking a fake `opencode models` each time it starts.
+        const listAfterStart = async (output: string, exitCode: number): Promise<string[]> => {
+          let values: string[] = [];
+          await withFakeOpenCodeCli(output, { exitCode }, async () => {
+            const catalog = await new OpenCodeProvider().models.getSupportedModels();
+            values = catalog.OPTIONS.map((option) => option.value);
+          });
+          return values;
+        };
+
+        assert.deepEqual(await listAfterStart(listing.join('\n'), 0), listing);
+        // The first listing after the restart fails, or prints no models.
+        assert.deepEqual(await listAfterStart('', 1), listing);
+        assert.deepEqual(await listAfterStart('', 0), listing);
+        // One that works replaces it, also when a model is gone.
+        assert.deepEqual(await listAfterStart(listing[0], 0), [listing[0]]);
+        assert.deepEqual(await listAfterStart('', 1), [listing[0]]);
+
+        // Damaged rows are dropped.
+        appConfigDb.set('provider_models_cli_listing:opencode', JSON.stringify([null, 7, 'no-provider', listing[1]]));
+        assert.deepEqual(await listAfterStart('', 1), [listing[1]]);
+      } finally {
+        closeConnection();
+        if (previousDatabasePath === undefined) {
+          delete process.env.DATABASE_PATH;
+        } else {
+          process.env.DATABASE_PATH = previousDatabasePath;
+        }
+      }
     },
   );
 });
