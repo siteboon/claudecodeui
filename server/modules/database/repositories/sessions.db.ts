@@ -12,6 +12,8 @@ type SessionRow = {
   custom_name: string | null;
   /** 1 while `custom_name` is still the placeholder made from the first message. */
   name_is_provisional: number;
+  /** Title last set with the provider CLI's /rename: '' for none, NULL while the transcript has not been read for it. */
+  cli_title: string | null;
   /** Model this session runs with; NULL until the app records one for it. */
   model: string | null;
   /** Reasoning effort this session runs with; NULL until the app records one. */
@@ -43,7 +45,7 @@ function preservePinsOnReplacement(sourceId: string, targetId: string, replace: 
 }
 
 const SESSION_ROW_COLUMNS =
-  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, name_is_provisional, model, effort, permission_mode, forked_from_session_id, isArchived, created_at, updated_at';
+  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, name_is_provisional, cli_title, model, effort, permission_mode, forked_from_session_id, isArchived, created_at, updated_at';
 
 const SQLITE_UTC_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 
@@ -638,6 +640,32 @@ export const sessionsDb = {
     ).run(title, sessionId, providerSessionId);
 
     return result.changes > 0;
+  },
+
+  /**
+   * Records the title a session was last given with the provider CLI's
+   * /rename ('' for none), and with `rename` makes it the session's name.
+   *
+   * The session must still belong to `providerSessionId`, whose transcript
+   * the title was read from, and `cli_title` must still be what the caller
+   * compared it with: two reads of one transcript can overlap, and the one
+   * that finishes last must not apply a rename a second time over a name the
+   * user typed in between.
+   * Used by the Claude session synchronizer.
+   */
+  recordCliTitle(
+    sessionId: string,
+    providerSessionId: string,
+    title: string,
+    options: { previous: string | null; rename: boolean },
+  ): void {
+    getConnection().prepare(
+      `UPDATE sessions
+       SET cli_title = ?,
+           custom_name = CASE WHEN ? THEN ? ELSE custom_name END,
+           name_is_provisional = CASE WHEN ? THEN 0 ELSE name_is_provisional END
+       WHERE session_id = ? AND provider_session_id = ? AND cli_title IS ?`
+    ).run(title, options.rename ? 1 : 0, title, options.rename ? 1 : 0, sessionId, providerSessionId, options.previous);
   },
 
   getSessionById(sessionId: string): SessionRow | null {

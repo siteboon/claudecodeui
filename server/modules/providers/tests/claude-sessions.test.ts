@@ -2451,6 +2451,62 @@ test('a session started from CloudCLI takes the title Claude writes', { concurre
   });
 });
 
+// What the Claude CLI appends for `/rename`, and again every so often after it.
+const cliRename = (title: string) => `${JSON.stringify({ type: 'custom-title', customTitle: title, sessionId: 'test-session-1' })}\n`;
+const aiTitleRow = JSON.stringify({ type: 'ai-title', aiTitle: 'Triage open GitHub issues', sessionId: 'test-session-1' });
+
+test('a /rename in the Claude CLI renames a session that already has a name', { concurrency: false }, async () => {
+  await withAppStartedSession([aiTitleRow], async ({ transcriptPath, synchronizer }) => {
+    const nameAfterSync = async () => {
+      await synchronizer.synchronizeFile(transcriptPath);
+      return sessionsDb.getSessionById('app-session-1')?.custom_name;
+    };
+    assert.equal(await nameAfterSync(), 'Triage open GitHub issues');
+
+    await appendFile(transcriptPath, cliRename('Release checklist'), 'utf8');
+    assert.equal(await nameAfterSync(), 'Release checklist');
+
+    // Renamed in the sidebar since. The CLI repeating its own title is not a rename.
+    sessionsDb.updateSessionCustomName('app-session-1', 'Sidebar name');
+    await appendFile(transcriptPath, cliRename('Release checklist'), 'utf8');
+    assert.equal(await nameAfterSync(), 'Sidebar name');
+
+    await appendFile(transcriptPath, cliRename('Final checklist'), 'utf8');
+    assert.equal(await nameAfterSync(), 'Final checklist');
+  });
+});
+
+test('a /rename reaches a session that was started in the terminal', { concurrency: false }, async () => {
+  await withAppStartedSession([], async ({ transcriptPath, synchronizer }) => {
+    // A session of its own, found on disk: no app row stands in front of it.
+    sessionsDb.deleteSessionById('app-session-1');
+    await appendFile(transcriptPath, `${aiTitleRow}\n`, 'utf8');
+    assert.equal(await synchronizer.synchronizeFile(transcriptPath), 'test-session-1');
+
+    await appendFile(transcriptPath, cliRename('Release checklist'), 'utf8');
+    await synchronizer.synchronizeFile(transcriptPath);
+
+    assert.equal(sessionsDb.getSessionById('test-session-1')?.custom_name, 'Release checklist');
+  });
+});
+
+test('a CLI title found for the first time replaces a derived name but not a typed one', { concurrency: false }, async () => {
+  // Both were indexed before CLI titles were remembered (cli_title is NULL).
+  for (const [indexedName, expectedName] of [['Triage open GitHub issues', 'Release checklist'], ['Sidebar name', 'Sidebar name']]) {
+    await withAppStartedSession([aiTitleRow], async ({ transcriptPath, synchronizer }) => {
+      sessionsDb.updateSessionCustomName('app-session-1', indexedName);
+      await appendFile(transcriptPath, cliRename('Release checklist'), 'utf8');
+
+      await synchronizer.synchronizeFile(transcriptPath);
+      assert.equal(sessionsDb.getSessionById('app-session-1')?.custom_name, expectedName);
+
+      await appendFile(transcriptPath, cliRename('Final checklist'), 'utf8');
+      await synchronizer.synchronizeFile(transcriptPath);
+      assert.equal(sessionsDb.getSessionById('app-session-1')?.custom_name, 'Final checklist');
+    });
+  }
+});
+
 test('a chat cleared while its transcript is being read does not come back as a second session', { concurrency: false }, async (t) => {
   const title = JSON.stringify({ type: 'ai-title', aiTitle: 'Triage open GitHub issues', sessionId: 'test-session-1' });
 
