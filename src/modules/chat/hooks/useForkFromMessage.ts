@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
 import type { ChatMessage } from '@/shared/types';
@@ -11,6 +11,9 @@ import type { ChatMessage } from '@/shared/types';
  * repeated and each made a fork. While one is being created its button spins
  * (`forkingAnchorId`) and further taps are ignored; the ref also stops a
  * double tap that lands before the state update.
+ *
+ * The fork opens only if its source is still on screen: a reader who moved to
+ * another session meanwhile stays there and finds the fork in the sidebar.
  */
 export function useForkFromMessage(
   sourceSessionId: string | null | undefined,
@@ -19,6 +22,8 @@ export function useForkFromMessage(
 ) {
   const [forkingAnchorId, setForkingAnchorId] = useState<string | null>(null);
   const inFlightRef = useRef(false);
+  const shownSessionIdRef = useRef(sourceSessionId);
+  useEffect(() => { shownSessionIdRef.current = sourceSessionId; }, [sourceSessionId]);
 
   const forkFromMessage = useCallback(async (message: ChatMessage) => {
     const anchorId = message.transcriptAnchorId;
@@ -32,7 +37,7 @@ export function useForkFromMessage(
       if (!response.ok || typeof forkedSessionId !== 'string') {
         throw new Error(payload?.error?.message || payload?.message || `HTTP ${response.status}`);
       }
-      onForked(forkedSessionId);
+      if (shownSessionIdRef.current === sourceSessionId) onForked(forkedSessionId);
     } catch (error) {
       // A provider can refuse a fork, as Codex does for a turn it never
       // finished; the reason is said in the transcript.

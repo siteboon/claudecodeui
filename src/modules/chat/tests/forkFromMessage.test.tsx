@@ -65,3 +65,19 @@ test('the button of the message being forked spins and waits', async () => {
   const fork = screen.getByRole('button', { name: 'Создаётся ответвление…' });
   assert.equal((fork as HTMLButtonElement).disabled, true);
 });
+
+test('a fork that is ready after the reader opened another session does not take them away', async () => {
+  let finish: (value: unknown) => void = () => {};
+  forkSession.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+  const onForked = vi.fn();
+  const { result, rerender } = renderHook(({ id }) => useForkFromMessage(id, onForked, vi.fn()), { initialProps: { id: 'session-1' } });
+
+  let fork: Promise<void> = Promise.resolve();
+  act(() => { fork = result.current.forkFromMessage(message); });
+  rerender({ id: 'session-2' });
+  await act(async () => {
+    finish({ ok: true, json: async () => ({ data: { sessionId: 'fork-1' } }) });
+    await fork;
+  });
+  assert.equal(onForked.mock.calls.length, 0);
+});
