@@ -97,6 +97,25 @@ describe('html export', () => {
     expect(html).toContain(':root { --chat-font-family: "Microsoft YaHei", sans-serif; }');
   });
 
+  it('carries the active language and direction so :lang() rules still match', async () => {
+    document.documentElement.lang = 'ar';
+    document.documentElement.dir = 'rtl';
+    try {
+      const html = await buildTranscriptExport('html', input, exportedAt);
+
+      expect(html).toContain('<html lang="ar" dir="rtl"');
+    } finally {
+      document.documentElement.lang = '';
+      document.documentElement.removeAttribute('dir');
+    }
+  });
+
+  it('falls back to English with no direction when the page sets neither', async () => {
+    const html = await buildTranscriptExport('html', input, exportedAt);
+
+    expect(html).toContain('<html lang="en" class=');
+  });
+
   it('keeps the default font when none was chosen', async () => {
     expect(await buildTranscriptExport('html', input, exportedAt)).not.toContain('--chat-font-family:');
   });

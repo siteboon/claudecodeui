@@ -77,6 +77,11 @@ export async function buildTranscriptHtml(input: BuildTranscriptHtmlInput): Prom
   const title = escapeHtml(input.sessionTitle);
   const isDark = document.documentElement.classList.contains('dark');
   const exportedAt = escapeHtml(input.exportedAt.toLocaleString());
+  // The copied stylesheet has :lang() rules (Arabic bidi handling) that only
+  // match when the exported root carries the live page's language and direction.
+  const root = document.documentElement;
+  const lang = escapeHtml(root.lang || 'en');
+  const dirAttr = root.dir ? ` dir="${escapeHtml(root.dir)}"` : '';
   const messageCount = input.messages.length;
   // The chosen message font is a property on the app's own <html>, not a
   // stylesheet rule, so the styles collected above do not carry it.
@@ -84,7 +89,7 @@ export async function buildTranscriptHtml(input: BuildTranscriptHtmlInput): Prom
   const chatFontRule = chatFontFamily ? `:root { --chat-font-family: ${chatFontFamily}; }` : '';
 
   return `<!DOCTYPE html>
-<html lang="en" class="${isDark ? 'dark' : ''}">
+<html lang="${lang}"${dirAttr} class="${isDark ? 'dark' : ''}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
