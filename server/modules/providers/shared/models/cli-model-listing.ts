@@ -12,27 +12,30 @@ const DEFAULT_RETRY_MS = 2 * 60_000;
  */
 const DEFAULT_FIRST_READ_WAIT_MS = 5_000;
 
-/** Where the last good listing is kept across restarts. Used by the Claude and Codex model adapters. */
+/** Where the last good listing is kept across restarts. Used by the Claude, Codex and OpenCode model adapters. */
 export type CliModelListingStore<T> = {
   load(): T | null;
   save(listing: T): void;
 };
 
 /**
- * Used by the Claude and Codex providers to keep their CLI's last good listing
- * in `app_config`. Without it, a restart
- * followed by a slow or failed listing would serve a catalog without the models
- * only the CLI knows, and the browser would take a saved one for removed and
- * reset it to the default. Stored rows without a usable model id are dropped.
+ * Used by the Claude, Codex and OpenCode providers to keep their CLI's last good
+ * listing in `app_config`. Without it, a restart followed by a slow or failed
+ * listing would serve a catalog without the models only the CLI knows, and the
+ * browser would take a saved one for removed and reset it to the default.
+ *
+ * Stored rows that `isUsableRow` refuses are dropped. By default a row must have
+ * a usable model id as its `value`.
  */
-export const createCliModelListingStore = <Row extends { value: string }>(provider: LLMProvider): CliModelListingStore<Row[]> => {
+export const createCliModelListingStore = <Row>(
+  provider: LLMProvider,
+  isUsableRow: (row: unknown) => boolean = (row) => isListedModelId((row as { value?: unknown } | null)?.value),
+): CliModelListingStore<Row[]> => {
   const key = `provider_models_cli_listing:${provider}`;
   return {
     load: () => {
       const stored: unknown = JSON.parse(appConfigDb.get(key) ?? 'null');
-      return Array.isArray(stored)
-        ? (stored as (Row | null)[]).filter((row): row is Row => isListedModelId(row?.value))
-        : null;
+      return Array.isArray(stored) ? stored.filter((row): row is Row => isUsableRow(row)) : null;
     },
     save: (listing) => appConfigDb.set(key, JSON.stringify(listing)),
   };
@@ -47,16 +50,16 @@ type CliModelListingOptions<T> = {
 };
 
 /**
- * Used by the Claude and Codex model adapters to cache the models their CLI
- * reports for this install, so a model the
- * CLI learns about (a CLI update, or a provider catalog the CLI fetches)
- * reaches the picker without a CloudCLI release.
+ * Used by the Claude, Codex and OpenCode model adapters to cache the models
+ * their CLI reports for this install, so a model the CLI learns about (a CLI
+ * update, or a provider catalog the CLI fetches) reaches the picker without a
+ * CloudCLI release.
  *
  * Listing starts a CLI process and takes seconds, while every picker load and
- * every chat turn reads the catalog. So reads wait only until the first listing
- * after a start, and only briefly: once one wait has run out, no later read
- * waits. Reads are then served from the cache and refresh it in the background
- * once it is stale. Concurrent reads share one process.
+ * every chat turn reads the catalog. So reads wait only for the first listing
+ * after a start, and only for so long: once it has failed or the wait has run
+ * out, no later read waits. Reads are then served from the cache and refresh it
+ * in the background once it is stale. Concurrent reads share one process.
  *
  * Until a listing succeeds, the one stored before the restart is served. `null`
  * means there is none: callers then serve their built-in catalog.
@@ -65,7 +68,7 @@ export class CliModelListing<T> {
   private cached: { value: T; expiresAt: number } | null = null;
   private pending: Promise<T | null> | null = null;
   private retryAt = 0;
-  private waitRanOut = false;
+  private firstWaitOver = false;
   private stored: T | null | undefined;
   private readonly ttlMs: number;
   private readonly retryMs: number;
@@ -95,14 +98,14 @@ export class CliModelListing<T> {
     }
 
     const listed = this.refresh();
-    if (this.waitRanOut) {
+    if (this.firstWaitOver) {
       return this.readStored();
     }
 
     let timer: NodeJS.Timeout | undefined;
     const waited = new Promise<T | null>((resolve) => {
       timer = setTimeout(() => {
-        this.waitRanOut = true;
+        this.firstWaitOver = true;
         resolve(this.readStored());
       }, this.firstReadWaitMs);
     });
@@ -127,6 +130,7 @@ export class CliModelListing<T> {
       })
       .catch(() => {
         // The last good listing stays; it is tried again on the short schedule.
+        this.firstWaitOver = true;
         this.retryAt = this.now() + this.retryMs;
         if (this.cached) {
           this.cached.expiresAt = this.retryAt;
