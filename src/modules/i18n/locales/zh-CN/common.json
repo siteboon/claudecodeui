@@ -428,6 +428,8 @@
     "backgroundCommand": "命令",
     "backgroundMonitor": "监视器",
     "stopTask": "停止",
+    "stopAllTasks": "全部停止",
+    "stopAllTasksConfirm": "停止全部 {{count}} 个？",
     "taskRowNotLoaded": "此任务在本次对话中较早时已启动，点击加载",
     "taskOfAgent": "由本次会话中的某个智能体启动"
   },

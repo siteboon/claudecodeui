@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test, { mock } from 'node:test';
 
+import type { query } from '@anthropic-ai/claude-agent-sdk';
+
+import { appConfigDb, closeConnection, initializeDatabase } from '@/modules/database/index.js';
 import {
   CLAUDE_PREDEFINED_MODELS,
   CLAUDE_ULTRACODE_EFFORT,
@@ -11,7 +17,9 @@ import {
   CODEX_PREDEFINED_MODELS,
   CodexProviderModels,
 } from '@/modules/providers/list/codex/codex-models.provider.js';
-import { CliModelListing } from '@/modules/providers/shared/models/cli-model-listing.js';
+import { ClaudeProvider } from '@/modules/providers/list/claude/claude.provider.js';
+import { CodexProvider } from '@/modules/providers/list/codex/codex.provider.js';
+import { CliModelListing, createCliModelListingStore } from '@/modules/providers/shared/models/cli-model-listing.js';
 
 // Claude Code and Codex report the models they offer this install. Their
 // adapters add what the built-in catalogs lack, so a new release reaches the
@@ -73,6 +81,70 @@ test('a slow first listing lets the built-in catalog stand in, and fills the cac
   assert.deepEqual(await listing.read(), ['late']);
 });
 
+test('once the first wait has run out, no read waits for the CLI again', async () => {
+  let now = 0;
+  let calls = 0;
+  let answer = deferred<string[]>();
+  const listing = new CliModelListing(
+    () => { calls += 1; return answer.promise; },
+    { firstReadWaitMs: 5, retryMs: 100, now: () => now },
+  );
+  assert.equal(await listing.read(), null);
+
+  // Resolves without a timer: ahead of a setImmediate queued before it.
+  const isImmediate = async () => {
+    const first = await Promise.race([listing.read().then(() => 'read'), flush().then(() => 'later')]);
+    return first === 'read';
+  };
+  assert.equal(await isImmediate(), true);
+  assert.equal(calls, 1);
+
+  // Nor after the hanging run failed and the next one hangs too.
+  answer.reject(new Error('timed out'));
+  await flush();
+  answer = deferred<string[]>();
+  now = 100;
+  assert.equal(await isImmediate(), true);
+  assert.equal(calls, 2);
+
+  answer.resolve(['late']);
+  await flush();
+  assert.deepEqual(await listing.read(), ['late']);
+});
+
+test('after a restart the stored listing stands in while the CLI is slow or fails', async () => {
+  let saved: string[] | null = null;
+  const store = { load: () => saved, save: (listing: string[]) => { saved = listing; } };
+  await new CliModelListing(async () => ['stored'], { store }).read();
+  assert.deepEqual(saved, ['stored']);
+
+  const failing = new CliModelListing<string[]>(async () => { throw new Error('CLI failed'); }, { store });
+  assert.deepEqual(await failing.read(), ['stored']);
+  assert.deepEqual(await failing.read(), ['stored']);
+  assert.deepEqual(await failing.refresh(), ['stored']);
+
+  const answer = deferred<string[]>();
+  const slow = new CliModelListing(() => answer.promise, { store, firstReadWaitMs: 5 });
+  assert.deepEqual(await slow.read(), ['stored']);
+  // A listing that succeeds replaces it, also when it no longer has the model.
+  answer.resolve(['fresh']);
+  await flush();
+  assert.deepEqual(await slow.read(), ['fresh']);
+  assert.deepEqual(saved, ['fresh']);
+});
+
+test('a store that cannot be read or written does not break the listing', async () => {
+  const store = {
+    load: (): string[] | null => { throw new Error('unreadable'); },
+    save: () => { throw new Error('read-only'); },
+  };
+  assert.deepEqual(await new CliModelListing(async () => ['one'], { store }).read(), ['one']);
+  assert.equal(
+    await new CliModelListing<string[]>(async () => { throw new Error('CLI failed'); }, { store }).read(),
+    null,
+  );
+});
+
 test('a failed listing keeps the last good one and is tried again soon', async () => {
   let now = 0;
   let fail = false;
@@ -91,6 +163,11 @@ test('a failed listing keeps the last good one and is tried again soon', async (
   fail = true;
   now = 1_000;
   assert.deepEqual(await listing.refresh(), ['listing 1']);
+
+  // Within the short delay the CLI is left alone.
+  now = 1_099;
+  assert.deepEqual(await listing.read(), ['listing 1']);
+  assert.equal(calls, 2);
 
   // Retried after the short delay, not the full lifetime.
   fail = false;
@@ -132,6 +209,7 @@ const CLAUDE_LISTED: ClaudeListedModel[] = [
 
 const claudeModels = (listCliModels: () => Promise<ClaudeListedModel[]>) => new ClaudeProviderModels({
   readBedrockTarget: async () => null,
+  readModelRestrictions: async () => null,
   listCliModels,
 });
 
@@ -162,6 +240,8 @@ test('Claude offers a new release with the CLI effort levels, ultracode where th
 
   const opus = find('claude-opus-5-7');
   assert.equal(opus?.label, 'Opus 5.7');
+  // Lets a custom model with this id win over the row.
+  assert.equal(opus?.fromCli, true);
   assert.equal(opus?.description, 'Pinned to Opus 5.7.');
   assert.equal(opus?.effort?.default, undefined);
   assert.deepEqual(effortValues(opus), ['low', 'medium', 'high', 'xhigh', 'max', CLAUDE_ULTRACODE_EFFORT]);
@@ -189,6 +269,78 @@ test('Claude lists again on an explicit refresh', async () => {
   listed = CLAUDE_LISTED;
   const refreshed = await models.refreshSupportedModels();
   assert.ok(ids(refreshed.OPTIONS).includes('claude-opus-5-7'));
+});
+
+/** Stands in for the Agent SDK's `query`: records how the CLI is started and whether it is ended. */
+const fakeClaudeCli = (supportedModels: () => Promise<ClaudeListedModel[]>) => {
+  const runs: Array<{ params: Parameters<typeof query>[0]; closed: boolean; promptEnded: boolean; messages: number }> = [];
+  const startQuery = ((params: Parameters<typeof query>[0]) => {
+    const run = { params, closed: false, promptEnded: false, messages: 0 };
+    runs.push(run);
+    // Reads the prompt stream as the SDK does: a message in it would start a turn.
+    void (async () => {
+      for await (const _message of params.prompt) run.messages += 1;
+      run.promptEnded = true;
+    })();
+    return { supportedModels, close: () => { run.closed = true; } };
+  }) as unknown as typeof query;
+  const models = new ClaudeProviderModels({
+    readBedrockTarget: async () => null,
+    readModelRestrictions: async () => null,
+    startQuery,
+  });
+  return { models, runs };
+};
+
+test('Claude is asked for its models without a chat, a transcript, settings or MCP servers', async () => {
+  const answer = deferred<ClaudeListedModel[]>();
+  const { models, runs } = fakeClaudeCli(() => answer.promise);
+  const pending = models.refreshSupportedModels();
+  await flush();
+
+  assert.equal(runs.length, 1);
+  const [run] = runs;
+  const options = run.params.options;
+  // A transcript would show up in the session list as a stray chat.
+  assert.equal(options?.persistSession, false);
+  // Hooks and MCP servers must not run on a catalog refresh.
+  assert.deepEqual(options?.settingSources, []);
+  assert.equal(options?.strictMcpConfig, true);
+  assert.equal(options?.mcpServers, undefined);
+  // The prompt stays open, and empty, while the CLI answers.
+  assert.equal(run.promptEnded, false);
+  assert.equal(run.closed, false);
+
+  answer.resolve(CLAUDE_LISTED);
+  assert.ok(ids((await pending).OPTIONS).includes('claude-opus-5-7'));
+  await flush();
+  assert.deepEqual([run.messages, run.promptEnded, run.closed], [0, true, true]);
+  assert.equal(options?.abortController?.signal.aborted, true);
+});
+
+test('Claude is ended when it fails to list its models or never answers', async () => {
+  const failing = fakeClaudeCli(async () => { throw new Error('not signed in'); });
+  assert.equal(await failing.models.refreshSupportedModels(), CLAUDE_PREDEFINED_MODELS);
+  await flush();
+  assert.deepEqual([failing.runs[0].promptEnded, failing.runs[0].closed], [true, true]);
+
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const hanging = fakeClaudeCli(() => new Promise(() => {}));
+    const pending = hanging.models.refreshSupportedModels();
+    await flush();
+    mock.timers.tick(29_999);
+    await flush();
+    assert.equal(hanging.runs[0].closed, false);
+
+    mock.timers.tick(1);
+    assert.equal(await pending, CLAUDE_PREDEFINED_MODELS);
+    await flush();
+    assert.deepEqual([hanging.runs[0].promptEnded, hanging.runs[0].closed], [true, true]);
+    assert.equal(hanging.runs[0].params.options?.abortController?.signal.aborted, true);
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 const codexModel = (slug: string, extra: Record<string, unknown> = {}) => ({
@@ -242,6 +394,8 @@ test('Codex offers a new model with the CLI label, description and effort levels
   const astra = catalog.OPTIONS.find((option) => option.value === 'gpt-6.3-astra');
 
   assert.equal(astra?.label, 'GPT-6.3 Astra');
+  // Lets a custom model with this id win over the row.
+  assert.equal(astra?.fromCli, true);
   assert.equal(astra?.description, 'Latest frontier model.');
   assert.deepEqual(astra?.effort, {
     default: 'medium',
@@ -261,6 +415,74 @@ test('Codex serves the built-in catalog itself when the CLI lists nothing new or
     await codexModels(async () => { throw new Error('The Codex CLI is not installed.'); }).getSupportedModels(),
     CODEX_PREDEFINED_MODELS,
   );
+});
+
+test('Codex lists again on an explicit refresh', async () => {
+  let catalog: unknown = { models: [] };
+  const models = codexModels(async () => catalog);
+  assert.equal(await models.getSupportedModels(), CODEX_PREDEFINED_MODELS);
+
+  catalog = CODEX_CLI_CATALOG;
+  const refreshed = await models.refreshSupportedModels();
+  assert.ok(ids(refreshed.OPTIONS).includes('gpt-6.3-astra'));
+});
+
+test('the Claude and Codex providers keep their listing in the database across a restart', async () => {
+  const previousDatabasePath = process.env.DATABASE_PATH;
+  const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'cli-model-listing-'));
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(tempDirectory, 'auth.db');
+  await writeFile(process.env.DATABASE_PATH, '');
+  await initializeDatabase();
+
+  // The providers as the registry builds them, each with a canned CLI answer.
+  const start = (provider: ClaudeProvider | CodexProvider, list: () => Promise<unknown>) => {
+    const models = provider.models as unknown as { cliModels: object };
+    Object.assign(models, { readBedrockTarget: async () => null, readModelRestrictions: async () => null });
+    Object.assign(models.cliModels, { list });
+    return provider.models.getSupportedModels();
+  };
+  const offline = async () => { throw new Error('offline'); };
+
+  try {
+    await start(new ClaudeProvider(), async () => [{ value: 'claude-nova-1', displayName: 'Nova 1' }]);
+    await start(new CodexProvider(), async () => [{ value: 'gpt-9', label: 'GPT-9' }]);
+
+    const claude = ids((await start(new ClaudeProvider(), offline)).OPTIONS);
+    const codex = ids((await start(new CodexProvider(), offline)).OPTIONS);
+    assert.ok(claude.includes('claude-nova-1') && !claude.includes('gpt-9'));
+    assert.ok(codex.includes('gpt-9') && !codex.includes('claude-nova-1'));
+
+    // Damaged rows are dropped instead of breaking every catalog read.
+    appConfigDb.set('provider_models_cli_listing:codex', JSON.stringify([null, {}, { value: 7 }, { value: 'gpt-9' }]));
+    assert.deepEqual(createCliModelListingStore('codex').load(), [{ value: 'gpt-9' }]);
+  } finally {
+    closeConnection();
+    if (previousDatabasePath === undefined) {
+      delete process.env.DATABASE_PATH;
+    } else {
+      process.env.DATABASE_PATH = previousDatabasePath;
+    }
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+});
+
+test('Codex still offers a model only the CLI knows, with its effort levels, when the first listing after a restart fails', async () => {
+  let saved: string | null = null;
+  const listingStore = {
+    load: () => (saved ? JSON.parse(saved) : null),
+    save: (listing: unknown) => { saved = JSON.stringify(listing); },
+  };
+  const start = (readCliCatalog: () => Promise<unknown>) => new CodexProviderModels({
+    readBedrockTarget: async () => null,
+    readCliCatalog,
+    listingStore,
+  });
+
+  const before = await start(async () => CODEX_CLI_CATALOG).getSupportedModels();
+  const after = await start(async () => { throw new Error('offline'); }).getSupportedModels();
+  assert.deepEqual(after, before);
+  assert.ok(ids(after.OPTIONS).includes('gpt-6.3-astra'));
 });
 
 test('Codex puts a model the CLI lists between two built-in models in front of the later one', async () => {

@@ -12,6 +12,7 @@ import {
   addListedModelOptions,
   CliModelListing,
   isListedModelId,
+  type CliModelListingStore,
 } from '@/modules/providers/shared/models/cli-model-listing.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
@@ -221,6 +222,25 @@ const readCodexCliCatalog = (): Promise<unknown> => new Promise((resolve, reject
 });
 
 /**
+ * The effort levels the Codex CLI's catalog gives one model, with its default
+ * when that is one of them; undefined for a model without any.
+ */
+const readCodexEffort = (model: Record<string, unknown> | null): ProviderModelOption['effort'] => {
+  const levels: unknown = model?.supported_reasoning_levels;
+  const values = (Array.isArray(levels) ? levels : [])
+    .map((level) => readOptionalString(readObjectRecord(level)?.effort))
+    .filter((value): value is string => value !== undefined && /^[a-z]+$/.test(value));
+  if (values.length === 0) {
+    return undefined;
+  }
+  const defaultEffort = readOptionalString(model?.default_reasoning_level);
+  return {
+    ...(defaultEffort && values.includes(defaultEffort) ? { default: defaultEffort } : {}),
+    values: values.map((value) => ({ value })),
+  };
+};
+
+/**
  * Maps the Codex CLI's catalog to model options, keeping the models Bedrock
  * reports as available. `availableIds` is null when Bedrock could not be
  * asked, and every model the CLI lists is then kept.
@@ -249,23 +269,12 @@ const buildCodexBedrockModelOptions = (
     const label = builtIn?.label ?? readOptionalString(model?.display_name) ?? id;
     const geography = formatBedrockGeography(id, 'openai');
     const description = builtIn?.description ?? readOptionalString(model?.description);
-    const effortLevels: unknown = model?.supported_reasoning_levels;
-    const effortValues = (Array.isArray(effortLevels) ? effortLevels : [])
-      .map((level) => readOptionalString(readObjectRecord(level)?.effort))
-      .filter((value): value is string => Boolean(value));
-    const defaultEffort = readOptionalString(model?.default_reasoning_level);
+    const effort = readCodexEffort(model);
     options.push({
       value: id,
       label: geography ? `${label} (${geography})` : label,
       ...(description ? { description } : {}),
-      ...(effortValues.length > 0
-        ? {
-          effort: {
-            ...(defaultEffort ? { default: defaultEffort } : {}),
-            values: effortValues.map((value) => ({ value })),
-          },
-        }
-        : {}),
+      ...(effort ? { effort } : {}),
     });
   }
   return options;
@@ -283,7 +292,7 @@ const formatCodexDisplayName = (name: string): string => name.replace(/^(GPT-\d+
  * own order, as rows. Labels, descriptions and effort levels, with the effort
  * default, are the CLI's.
  */
-export const buildCodexListedModelOptions = (cliCatalog: unknown): ProviderModelOption[] => {
+const buildCodexListedModelOptions = (cliCatalog: unknown): ProviderModelOption[] => {
   const models: unknown = readObjectRecord(cliCatalog)?.models;
   const options: ProviderModelOption[] = [];
   for (const entry of Array.isArray(models) ? models : []) {
@@ -295,23 +304,13 @@ export const buildCodexListedModelOptions = (cliCatalog: unknown): ProviderModel
 
     const displayName = readOptionalString(model?.display_name);
     const description = readOptionalString(model?.description);
-    const effortLevels: unknown = model?.supported_reasoning_levels;
-    const effortValues = (Array.isArray(effortLevels) ? effortLevels : [])
-      .map((level) => readOptionalString(readObjectRecord(level)?.effort))
-      .filter((value): value is string => Boolean(value) && /^[a-z]+$/.test(value as string));
-    const defaultEffort = readOptionalString(model?.default_reasoning_level);
+    const effort = readCodexEffort(model);
     options.push({
       value: id,
+      fromCli: true,
       label: displayName ? formatCodexDisplayName(displayName) : id,
       ...(description ? { description } : {}),
-      ...(effortValues.length > 0
-        ? {
-          effort: {
-            ...(defaultEffort && effortValues.includes(defaultEffort) ? { default: defaultEffort } : {}),
-            values: effortValues.map((value) => ({ value })),
-          },
-        }
-        : {}),
+      ...(effort ? { effort } : {}),
     });
   }
   return options;
@@ -337,7 +336,8 @@ type CodexProviderModelsDependencies = {
   loadBedrockCatalog?: typeof bedrockModelsService.loadCatalog;
   readCliCatalog?: () => Promise<unknown>;
   readConfiguredModel?: () => Promise<string | undefined>;
-  now?: () => number;
+  /** Keeps the CLI's last good listing across restarts; without one it is only cached. */
+  listingStore?: CliModelListingStore<ProviderModelOption[]>;
 };
 
 /** The `model` of ~/.codex/config.toml, which the CLI runs when a chat names none. */
@@ -366,7 +366,7 @@ export class CodexProviderModels implements IProviderModels {
     this.readConfiguredModel = dependencies.readConfiguredModel ?? readCodexConfiguredModel;
     this.cliModels = new CliModelListing(
       async () => buildCodexListedModelOptions(await this.readCliCatalog()),
-      { now: dependencies.now },
+      { store: dependencies.listingStore },
     );
   }
 

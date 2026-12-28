@@ -1,48 +1,84 @@
-import type { ProviderModelOption } from '@/shared/types.js';
+import { appConfigDb } from '@/modules/database/index.js';
+import type { LLMProvider, ProviderModelOption } from '@/shared/types.js';
 
 /** How long a successful listing is served before it is refreshed in the background. */
 const DEFAULT_TTL_MS = 30 * 60_000;
 /** How soon a failed listing is tried again. A failure keeps the last good listing. */
 const DEFAULT_RETRY_MS = 2 * 60_000;
 /**
- * How long the first read after a start waits for the CLI before the built-in
- * catalog stands in. The listing keeps running and fills the cache when it ends.
+ * How long the first read after a start waits for the CLI before the stored
+ * listing, or else the built-in catalog, stands in. The CLI keeps running and
+ * fills the cache when it ends.
  */
 const DEFAULT_FIRST_READ_WAIT_MS = 5_000;
 
-type CliModelListingOptions = {
+/** Where the last good listing is kept across restarts. Used by the Claude and Codex model adapters. */
+export type CliModelListingStore<T> = {
+  load(): T | null;
+  save(listing: T): void;
+};
+
+/**
+ * Used by the Claude and Codex providers to keep their CLI's last good listing
+ * in `app_config`. Without it, a restart
+ * followed by a slow or failed listing would serve a catalog without the models
+ * only the CLI knows, and the browser would take a saved one for removed and
+ * reset it to the default. Stored rows without a usable model id are dropped.
+ */
+export const createCliModelListingStore = <Row extends { value: string }>(provider: LLMProvider): CliModelListingStore<Row[]> => {
+  const key = `provider_models_cli_listing:${provider}`;
+  return {
+    load: () => {
+      const stored: unknown = JSON.parse(appConfigDb.get(key) ?? 'null');
+      return Array.isArray(stored)
+        ? (stored as (Row | null)[]).filter((row): row is Row => isListedModelId(row?.value))
+        : null;
+    },
+    save: (listing) => appConfigDb.set(key, JSON.stringify(listing)),
+  };
+};
+
+type CliModelListingOptions<T> = {
   ttlMs?: number;
   retryMs?: number;
   firstReadWaitMs?: number;
   now?: () => number;
+  store?: CliModelListingStore<T>;
 };
 
 /**
- * Caches the models a provider CLI reports for this install, so a model the
+ * Used by the Claude and Codex model adapters to cache the models their CLI
+ * reports for this install, so a model the
  * CLI learns about (a CLI update, or a provider catalog the CLI fetches)
  * reaches the picker without a CloudCLI release.
  *
  * Listing starts a CLI process and takes seconds, while every picker load and
- * every chat turn reads the catalog. So only the first read after a start
- * waits, and only briefly; later reads are served from the cache and refresh
- * it in the background once it is stale. Concurrent reads share one process.
+ * every chat turn reads the catalog. So reads wait only until the first listing
+ * after a start, and only briefly: once one wait has run out, no later read
+ * waits. Reads are then served from the cache and refresh it in the background
+ * once it is stale. Concurrent reads share one process.
  *
- * `null` means "nothing listed yet": callers then serve their built-in catalog.
+ * Until a listing succeeds, the one stored before the restart is served. `null`
+ * means there is none: callers then serve their built-in catalog.
  */
 export class CliModelListing<T> {
   private cached: { value: T; expiresAt: number } | null = null;
   private pending: Promise<T | null> | null = null;
   private retryAt = 0;
+  private waitRanOut = false;
+  private stored: T | null | undefined;
   private readonly ttlMs: number;
   private readonly retryMs: number;
   private readonly firstReadWaitMs: number;
   private readonly now: () => number;
+  private readonly store: CliModelListingStore<T> | undefined;
 
-  constructor(private readonly list: () => Promise<T>, options: CliModelListingOptions = {}) {
+  constructor(private readonly list: () => Promise<T>, options: CliModelListingOptions<T> = {}) {
     this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
     this.retryMs = options.retryMs ?? DEFAULT_RETRY_MS;
     this.firstReadWaitMs = options.firstReadWaitMs ?? DEFAULT_FIRST_READ_WAIT_MS;
     this.now = options.now ?? Date.now;
+    this.store = options.store;
   }
 
   /** The cached listing, refreshed in the background once stale. */
@@ -55,15 +91,23 @@ export class CliModelListing<T> {
     }
 
     if (this.now() < this.retryAt) {
-      return null;
+      return this.readStored();
+    }
+
+    const listed = this.refresh();
+    if (this.waitRanOut) {
+      return this.readStored();
     }
 
     let timer: NodeJS.Timeout | undefined;
-    const waited = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), this.firstReadWaitMs);
+    const waited = new Promise<T | null>((resolve) => {
+      timer = setTimeout(() => {
+        this.waitRanOut = true;
+        resolve(this.readStored());
+      }, this.firstReadWaitMs);
     });
     try {
-      return await Promise.race([this.refresh(), waited]);
+      return await Promise.race([listed, waited]);
     } finally {
       clearTimeout(timer);
     }
@@ -74,6 +118,11 @@ export class CliModelListing<T> {
     this.pending ??= this.list()
       .then((value) => {
         this.cached = { value, expiresAt: this.now() + this.ttlMs };
+        try {
+          this.store?.save(value);
+        } catch {
+          // Only a restart would have needed it; the listing itself is good.
+        }
         return value;
       })
       .catch(() => {
@@ -82,12 +131,24 @@ export class CliModelListing<T> {
         if (this.cached) {
           this.cached.expiresAt = this.retryAt;
         }
-        return this.cached?.value ?? null;
+        return this.cached?.value ?? this.readStored();
       })
       .finally(() => {
         this.pending = null;
       });
     return this.pending;
+  }
+
+  /** The listing stored before the last restart, read once. */
+  private readStored(): T | null {
+    if (this.stored === undefined) {
+      try {
+        this.stored = this.store?.load() ?? null;
+      } catch {
+        this.stored = null;
+      }
+    }
+    return this.stored;
   }
 }
 
@@ -95,6 +156,7 @@ export class CliModelListing<T> {
  * A model id as a CLI reports it: letters, digits and the separators model ids
  * use (`claude-opus-5-6`, `gpt-6.2-sol`, `opus[1m]`, `us.anthropic.x-v1:0`).
  * Anything else in a CLI's answer is ignored rather than offered in a picker.
+ * Used by the Claude and Codex model adapters.
  */
 const LISTED_MODEL_ID_PATTERN = /^[a-z0-9][a-z0-9._:@/[\]-]{0,199}$/i;
 
@@ -103,7 +165,8 @@ export const isListedModelId = (value: unknown): value is string => (
 );
 
 /**
- * Adds the models a CLI listed that the built-in catalog lacks. Built-in rows
+ * Used by the Claude and Codex model adapters to add the models their CLI
+ * listed that the built-in catalog lacks. Built-in rows
  * keep their place, label, effort levels and ultracode option, and none is
  * ever removed: a saved choice, and the effort validation every chat turn does
  * against the catalog, keep working whatever the CLI reports.

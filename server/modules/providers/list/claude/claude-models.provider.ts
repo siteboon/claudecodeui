@@ -7,10 +7,13 @@ import type { ModelInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { sessionsDb } from '@/modules/database/index.js';
 import { ClaudeProviderAuth } from '@/modules/providers/list/claude/claude-auth.provider.js';
 import { bedrockModelsService } from '@/modules/providers/services/bedrock-models.service.js';
+import { claudeModelRestrictionsService } from '@/modules/providers/services/claude-model-restrictions.service.js';
+import type { ClaudeModelRestrictions } from '@/modules/providers/services/claude-model-restrictions.service.js';
 import {
   addListedModelOptions,
   CliModelListing,
   isListedModelId,
+  type CliModelListingStore,
 } from '@/modules/providers/shared/models/cli-model-listing.js';
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
@@ -169,7 +172,7 @@ export const CLAUDE_PREDEFINED_MODELS: ProviderModelsDefinition = {
     {
       value: 'default',
       label: 'Default (recommended)',
-      description: 'Use the recommended model for your Claude account and deployment.',
+      description: 'Use the model set in your Claude settings, or the recommended one for your account.',
       effort: {
         default: 'high',
         values: [
@@ -519,7 +522,7 @@ const CLAUDE_MODELS_TIMEOUT_MS = 30_000;
  * started: hooks and servers must not run on a catalog refresh. The CLI still
  * sees the server's environment, so model overrides set there apply.
  */
-const readClaudeCliModels = async (): Promise<ClaudeListedModel[]> => {
+const readClaudeCliModels = async (startQuery: typeof query): Promise<ClaudeListedModel[]> => {
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
   // Ends without a message once released, which also closes the CLI's stdin.
@@ -530,7 +533,7 @@ const readClaudeCliModels = async (): Promise<ClaudeListedModel[]> => {
   };
   const abortController = new AbortController();
   const executablePath = resolveClaudeCodeExecutablePath(process.env.CLAUDE_CLI_PATH);
-  const queryInstance = query({
+  const queryInstance = startQuery({
     prompt,
     options: {
       abortController,
@@ -576,7 +579,7 @@ const CLAUDE_BUILT_IN_IDS = new Set(CLAUDE_PREDEFINED_MODELS.OPTIONS.map((option
  * sends no effort and Claude Code applies its own for that model. Ultracode is
  * added on the same terms as the built-in rows: xhigh-capable, not Haiku.
  */
-export const buildClaudeListedModelOptions = (listed: ClaudeListedModel[]): ProviderModelOption[] => {
+const buildClaudeListedModelOptions = (listed: ClaudeListedModel[]): ProviderModelOption[] => {
   const options: ProviderModelOption[] = [];
   const seen = new Set<string>();
   for (const model of listed) {
@@ -599,6 +602,7 @@ export const buildClaudeListedModelOptions = (listed: ClaudeListedModel[]): Prov
     const ultracode = levels.includes('xhigh') && !/haiku/i.test(id);
     options.push({
       value: id,
+      fromCli: true,
       label,
       description: `Pinned to ${label}.`,
       ...(levels.length > 0
@@ -638,22 +642,29 @@ const withClaudeListedModels = (listed: ClaudeListedModel[] | null): ProviderMod
 type ClaudeProviderModelsDependencies = {
   readBedrockTarget?: () => Promise<BedrockTarget | null>;
   loadBedrockCatalog?: typeof bedrockModelsService.loadCatalog;
+  readModelRestrictions?: () => Promise<ClaudeModelRestrictions | null>;
+  /** The Agent SDK's `query`, which starts the CLI that lists its models. */
+  startQuery?: typeof query;
   listCliModels?: () => Promise<ClaudeListedModel[]>;
-  now?: () => number;
+  /** Keeps the CLI's last good listing across restarts; without one it is only cached. */
+  listingStore?: CliModelListingStore<ClaudeListedModel[]>;
 };
 
 export class ClaudeProviderModels implements IProviderModels {
   private readonly readBedrockTarget: () => Promise<BedrockTarget | null>;
   private readonly loadBedrockCatalog: typeof bedrockModelsService.loadCatalog;
+  private readonly readModelRestrictions: () => Promise<ClaudeModelRestrictions | null>;
   private readonly cliModels: CliModelListing<ClaudeListedModel[]>;
 
   constructor(dependencies: ClaudeProviderModelsDependencies = {}) {
     this.readBedrockTarget = dependencies.readBedrockTarget
       ?? (() => new ClaudeProviderAuth().readBedrockTarget());
     this.loadBedrockCatalog = dependencies.loadBedrockCatalog ?? bedrockModelsService.loadCatalog;
+    this.readModelRestrictions = dependencies.readModelRestrictions
+      ?? (() => claudeModelRestrictionsService.read());
     this.cliModels = new CliModelListing(
-      dependencies.listCliModels ?? readClaudeCliModels,
-      { now: dependencies.now },
+      dependencies.listCliModels ?? (() => readClaudeCliModels(dependencies.startQuery ?? query)),
+      { store: dependencies.listingStore },
     );
   }
 
@@ -667,12 +678,33 @@ export class ClaudeProviderModels implements IProviderModels {
   }
 
   /**
+   * The CLI's model restrictions as a filter for rows from outside this
+   * adapter's catalog: the Providers service applies it to the user's own models.
+   */
+  async readModelFilter(): Promise<(options: ProviderModelOption[]) => ProviderModelOption[]> {
+    const restrictions = await this.readModelRestrictions();
+    return (options) => claudeModelRestrictionsService.filterOptions(options, restrictions);
+  }
+
+  /**
+   * The catalog the picker shows: every model CloudCLI knows, less the ones the
+   * CLI's own model restrictions (`availableModels`, `deniedModels`) rule out.
+   */
+  private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
+    const catalog = await this.readUnrestrictedCatalog(refresh);
+    const restrictions = await this.readModelRestrictions();
+    return restrictions
+      ? { ...catalog, OPTIONS: claudeModelRestrictionsService.filterOptions(catalog.OPTIONS, restrictions) }
+      : catalog;
+  }
+
+  /**
    * The built-in catalog plus the releases the Claude Code CLI reports that it
    * lacks, or while the CLI runs on Amazon Bedrock the alias rows followed by
    * the models Bedrock lists. Until a listing has succeeded the built-in
    * catalog stands in.
    */
-  private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
+  private async readUnrestrictedCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
     const target = await this.readBedrockTarget();
     if (!target) {
       return withClaudeListedModels(
