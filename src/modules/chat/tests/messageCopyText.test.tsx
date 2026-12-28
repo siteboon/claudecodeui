@@ -47,6 +47,15 @@ describe('copying a message', () => {
       ['2*3*4 and 2 * 3, мой_файл_имя', '2*3*4 and 2 * 3, мой_файл_имя'],
       ['an unpaired **mark stays', 'an unpaired **mark stays'],
       ['run `__init__` with `**kwargs`', 'run __init__ with **kwargs'],
+      ['1. *first\n2. second*', '1. *first\n2. second*'],
+      ['*emphasis over\ntwo lines*', 'emphasis over\ntwo lines'],
+      ['## **Title**\n> *quoted*', 'Title\nquoted'],
+      ['x @@CODEBLOCK0@@ y', 'x @@CODEBLOCK0@@ y'],
+      ['`code` then @@CODEBLOCK0@@', 'code then @@CODEBLOCK0@@'],
+      ['Use a ` mark.\n```js\nconst x = 1;\n```\nThen another ` mark.', 'Use a ` mark.\nconst x = 1;\nThen another ` mark.'],
+      ['``a `b` c`` and ``` ` ```', 'a `b` c and  ` '.trim()],
+      ['5 < 6 and <b>bold</b><br/> stays', '5 < 6 and bold stays'],
+      ['an unpaired `` run and `code`', 'an unpaired `` run and code'],
       ['one *a\n\nb* two', 'one *a\n\nb* two'],
     ];
     for (const [markdown, text] of cases) {
@@ -56,9 +65,18 @@ describe('copying a message', () => {
   });
 
   it('converts a long reply full of unpaired marks without stalling', async () => {
-    const text = `${'**a '.repeat(20_000)}${'b_ '.repeat(20_000)}`.trim();
+    const cases = [
+      `${'**a '.repeat(20_000)}${'b_ '.repeat(20_000)}`.trim(),
+      Array.from({ length: 700 }, (_, index) => '`'.repeat(index + 1)).join(' '),
+    ];
+    for (const text of cases) {
+      const started = performance.now();
+      expect(await copy(text, 'assistant', 'Copy as text')).toBe(text);
+      expect(performance.now() - started).toBeLessThan(1_000);
+      cleanup();
+    }
     const started = performance.now();
-    expect(await copy(text, 'assistant', 'Copy as text')).toBe(text);
+    expect(await copy(`${'\n'.repeat(60_000)}x`, 'assistant', 'Copy as text')).toBe('x');
     expect(performance.now() - started).toBeLessThan(1_000);
   }, 60_000);
 });
