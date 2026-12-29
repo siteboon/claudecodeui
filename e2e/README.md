@@ -26,6 +26,7 @@ database (see [What a run starts](#what-a-run-starts)).
 | `support/start-app.ts` | Starts the copy of CloudCLI the tests run against. |
 | `support/environment.ts` | Its ports, folders and test account. |
 | `support/journey.ts` | The `test` and `expect` every journey imports. |
+| `support/app.ts` | Steps several journeys share: add a project, send a prompt, find the Stop button. |
 | `.run/` | Everything a run writes. Ignored by git. |
 
 ## What a run starts
@@ -48,9 +49,8 @@ that account.
 Set `E2E_SERVER_PORT` or `E2E_CLIENT_PORT` if those ports are taken.
 
 The server does not see your shell's environment, apart from `PATH` and a few
-basics. It does still read the repository's `.env` for anything
-`start-app.ts` does not set itself, so a Claude API key stored there would show
-up as the signed-in account.
+basics, and it does not read the repository's `.env`. Only one copy can run at
+a time, because a second one would empty the folders the first is using.
 
 To click around the same app yourself, with the fake Claude answering:
 
@@ -67,7 +67,8 @@ the model picker, streams a reply word by word, reports token usage, keeps the
 session transcript under `~/.claude/projects` that the sidebar and the chat
 history are read from, and can be stopped mid-reply.
 
-It does not imitate tool calls, permission prompts or slash commands yet. Add
+It can also ask for permission to use a tool and then run it (only `Write` so
+far). It does not imitate other tools, slash commands or subagents yet. Add
 those to the fake when a journey needs them, together with a test in
 `fake-claude/claude.test.mjs`.
 

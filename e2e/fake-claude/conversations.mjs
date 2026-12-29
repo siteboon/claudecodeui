@@ -12,6 +12,20 @@ export const conversations = {
     prompt: 'Say hello to the team',
     reply: 'Hello team. Everything you see here was produced without a Claude account.',
   },
+  // Claude asks for permission to write a file. `tool.input.file_path` is
+  // relative to the project. `replyWhenDenied` is what it says after a refusal.
+  createFile: {
+    prompt: 'Create a notes file for this project',
+    tool: { name: 'Write', input: { file_path: 'notes.md', content: '# Notes\n\nWritten during an end-to-end test.\n' } },
+    reply: 'Done. The notes are in notes.md.',
+    replyWhenDenied: 'Understood, I left the project as it was.',
+  },
+  // Slow enough to press Stop while it is still being written.
+  longAnswer: {
+    prompt: 'Explain how this project is organised, in detail',
+    reply: Array.from({ length: 40 }, (_, index) => `Part ${index + 1} of the explanation.`).join(' '),
+    delayBetweenWordsMs: 150,
+  },
 };
 
 /** The reply for a prompt nobody scripted, so the fake is also usable by hand. */
