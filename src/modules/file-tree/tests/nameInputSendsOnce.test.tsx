@@ -246,6 +246,19 @@ test('a refused new name is not sent again when the input loses focus', async ()
   assert.ok(screen.getByText('A file or directory with this name already exists'));
 });
 
+test('a refused new name is not sent again by a blur that comes after the answer', async () => {
+  fileNames = ['README.md', 'GUIDE.md'];
+  const input = await openRenameInput('README.md', 'GUIDE.md');
+
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await serverAnswers();
+  fireEvent.blur(input);
+  await everythingSettles();
+
+  assert.deepEqual(renameRequests, [{ oldPath: `${ROOT}/README.md`, newName: 'GUIDE.md' }]);
+  assert.ok(screen.getByText('A file or directory with this name already exists'));
+});
+
 test('clicking away from the input renames a file inside a folder once', async () => {
   fileNames = ['README.md', 'docs/guide.md'];
   const input = await openRenameInput('guide.md', 'manual.md', { inFolder: 'docs' });
