@@ -76,6 +76,9 @@ sequenceDiagram
 
   Client->>WSS: Upgrade Request
   WSS->>Auth: verifyClient(info)
+  opt DISABLE_AUTH is on
+    Auth->>Auth: validateRequestOrigin(headers), reject on foreign Host or Origin
+  end
   alt Platform mode
     Auth->>Auth: authenticateWebSocket(null)
     Auth->>Auth: attach request.user
