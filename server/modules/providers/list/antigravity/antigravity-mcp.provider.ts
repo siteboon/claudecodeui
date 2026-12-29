@@ -3,9 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { McpProvider } from '@/modules/providers/shared/mcp/mcp.provider.js';
-import type { McpScope, ProviderMcpServer, UpsertProviderMcpServerInput } from '@/shared/index.js';
+import type { AnyRecord, McpScope, ProviderMcpServer, UpsertProviderMcpServerInput } from '@/shared/index.js';
 import {
   AppError,
+  listFoldersUpToGitRoot,
   readJsonConfig,
   readObjectRecord,
   readOptionalString,
@@ -27,10 +28,51 @@ const readConfig = async (filePath: string): Promise<Record<string, unknown>> =>
   return file?.size === 0 ? {} : readJsonConfig(filePath);
 };
 
-/** Used by AntigravityProvider to list and edit the MCP servers in Antigravity's own config files. */
+const toNameValuePairs = (record: Record<string, string> | undefined) => (
+  Object.entries(record ?? {}).map(([name, value]) => ({ name, value }))
+);
+
+/**
+ * Used by AntigravityProvider to list and edit the MCP servers in Antigravity's
+ * own config files, and by the runtime to hand a chat its project's servers.
+ */
 export class AntigravityMcpProvider extends McpProvider {
   constructor() {
     super('antigravity', ['user', 'project'], ['stdio', 'http']);
+  }
+
+  /**
+   * The project's servers in the shape `session/new` takes. `agy acp` starts
+   * those of the user-level file by itself but not the project's, which a
+   * headless run does start: the ones of the workspace and of the folders above
+   * it, up to the repository. A server's own `cwd` and tool lists have no
+   * counterpart in ACP; it starts in the workspace and its tools ask first.
+   */
+  async listAcpProjectServers(workspacePath: string): Promise<AnyRecord[]> {
+    const servers = new Map<string, AnyRecord>();
+    for (const folder of await listFoldersUpToGitRoot(workspacePath)) {
+      let stored: Record<string, unknown>;
+      try {
+        stored = await this.readScopedServers('project', folder);
+      } catch (error) {
+        // A chat must start although a file in the repository cannot be read.
+        console.warn('[Antigravity] Skipped an unreadable project MCP config:', error instanceof Error ? error.name : 'UnknownError');
+        continue;
+      }
+      for (const [name, entry] of Object.entries(stored)) {
+        // The file nearest to the workspace decides, also when it switches a server off.
+        if (servers.has(name)) continue;
+        const server = this.normalizeServerConfig('project', name, entry);
+        if (!server) continue;
+        servers.set(name, {
+          isDisabled: readObjectRecord(entry)?.disabled === true,
+          acpServer: server.transport === 'http'
+            ? { type: 'http', name, url: server.url, headers: toNameValuePairs(server.headers) }
+            : { name, command: server.command, args: server.args ?? [], env: toNameValuePairs(server.env) },
+        });
+      }
+    }
+    return [...servers.values()].filter((server) => !server.isDisabled).map((server) => server.acpServer);
   }
 
   protected async readScopedServers(scope: McpScope, workspacePath: string): Promise<Record<string, unknown>> {

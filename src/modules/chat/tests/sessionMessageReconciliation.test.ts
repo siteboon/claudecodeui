@@ -99,3 +99,22 @@ test('a replacement echo survives a kept turn that repeats its text', () => {
   const persisted = [...kept, userRow('persisted', 'continue', '2026-01-01T00:00:25.000Z')];
   assert.deepEqual(removeOptimisticUserEchoes(persisted, [echo]), []);
 });
+
+test('replaces a prompt the provider stored as a command of its own', () => {
+  // Antigravity keeps a prompt sent in plan mode as `/plan <prompt>`.
+  const persisted = createUserMessage('agy_plan', '2026-07-28T20:30:22.000Z', {
+    content: '/plan Add a login page',
+    commandName: '/plan',
+    commandArgs: 'Add a login page',
+  });
+  const sentAt = '2026-07-28T20:30:21.000Z';
+
+  const sentInPlanMode = createUserMessage('local_mode', sentAt, { content: 'Add a login page' });
+  assert.deepEqual(removeOptimisticUserEchoes([persisted], [sentInPlanMode]), []);
+
+  const typedByHand = createUserMessage('local_typed', sentAt, { content: '/plan Add a login page' });
+  assert.deepEqual(removeOptimisticUserEchoes([persisted], [typedByHand]), []);
+
+  const otherPrompt = createUserMessage('local_other', sentAt, { content: 'Add a logout page' });
+  assert.deepEqual(removeOptimisticUserEchoes([persisted], [otherPrompt]), [otherPrompt]);
+});

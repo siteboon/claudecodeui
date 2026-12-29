@@ -6,12 +6,16 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 
+import Database from 'better-sqlite3';
+
 import { AntigravityProviderModels } from '@/modules/providers/list/antigravity/antigravity-models.provider.js';
 import { createAntigravityRuntime } from '@/modules/providers/list/antigravity/antigravity-runtime.provider.js';
 import { AntigravitySessionsProvider } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter, SideQuestionRequest } from '@/shared/types.js';
 
 const sessionsProvider = new AntigravitySessionsProvider();
+/** Stands in for the project's MCP config files, which a chat reads before it starts the CLI. */
+const withProjectServers = (servers: AnyRecord[] = []) => ({ listAcpProjectServers: async () => servers });
 /** The catalog of an account that `agy models` offers one model at two levels. */
 const readHydrogenCatalog = () => new AntigravityProviderModels({
   readListing: async () => 'gemini-4-hydrogen-high\tHydrogen (High)\ngemini-4-hydrogen-low\tHydrogen (Low)\n',
@@ -817,6 +821,7 @@ function createAcpHarness(
   configOptions: AnyRecord[] = [],
   sessionExtra: AnyRecord = {},
   userId: number | null = null,
+  projectServers: AnyRecord[] = [],
 ) {
   const child = createFakeProcess();
   const sent: AnyRecord[] = [];
@@ -835,7 +840,7 @@ function createAcpHarness(
     }
   });
   child.stdin.on('finish', () => child.emit('close', 0, null));
-  const runtime = createAntigravityRuntime({ spawnProcess: (_command, flags) => {
+  const runtime = createAntigravityRuntime({ mcpProvider: withProjectServers(projectServers), spawnProcess: (_command, flags) => {
     args = flags;
     return child as never;
   } });
@@ -1035,7 +1040,7 @@ test('AGY without ACP uses protected headless mode and surfaces native denied ac
   const probe = createFakeProcess();
   const print = createFakeProcess();
   const args: string[][] = [];
-  const runtime = createAntigravityRuntime({ spawnProcess: (_command, flags) => {
+  const runtime = createAntigravityRuntime({ mcpProvider: withProjectServers(), spawnProcess: (_command, flags) => {
     args.push(flags);
     return (args.length === 1 ? probe : print) as never;
   } });
@@ -1108,19 +1113,149 @@ test('AGY falls back to headless mode when the ACP session does not offer the ch
     }
   });
   probe.stdin.on('finish', () => probe.emit('close', 0, null));
-  const runtime = createAntigravityRuntime({ spawnProcess: (_command, flags) => {
+  const runtime = createAntigravityRuntime({ mcpProvider: withProjectServers(), spawnProcess: (_command, flags) => {
     args.push(flags);
     return (args.length === 1 ? probe : print) as never;
   } });
   const { writer } = createWriter();
   writer.isWebSocketWriter = true;
-  const run = runtime.run('hi', { sessionId: 'app', permissionMode: 'auto' }, writer, createRuntimeContext());
+  const run = runtime.run('hi', { sessionId: 'app', permissionMode: 'acceptEdits' }, writer, createRuntimeContext());
   for (let i = 0; i < 5 && args.length < 2; i += 1) await tick();
   assert.equal(sent.some((frame) => frame.method === 'session/set_mode'), false);
   assert.equal(sent.some((frame) => frame.method === 'session/prompt'), false, 'never prompt in the wrong mode');
   assert.equal(args.length, 2);
-  assert.equal(args[1][args[1].indexOf('--mode') + 1], 'auto');
+  assert.equal(args[1][args[1].indexOf('--mode') + 1], 'accept-edits');
   finish(print); await run;
+});
+
+test('AGY asks for approval in the same chat when the CLI does not offer Auto, and says so once', async () => {
+  const children: Array<{ child: FakeProcess; args: string[]; sent: AnyRecord[] }> = [];
+  const runtime = createAntigravityRuntime({ mcpProvider: withProjectServers(), spawnProcess: (_command, args) => {
+    const child = createFakeProcess();
+    const sent: AnyRecord[] = [];
+    child.stdin.on('data', (data) => {
+      const frame = JSON.parse(String(data));
+      sent.push(frame);
+      const results: Record<string, AnyRecord> = {
+        initialize: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } },
+        'session/new': { sessionId: 'acp-native', modes: {
+          currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }],
+        } },
+      };
+      if (frame.method === 'session/prompt') {
+        emitEvent(child, { jsonrpc: '2.0', id: 'ask', method: 'session/request_permission', params: {
+          sessionId: 'acp-native', options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
+          toolCall: { name: 'run_command', toolCallId: 'call_1', rawInput: { CommandLine: 'ls -la' } },
+        } });
+      } else if (frame.method) emitEvent(child, { jsonrpc: '2.0', id: frame.id, result: results[frame.method] ?? {} });
+    });
+    child.stdin.on('finish', () => child.emit('close', 0, null));
+    children.push({ child, args, sent });
+    return child as never;
+  } });
+  const { writer, messages } = createWriter();
+  writer.isWebSocketWriter = true;
+
+  for (const turn of [0, 1]) {
+    const run = runtime.run('list it', { sessionId: 'app', permissionMode: 'auto' }, writer, createRuntimeContext());
+    await tick();
+    const { child, sent } = children[turn];
+    assert.equal(sent.find((frame) => frame.method === 'session/set_mode')?.params.modeId, 'default');
+    const [request] = (runtime.permissions?.listPending('app') ?? []) as AnyRecord[];
+    assert.ok(request, 'the command waits for the user instead of being refused');
+    runtime.permissions?.resolve(request.requestId, { allow: true });
+    assert.deepEqual(sent.find((frame) => frame.id === 'ask')?.result, { outcome: { outcome: 'selected', optionId: 'allow' } });
+    emitEvent(child, { jsonrpc: '2.0', id: sent.find((frame) => frame.method === 'session/prompt')?.id, result: { stopReason: 'end_turn' } });
+    await run;
+  }
+
+  assert.deepEqual(children.map(({ args }) => args[0]), ['acp', 'acp'], 'no headless run, which would refuse the command');
+  assert.equal(messages.some((message) => message.kind === 'error'), false);
+  const notices = messages.filter((message) => message.kind === 'task_notification');
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].status, 'info');
+  assert.match(notices[0].summary, /Auto isn't available here/);
+});
+
+test('AGY ACP hands the project\'s MCP servers to new and resumed sessions', async () => {
+  const servers = [{ name: 'docs', command: 'node', args: ['server.js'], env: [] }];
+  for (const [providerSessionId, method] of [[null, 'session/new'], ['existing-native', 'session/resume']] as const) {
+    const acp = createAcpHarness(providerSessionId, {}, [], {}, null, servers);
+    await tick();
+    assert.deepEqual(acp.sent.find((frame) => frame.method === method)?.params.mcpServers, servers);
+    acp.reply(acp.sent.find((frame) => frame.method === 'session/prompt')?.id, { stopReason: 'end_turn' });
+    await acp.run;
+  }
+});
+
+test('AGY ACP gives live replies and tool calls the ids their saved rows have', async (context) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'agy-live-ids-'));
+  context.after(() => rm(home, { recursive: true, force: true }));
+  context.mock.method(os, 'homedir', () => home);
+  // The second turn of a conversation, as the CLI saves it: two calls at once, then one without a word before it.
+  const saved = [
+    { step_index: 6, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: 'please run the tool' },
+    { step_index: 7, source: 'MODEL', type: 'PLANNER_RESPONSE', content: 'I will read both.', tool_calls: [
+      { name: 'read_file', args: { Path: '"a.txt"' } }, { name: 'read_file', args: { Path: '"b.txt"' } },
+    ] },
+    { step_index: 8, source: 'MODEL', type: 'GENERIC', content: 'alpha' },
+    { step_index: 9, source: 'MODEL', type: 'GENERIC', content: 'beta' },
+    { step_index: 10, source: 'MODEL', type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: '"ls"' } }] },
+    { step_index: 11, source: 'MODEL', type: 'GENERIC', content: 'a.txt b.txt' },
+    { step_index: 12, source: 'MODEL', type: 'PLANNER_RESPONSE', content: 'Both read.' },
+    { step_index: 13, source: 'MODEL', type: 'PLANNER_RESPONSE', content: 'Done.' },
+  ];
+  const transcriptPath = path.join(home, 'transcript.jsonl');
+  await writeFile(transcriptPath, saved.map((step) => JSON.stringify(step)).join('\n'));
+  const conversations = path.join(home, '.gemini', 'antigravity-cli', 'conversations');
+  await mkdir(conversations, { recursive: true });
+  const db = new Database(path.join(conversations, 'existing-native.db'));
+  db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)');
+  const addStep = db.prepare('INSERT INTO steps VALUES (?, ?, ?)');
+  // The response that makes a call names it as well.
+  for (const [index, type, payload] of [
+    [7, 15, 'call_1 call_2'], [8, 132, 'call_1'], [9, 132, 'call_2'], [10, 15, 'call_3'], [11, 132, 'call_3'],
+  ] as const) addStep.run(index, type, Buffer.from(`\x0a\x06${payload}\x12`));
+  db.close();
+
+  const acp = createAcpHarness('existing-native', { streamsText: true });
+  await tick();
+  const update = (fields: AnyRecord) => emitEvent(acp.child, {
+    jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'existing-native', update: fields },
+  });
+  const say = (step: number, text: string) => update({
+    sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, messageId: `step-${step}`,
+  });
+  const call = (toolCallId: string, name: string, rawInput: AnyRecord) => update({
+    sessionUpdate: 'tool_call', toolCallId, name, status: 'in_progress', rawInput,
+  });
+  const complete = (toolCallId: string, output: string) => update({
+    sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', rawOutput: { output, exit_code: 0 },
+  });
+  say(7, 'I will ');
+  say(7, 'read both.');
+  call('call_1', 'read_file', { Path: 'a.txt' });
+  call('call_2', 'read_file', { Path: 'b.txt' });
+  complete('call_2', 'beta');
+  complete('call_1', 'alpha');
+  call('call_3', 'run_command', { CommandLine: 'ls' });
+  complete('call_3', 'a.txt b.txt');
+  say(12, '\n\nBoth read.');
+  say(13, '\n\nDone.');
+  // A call the database does not know, as after a change in the CLI.
+  call('call_unknown', 'run_command', { CommandLine: 'pwd' });
+  acp.reply(acp.sent.find((frame) => frame.method === 'session/prompt')?.id, { stopReason: 'end_turn' });
+  await acp.run;
+
+  const describe = (rows: AnyRecord[]) => rows
+    .filter((row) => ['text', 'tool_use', 'tool_result'].includes(row.kind) && row.role !== 'user')
+    .map((row) => [row.id, row.kind, row.toolId ?? row.content].join(' ')).sort();
+  const live = acp.messages.filter((message) => !String(message.id).includes('call_unknown'));
+  const history = await sessionsProvider.fetchHistory('app', { providerSessionId: 'existing-native', transcriptPath });
+  assert.deepEqual(describe(live), describe(history.messages));
+  assert.equal(describe(live).length, 9);
+  assert.equal(acp.messages.find((message) => message.id === 'app-11')?.content, 'a.txt b.txt');
+  assert.equal(acp.messages.find((message) => message.toolInput?.command === 'pwd')?.id, 'app-call_unknown-call');
 });
 
 test('AGY bypass mode keeps the headless skip-permissions run', async () => {

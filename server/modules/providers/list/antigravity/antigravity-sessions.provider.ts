@@ -1,5 +1,4 @@
 import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 
 import Database from 'better-sqlite3';
 
@@ -10,7 +9,7 @@ import {
   AppError,
   createNormalizedMessage,
   generateMessageId,
-  getAntigravityDataDir,
+  getAntigravityConversationDbPath,
   getAntigravityTranscriptPath,
   normalizeAntigravityToolCall,
   normalizeProviderTimestamp,
@@ -19,7 +18,6 @@ import {
   readObjectRecord,
   readOptionalString,
   readProtobufFields,
-  sanitizeLeafDirectoryName,
   sliceTailPage,
   stripAntigravityTags,
 } from '@/shared/index.js';
@@ -29,13 +27,6 @@ const WAITING_FOR_EVENTS = /^<WAITING_FOR_EVENTS>\s*<\/WAITING_FOR_EVENTS>$/;
 const TRUNCATION_MARKER = /<truncated \d+ bytes>/;
 
 type PendingAntigravityTool = { message: NormalizedMessage; toolName: string };
-
-/** Resolves the native conversation DB without accepting path separators in a session id. */
-function resolveAntigravityConversationDbPath(providerSessionId: string | null): string | null {
-  if (!providerSessionId) return null;
-  const safeSessionId = sanitizeLeafDirectoryName(providerSessionId, 'Antigravity session id');
-  return path.join(getAntigravityDataDir(), 'conversations', `${safeSessionId}.db`);
-}
 
 /** Reads one length-delimited protobuf field without depending on AGY's private schema. */
 function readWireField(payload: Buffer, wantedField: number): Buffer | null {
@@ -55,9 +46,7 @@ function restoreTruncatedAssistantContent(
   if (!marker || !providerSessionId || !Number.isSafeInteger(stepIndex) || stepIndex < 0) return null;
 
   try {
-    const dbPath = resolveAntigravityConversationDbPath(providerSessionId);
-    if (!dbPath) return null;
-    const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+    const db = new Database(getAntigravityConversationDbPath(providerSessionId), { readonly: true, fileMustExist: true });
     let payload: unknown;
     try {
       payload = (db.prepare('SELECT step_payload FROM steps WHERE idx = ?').get(stepIndex) as
@@ -88,10 +77,9 @@ function readTrailingAntigravityError(
   providerSessionId: string | null,
   lastTranscriptStepIndex: number,
 ): { stepIndex: number; content: string } | null {
+  if (!providerSessionId) return null;
   try {
-    const dbPath = resolveAntigravityConversationDbPath(providerSessionId);
-    if (!dbPath) return null;
-    const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+    const db = new Database(getAntigravityConversationDbPath(providerSessionId), { readonly: true, fileMustExist: true });
     let row: { idx: number; step_type: number; step_payload: unknown } | undefined;
     try {
       row = db.prepare('SELECT idx, step_type, step_payload FROM steps ORDER BY idx DESC LIMIT 1').get() as
@@ -134,6 +122,10 @@ function normalizeAntigravityHistoryStep(
   if (source === 'USER_EXPLICIT' && type === 'USER_INPUT' && content?.trim()) {
     const parsed = parseFilesInputTag(stripAntigravityTags(content));
     const images = parseImagesInputTag(parsed.text);
+    // The CLI puts `/plan` before a prompt sent in plan mode, and stores a typed
+    // `/plan` the same way. The chat needs the words without it to recognise the
+    // message it already shows.
+    const plan = /^\/plan(?:\s+([\s\S]*))?$/.exec(images.text);
     return [createNormalizedMessage({
       id: baseId,
       sessionId,
@@ -142,6 +134,7 @@ function normalizeAntigravityHistoryStep(
       kind: 'text',
       role: 'user',
       content: images.text,
+      ...(plan ? { commandName: '/plan', commandArgs: plan[1] ?? '' } : {}),
       files: parsed.attachments.length ? parsed.attachments : undefined,
       images: images.attachments.length ? images.attachments : undefined,
       transcriptAnchorId: Number.isSafeInteger(stepIndex) && (stepIndex as number) >= 0 ? String(stepIndex) : undefined,

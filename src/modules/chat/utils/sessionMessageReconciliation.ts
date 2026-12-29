@@ -6,6 +6,8 @@ const LOCAL_ATTACHMENT_ONLY_DEDUPE_WINDOW_MS = 30_000;
 
 type UserTurnFingerprint = {
   text: string;
+  /** What was typed, where the provider stored the prompt as a command's arguments. */
+  commandArgs?: string;
   imageCount: number;
   fileCount: number;
 };
@@ -18,7 +20,7 @@ function userTurnFingerprint(message: NormalizedMessage): UserTurnFingerprint | 
   const fileCount = Array.isArray(message.files) ? message.files.length : 0;
   if (!text && imageCount === 0 && fileCount === 0) return null;
 
-  return { text, imageCount, fileCount };
+  return { text, commandArgs: message.commandArgs?.trim(), imageCount, fileCount };
 }
 
 function userTurnFingerprintsMatch(
@@ -26,7 +28,7 @@ function userTurnFingerprintsMatch(
   server: UserTurnFingerprint,
 ): boolean {
   return (
-    local.text === server.text
+    (local.text === server.text || local.text === server.commandArgs)
     && local.imageCount === server.imageCount
     && local.fileCount === server.fileCount
   );

@@ -46,6 +46,47 @@ test('Antigravity discovers workspace and CLI user skills and installs into the 
 });
 
 
+test('Antigravity lists every skill folder the CLI reads, up to the repository and no further', async (context) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'agy-skill-folders-'));
+  const previous = process.env.AGY_CLI_PATH;
+  context.after(async () => {
+    if (previous === undefined) delete process.env.AGY_CLI_PATH; else process.env.AGY_CLI_PATH = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  // No CLI, so no plugins either.
+  process.env.AGY_CLI_PATH = path.join(root, 'missing-agy');
+  const home = path.join(root, 'home');
+  context.mock.method(os, 'homedir', () => home);
+  const repository = path.join(root, 'outer', 'repository');
+  const workspacePath = path.join(repository, 'packages', 'app');
+  const addSkill = async (folder: string, name: string) => {
+    await mkdir(path.join(folder, 'skills', name), { recursive: true });
+    await writeFile(path.join(folder, 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: Skill\n---\nbody`);
+  };
+  await mkdir(path.join(repository, '.git'), { recursive: true });
+  // A repository inside another one: the CLI stops at the nearest.
+  await mkdir(path.join(root, 'outer', '.git'), { recursive: true });
+  await addSkill(path.join(root, 'outer', '.agents'), 'outside');
+  await addSkill(path.join(repository, '.agents'), 'repository');
+  await addSkill(path.join(workspacePath, '.agents'), 'dot-agents');
+  await addSkill(path.join(workspacePath, '.agent'), 'dot-agent');
+  await addSkill(path.join(workspacePath, '_agents'), 'under-agents');
+  await addSkill(path.join(workspacePath, '_agent'), 'under-agent');
+  await addSkill(path.join(home, '.gemini', 'config'), 'user-config');
+  await addSkill(path.join(home, '.gemini'), 'user-gemini');
+  await addSkill(path.join(home, '.gemini', 'antigravity-cli'), 'user-cli');
+  await addSkill(path.join(home, '.agents'), 'user-shared');
+
+  const listNames = async (folder: string) => (await providerSkillsService.listProviderSkills('antigravity', { workspacePath: folder }))
+    .map((skill) => `${skill.scope}:${skill.name}`).sort();
+  const userSkills = ['user:user-cli', 'user:user-config', 'user:user-gemini', 'user:user-shared'];
+  assert.deepEqual(await listNames(workspacePath), [
+    'project:dot-agent', 'project:dot-agents', 'project:repository', 'project:under-agent', 'project:under-agents', ...userSkills,
+  ]);
+  // The home folder as workspace: its shared folder is one folder, not two.
+  assert.deepEqual(await listNames(home), ['project:user-shared', ...userSkills.slice(0, 3)]);
+});
+
 test('AGY uses native enabled plugin discovery without managing plugin files', async (context) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'agy plugin skills-'));
   context.mock.method(os, 'homedir', () => root);

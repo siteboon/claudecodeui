@@ -931,6 +931,33 @@ export async function findTopmostGitRoot(startPath: string): Promise<string | nu
 }
 
 /**
+ * Lists a folder and every folder above it up to the nearest git root, nearest
+ * first. Outside a repository that is only the folder itself.
+ *
+ * The Antigravity CLI collects a project's skills and MCP servers from these
+ * folders, so its skills and MCP providers read the same ones. Use
+ * `findTopmostGitRoot` instead for a CLI that walks past nested repositories.
+ */
+export async function listFoldersUpToGitRoot(startPath: string): Promise<string[]> {
+  const folders: string[] = [];
+  let currentPath = path.resolve(startPath);
+
+  while (true) {
+    folders.push(currentPath);
+    if (await hasGitMarker(currentPath)) {
+      return folders;
+    }
+
+    const parentPath = path.dirname(currentPath);
+    if (parentPath === currentPath) {
+      return folders.slice(0, 1);
+    }
+
+    currentPath = parentPath;
+  }
+}
+
+/**
  * Adds one provider skill source after normalizing and de-duplicating its root.
  *
  * Provider skill lookup rules often point at overlapping folders (for example a
@@ -1201,6 +1228,21 @@ export function getAntigravityTranscriptPath(providerSessionId: string, homeDire
     '.system_generated',
     'logs',
     'transcript.jsonl',
+  );
+}
+
+/**
+ * Resolves the database the Antigravity CLI keeps one conversation's steps in.
+ *
+ * It holds what the transcript leaves out: text that was cut short and a final
+ * error (history reader), and which step a tool call became (runtime). Open it
+ * read-only. An id that could leave the data folder throws, as above.
+ */
+export function getAntigravityConversationDbPath(providerSessionId: string, homeDirectory?: string): string {
+  return path.join(
+    getAntigravityDataDir(homeDirectory),
+    'conversations',
+    `${sanitizeLeafDirectoryName(providerSessionId, 'Antigravity session id')}.db`,
   );
 }
 

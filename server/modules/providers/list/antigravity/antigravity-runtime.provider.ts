@@ -8,6 +8,7 @@ import {
 } from '@/modules/providers/list/antigravity/antigravity-acp.provider.js';
 import { resolveAntigravityExecutable } from '@/modules/providers/list/antigravity/antigravity-cli.js';
 import { AntigravityForkProvider } from '@/modules/providers/list/antigravity/antigravity-fork.provider.js';
+import { AntigravityMcpProvider } from '@/modules/providers/list/antigravity/antigravity-mcp.provider.js';
 import {
   ANTIGRAVITY_PREDEFINED_MODELS,
   resolveAntigravityModelArgs,
@@ -56,6 +57,7 @@ type AntigravityRuntimeDependencies = {
   drainTimeoutMs: number;
   sideQuestionTimeoutMs: number;
   forkProvider: Pick<AntigravityForkProvider, 'forkSideQuestion'>;
+  mcpProvider: Pick<AntigravityMcpProvider, 'listAcpProjectServers'>;
 };
 
 /** Publishes the id reported by this subprocess, never a guess from shared disk state. */
@@ -72,6 +74,7 @@ function announceAntigravityConversation(writer: ProviderRuntimeWriter, conversa
 const AGY_CONTROL_MARKERS = ['<WAITING_FOR_EVENTS>', '</WAITING_FOR_EVENTS>'] as const;
 const STDERR_BUFFER_LIMIT = 64 * 1024;
 const STREAM_LINE_LIMIT = 4 * 1024 * 1024;
+const AUTO_UNAVAILABLE_MESSAGE = 'Auto isn\'t available here because the Antigravity CLI doesn\'t offer it. This chat asks for approval instead.';
 const NOT_INSTALLED_MESSAGE = 'Antigravity CLI is not installed. Install it from https://antigravity.google/cli/install.sh';
 
 /**
@@ -187,6 +190,8 @@ async function runAntigravity(
   dependencies: AntigravityRuntimeDependencies,
   activeProcesses: Map<string, AntigravityProcess>,
   permissions: AntigravityAcpPermissions | null,
+  /** Chats that were told once that Auto is not available. */
+  chatsToldAutoIsUnavailable: Set<string>,
   startup: { aborted: boolean },
   releasePendingBinding: () => void,
   sideQuestion?: { signal: AbortSignal; agentName: string; projectPath: string },
@@ -291,12 +296,15 @@ async function runAntigravity(
   }
 
   const prompt = appendFilesInputTag(appendImagesInputTag(command, options.images), options.files);
-  const runAttempt = (interactive: boolean): Promise<void> => new Promise((resolve, reject) => {
+  const interactive = Boolean(permissions && appSessionId && writer.isWebSocketWriter && permissionMode.acpMode);
+  const mcpServers = interactive ? await dependencies.mcpProvider.listAcpProjectServers(workingDirectory) : [];
+  if (startup.aborted) return;
+  const runAttempt = (overAcp: boolean): Promise<void> => new Promise((resolve, reject) => {
     let child: AntigravityProcess;
     try {
       child = dependencies.spawnProcess(
         resolveAntigravityExecutable(),
-        interactive ? ['acp', '--dangerously-skip-permissions=false'] : args,
+        overAcp ? ['acp', '--dangerously-skip-permissions=false'] : args,
         { cwd: workingDirectory, stdio: ['pipe', 'pipe', 'pipe'] },
       );
     } catch (error) {
@@ -327,9 +335,12 @@ async function runAntigravity(
     let sawResult = false;
     let deniedActions: unknown;
     let sawInit = false;
-    const toolSteps = new Set<number>();
-    const completedToolSteps = new Set<number>();
+    const toolSteps = new Set<unknown>();
+    const completedToolSteps = new Set<unknown>();
     let responseStep: unknown;
+    const repliedSteps = new Set<unknown>();
+    /** The id the session history gives the row of a step, so the saved row takes the live one's place. */
+    const stepRowId = (step: unknown) => `${appSessionId ?? nativeSessionId ?? fallbackSessionId}-${step}`;
     const send = (fields: AnyRecord & { kind: NormalizedMessage['kind'] }) => writer.send(createNormalizedMessage({
       ...fields, provider: 'antigravity', sessionId: nativeSessionId ?? fallbackSessionId,
     }));
@@ -340,9 +351,14 @@ async function runAntigravity(
           writer.send(startsMessage ? { ...message, startsStreamedText: true } : message);
         }
       },
-      (text, replacesDeltas) => send({
-        kind: 'text', role: 'assistant', content: text, ...(replacesDeltas && { replacesStreamedText: true }),
-      }),
+      (text, replacesDeltas) => {
+        const isStepRow = Number.isSafeInteger(responseStep) && !repliedSteps.has(responseStep);
+        repliedSteps.add(responseStep);
+        send({
+          ...(isStepRow && { id: stepRowId(responseStep) }),
+          kind: 'text', role: 'assistant', content: text, ...(replacesDeltas && { replacesStreamedText: true }),
+        });
+      },
     );
     const settle = (error?: Error) => {
       if (settled) return;
@@ -401,10 +417,11 @@ async function runAntigravity(
         responseStep = step.step_index;
         reply.write(step.text_delta);
       }
-      if (event?.event === 'step_update' && step?.step_type === 'tool' && Number.isSafeInteger(step.step_index)) {
-        const index = step.step_index as number;
+      if (event?.event === 'step_update' && step?.step_type === 'tool'
+        && (Number.isSafeInteger(step.step_index) || typeof step.step_index === 'string')) {
+        const index = step.step_index;
         const tool = readObjectRecord(step.tool_info);
-        const resultId = `${appSessionId ?? nativeSessionId ?? fallbackSessionId}-${index}`;
+        const resultId = stepRowId(index);
         const toolId = `${resultId}-call`;
         if (tool && !toolSteps.has(index)) {
           toolSteps.add(index);
@@ -539,7 +556,7 @@ async function runAntigravity(
       failure ??= error;
       terminateAntigravityProcess(child, dependencies.abortTimeoutMs);
     });
-    if (interactive && appSessionId && permissions) {
+    if (overAcp && appSessionId && permissions) {
       // Use the same native selection if ACP later falls back to stream-json.
       const [, model, , effort] = modelArgs;
       const endAcpInput = () => {
@@ -553,7 +570,12 @@ async function runAntigravity(
       };
       acp = new AntigravityAcpTurn({
         cwd: workingDirectory, appSessionId, providerSessionId, model, effort, mode: permissionMode.acpMode ?? 'default',
-        prompt, permissions, onEvent: readEvent,
+        mcpServers, prompt, permissions, onEvent: readEvent,
+        onAutoUnavailable: () => {
+          if (chatsToldAutoIsUnavailable.has(appSessionId)) return;
+          chatsToldAutoIsUnavailable.add(appSessionId);
+          send({ kind: 'task_notification', summary: AUTO_UNAVAILABLE_MESSAGE, status: 'info' });
+        },
         onPermission: (fields) => {
           send(fields);
           if (fields.kind === 'permission_request') notifyApproval(String(fields.requestId), String(fields.toolName));
@@ -577,7 +599,6 @@ async function runAntigravity(
     }
   });
 
-  const interactive = Boolean(permissions && appSessionId && writer.isWebSocketWriter && permissionMode.acpMode);
   try {
     await runAttempt(interactive);
   } catch (error) {
@@ -590,10 +611,11 @@ async function runAntigravity(
 export function createAntigravityRuntime(overrides: Partial<AntigravityRuntimeDependencies> = {}): IProviderRuntime {
   const dependencies = {
     spawnProcess: crossSpawn as AntigravitySpawn, abortTimeoutMs: 3000, drainTimeoutMs: 3000, sideQuestionTimeoutMs: 120_000,
-    forkProvider: new AntigravityForkProvider(), ...overrides,
+    forkProvider: new AntigravityForkProvider(), mcpProvider: new AntigravityMcpProvider(), ...overrides,
   };
   const activeProcesses = new Map<string, AntigravityProcess>();
   const permissions = new AntigravityAcpPermissions();
+  const chatsToldAutoIsUnavailable = new Set<string>();
   const startups = new Map<string, { aborted: boolean }>();
   return {
     askSideQuestion: async (request, sink, context): Promise<SideQuestionOutcome> => {
@@ -628,7 +650,7 @@ export function createAntigravityRuntime(overrides: Partial<AntigravityRuntimeDe
             sink.delta(text);
           },
         }, { ...context, resolveResumeModel: async () => model }, fork.providerSessionId,
-        dependencies, new Map(), null, { aborted: false }, () => {}, {
+        dependencies, new Map(), null, new Set(), { aborted: false }, () => {}, {
           signal: request.signal, agentName: fork.agentName, projectPath: request.projectPath ?? process.cwd(),
         });
         outcome = request.signal.aborted
@@ -654,7 +676,8 @@ export function createAntigravityRuntime(overrides: Partial<AntigravityRuntimeDe
       if (appSessionId) startups.set(appSessionId, startup);
       try {
         await runAntigravity(command, options, writer, context,
-          providerSessionId, dependencies, activeProcesses, permissions, startup, releasePendingBinding);
+          providerSessionId, dependencies, activeProcesses, permissions, chatsToldAutoIsUnavailable,
+          startup, releasePendingBinding);
       } finally {
         releasePendingBinding();
         if (appSessionId && startups.get(appSessionId) === startup) startups.delete(appSessionId);

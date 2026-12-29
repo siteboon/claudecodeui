@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 
+import Database from 'better-sqlite3';
+
 import type { AnyRecord, NormalizedMessage, ProviderPermissionDecision } from '@/shared/index.js';
-import { parseAntigravityModelVariant, readObjectRecord } from '@/shared/index.js';
+import { getAntigravityConversationDbPath, parseAntigravityModelVariant, readObjectRecord } from '@/shared/index.js';
 
 type PermissionOutcome = 'allow_once' | 'reject_once' | 'timeout';
 
@@ -23,11 +25,15 @@ type AcpTurnOptions = {
   effort: string | undefined;
   /** Native ACP mode id (`default`, `accept-edits`, `auto`, `plan`) applied before the prompt. */
   mode: string;
+  /** Servers the CLI does not start by itself in an ACP session, in the shape `session/new` takes. */
+  mcpServers: AnyRecord[];
   prompt: string;
   send(message: AnyRecord): void;
   end(): void;
   onEvent(event: AnyRecord): void;
   onPermission(event: AnyRecord & { kind: NormalizedMessage['kind'] }): void;
+  /** The CLI does not offer Auto here, so this turn asks for approval as in `default`. */
+  onAutoUnavailable(): void;
   onFailure(error: Error): void;
   permissions: AntigravityAcpPermissions;
 };
@@ -35,6 +41,38 @@ type AcpTurnOptions = {
 const SETUP_TIMEOUT_MS = 15_000;
 const CLOSE_TIMEOUT_MS = 3_000;
 const APPROVAL_TIMEOUT_MS = 120_000;
+/** The CLI's step type of a model response, which also names the tool calls it makes. */
+const MODEL_RESPONSE_STEP_TYPE = 15;
+
+/**
+ * Finds the transcript step a tool call became. ACP names a call only by the
+ * model's own id, while the saved conversation numbers it as a step; the CLI's
+ * database has both, and stores the step before it announces the call.
+ */
+function readToolStepIndex(conversationId: string, toolCallId: string): number | null {
+  try {
+    const db = new Database(getAntigravityConversationDbPath(conversationId), { readonly: true, fileMustExist: true });
+    try {
+      const row = db.prepare(`
+        SELECT idx FROM steps
+        WHERE step_type <> ? AND instr(step_payload, CAST(? AS BLOB)) > 0
+        ORDER BY idx DESC LIMIT 1
+      `).get(MODEL_RESPONSE_STEP_TYPE, toolCallId) as { idx?: unknown } | undefined;
+      return Number.isSafeInteger(row?.idx) ? row!.idx as number : null;
+    } finally {
+      db.close();
+    }
+  } catch {
+    // Another CLI version may store its steps differently.
+    return null;
+  }
+}
+
+/** Reads the transcript step out of a message id such as `step-3`; any other id still tells messages apart. */
+function readMessageStep(messageId: unknown): unknown {
+  const step = typeof messageId === 'string' ? /^step-(\d+)$/.exec(messageId) : null;
+  return step ? Number(step[1]) : messageId;
+}
 
 /** The runtime may use protected stream-json if ACP is unavailable before submission. */
 export class AntigravityAcpUnavailable extends Error {}
@@ -67,7 +105,7 @@ export class AntigravityAcpTurn {
   private nextId = 0;
   private readonly requests = new Map<number, { resolve(result: AnyRecord): void; reject(error: Error): void }>();
   private readonly permissions = new Map<string | number, (outcome?: PermissionOutcome) => void>();
-  private readonly tools = new Map<string, { index: number; name?: string; input?: unknown }>();
+  private readonly tools = new Map<string, { step?: number | string; name?: string; input?: unknown }>();
   private sessionId: string | null = null;
   private acceptsUpdates = false;
   private promptSubmitted = false;
@@ -175,10 +213,12 @@ export class AntigravityAcpTurn {
     if (!update) return;
     const content = readObjectRecord(update.content);
     if (update.sessionUpdate === 'agent_message_chunk' && content?.type === 'text') {
-      this.options.onEvent({ event: 'step_update', step_update: { step_type: 'agent_response', text_delta: content.text } });
+      this.options.onEvent({ event: 'step_update', step_update: {
+        step_type: 'agent_response', step_index: readMessageStep(update.messageId), text_delta: content.text,
+      } });
     } else if ((update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')
       && typeof update.toolCallId === 'string') {
-      const tool = this.tools.get(update.toolCallId) ?? { index: this.tools.size };
+      const tool = this.tools.get(update.toolCallId) ?? {};
       if (typeof update.name === 'string' && update.name) tool.name = update.name;
       const input = update.rawInput ?? update.args;
       if (input !== undefined) tool.input = input;
@@ -187,11 +227,14 @@ export class AntigravityAcpTurn {
       // ACP can announce a tool before its arguments arrive. Let the common
       // tool renderer see the arguments before it deduplicates the first row.
       if (!completed && (!tool.name || tool.input === undefined)) return;
+      // Without a step the call keeps an id of its own, which no saved row has.
+      tool.step ??= readToolStepIndex(String(this.sessionId), update.toolCallId) ?? update.toolCallId;
+      const output = readObjectRecord(update.rawOutput)?.output ?? update.rawOutput;
       this.options.onEvent({ event: 'step_update', step_update: {
-        step_type: 'tool', step_index: tool.index, state: completed ? 'DONE' : 'ACTIVE',
+        step_type: 'tool', step_index: tool.step, state: completed ? 'DONE' : 'ACTIVE',
         tool_info: {
           name: tool.name ?? update.title, parameters: tool.input,
-          output: typeof update.rawOutput === 'string' ? update.rawOutput : JSON.stringify(update.rawOutput),
+          output: typeof output === 'string' ? output : JSON.stringify(output),
           error: update.status === 'failed' ? {} : undefined,
         },
       } });
@@ -202,7 +245,8 @@ export class AntigravityAcpTurn {
     return this.promptSubmitted;
   }
 
-  private async configure(session: AnyRecord): Promise<void> {
+  /** Applies the chosen model, level and mode; returns the mode the session really runs in. */
+  private async configure(session: AnyRecord): Promise<string> {
     const configOptions = (result: AnyRecord) => Array.isArray(result.configOptions)
       ? result.configOptions.map(readObjectRecord) : [];
     const choices = (option: AnyRecord | null | undefined): unknown[] => {
@@ -233,14 +277,22 @@ export class AntigravityAcpTurn {
     const effortConfig = (updatedConfig.length ? updatedConfig : config).find((option) => option?.id === 'thought_level');
     // Selecting a model can reset thinking even if the previous level matched.
     await select(effortConfig, this.options.effort ?? variant?.level, Boolean(selectedModel && selectedModel !== modelConfig?.currentValue));
-    // An older CLI may not offer every mode; fall back to stream-json instead of running in the wrong one.
     const modes = readObjectRecord(session.modes);
     const available = Array.isArray(modes?.availableModes)
       ? modes.availableModes.map((mode: unknown) => readObjectRecord(mode)?.id) : null;
-    if (available && !available.includes(this.options.mode)) {
-      throw new AntigravityAcpUnavailable(`This Antigravity CLI has no ACP mode "${this.options.mode}".`);
+    let mode = this.options.mode;
+    if (available && !available.includes(mode)) {
+      // Auto depends on the machine and the account: the CLI offers it only with
+      // its sandbox. A stream-json run would then deny whatever needs approval,
+      // so the turn stays here, where it can ask. An older CLI may lack another
+      // mode; that one falls back to stream-json instead of running in the wrong one.
+      if (mode !== 'auto' || !available.includes('default')) {
+        throw new AntigravityAcpUnavailable(`This Antigravity CLI has no ACP mode "${mode}".`);
+      }
+      mode = 'default';
     }
-    if (!this.stopped) await this.request('session/set_mode', { sessionId: this.sessionId, modeId: this.options.mode });
+    if (!this.stopped) await this.request('session/set_mode', { sessionId: this.sessionId, modeId: mode });
+    return mode;
   }
 
   start(): void {
@@ -263,7 +315,7 @@ export class AntigravityAcpTurn {
     if (providerSessionId && !sessionCapabilities?.resume) {
       throw new AntigravityAcpUnavailable('This Antigravity CLI cannot resume existing conversations over ACP.');
     }
-    const params = { cwd: this.options.cwd, mcpServers: [] };
+    const params = { cwd: this.options.cwd, mcpServers: this.options.mcpServers };
     const session = providerSessionId
       ? await this.request('session/resume', { ...params, sessionId: providerSessionId })
       : await this.request('session/new', params);
@@ -274,10 +326,11 @@ export class AntigravityAcpTurn {
       throw new Error('Antigravity ACP reported an inconsistent conversation id.');
     }
     this.sessionId = sessionId;
-    await this.configure(session);
+    const mode = await this.configure(session);
     if (this.stopped) return;
     clearTimeout(this.setupTimer);
     this.options.onEvent({ event: 'init', conversation_id: sessionId });
+    if (mode !== this.options.mode) this.options.onAutoUnavailable();
     this.acceptsUpdates = true;
     this.promptSubmitted = true;
     const result = await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: this.options.prompt }] });

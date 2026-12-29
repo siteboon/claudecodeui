@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import TOML from '@iarna/toml';
 
+import { AntigravityMcpProvider } from '@/modules/providers/list/antigravity/antigravity-mcp.provider.js';
 import { providerMcpService } from '@/modules/providers/services/mcp.service.js';
 import { AppError } from '@/shared/utils.js';
 
@@ -368,6 +369,40 @@ test('providerMcpService handles antigravity MCP JSON config formats', { concurr
     restoreHomeDir();
     await fs.rm(tempRoot, { recursive: true, force: true });
   }
+});
+
+/**
+ * `agy acp` does not start a project's own servers, so a chat is handed them:
+ * those of the workspace and of the folders above it, up to the repository.
+ */
+test('antigravity chats are handed the servers of the project and its repository', { concurrency: false }, async (context) => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-mcp-antigravity-project-'));
+  context.after(() => fs.rm(tempRoot, { recursive: true, force: true }));
+  const warnings = context.mock.method(console, 'warn', () => {});
+  const repository = path.join(tempRoot, 'repository');
+  const workspacePath = path.join(repository, 'packages', 'app');
+  const writeServers = async (folder: string, content: string) => {
+    await fs.mkdir(path.join(folder, '.agents'), { recursive: true });
+    await fs.writeFile(path.join(folder, '.agents', 'mcp_config.json'), content, 'utf8');
+  };
+  await fs.mkdir(path.join(repository, '.git'), { recursive: true });
+  await writeServers(tempRoot, JSON.stringify({ mcpServers: { outside: { command: 'outside' } } }));
+  await writeServers(repository, JSON.stringify({ mcpServers: {
+    shared: { command: 'from-repository' },
+    off: { command: 'from-repository' },
+    docs: { serverUrl: 'https://docs.example.com/mcp', headers: { Authorization: 'Bearer value' } },
+  } }));
+  await writeServers(path.join(repository, 'packages'), '{ not json');
+  await writeServers(workspacePath, JSON.stringify({ mcpServers: {
+    shared: { command: 'npx', args: ['-y', 'mcp-server'], env: { API_KEY: 'value' } },
+    off: { command: 'from-workspace', disabled: true },
+  } }));
+
+  assert.deepEqual(await new AntigravityMcpProvider().listAcpProjectServers(workspacePath), [
+    { name: 'shared', command: 'npx', args: ['-y', 'mcp-server'], env: [{ name: 'API_KEY', value: 'value' }] },
+    { type: 'http', name: 'docs', url: 'https://docs.example.com/mcp', headers: [{ name: 'Authorization', value: 'Bearer value' }] },
+  ]);
+  assert.equal(warnings.mock.callCount(), 1, 'the unreadable file is skipped and reported');
 });
 
 /**

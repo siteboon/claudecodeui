@@ -286,6 +286,26 @@ test('Antigravity history reader normalizes transcript messages', { concurrency:
   }
 });
 
+test('Antigravity history names the words of a prompt the CLI stored as its /plan command', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'antigravity-history-plan-'));
+  try {
+    const provider = new AntigravitySessionsProvider();
+    const planned = await provider.fetchHistory('app-session-plan', {
+      transcriptPath: await writeAntigravityTranscript(tempRoot, 'agy-plan', '/plan Add a login page'),
+    });
+    assert.equal(planned.messages[0].content, '/plan Add a login page');
+    assert.equal(planned.messages[0].commandName, '/plan');
+    assert.equal(planned.messages[0].commandArgs, 'Add a login page');
+
+    const plain = await provider.fetchHistory('app-session-planner', {
+      transcriptPath: await writeAntigravityTranscript(tempRoot, 'agy-planner', '/planner Add a login page'),
+    });
+    assert.equal(plain.messages[0].commandArgs, undefined);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
 test('Antigravity history reader resolves the native transcript when the indexed path is missing', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'antigravity-history-fallback-'));
   const restoreHomeDir = patchHomeDir(tempRoot);

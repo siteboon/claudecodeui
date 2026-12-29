@@ -62,8 +62,12 @@ export {
   writeJsonConfig,
 } from './utils.js';
 
+// Providers' Antigravity skills and MCP adapters: the project folders the CLI reads.
+export { addUniqueProviderSkillSource, listFoldersUpToGitRoot } from './utils.js';
+
 // Providers' Antigravity adapters: where the CLI stores conversations and how its records are read.
 export {
+  getAntigravityConversationDbPath,
   getAntigravityDataDir,
   getAntigravityTranscriptPath,
   normalizeAntigravityTokenUsage,

@@ -54,6 +54,11 @@ Antigravity has no SDK, so its adapter depends on what the `agy` CLI offers:
   chosen mode or thinking level use the
   [headless stream](https://antigravity.google/docs/cli/headless/) instead,
   which denies whatever would need an approval.
+- Auto is the exception: the CLI offers it only to personal accounts, where its
+  own sandbox works. Elsewhere the chat stays on `agy acp`, asks for approvals
+  and says so once.
+- `agy acp` starts only the user's MCP servers, so a chat hands it those of the
+  project as well. A server's own `cwd` and tool lists cannot be passed on.
 - Forks, message edits and side questions copy the conversation's own SQLite
   database, because the CLI's `/fork` and `/btw` are interactive. The copy is
   refused when the database layout is not the known one.
@@ -214,7 +219,7 @@ Current skill discovery roots are:
 | Codex | `~/.agents/skills`, `~/.codex/skills/.system`, `/etc/codex/skills` | `<workspace>/.agents/skills`, `path.dirname(workspacePath)/.agents/skills`, topmost git root `.agents/skills` | `$` | Overlapping roots are deduplicated before scanning. |
 | Cursor | `~/.cursor/skills` | `<workspace>/.cursor/skills`, `<workspace>/.agents/skills` | `/` | Uses slash-style commands. |
 | OpenCode | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` | Cwd-to-topmost-git-root `.opencode/skills`, `.claude/skills`, and `.agents/skills` | `/` | Reuses OpenCode, Claude, and Agents skill locations. Overlapping roots are deduplicated before scanning. |
-| Antigravity | `~/.gemini/antigravity-cli/skills`, `~/.gemini/config/skills`, `~/.gemini/skills` | `<workspace>/.agents/skills` | `/` | Also reads the `skills` folder of every enabled plugin (`agy plugin list --json`). |
+| Antigravity | `~/.gemini/antigravity-cli/skills`, `~/.gemini/config/skills`, `~/.gemini/skills`, `~/.agents/skills` | Cwd-to-nearest-git-root `skills` in `.agents`, `.agent`, `_agents`, and `_agent` | `/` | Also reads the `skills` folder of every enabled plugin (`agy plugin list --json`). |
 
 Command forms currently used by the providers are:
 
