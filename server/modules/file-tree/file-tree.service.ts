@@ -400,7 +400,10 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
         throw createFileTreeError('Directory not accessible', 404, 'DIRECTORY_NOT_ACCESSIBLE');
       }
 
-      const fileTree = await buildFileTree(resolvedPath, 1);
+      // Suggestions only need the immediate entries. Opening each child can block a
+      // libuv worker indefinitely on macOS privacy-protected folders (Desktop,
+      // Downloads, iCloud Drive) when the server runs as a background service.
+      const fileTree = await buildFileTree(resolvedPath, 0);
       const directories = fileTree
         .filter((item) => item.type === 'directory')
         .map((item) => ({ path: item.path, name: item.name, type: 'directory' as const }))
