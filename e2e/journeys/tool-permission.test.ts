@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { conversations } from '../fake-claude/conversations.mjs';
+import { conversations } from '../fake-agents/conversations.mjs';
 import { expect, test } from '../support/journey.js';
 import { addProject, createProjectFolder, sendPrompt } from '../support/app.js';
 

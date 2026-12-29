@@ -61,7 +61,7 @@ jobs:
       - name: ${{ matrix.name }}
         run: ${{ matrix.run }}
 
-  # A real browser going through the app, with a fake Claude behind it, so no
+  # A real browser going through the app, with fake agent CLIs behind it, so no
   # account or secret is needed. See e2e/README.md.
   e2e:
     name: End-to-end journeys

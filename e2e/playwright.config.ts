@@ -4,8 +4,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 import { APP_URL, REPOSITORY_ROOT, RUN_DIRECTORY, SIGNED_IN_STATE_FILE } from './support/environment.js';
 
-// End-to-end tests: a real browser against a real CloudCLI server, with a fake
-// Claude behind it. See README.md in this folder.
+// End-to-end tests: a real browser against a real CloudCLI server, with fake
+// agent CLIs behind it. See README.md in this folder.
 export default defineConfig({
   testDir: 'journeys',
   outputDir: path.join(RUN_DIRECTORY, 'results'),
@@ -46,6 +46,9 @@ export default defineConfig({
     url: APP_URL,
     // Every run needs the empty database that start-app.ts begins with.
     reuseExistingServer: false,
+    // Asked to stop, the launcher removes the file that marks its run folder as in
+    // use. Killed outright, it would leave the file behind.
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
     // Most of it is the client build.
     timeout: 180_000,
   },

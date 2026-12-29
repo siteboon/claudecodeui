@@ -22,6 +22,7 @@ const fakeClaude = fileURLToPath(new URL('./claude.mjs', import.meta.url));
 const scratchDirectory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fake-claude-test-')));
 const configDirectory = path.join(scratchDirectory, 'claude-config');
 const projectDirectory = path.join(scratchDirectory, 'project');
+const logFile = path.join(scratchDirectory, 'fake-claude.log');
 fs.mkdirSync(projectDirectory);
 
 after(() => fs.rmSync(scratchDirectory, { recursive: true, force: true }));
@@ -29,9 +30,17 @@ after(() => fs.rmSync(scratchDirectory, { recursive: true, force: true }));
 const sdkOptions = {
   pathToClaudeCodeExecutable: fakeClaude,
   cwd: projectDirectory,
-  env: { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: configDirectory },
+  env: { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: configDirectory, FAKE_CLAUDE_LOG: logFile },
 };
 const withTimeout = { timeout: 20_000 };
+
+/** How many turns the fake has recorded as stopped, in the log the journeys read. */
+function turnsStopped() {
+  if (!fs.existsSync(logFile)) {
+    return 0;
+  }
+  return fs.readFileSync(logFile, 'utf8').split('\n').filter((line) => line && 'stopped' in JSON.parse(line)).length;
+}
 
 /**
  * Input for the SDK that stays open after its messages, as CloudCLI's does:
@@ -178,6 +187,7 @@ test('a conversation is saved as a transcript, and a resumed session continues i
 
 test('stopping a turn cuts the reply short and ends the turn as interrupted', withTimeout, async () => {
   const { prompt, reply } = conversations.greeting;
+  const stoppedBefore = turnsStopped();
 
   const turn = await runTurn(prompt, { stopAfterWords: 3 });
 
@@ -186,6 +196,9 @@ test('stopping a turn cuts the reply short and ends the turn as interrupted', wi
   assert.equal(turn.assistant, null);
   assert.ok(reply.startsWith(turn.streamedText));
   assert.ok(turn.streamedText.length < reply.length);
+  // The turns before this one ran to their end, and none of them was recorded as stopped.
+  assert.equal(stoppedBefore, 0);
+  assert.equal(turnsStopped(), 1);
 });
 
 test('a tool call asks for permission first, and runs the tool when it is allowed', withTimeout, async () => {

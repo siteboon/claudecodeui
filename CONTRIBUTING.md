@@ -65,7 +65,7 @@ claudecodeui/
 - `npm test` — Run the backend tests
 - `npm run test:client` — Run the frontend tests
 - `npm run test:desktop` — Run the desktop app tests
-- `npm run test:e2e` — Run the end-to-end tests in a real browser, with a fake Claude ([how they work](e2e/README.md))
+- `npm run test:e2e` — Run the end-to-end tests in a real browser, with fake agent CLIs ([how they work](e2e/README.md))
 
 ## Making Changes
 

@@ -8,8 +8,9 @@
 //   - Its home directory, database and projects live under e2e/.run/app and
 //     are emptied on every start. Nothing of yours is read or changed, and
 //     every run begins with no account, the way a new install does.
-//   - Claude is the fake in e2e/fake-claude, already signed in, in the chat and
-//     in the Shell tab. No Claude account and no network are involved.
+//   - Claude, Codex, Cursor and OpenCode are the fakes in e2e/fake-agents,
+//     already signed in. No account of any of them and no network are involved,
+//     and an agent CLI installed on this machine is never run.
 //   - It is the self-hosted app, whatever VITE_IS_PLATFORM your own .env sets.
 //
 // Playwright starts it (see playwright.config.ts) and stops it after the run.
@@ -22,16 +23,17 @@ import path from 'node:path';
 import { build, preview } from 'vite';
 
 import {
+  AGENT_ACCOUNTS,
   APP_STATE_DIRECTORY,
   APP_URL,
-  CLAUDE_ACCOUNT_EMAIL,
   CLIENT_BUILD_DIRECTORY,
   CLIENT_PORT,
   COMMANDS_DIRECTORY,
   DATABASE_FILE,
   DEMO_PROJECT_DIRECTORY,
+  FAKE_AGENT_COMMANDS,
+  FAKE_AGENT_LOG_FILES,
   FAKE_CLAUDE_FILE,
-  FAKE_CLAUDE_LOG_FILE,
   HOME_DIRECTORY,
   REPOSITORY_ROOT,
   RUN_DIRECTORY,
@@ -48,8 +50,8 @@ const PID_FILE = path.join(RUN_DIRECTORY, 'start-app.pid');
 
 /**
  * The only variables the server takes over from the shell that started this
- * script. A Claude API key, a real `CLAUDE_CONFIG_DIR` or anything else that
- * could connect the tests to a real account stays behind.
+ * script. An API key, a real `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, or anything
+ * else that could connect the tests to a real account stays behind.
  */
 const INHERITED_VARIABLES = ['PATH', 'LANG', 'LC_ALL', 'TERM', 'SHELL', 'TMPDIR'];
 
@@ -57,7 +59,8 @@ const serverEnvironment: NodeJS.ProcessEnv = {
   ...Object.fromEntries(
     INHERITED_VARIABLES.filter((name) => process.env[name]).map((name) => [name, process.env[name]]),
   ),
-  // The Shell tab runs whatever `claude` comes first on the PATH.
+  // Codex, Cursor and OpenCode are whatever comes first on the PATH under
+  // their name, and so is Claude in the Shell tab.
   PATH: [COMMANDS_DIRECTORY, process.env.PATH].join(path.delimiter),
   HOME: HOME_DIRECTORY,
   HOST: SERVER_HOST,
@@ -65,7 +68,10 @@ const serverEnvironment: NodeJS.ProcessEnv = {
   DATABASE_PATH: DATABASE_FILE,
   WORKSPACES_ROOT: WORKSPACES_DIRECTORY,
   CLAUDE_CLI_PATH: FAKE_CLAUDE_FILE,
-  FAKE_CLAUDE_LOG: FAKE_CLAUDE_LOG_FILE,
+  FAKE_CLAUDE_LOG: FAKE_AGENT_LOG_FILES.claude,
+  FAKE_CODEX_LOG: FAKE_AGENT_LOG_FILES.codex,
+  FAKE_CURSOR_LOG: FAKE_AGENT_LOG_FILES.cursor,
+  FAKE_OPENCODE_LOG: FAKE_AGENT_LOG_FILES.opencode,
   VITE_IS_PLATFORM: 'false',
   // Keeps the repository's .env out as well: the server would take from it any
   // variable not set here, such as a CLAUDE_CONFIG_DIR that points at real sessions.
@@ -116,22 +122,18 @@ function prepareAppState() {
   fs.rmSync(SIGNED_IN_STATE_FILE, { force: true });
   fs.mkdirSync(path.dirname(DATABASE_FILE), { recursive: true });
 
-  // What `claude /login` leaves behind, so the app shows Claude as connected.
-  const claudeDirectory = path.join(HOME_DIRECTORY, '.claude');
-  fs.mkdirSync(claudeDirectory, { recursive: true });
-  fs.writeFileSync(
-    path.join(claudeDirectory, '.credentials.json'),
-    JSON.stringify({ email: CLAUDE_ACCOUNT_EMAIL, claudeAiOauth: { accessToken: 'not-a-real-token' } }),
-  );
+  signAgentsIn();
 
-  // The chat is given the fake by CLAUDE_CLI_PATH. The Shell tab types
-  // `claude` into a terminal instead, so the fake is also a command of that name.
+  // The chat is given the fake Claude by CLAUDE_CLI_PATH. Everything else runs
+  // an agent by its name, so each fake is also a command of that name.
   fs.mkdirSync(COMMANDS_DIRECTORY, { recursive: true });
-  fs.writeFileSync(
-    path.join(COMMANDS_DIRECTORY, 'claude'),
-    `#!/bin/sh\nexec "${process.execPath}" "${FAKE_CLAUDE_FILE}" "$@"\n`,
-    { mode: 0o755 },
-  );
+  for (const [command, fakeFile] of Object.entries(FAKE_AGENT_COMMANDS)) {
+    fs.writeFileSync(
+      path.join(COMMANDS_DIRECTORY, command),
+      `#!/bin/sh\nexec "${process.execPath}" "${fakeFile}" "$@"\n`,
+      { mode: 0o755 },
+    );
+  }
 
   fs.mkdirSync(DEMO_PROJECT_DIRECTORY, { recursive: true });
   fs.writeFileSync(
@@ -147,6 +149,35 @@ function prepareAppState() {
   if (gitInit.status !== 0) {
     throw new Error('Could not create the demo project: `git init` failed.');
   }
+}
+
+/**
+ * Writes what signing in to each agent leaves in the home directory, so that
+ * the app shows all of them as connected. Cursor needs no file: the app asks
+ * `cursor-agent status`, and the fake answers that it is signed in.
+ */
+function signAgentsIn() {
+  const writeJson = (file: string, content: unknown) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(content));
+  };
+
+  // `claude /login`
+  writeJson(path.join(HOME_DIRECTORY, '.claude', '.credentials.json'), {
+    email: AGENT_ACCOUNTS.claude,
+    claudeAiOauth: { accessToken: 'not-a-real-token' },
+  });
+
+  // `codex login`. The app reads the address out of the middle part of the id token.
+  const idTokenPayload = Buffer.from(JSON.stringify({ email: AGENT_ACCOUNTS.codex })).toString('base64url');
+  writeJson(path.join(HOME_DIRECTORY, '.codex', 'auth.json'), {
+    tokens: { id_token: `not-a-real.${idTokenPayload}.token`, access_token: 'not-a-real-token' },
+  });
+
+  // `opencode auth login`, for the provider whose model the fake OpenCode lists.
+  writeJson(path.join(HOME_DIRECTORY, '.local', 'share', 'opencode', 'auth.json'), {
+    fake: { type: 'api', key: 'not-a-real-key' },
+  });
 }
 
 function startServer() {
