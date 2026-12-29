@@ -48,7 +48,7 @@ function openInput(messages = []) {
 }
 
 /** Sends one prompt with the options CloudCLI's chat uses and collects what comes back. */
-async function runTurn(prompt, { resume, stopAfterWords } = {}) {
+async function runTurn(prompt, { resume, stopAfterWords, canUseTool, onQuery } = {}) {
   const { input, close } = openInput([
     { type: 'user', message: { role: 'user', content: prompt }, parent_tool_use_id: null },
   ]);
@@ -59,10 +59,12 @@ async function runTurn(prompt, { resume, stopAfterWords } = {}) {
       includePartialMessages: true,
       extraArgs: { 'replay-user-messages': null },
       ...(resume ? { resume } : {}),
+      ...(canUseTool ? { canUseTool } : {}),
     },
   });
 
-  const seen = { first: null, replayed: null, streamedText: '', assistant: null, result: null };
+  const seen = { first: null, replayed: null, streamedText: '', assistant: null, toolUse: null, toolResult: null, result: null };
+  onQuery?.(turn);
   let stopRequested = false;
   for await (const message of turn) {
     seen.first ??= message;
@@ -74,6 +76,10 @@ async function runTurn(prompt, { resume, stopAfterWords } = {}) {
       }
     } else if (message.type === 'user' && message.isReplay) {
       seen.replayed = message;
+    } else if (message.type === 'user' && Array.isArray(message.message.content)) {
+      seen.toolResult = message.message.content.find((block) => block.type === 'tool_result') ?? seen.toolResult;
+    } else if (message.type === 'assistant' && message.message.content[0]?.type === 'tool_use') {
+      seen.toolUse = message.message.content[0];
     } else if (message.type === 'assistant') {
       seen.assistant = message;
     } else if (message.type === 'result') {
@@ -178,4 +184,88 @@ test('stopping a turn cuts the reply short and ends the turn as interrupted', wi
   assert.equal(turn.assistant, null);
   assert.ok(reply.startsWith(turn.streamedText));
   assert.ok(turn.streamedText.length < reply.length);
+});
+
+test('a tool call asks for permission first, and runs the tool when it is allowed', withTimeout, async () => {
+  const { prompt, tool, reply } = conversations.createFile;
+  const file = path.join(projectDirectory, tool.input.file_path);
+  fs.rmSync(file, { force: true });
+  const asked = [];
+
+  const turn = await runTurn(prompt, {
+    canUseTool: async (toolName, input) => {
+      asked.push({ toolName, input, fileExistedWhenAsked: fs.existsSync(file) });
+      return { behavior: 'allow', updatedInput: input };
+    },
+  });
+
+  assert.deepEqual(asked, [
+    { toolName: 'Write', input: { file_path: file, content: tool.input.content }, fileExistedWhenAsked: false },
+  ]);
+  assert.equal(fs.readFileSync(file, 'utf8'), tool.input.content);
+  assert.equal(turn.toolResult.tool_use_id, turn.toolUse.id);
+  assert.notEqual(turn.toolResult.is_error, true);
+  assert.equal(turn.result.result, reply);
+});
+
+test('a tool call that is denied does not run the tool and says so', withTimeout, async () => {
+  const { prompt, tool, replyWhenDenied } = conversations.createFile;
+  const file = path.join(projectDirectory, tool.input.file_path);
+  fs.rmSync(file, { force: true });
+
+  const turn = await runTurn(prompt, {
+    canUseTool: async () => ({ behavior: 'deny', message: 'Not now' }),
+  });
+
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(turn.toolResult.is_error, true);
+  assert.equal(turn.toolResult.content, 'Not now');
+  assert.equal(turn.result.result, replyWhenDenied);
+});
+
+test('a turn that is waiting for permission can be stopped', withTimeout, async () => {
+  let stop;
+  const turnPromise = runTurn(conversations.createFile.prompt, {
+    // Never answers: the stop arrives while the question is open.
+    canUseTool: (_toolName, _input, { signal }) =>
+      new Promise((resolve) => {
+        stop();
+        signal.addEventListener('abort', () => resolve({ behavior: 'deny', message: 'stopped' }));
+      }),
+    onQuery: (query) => {
+      stop = () => query.interrupt();
+    },
+  });
+
+  const turn = await turnPromise;
+
+  assert.equal(turn.result.terminal_reason, 'interrupted');
+});
+
+test('a prompt sent while a reply is being written is answered after it, not mixed into it', withTimeout, async () => {
+  const { input, close } = openInput([
+    { type: 'user', message: { role: 'user', content: conversations.greeting.prompt }, parent_tool_use_id: null },
+    { type: 'user', message: { role: 'user', content: 'And one more thing' }, parent_tool_use_id: null },
+  ]);
+  const turns = query({ prompt: input, options: { ...sdkOptions, includePartialMessages: true } });
+
+  const results = [];
+  let streamedSoFar = '';
+  for await (const message of turns) {
+    if (message.type === 'stream_event' && message.event.type === 'content_block_delta') {
+      streamedSoFar += message.event.delta.text;
+    } else if (message.type === 'result') {
+      results.push({ result: message.result, streamed: streamedSoFar });
+      streamedSoFar = '';
+      if (results.length === 2) {
+        break;
+      }
+    }
+  }
+  close();
+
+  assert.deepEqual(results, [
+    { result: conversations.greeting.reply, streamed: conversations.greeting.reply },
+    { result: unscriptedReply('And one more thing'), streamed: unscriptedReply('And one more thing') },
+  ]);
 });

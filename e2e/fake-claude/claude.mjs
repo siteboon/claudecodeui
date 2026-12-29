@@ -16,9 +16,11 @@
 //   - the session transcript under ~/.claude/projects, which the sidebar and
 //     the chat history are read from, continued when a session is resumed
 //   - stopping a turn
+//   - a tool call: asking for permission, then running the tool or taking the
+//     refusal
 //
 // Replies come from conversations.mjs. Anything the CLI does that is not
-// listed above (tool calls, permission prompts, slash commands) is not
+// listed above (other tools than Write, slash commands, subagents) is not
 // imitated yet: add it here when a journey needs it.
 //
 // Set FAKE_CLAUDE_LOG to a file to record each launch and each line received,
@@ -64,21 +66,33 @@ if (launch.get('input-format') !== 'stream-json') {
 const session = openSession();
 let activeTurn = null;
 let inputClosed = false;
+/** Ends when every turn received so far has ended. Turns run one after another, as in the real CLI. */
+let turnsInOrder = Promise.resolve();
+let turnsWaiting = 0;
+/** Permission requests CloudCLI has not answered yet, by request id. */
+const pendingPermissions = new Map();
 
 readJsonLines(process.stdin, (line) => {
   logForTests({ received: line });
   if (line.type === 'user') {
-    runTurn(line);
+    // A prompt that arrives while a reply is being written waits for its turn.
+    turnsWaiting += 1;
+    turnsInOrder = turnsInOrder.then(() => runTurn(line));
   } else if (line.type === 'control_request') {
     answerControlRequest(line);
+  } else if (line.type === 'control_response') {
+    // CloudCLI's answer to a permission request.
+    const requestId = line.response?.request_id;
+    pendingPermissions.get(requestId)?.(line.response?.response);
+    pendingPermissions.delete(requestId);
   }
 });
 
-// The SDK closes stdin when it is finished with the process. A reply that is
-// still being written is completed first, as the real CLI does.
+// The SDK closes stdin when it is finished with the process. Replies that are
+// still owed are completed first, as the real CLI does.
 process.stdin.on('end', () => {
   inputClosed = true;
-  if (!activeTurn) {
+  if (turnsWaiting === 0) {
     process.exit(0);
   }
 });
@@ -221,28 +235,102 @@ function countTokens(text) {
   return Math.max(1, Math.ceil(text.length / 4));
 }
 
-function runTurn(userLine) {
-  const startedAt = Date.now();
-  const prompt = textOf(userLine.message);
-  const reply = findConversation(prompt)?.reply ?? unscriptedReply(prompt);
-  const usage = {
-    input_tokens: countTokens(prompt),
-    cache_creation_input_tokens: 0,
-    cache_read_input_tokens: 0,
-    output_tokens: countTokens(reply),
-  };
-  const assistantMessage = {
+/** Thrown inside a turn when the Stop button ends it. */
+class TurnStopped extends Error {}
+
+/** Waits, unless the turn is stopped first. */
+function pause(turn, milliseconds) {
+  return new Promise((resolve, reject) => {
+    turn.stop = () => reject(new TurnStopped());
+    turn.timer = setTimeout(resolve, milliseconds);
+  });
+}
+
+function writeStreamEvent(event) {
+  write({ type: 'stream_event', event, parent_tool_use_id: null, uuid: randomUUID() });
+}
+
+function assistantMessageWith(content, stopReason, usage) {
+  return {
     id: `msg_fake_${randomUUID().replaceAll('-', '')}`,
     type: 'message',
     role: 'assistant',
     model: MODEL_ID,
-    content: [{ type: 'text', text: reply }],
-    stop_reason: 'end_turn',
+    content,
+    stop_reason: stopReason,
     stop_sequence: null,
     usage,
   };
+}
+
+/** Sends a finished assistant or user message to CloudCLI and keeps it in the transcript. */
+function writeAndSave(type, message) {
+  const entryId = randomUUID();
+  write({ type, message, parent_tool_use_id: null, uuid: entryId });
+  saveToTranscript(type, entryId, message);
+}
+
+/**
+ * Asks CloudCLI whether a tool may run, the way the real CLI does when it was
+ * started with `--permission-prompt-tool=stdio`. CloudCLI shows its
+ * "Permission required" banner and answers with the user's choice.
+ */
+function askPermission(turn, toolUse) {
+  const requestId = randomUUID();
+  process.stdout.write(
+    `${JSON.stringify({
+      type: 'control_request',
+      request_id: requestId,
+      request: { subtype: 'can_use_tool', tool_name: toolUse.name, input: toolUse.input, tool_use_id: toolUse.id },
+    })}\n`,
+  );
+  return new Promise((resolve, reject) => {
+    turn.stop = () => reject(new TurnStopped());
+    pendingPermissions.set(requestId, resolve);
+  });
+}
+
+/** Does what the tool would do. Only the tools a scripted conversation uses are here. */
+function runTool(toolUse) {
+  if (toolUse.name === 'Write') {
+    fs.mkdirSync(path.dirname(toolUse.input.file_path), { recursive: true });
+    fs.writeFileSync(toolUse.input.file_path, toolUse.input.content);
+    return `File created successfully at: ${toolUse.input.file_path}`;
+  }
+  throw new Error(`The fake Claude cannot run the ${toolUse.name} tool.`);
+}
+
+/**
+ * The tool step of a scripted conversation: Claude announces the tool, asks
+ * for permission, and gets the tool's result or the refusal back.
+ * Returns whether the tool ran.
+ */
+async function useTool(turn, scriptedTool, usage) {
+  const input = { ...scriptedTool.input };
+  if (typeof input.file_path === 'string') {
+    // The real CLI names files by their full path.
+    input.file_path = path.resolve(process.cwd(), input.file_path);
+  }
+  const toolUse = { type: 'tool_use', id: `toolu_fake_${randomUUID().replaceAll('-', '')}`, name: scriptedTool.name, input };
+  writeAndSave('assistant', assistantMessageWith([toolUse], 'tool_use', usage));
+
+  const decision = await askPermission(turn, toolUse);
+  const allowed = decision?.behavior === 'allow';
+  const toolResult = allowed
+    ? { type: 'tool_result', tool_use_id: toolUse.id, content: runTool({ ...toolUse, input: decision.updatedInput ?? input }) }
+    : { type: 'tool_result', tool_use_id: toolUse.id, content: decision?.message || 'Permission denied', is_error: true };
+  writeAndSave('user', { role: 'user', content: [toolResult] });
+  return allowed;
+}
+
+async function runTurn(userLine) {
+  const startedAt = Date.now();
+  const turn = { timer: null, stop: null };
+  activeTurn = turn;
+
+  const prompt = textOf(userLine.message);
+  const conversation = findConversation(prompt);
   const userEntryId = typeof userLine.uuid === 'string' && userLine.uuid ? userLine.uuid : randomUUID();
-  activeTurn = { timer: null };
 
   // Every turn of the real CLI opens with `init`; it is where CloudCLI first
   // learns the id of a new session.
@@ -269,21 +357,34 @@ function runTurn(userLine) {
   }
   saveToTranscript('user', userEntryId, userLine.message);
 
-  // CloudCLI asks for partial messages when the chat shows the reply as it is written.
-  const streamsReply = launch.has('include-partial-messages');
-  const writeStreamEvent = (event) => write({ type: 'stream_event', event, parent_tool_use_id: null, uuid: randomUUID() });
-  // Words with the whitespace after them, so the pieces add up to the reply exactly.
-  const words = streamsReply ? (reply.match(/\S+\s*/g) ?? [reply]) : [];
+  try {
+    let reply = conversation?.reply ?? unscriptedReply(prompt);
+    const usage = {
+      input_tokens: countTokens(prompt),
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+      output_tokens: countTokens(reply),
+    };
+    if (conversation?.tool && !(await useTool(turn, conversation.tool, usage))) {
+      reply = conversation.replyWhenDenied;
+    }
 
-  const finish = () => {
-    if (streamsReply) {
+    // CloudCLI asks for partial messages when the chat shows the reply as it is written.
+    if (launch.has('include-partial-messages')) {
+      const delay = conversation?.delayBetweenWordsMs ?? DELAY_BETWEEN_WORDS_MS;
+      writeStreamEvent({ type: 'message_start', message: assistantMessageWith([], null, usage) });
+      writeStreamEvent({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+      // Words with the whitespace after them, so the pieces add up to the reply exactly.
+      for (const word of reply.match(/\S+\s*/g) ?? [reply]) {
+        await pause(turn, delay);
+        writeStreamEvent({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: word } });
+      }
+      await pause(turn, delay);
       writeStreamEvent({ type: 'content_block_stop', index: 0 });
       writeStreamEvent({ type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage });
       writeStreamEvent({ type: 'message_stop' });
     }
-    const assistantEntryId = randomUUID();
-    write({ type: 'assistant', message: assistantMessage, parent_tool_use_id: null, uuid: assistantEntryId });
-    saveToTranscript('assistant', assistantEntryId, assistantMessage);
+    writeAndSave('assistant', assistantMessageWith([{ type: 'text', text: reply }], 'end_turn', usage));
 
     const durationMs = Date.now() - startedAt;
     write({
@@ -313,55 +414,44 @@ function runTurn(userLine) {
       terminal_reason: 'completed',
       uuid: randomUUID(),
     });
-    endTurn();
-  };
-
-  const writeWord = (index) => {
-    if (index >= words.length) {
-      finish();
-      return;
+  } catch (error) {
+    if (!(error instanceof TurnStopped)) {
+      throw error;
     }
-    writeStreamEvent({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: words[index] } });
-    activeTurn.timer = setTimeout(() => writeWord(index + 1), DELAY_BETWEEN_WORDS_MS);
-  };
-
-  if (streamsReply) {
-    writeStreamEvent({ type: 'message_start', message: { ...assistantMessage, content: [], stop_reason: null } });
-    writeStreamEvent({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+    // The reply is cut off where it is and the turn ends as interrupted.
+    write({
+      type: 'result',
+      subtype: 'error_during_execution',
+      is_error: true,
+      duration_ms: Date.now() - startedAt,
+      duration_api_ms: 0,
+      num_turns: 1,
+      total_cost_usd: 0,
+      usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 },
+      modelUsage: {},
+      permission_denials: [],
+      // The SDK reads this list on every failed result, so it must be present.
+      errors: [],
+      terminal_reason: 'interrupted',
+      uuid: randomUUID(),
+    });
   }
-  activeTurn.timer = setTimeout(() => writeWord(0), DELAY_BETWEEN_WORDS_MS);
-}
 
-function endTurn() {
   activeTurn = null;
-  if (inputClosed) {
+  turnsWaiting -= 1;
+  if (inputClosed && turnsWaiting === 0) {
     process.exit(0);
   }
 }
 
-/** The Stop button: the reply is cut off where it is and the turn ends as interrupted. */
+/** The Stop button. */
 function stopTurn() {
   if (!activeTurn) {
     return;
   }
   clearTimeout(activeTurn.timer);
-  write({
-    type: 'result',
-    subtype: 'error_during_execution',
-    is_error: true,
-    duration_ms: 0,
-    duration_api_ms: 0,
-    num_turns: 1,
-    total_cost_usd: 0,
-    usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 },
-    modelUsage: {},
-    permission_denials: [],
-    // The SDK reads this list on every failed result, so it must be present.
-    errors: [],
-    terminal_reason: 'interrupted',
-    uuid: randomUUID(),
-  });
-  endTurn();
+  pendingPermissions.clear();
+  activeTurn.stop?.();
 }
 
 // ---------------------------------------------------------------------------
