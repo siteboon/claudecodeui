@@ -139,3 +139,24 @@ test('a diff that cannot be loaded is reported for its row', async () => {
   assert.deepEqual(result.current.gitDiffErrors, { 'scripts/a.mjs': 'ENOENT' });
   assert.deepEqual(result.current.gitDiff, {});
 });
+
+test('a failed refresh replaces the diff with the error, and a retry clears the error', async () => {
+  const { result } = await renderController(project('one'));
+  await act(() => result.current.loadFileDiff('scripts/a.mjs'));
+  assert.deepEqual(result.current.gitDiff, { 'scripts/a.mjs': '+scripts/a.mjs v1' });
+
+  holdDiffs = true;
+  act(() => result.current.refreshAll());
+  await waitFor(() => assert.equal(heldDiffs.length, 1));
+  await act(async () => heldDiffs[0]({ error: 'EACCES' }));
+  await waitFor(() => assert.deepEqual(result.current.gitDiffErrors, { 'scripts/a.mjs': 'EACCES' }));
+  assert.deepEqual(result.current.gitDiff, {});
+
+  // The row shows its spinner again while the retry runs.
+  let retried: Promise<void> | undefined;
+  act(() => { retried = result.current.loadFileDiff('scripts/a.mjs'); });
+  assert.deepEqual(result.current.gitDiffErrors, {});
+  await act(async () => { heldDiffs[1]({ diff: '+recovered' }); await retried; });
+  assert.deepEqual(result.current.gitDiff, { 'scripts/a.mjs': '+recovered' });
+  assert.deepEqual(result.current.gitDiffErrors, {});
+});

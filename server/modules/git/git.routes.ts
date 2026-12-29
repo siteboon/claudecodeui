@@ -66,6 +66,12 @@ function spawnAsync(command, args, options = {}) {
   });
 }
 
+// Runs a git command on exactly one file. Without `--literal-pathspecs` git reads
+// a name such as `[id].tsx` as a pattern, and the command also hits `i.tsx`.
+function runGitOnFile(repositoryRootPath, args, filePath) {
+  return spawnAsync('git', ['--literal-pathspecs', ...args, '--', filePath], { cwd: repositoryRootPath });
+}
+
 // Input validation helpers (defense-in-depth)
 function validateCommitRef(commit) {
   // Allow hex hashes, HEAD, HEAD~N, HEAD^N, tag names, branch names
@@ -249,11 +255,11 @@ async function getRepositoryRootPath(projectPath) {
   return stdout.trim();
 }
 
-// Never trims: a file name may start or end with a space, and trimming it would
-// point a diff or a delete at a different file.
+// Must not change a valid file name, or a diff or a delete hits a different file:
+// spaces at either end are kept, and `\` is a separator only on Windows.
 function normalizeRepositoryRelativeFilePath(filePath) {
-  return String(filePath)
-    .replace(/\\/g, '/')
+  const value = String(filePath);
+  return (path.sep === '\\' ? value.replace(/\\/g, '/') : value)
     .replace(/^\.\/+/, '')
     .replace(/^\/+/, '');
 }
@@ -294,7 +300,7 @@ async function resolveRepositoryFilePath(projectPath, filePath) {
   const candidateFilePaths = buildFilePathCandidates(projectPath, repositoryRootPath, filePath);
 
   for (const candidateFilePath of candidateFilePaths) {
-    const { stdout } = await spawnAsync('git', ['status', '--porcelain', '--', candidateFilePath], { cwd: repositoryRootPath });
+    const { stdout } = await runGitOnFile(repositoryRootPath, ['status', '--porcelain'], candidateFilePath);
     if (stdout.trim()) {
       return {
         repositoryRootPath,
@@ -431,11 +437,7 @@ router.get('/diff', async (req, res) => {
     } = await resolveRepositoryFilePath(projectPath, file);
 
     // Check if file is untracked or deleted
-    const { stdout: statusOutput } = await spawnAsync(
-      'git',
-      ['status', '--porcelain', '--', repositoryRelativeFilePath],
-      { cwd: repositoryRootPath },
-    );
+    const { stdout: statusOutput } = await runGitOnFile(repositoryRootPath, ['status', '--porcelain'], repositoryRelativeFilePath);
     const isUntracked = statusOutput.startsWith('??');
     const isDeleted = statusOutput.trim().startsWith('D ') || statusOutput.trim().startsWith(' D');
 
@@ -443,13 +445,16 @@ router.get('/diff', async (req, res) => {
     if (isUntracked) {
       // For untracked files, show the entire file content as additions
       const filePath = path.join(repositoryRootPath, repositoryRelativeFilePath);
-      const stats = await fs.stat(filePath);
+      const stats = await fs.lstat(filePath);
 
       if (stats.isDirectory()) {
         // For directories, show a simple message
         diff = `Directory: ${repositoryRelativeFilePath}\n(Cannot show diff for directories)`;
       } else {
-        const fileContent = await fs.readFile(filePath, 'utf-8');
+        // A symlink is shown as git stores it: the path it points to.
+        const fileContent = stats.isSymbolicLink()
+          ? await fs.readlink(filePath)
+          : await fs.readFile(filePath, 'utf-8');
         const lines = fileContent.split('\n');
         diff = `--- /dev/null\n+++ b/${repositoryRelativeFilePath}\n@@ -0,0 +1,${lines.length} @@\n` +
                lines.map(line => `+${line}`).join('\n');
@@ -467,22 +472,14 @@ router.get('/diff', async (req, res) => {
     } else {
       // Get diff for tracked files
       // First check for unstaged changes (working tree vs index)
-      const { stdout: unstagedDiff } = await spawnAsync(
-        'git',
-        ['diff', '--', repositoryRelativeFilePath],
-        { cwd: repositoryRootPath },
-      );
+      const { stdout: unstagedDiff } = await runGitOnFile(repositoryRootPath, ['diff'], repositoryRelativeFilePath);
 
       if (unstagedDiff) {
         // Show unstaged changes if they exist
         diff = stripDiffHeaders(unstagedDiff);
       } else {
         // If no unstaged changes, check for staged changes (index vs HEAD)
-        const { stdout: stagedDiff } = await spawnAsync(
-          'git',
-          ['diff', '--cached', '--', repositoryRelativeFilePath],
-          { cwd: repositoryRootPath },
-        );
+        const { stdout: stagedDiff } = await runGitOnFile(repositoryRootPath, ['diff', '--cached'], repositoryRelativeFilePath);
         diff = stripDiffHeaders(stagedDiff) || '';
       }
     }
@@ -514,11 +511,7 @@ router.get('/file-with-diff', async (req, res) => {
     } = await resolveRepositoryFilePath(projectPath, file);
 
     // Check file status
-    const { stdout: statusOutput } = await spawnAsync(
-      'git',
-      ['status', '--porcelain', '--', repositoryRelativeFilePath],
-      { cwd: repositoryRootPath },
-    );
+    const { stdout: statusOutput } = await runGitOnFile(repositoryRootPath, ['status', '--porcelain'], repositoryRelativeFilePath);
     const isUntracked = statusOutput.startsWith('??');
     const isDeleted = statusOutput.trim().startsWith('D ') || statusOutput.trim().startsWith(' D');
 
@@ -636,7 +629,7 @@ router.post('/commit', async (req, res) => {
     // Stage selected files
     for (const file of files) {
       const { repositoryRelativeFilePath } = await resolveRepositoryFilePath(projectPath, file);
-      await spawnAsync('git', ['add', '--', repositoryRelativeFilePath], { cwd: repositoryRootPath });
+      await runGitOnFile(repositoryRootPath, ['add'], repositoryRelativeFilePath);
     }
 
     // Commit with message
@@ -665,7 +658,7 @@ router.post('/stage', async (req, res) => {
 
     for (const file of files) {
       const { repositoryRelativeFilePath } = await resolveRepositoryFilePath(projectPath, file);
-      await spawnAsync('git', ['add', '--', repositoryRelativeFilePath], { cwd: repositoryRootPath });
+      await runGitOnFile(repositoryRootPath, ['add'], repositoryRelativeFilePath);
     }
 
     res.json({ success: true });
@@ -692,11 +685,11 @@ router.post('/unstage', async (req, res) => {
     for (const file of files) {
       const { repositoryRelativeFilePath } = await resolveRepositoryFilePath(projectPath, file);
       if (hasCommits) {
-        await spawnAsync('git', ['reset', 'HEAD', '--', repositoryRelativeFilePath], { cwd: repositoryRootPath });
+        await runGitOnFile(repositoryRootPath, ['reset', 'HEAD'], repositoryRelativeFilePath);
       } else {
         // No HEAD to reset against before the first commit; dropping the
         // index entry is the only way to unstage while keeping the file.
-        await spawnAsync('git', ['rm', '--cached', '-r', '--force', '--', repositoryRelativeFilePath], { cwd: repositoryRootPath });
+        await runGitOnFile(repositoryRootPath, ['rm', '--cached', '-r', '--force'], repositoryRelativeFilePath);
       }
     }
 
@@ -1073,10 +1066,7 @@ router.post('/generate-commit-message', async (req, res) => {
     for (const file of files) {
       try {
         const { repositoryRelativeFilePath } = await resolveRepositoryFilePath(projectPath, file);
-        const { stdout } = await spawnAsync(
-          'git', ['diff', 'HEAD', '--', repositoryRelativeFilePath],
-          { cwd: repositoryRootPath }
-        );
+        const { stdout } = await runGitOnFile(repositoryRootPath, ['diff', 'HEAD'], repositoryRelativeFilePath);
         if (stdout) {
           diffContext += `\n--- ${repositoryRelativeFilePath} ---\n${stdout}`;
         }
@@ -1610,11 +1600,7 @@ router.post('/discard', async (req, res) => {
     } = await resolveRepositoryFilePath(projectPath, file);
 
     // Check file status to determine correct discard command
-    const { stdout: statusOutput } = await spawnAsync(
-      'git',
-      ['status', '--porcelain', '--', repositoryRelativeFilePath],
-      { cwd: repositoryRootPath },
-    );
+    const { stdout: statusOutput } = await runGitOnFile(repositoryRootPath, ['status', '--porcelain'], repositoryRelativeFilePath);
 
     if (!statusOutput.trim()) {
       return res.status(400).json({ error: 'No changes to discard for this file' });
@@ -1634,10 +1620,10 @@ router.post('/discard', async (req, res) => {
       }
     } else if (status.includes('M') || status.includes('D')) {
       // Modified or deleted file - restore from HEAD
-      await spawnAsync('git', ['restore', '--', repositoryRelativeFilePath], { cwd: repositoryRootPath });
+      await runGitOnFile(repositoryRootPath, ['restore'], repositoryRelativeFilePath);
     } else if (status.includes('A')) {
       // Added file - unstage it
-      await spawnAsync('git', ['reset', 'HEAD', '--', repositoryRelativeFilePath], { cwd: repositoryRootPath });
+      await runGitOnFile(repositoryRootPath, ['reset', 'HEAD'], repositoryRelativeFilePath);
     }
     
     res.json({ success: true, message: `Changes discarded for ${repositoryRelativeFilePath}` });
@@ -1664,11 +1650,7 @@ router.post('/delete-untracked', async (req, res) => {
     } = await resolveRepositoryFilePath(projectPath, file);
 
     // Check if file is actually untracked
-    const { stdout: statusOutput } = await spawnAsync(
-      'git',
-      ['status', '--porcelain', '--', repositoryRelativeFilePath],
-      { cwd: repositoryRootPath },
-    );
+    const { stdout: statusOutput } = await runGitOnFile(repositoryRootPath, ['status', '--porcelain'], repositoryRelativeFilePath);
     
     if (!statusOutput.trim()) {
       return res.status(400).json({ error: 'File is not untracked or does not exist' });

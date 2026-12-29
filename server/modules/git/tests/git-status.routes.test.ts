@@ -94,26 +94,74 @@ test('a file listed from a new folder can be diffed, staged and deleted on its o
 // Windows drops a trailing space from file names and restricts symlinks.
 const skipOnWindows = process.platform === 'win32' ? 'needs POSIX file names and symlinks' : false;
 
-test('a file name ending in a space is never mistaken for its neighbour', { skip: skipOnWindows }, async () => {
+for (const { title, file, neighbour } of [
+  { title: 'ending in a space', file: 'scripts/one.mjs ', neighbour: 'scripts/one.mjs' },
+  { title: 'containing a backslash', file: 'scripts/x\\y.txt', neighbour: 'scripts/x/y.txt' },
+]) {
+  test(`a file name ${title} is never mistaken for its neighbour`, { skip: skipOnWindows }, async () => {
+    await withGitApi(async ({ projectPath, baseUrl }) => {
+      await fs.mkdir(path.dirname(path.join(projectPath, neighbour)), { recursive: true });
+      await fs.writeFile(path.join(projectPath, neighbour), 'neighbour\n');
+      await fs.writeFile(path.join(projectPath, file), 'selected\n');
+
+      const diffResponse = await fetch(`${baseUrl}/diff?project=project-1&file=${encodeURIComponent(file)}`);
+      const { diff } = await diffResponse.json() as { diff: string };
+      assert.match(diff, /^\+selected$/m);
+
+      const deleteResponse = await fetch(`${baseUrl}/delete-untracked`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ project: 'project-1', file }),
+      });
+      assert.equal(deleteResponse.status, 200);
+      await assert.rejects(fs.access(path.join(projectPath, file)));
+      assert.equal(await fs.readFile(path.join(projectPath, neighbour), 'utf8'), 'neighbour\n');
+    });
+  });
+}
+
+test('brackets in a file name are not read as a pattern', async () => {
   await withGitApi(async ({ projectPath, baseUrl }) => {
-    const plainFile = path.join(projectPath, 'scripts/one.mjs');
-    const spacedFile = path.join(projectPath, 'scripts/one.mjs ');
-    await fs.mkdir(path.join(projectPath, 'scripts'));
-    await fs.writeFile(plainFile, 'plain\n');
-    await fs.writeFile(spacedFile, 'spaced\n');
-
-    const diffResponse = await fetch(`${baseUrl}/diff?project=project-1&file=${encodeURIComponent('scripts/one.mjs ')}`);
-    const { diff } = await diffResponse.json() as { diff: string };
-    assert.match(diff, /^\+spaced$/m);
-
-    const deleteResponse = await fetch(`${baseUrl}/delete-untracked`, {
+    const git = async (...args: string[]) => (await execFileAsync('git', args, { cwd: projectPath })).stdout;
+    const post = (endpoint: string) => fetch(`${baseUrl}/${endpoint}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ project: 'project-1', file: 'scripts/one.mjs ' }),
+      body: JSON.stringify({ project: 'project-1', files: ['app/[id].tsx'] }),
     });
-    assert.equal(deleteResponse.status, 200);
-    assert.deepEqual(await fs.readdir(path.join(projectPath, 'scripts')), ['one.mjs']);
-    assert.equal(await fs.readFile(plainFile, 'utf8'), 'plain\n');
+    await fs.mkdir(path.join(projectPath, 'app'));
+    for (const name of ['[id].tsx', 'i.tsx']) await fs.writeFile(path.join(projectPath, 'app', name), 'before\n');
+    await git('add', '.');
+    await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'init');
+    await fs.writeFile(path.join(projectPath, 'app/[id].tsx'), 'selected\n');
+    await fs.writeFile(path.join(projectPath, 'app/i.tsx'), 'neighbour\n');
+
+    const diffResponse = await fetch(`${baseUrl}/diff?project=project-1&file=${encodeURIComponent('app/[id].tsx')}`);
+    const { diff } = await diffResponse.json() as { diff: string };
+    assert.match(diff, /^\+selected$/m);
+    assert.doesNotMatch(diff, /neighbour/);
+
+    assert.equal((await post('stage')).status, 200);
+    assert.equal(await git('diff', '--cached', '--name-only'), 'app/[id].tsx\n');
+
+    await git('add', '.');
+    assert.equal((await post('unstage')).status, 200);
+    assert.equal(await git('diff', '--cached', '--name-only'), 'app/i.tsx\n');
+  });
+});
+
+test('the diff of a new symlink shows where it points, not the content behind it', { skip: skipOnWindows }, async () => {
+  await withGitApi(async ({ projectPath, baseUrl }) => {
+    const outsideFile = path.join(projectPath, '.git/outside.txt');
+    await fs.writeFile(outsideFile, 'content behind the link\n');
+    await fs.mkdir(path.join(projectPath, 'links'));
+    await fs.symlink('missing-target', path.join(projectPath, 'links/dangling'));
+    await fs.symlink('../.git/outside.txt', path.join(projectPath, 'links/outside'));
+
+    for (const [file, target] of [['links/dangling', 'missing-target'], ['links/outside', '../.git/outside.txt']]) {
+      const response = await fetch(`${baseUrl}/diff?project=project-1&file=${encodeURIComponent(file)}`);
+      const { diff } = await response.json() as { diff: string };
+      assert.ok(diff?.endsWith(`\n+${target}`), `${file}: ${diff}`);
+    }
   });
 });
 

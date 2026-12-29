@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
 import type { FileOpenHandler, GitApiErrorResponse, GitCommitSummary, GitDiffMap, GitFileDiffResponse, GitOperationResponse, GitPanelView, GitRemoteStatus, GitStatusResponse, Project } from '@/shared/types';
-import { getAllChangedFiles } from '@/modules/git-panel/utils/gitPanelUtils';
+import { getAllChangedFiles, omitPath } from '@/modules/git-panel/utils/gitPanelUtils';
 import { useSelectedProvider } from '@/shared/hooks/useSelectedProvider';
 
 const DEFAULT_BRANCH = 'main';
@@ -168,6 +168,14 @@ export function useGitPanelController({
       const request = Symbol(filePath);
       latestDiffRequestsRef.current.set(filePath, request);
       const isSuperseded = () => signal?.aborted || latestDiffRequestsRef.current.get(filePath) !== request;
+      // An outdated diff would hide the error, so a failure takes its place.
+      const recordFailure = (message: string) => {
+        setGitDiff((previous) => omitPath(previous, filePath));
+        setGitDiffErrors((previous) => ({ ...previous, [filePath]: message }));
+      };
+
+      // A retry shows the spinner again instead of the old error.
+      setGitDiffErrors((previous) => (filePath in previous ? omitPath(previous, filePath) : previous));
 
       try {
         // Git endpoints receive the DB projectId via the `project` query param.
@@ -179,7 +187,7 @@ export function useGitPanelController({
         }
 
         if (data.error) {
-          setGitDiffErrors((previous) => ({ ...previous, [filePath]: data.error as string }));
+          recordFailure(data.error);
           return;
         }
 
@@ -190,7 +198,7 @@ export function useGitPanelController({
         }
 
         console.error('Error fetching file diff:', error);
-        setGitDiffErrors((previous) => ({ ...previous, [filePath]: String(error) }));
+        recordFailure(String(error));
       }
     },
     [selectedProject],
