@@ -1,7 +1,8 @@
 // Checks the fake Claude through the Claude Agent SDK, the way CloudCLI's
-// Claude provider runs it. When a journey fails and these still pass, the
-// problem is in the app; when these fail, typically after an SDK upgrade, the
-// fake needs to catch up with the real CLI.
+// Claude provider runs it, and in a terminal, the way the Shell tab runs it.
+// When a journey fails and these still pass, the problem is in the app; when
+// these fail, typically after an SDK upgrade, the fake needs to catch up with
+// the real CLI.
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -12,6 +13,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import pty from 'node-pty';
 
 import { conversations, unscriptedReply } from './conversations.mjs';
 
@@ -268,4 +270,77 @@ test('a prompt sent while a reply is being written is answered after it, not mix
     { result: conversations.greeting.reply, streamed: conversations.greeting.reply },
     { result: unscriptedReply('And one more thing'), streamed: unscriptedReply('And one more thing') },
   ]);
+});
+
+/**
+ * Starts the fake in a terminal with the command line the Shell tab uses.
+ * `screen` is everything it has printed; `exited` resolves with its exit code.
+ */
+function openTerminal(launchArguments = []) {
+  const terminal = pty.spawn(process.execPath, [fakeClaude, ...launchArguments], {
+    name: 'xterm-256color',
+    cols: 120,
+    rows: 30,
+    cwd: projectDirectory,
+    env: { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: configDirectory },
+  });
+  const state = { screen: '' };
+  terminal.onData((printed) => {
+    state.screen += printed;
+  });
+  const exited = new Promise((resolve) => {
+    terminal.onExit(({ exitCode }) => resolve(exitCode));
+  });
+
+  return {
+    exited,
+    type: (text) => terminal.write(text),
+    /** Waits until the given text has been printed. */
+    async shows(text) {
+      const giveUpAt = Date.now() + 10_000;
+      while (!state.screen.includes(text)) {
+        assert.ok(Date.now() < giveUpAt, `The terminal never showed "${text}". It shows:\n${state.screen}`);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    },
+  };
+}
+
+test('in a terminal it resumes the session it is given, and keeps what is typed there in the transcript', withTimeout, async () => {
+  const fromTheChat = await runTurn(conversations.greeting.prompt);
+  const sessionId = fromTheChat.result.session_id;
+  const { prompt, reply } = conversations.followUp;
+
+  const terminal = openTerminal(['--resume', sessionId]);
+  await terminal.shows(`Resumed the conversation that began with "${conversations.greeting.prompt}".`);
+  terminal.type(`${prompt}\r`);
+  await terminal.shows(reply);
+  // Ctrl+D
+  terminal.type('\u0004');
+
+  assert.equal(await terminal.exited, 0);
+  const transcript = readTranscript(sessionId);
+  assert.deepEqual(
+    transcript.map((entry) => entry.type),
+    ['user', 'assistant', 'user', 'assistant'],
+  );
+  assert.equal(transcript[2].message.content, prompt);
+  assert.equal(transcript[2].parentUuid, transcript[1].uuid);
+  assert.equal(transcript[3].message.content[0].text, reply);
+});
+
+test('in a terminal it refuses a session it has no transcript of, the way the Claude CLI does', withTimeout, async () => {
+  // The Shell tab relies on it: its command is `claude --resume <id> || claude`.
+  const terminal = openTerminal(['--resume', '00000000-0000-4000-8000-000000000000']);
+
+  await terminal.shows('No conversation found with session ID: 00000000-0000-4000-8000-000000000000');
+  assert.equal(await terminal.exited, 1);
+});
+
+test('in a terminal without a session it starts a new conversation', withTimeout, async () => {
+  const terminal = openTerminal();
+
+  await terminal.shows(`New conversation in ${path.basename(projectDirectory)}.`);
+  terminal.type('\u0004');
+  assert.equal(await terminal.exited, 0);
 });

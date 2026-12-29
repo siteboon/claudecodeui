@@ -18,6 +18,9 @@
 //   - stopping a turn
 //   - a tool call: asking for permission, then running the tool or taking the
 //     refusal
+//   - `claude` started in a terminal, which is what the Shell tab does. It
+//     looks for `claude` on the PATH, not at CLAUDE_CLI_PATH, so the tests
+//     put this file there under that name (e2e/support/start-app.ts).
 //
 // Replies come from conversations.mjs. Anything the CLI does that is not
 // listed above (other tools than Write, slash commands, subagents) is not
@@ -30,6 +33,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline';
 
 import { findConversation, unscriptedReply } from './conversations.mjs';
 
@@ -58,11 +62,6 @@ if (launch.has('version') || process.argv.includes('-v')) {
   process.exit(0);
 }
 
-// One-shot commands such as `claude update`: nothing to do.
-if (launch.get('input-format') !== 'stream-json') {
-  process.exit(0);
-}
-
 const session = openSession();
 let activeTurn = null;
 let inputClosed = false;
@@ -72,30 +71,42 @@ let turnsWaiting = 0;
 /** Permission requests CloudCLI has not answered yet, by request id. */
 const pendingPermissions = new Map();
 
-readJsonLines(process.stdin, (line) => {
-  logForTests({ received: line });
-  if (line.type === 'user') {
-    // A prompt that arrives while a reply is being written waits for its turn.
-    turnsWaiting += 1;
-    turnsInOrder = turnsInOrder.then(() => runTurn(line));
-  } else if (line.type === 'control_request') {
-    answerControlRequest(line);
-  } else if (line.type === 'control_response') {
-    // CloudCLI's answer to a permission request.
-    const requestId = line.response?.request_id;
-    pendingPermissions.get(requestId)?.(line.response?.response);
-    pendingPermissions.delete(requestId);
-  }
-});
+if (launch.get('input-format') === 'stream-json') {
+  talkToTheSdk();
+} else if (process.stdin.isTTY) {
+  talkInTheTerminal();
+} else {
+  // One-shot commands such as `claude update`: nothing to do.
+  process.exit(0);
+}
 
-// The SDK closes stdin when it is finished with the process. Replies that are
-// still owed are completed first, as the real CLI does.
-process.stdin.on('end', () => {
-  inputClosed = true;
-  if (turnsWaiting === 0) {
-    process.exit(0);
-  }
-});
+/** The chat: CloudCLI, through the SDK, sends JSON lines and reads JSON lines back. */
+function talkToTheSdk() {
+  readJsonLines(process.stdin, (line) => {
+    logForTests({ received: line });
+    if (line.type === 'user') {
+      // A prompt that arrives while a reply is being written waits for its turn.
+      turnsWaiting += 1;
+      turnsInOrder = turnsInOrder.then(() => runTurn(line));
+    } else if (line.type === 'control_request') {
+      answerControlRequest(line);
+    } else if (line.type === 'control_response') {
+      // CloudCLI's answer to a permission request.
+      const requestId = line.response?.request_id;
+      pendingPermissions.get(requestId)?.(line.response?.response);
+      pendingPermissions.delete(requestId);
+    }
+  });
+
+  // The SDK closes stdin when it is finished with the process. Replies that are
+  // still owed are completed first, as the real CLI does.
+  process.stdin.on('end', () => {
+    inputClosed = true;
+    if (turnsWaiting === 0) {
+      process.exit(0);
+    }
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Launch flags
@@ -452,6 +463,83 @@ function stopTurn() {
   clearTimeout(activeTurn.timer);
   pendingPermissions.clear();
   activeTurn.stop?.();
+}
+
+// ---------------------------------------------------------------------------
+// In a terminal
+// ---------------------------------------------------------------------------
+
+/**
+ * `claude` typed into a terminal. CloudCLI's Shell tab runs
+ * `claude --resume <id>` for the session that is open, and plain `claude` when
+ * there is none. The real CLI paints a full-screen interface; this one prints
+ * plain lines, which is enough to see that the terminal shows what Claude
+ * prints and passes on what is typed.
+ */
+function talkInTheTerminal() {
+  process.stdout.write(`Fake Claude Code ${CLI_VERSION}\n`);
+  if (typeof launch.get('resume') === 'string') {
+    const firstPrompt = firstPromptIn(session.transcriptFile);
+    if (firstPrompt === null) {
+      // The real CLI refuses too, and CloudCLI's launch command falls back to a new conversation.
+      process.stderr.write(`No conversation found with session ID: ${session.id}\n`);
+      process.exit(1);
+    }
+    process.stdout.write(`Resumed the conversation that began with "${firstPrompt}".\n`);
+  } else {
+    process.stdout.write(`New conversation in ${path.basename(process.cwd())}.\n`);
+  }
+
+  const terminal = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: '> ' });
+  terminal.on('line', (typed) => {
+    const prompt = typed.trim();
+    logForTests({ typed: prompt });
+    if (prompt) {
+      process.stdout.write(`${answerInTheTerminal(prompt)}\n`);
+    }
+    terminal.prompt();
+  });
+  // Ctrl+C, Ctrl+D or the terminal going away.
+  terminal.on('close', () => process.exit(0));
+  terminal.prompt();
+}
+
+/** One turn typed at the prompt, kept in the transcript like a turn from the chat. Returns the reply. */
+function answerInTheTerminal(prompt) {
+  const conversation = findConversation(prompt);
+  const reply = conversation?.tool
+    ? 'The fake Claude does not use tools in a terminal.'
+    : (conversation?.reply ?? unscriptedReply(prompt));
+  const usage = {
+    input_tokens: countTokens(prompt),
+    cache_creation_input_tokens: 0,
+    cache_read_input_tokens: 0,
+    output_tokens: countTokens(reply),
+  };
+  saveToTranscript('user', randomUUID(), { role: 'user', content: prompt });
+  saveToTranscript('assistant', randomUUID(), assistantMessageWith([{ type: 'text', text: reply }], 'end_turn', usage));
+  return reply;
+}
+
+/** The first thing the user typed in a conversation, or null when there is no such transcript. */
+function firstPromptIn(transcriptFile) {
+  let lines;
+  try {
+    lines = fs.readFileSync(transcriptFile, 'utf8').split('\n');
+  } catch {
+    return null;
+  }
+  for (const line of lines) {
+    try {
+      const entry = JSON.parse(line);
+      if (entry.type === 'user' && textOf(entry.message)) {
+        return textOf(entry.message);
+      }
+    } catch {
+      // An empty or half-written line.
+    }
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------

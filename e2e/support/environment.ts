@@ -27,6 +27,8 @@ export const CLIENT_BUILD_DIRECTORY = path.join(RUN_DIRECTORY, 'client');
 export const SIGNED_IN_STATE_FILE = path.join(RUN_DIRECTORY, 'signed-in.json');
 
 export const FAKE_CLAUDE_FILE = path.join(REPOSITORY_ROOT, 'e2e', 'fake-claude', 'claude.mjs');
+/** First on the server's PATH. It holds the fake Claude under the name `claude`, for the Shell tab. */
+export const COMMANDS_DIRECTORY = path.join(APP_STATE_DIRECTORY, 'bin');
 
 // Away from 3001 and 5173, so a run does not collide with `npm run dev`.
 export const SERVER_PORT = Number(process.env.E2E_SERVER_PORT) || 38411;
