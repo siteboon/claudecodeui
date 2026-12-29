@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { createFileTreeService } from '@/modules/file-tree/file-tree.service.js';
@@ -204,6 +205,147 @@ test('listProjectFiles excludes gitignored entries only when requested', async (
   assert.deepEqual(tree[0]?.children?.map((entry) => entry.name), ['index.ts']);
   assert.equal(readDirectories.includes(cacheDirectory), false);
 });
+
+for (const [label, gitignore, fileNames, mustRunOutOfBudget] of [
+  ['one name against many wildcards', `${'*a'.repeat(40)}b\n`, ['a'.repeat(200)], true],
+  ['many names against few wildcards', '*a*a*a*a*b\n', Array.from({ length: 300 }, (_, index) => `${'a'.repeat(200)}${index}`), false],
+] as const) {
+  test(`listProjectFiles stays bounded and leaves the server responsive: ${label}`, async () => {
+    const projectRoot = path.resolve('file-tree-test-project');
+    const fileSystem = createFakeFileSystem({
+      access: async () => undefined,
+      readTextFile: async () => gitignore,
+      openDirectory: createDirectoryReader((directoryPath) => (directoryPath === projectRoot
+        ? [
+            createDirectoryEntry('node_modules', true),
+            createDirectoryEntry('build', true),
+            ...fileNames.map((name) => createDirectoryEntry(name, false)),
+          ]
+        : [])),
+      lstat: async () => createStats(false, 0o644),
+    });
+    const errors: string[] = [];
+    const service = createFileTreeService({
+      ...createDependencies(fileSystem, projectRoot),
+      logger: { error: (message: string) => { errors.push(message); } },
+    });
+
+    let listed = false;
+    let longestPauseMs = 0;
+    const listing = service.listProjectFiles('project-1', { respectGitignore: true })
+      .finally(() => { listed = true; });
+    const startedAt = performance.now();
+    while (!listed) {
+      const tickedAt = performance.now();
+      await delay(20);
+      longestPauseMs = Math.max(longestPauseMs, performance.now() - tickedAt);
+    }
+    const tree = await listing;
+
+    assert.ok(performance.now() - startedAt < 8_000, 'the listing has to settle');
+    assert.ok(longestPauseMs < 1_500, `the event loop was blocked for ${longestPauseMs} ms`);
+    const ranOutOfBudget = errors.some((message) => message.includes('the patterns took too long'));
+    if (mustRunOutOfBudget) {
+      assert.ok(ranOutOfBudget, `the matcher should have been stopped, logged: ${JSON.stringify(errors)}`);
+    }
+    // The patterns match none of the names, and `node_modules` is always
+    // excluded. One rule decides the whole listing: `build` is shown under the
+    // patterns and hidden by the fallback names, never both.
+    assert.deepEqual(
+      tree.map((entry) => entry.name).sort(),
+      [...(ranOutOfBudget ? [] : ['build']), ...fileNames].sort(),
+    );
+  });
+}
+
+test('listProjectFiles applies one rule to the whole listing when the patterns stop partway', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const nestedDirectory = path.join(projectRoot, 'packages');
+  const fileSystem = createFakeFileSystem({
+    access: async () => undefined,
+    // Cheap for the short top-level names, too slow for the long nested one.
+    readTextFile: async () => `${'*a'.repeat(40)}b\n`,
+    openDirectory: createDirectoryReader((directoryPath) => {
+      if (directoryPath === projectRoot) {
+        return [createDirectoryEntry('build', true), createDirectoryEntry('packages', true)];
+      }
+      if (directoryPath === nestedDirectory) {
+        return [createDirectoryEntry('build', true), createDirectoryEntry('a'.repeat(200), false)];
+      }
+      return [];
+    }),
+    lstat: async (entryPath) => createStats(
+      [path.join(projectRoot, 'build'), nestedDirectory, path.join(nestedDirectory, 'build')]
+        .includes(String(entryPath)),
+      0o644,
+    ),
+  });
+  const errors: string[] = [];
+  const service = createFileTreeService({
+    ...createDependencies(fileSystem, projectRoot),
+    logger: { error: (message: string) => { errors.push(message); } },
+  });
+
+  const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
+
+  assert.ok(errors.some((message) => message.includes('the patterns took too long')));
+  // Without the patterns, `build` is hidden at every level; a listing that kept
+  // the top-level `build` while hiding the nested one would mix both rules.
+  assert.deepEqual(tree.map((entry) => entry.name), ['packages']);
+  assert.deepEqual(tree[0].children?.map((entry) => entry.name), ['a'.repeat(200)]);
+});
+
+test('listProjectFiles recovers when the partial walk reaches the entry limit after the patterns stop', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const buildDirectory = path.join(projectRoot, 'build');
+  const fileSystem = createFakeFileSystem({
+    access: async () => undefined,
+    readTextFile: async () => `${'*a'.repeat(40)}b\n`,
+    openDirectory: createDirectoryReader((directoryPath) => {
+      if (directoryPath === projectRoot) {
+        return [createDirectoryEntry('build', true), createDirectoryEntry('index.ts', false)];
+      }
+      if (directoryPath === buildDirectory) {
+        // The first name stops the patterns; the rest are more than the limit.
+        return [
+          createDirectoryEntry('a'.repeat(200), false),
+          ...Array.from({ length: 10_001 }, (_, index) => createDirectoryEntry(`chunk-${index}.js`, false)),
+        ];
+      }
+      return [];
+    }),
+    lstat: async (entryPath) => createStats(String(entryPath) === buildDirectory, 0o644),
+  });
+  const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
+
+  const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
+
+  assert.deepEqual(tree.map((entry) => entry.name), ['index.ts']);
+});
+
+for (const [label, gitignore] of [
+  ['many ASCII lines', 'kept.txt\n'.repeat(100_000)],
+  // 330,009 UTF-16 units but 550,009 bytes: over the limit only when counted in bytes.
+  ['multibyte text under the limit in UTF-16 units', `kept.txt\n${'#界\n'.repeat(110_000)}`],
+] as const) {
+  test(`listProjectFiles falls back to conventional directory names for an oversized gitignore: ${label}`, async () => {
+    const projectRoot = path.resolve('file-tree-test-project');
+    const fileSystem = createFakeFileSystem({
+      access: async () => undefined,
+      readTextFile: async () => gitignore,
+      openDirectory: createDirectoryReader(() => [
+        createDirectoryEntry('dist', true),
+        createDirectoryEntry('kept.txt', false),
+      ]),
+      lstat: async () => createStats(false, 0o644),
+    });
+    const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
+
+    // Applied, the patterns would hide `kept.txt` and show `dist`.
+    const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
+    assert.deepEqual(tree.map((entry) => entry.name), ['kept.txt']);
+  });
+}
 
 test('listProjectFiles falls back to conventional directory names when no gitignore exists', async () => {
   const projectRoot = path.resolve('file-tree-test-project');

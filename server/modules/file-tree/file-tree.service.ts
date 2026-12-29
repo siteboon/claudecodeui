@@ -1,7 +1,6 @@
 import path from 'node:path';
 
-import ignore from 'ignore';
-
+import { createGitignoreMatcher } from '@/modules/file-tree/gitignore-matcher.js';
 import type {
   FileTreeDirectoryEntry,
   FileTreeNode,
@@ -43,16 +42,38 @@ const COMMON_WORKSPACE_DIRECTORY_NAMES = [
 // server heap before the browser has a chance to switch to a narrower project.
 const MAXIMUM_FILE_TREE_ENTRIES = 10_000;
 
-type FileTreeEntryFilter = (entryPath: string, isDirectory: boolean) => boolean;
+// Real ignore files are a few KiB; a larger one is not worth evaluating.
+const MAXIMUM_GITIGNORE_BYTES = 512 * 1024;
 
-function includeEntryByHardExclusions(entryPath: string, isDirectory: boolean): boolean {
-  return !isDirectory || !HARD_EXCLUDED_DIRECTORY_NAMES.has(path.basename(entryPath));
+// Each listing that applies a .gitignore runs its own matcher thread.
+const MAXIMUM_CONCURRENT_GITIGNORE_MATCHERS = 4;
+
+const GITIGNORE_MATCH_BATCH_SIZE = 256;
+
+/**
+ * Decides which entries of one directory are shown. `batchSize` is how many
+ * entries are collected before they are decided together.
+ */
+type FileTreeEntryFilter = {
+  batchSize: number;
+  select(
+    directoryPath: string,
+    entries: FileTreeDirectoryEntry[],
+  ): boolean[] | Promise<boolean[]>;
+};
+
+function includeEntryByHardExclusions(entry: FileTreeDirectoryEntry): boolean {
+  return !entry.isDirectory() || !HARD_EXCLUDED_DIRECTORY_NAMES.has(entry.name);
 }
 
-function includeEntryByFallbackDirectoryNames(entryPath: string, isDirectory: boolean): boolean {
-  return includeEntryByHardExclusions(entryPath, isDirectory)
-    && (!isDirectory || !IGNORED_DIRECTORY_NAMES.has(path.basename(entryPath)));
+function includeEntryByFallbackDirectoryNames(entry: FileTreeDirectoryEntry): boolean {
+  return !entry.isDirectory() || !IGNORED_DIRECTORY_NAMES.has(entry.name);
 }
+
+const fallbackEntryFilter: FileTreeEntryFilter = {
+  batchSize: 1,
+  select: (_directoryPath, entries) => entries.map(includeEntryByFallbackDirectoryNames),
+};
 
 function createFileTreeError(message: string, statusCode: number, code: string): AppError {
   return new AppError(message, { statusCode, code });
@@ -159,16 +180,20 @@ function mapFileSystemError(
 
 function createGitignoreEntryFilter(
   projectRoot: string,
-  gitignoreContent: string,
+  matcher: ReturnType<typeof createGitignoreMatcher>,
 ): FileTreeEntryFilter {
-  const gitignore = ignore().add(gitignoreContent);
-
-  return (entryPath, isDirectory) => {
-    if (!includeEntryByHardExclusions(entryPath, isDirectory)) return false;
-
-    const relativePath = path.relative(projectRoot, entryPath).split(path.sep).join('/');
-    const matchPath = isDirectory ? `${relativePath}/` : relativePath;
-    return !gitignore.ignores(matchPath);
+  return {
+    batchSize: GITIGNORE_MATCH_BATCH_SIZE,
+    async select(directoryPath, entries) {
+      const relativeDirectory = path.relative(projectRoot, directoryPath).split(path.sep).join('/');
+      const ignored = await matcher.ignores(entries.map((entry) => {
+        const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name;
+        return entry.isDirectory() ? `${relativePath}/` : relativePath;
+      }));
+      return ignored
+        ? entries.map((entry, index) => includeEntryByHardExclusions(entry) && !ignored[index])
+        : entries.map(includeEntryByFallbackDirectoryNames);
+    },
   };
 }
 
@@ -184,6 +209,7 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
     ? Math.floor(dependencies.fileSystemConcurrency)
     : 1;
   const { acquire, release } = createConcurrencyLimiter(concurrencyLimit);
+  const gitignoreMatcherSlots = createConcurrencyLimiter(MAXIMUM_CONCURRENT_GITIGNORE_MATCHERS);
 
   async function resolveProjectRoot(projectId: string): Promise<string> {
     const projectRoot = await dependencies.projects.getProjectPathById(projectId);
@@ -196,25 +222,21 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
   /**
    * Streams one directory and keeps only the entries the tree will show.
    *
-   * Entries are filtered and charged against the shared budget one at a time,
-   * so a pathologically large directory stops the walk at the cap instead of
-   * being read into memory in full first.
+   * Entries are filtered in the filter's batches and charged against the shared
+   * budget one at a time, so a pathologically large directory stops the walk at
+   * the cap instead of being read into memory in full first.
    */
   async function collectVisibleEntries(
     directoryPath: string,
-    includeEntry: FileTreeEntryFilter,
+    entryFilter: FileTreeEntryFilter,
     remainingEntries: { value: number },
   ): Promise<FileTreeDirectoryEntry[]> {
     const visibleEntries: FileTreeDirectoryEntry[] = [];
+    let batch: FileTreeDirectoryEntry[] = [];
 
-    await acquire();
-    try {
-      for await (const entry of fileSystem.openDirectory(directoryPath)) {
-        const isDirectory = entry.isDirectory();
-        if (!includeEntry(path.join(directoryPath, entry.name), isDirectory)) {
-          continue;
-        }
-
+    const collectBatch = async () => {
+      const included = await entryFilter.select(directoryPath, batch);
+      for (const entry of batch.filter((_entry, index) => included[index])) {
         // Charged after visibility filtering so ignored entries never consume
         // the budget. Every recursive branch shares one counter, so the cap
         // applies to the whole tree rather than per directory.
@@ -227,6 +249,20 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
         }
         remainingEntries.value -= 1;
         visibleEntries.push(entry);
+      }
+      batch = [];
+    };
+
+    await acquire();
+    try {
+      for await (const entry of fileSystem.openDirectory(directoryPath)) {
+        batch.push(entry);
+        if (batch.length >= entryFilter.batchSize) {
+          await collectBatch();
+        }
+      }
+      if (batch.length > 0) {
+        await collectBatch();
       }
     } catch (error) {
       // The entry cap is a caller-visible outcome, not an unreadable directory.
@@ -249,10 +285,10 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
     directoryPath: string,
     maximumDepth: number,
     currentDepth = 0,
-    includeEntry: FileTreeEntryFilter = includeEntryByFallbackDirectoryNames,
+    entryFilter: FileTreeEntryFilter = fallbackEntryFilter,
     remainingEntries = { value: MAXIMUM_FILE_TREE_ENTRIES },
   ): Promise<FileTreeNode[]> {
-    const visibleEntries = await collectVisibleEntries(directoryPath, includeEntry, remainingEntries);
+    const visibleEntries = await collectVisibleEntries(directoryPath, entryFilter, remainingEntries);
 
     const items = await Promise.all(visibleEntries.map(async (entry): Promise<FileTreeNode> => {
       const itemPath = path.join(directoryPath, entry.name);
@@ -301,7 +337,7 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
           itemPath,
           maximumDepth,
           currentDepth + 1,
-          includeEntry,
+          entryFilter,
           remainingEntries,
         );
       }
@@ -515,19 +551,48 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
         throw createFileTreeError(`Project path not found: ${projectRoot}`, 404, 'PROJECT_PATH_NOT_FOUND');
       }
 
-      let includeEntry: FileTreeEntryFilter | undefined;
+      let gitignoreContent: string | null = null;
       if (options?.respectGitignore) {
         try {
-          const gitignoreContent = await fileSystem.readTextFile(path.join(projectRoot, '.gitignore'));
-          includeEntry = createGitignoreEntryFilter(projectRoot, gitignoreContent);
+          gitignoreContent = await fileSystem.readTextFile(path.join(projectRoot, '.gitignore'));
         } catch (error) {
           if (readErrorCode(error) !== 'ENOENT') {
             dependencies.logger.error(`Error reading .gitignore in "${projectRoot}"`, error);
           }
         }
       }
+      // In bytes: `length` counts UTF-16 units, about a third of the bytes of CJK text.
+      if (gitignoreContent !== null && Buffer.byteLength(gitignoreContent, 'utf8') > MAXIMUM_GITIGNORE_BYTES) {
+        dependencies.logger.error(`Ignoring oversized .gitignore in "${projectRoot}"`);
+        gitignoreContent = null;
+      }
+      if (gitignoreContent === null) {
+        return buildFileTree(projectRoot, 10);
+      }
 
-      return buildFileTree(projectRoot, 10, 0, includeEntry);
+      let matcherFailed = false;
+      await gitignoreMatcherSlots.acquire();
+      const matcher = createGitignoreMatcher(gitignoreContent, (reason) => {
+        matcherFailed = true;
+        dependencies.logger.error(`Cannot apply .gitignore in "${projectRoot}": ${reason}`);
+      });
+      try {
+        const tree = await buildFileTree(projectRoot, 10, 0, createGitignoreEntryFilter(projectRoot, matcher));
+        if (!matcherFailed) return tree;
+      } catch (error) {
+        if (!matcherFailed) throw error;
+      } finally {
+        matcher.close();
+        gitignoreMatcherSlots.release();
+      }
+
+      // Directories decided before the failure used the patterns and the rest
+      // the fallback names, which disagree on folders such as `build`. One
+      // listing has to apply one rule, so it is made again without the patterns.
+      // That also replaces an error of the partial walk, such as the entry
+      // limit reached inside a folder the fallback names exclude; an error that
+      // still applies is raised again by this walk.
+      return buildFileTree(projectRoot, 10);
     },
 
     async createEntry(input) {
