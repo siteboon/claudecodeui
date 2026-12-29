@@ -3,6 +3,7 @@ import type { KeyboardEvent, MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Bot,
+  CircleHelp,
   Clock3,
   Download,
   Expand,
@@ -624,7 +625,7 @@ export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }
             title={t('browserUse.openGuide')}
             aria-label={t('browserUse.openGuide')}
           >
-            <ExternalLink className="h-3.5 w-3.5" />
+            <CircleHelp className="h-3.5 w-3.5" />
           </Button>
           {onShowSettings && (
             <Button

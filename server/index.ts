@@ -56,6 +56,7 @@ import browserUseMcpRoutes from './modules/browser-use/browser-use-mcp.routes.js
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
 import {
     createBrowserUseApiAuthentication,
+    createBrowserUseViewerRateLimit,
     createBrowserUseViewerWebSocketAuthentication,
     VIEWER_COOKIE_NAME,
 } from './modules/browser-use/index.js';
@@ -106,6 +107,7 @@ const agentRoutes = createAgentModule({
 const authenticateBrowserUseViewer = createBrowserUseViewerWebSocketAuthentication(
     (sessionId, token) => browserUseService.validateViewerToken(sessionId, token),
 );
+const limitBrowserUseViewerAttempts = createBrowserUseViewerRateLimit();
 const authenticateBrowserUse = createBrowserUseApiAuthentication(
     authenticateToken,
     (sessionId, token) => browserUseService.validateViewerToken(sessionId, token),
@@ -219,7 +221,13 @@ app.use('/api/plugins', authenticateToken, parseAuthenticatedBody, pluginsRoutes
 app.use('/api/browser-use-mcp', parsePublicBody, browserUseMcpRoutes);
 
 // Browser API Routes (protected)
-app.use('/api/browser-use', authenticateBrowserUse, parseAuthenticatedBody, browserUseRoutes);
+app.use(
+    '/api/browser-use',
+    limitBrowserUseViewerAttempts,
+    authenticateBrowserUse,
+    parseAuthenticatedBody,
+    browserUseRoutes,
+);
 
 // Unified provider MCP routes (protected)
 app.use('/api/providers', authenticateToken, parseAuthenticatedBody, providerRoutes);

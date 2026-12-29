@@ -8,7 +8,7 @@ import { WebSocket } from 'ws';
 import spawn from 'cross-spawn';
 
 import { providerMcpService } from '@/modules/providers/index.js';
-import { getModuleDirectory, IS_PLATFORM } from '@/shared/utils.js';
+import { getModuleDirectory, IS_PLATFORM, secretsMatch } from '@/shared/utils.js';
 
 import { getBrowserUseRuntime } from './browser-use-runtime.js';
 import {
@@ -780,7 +780,7 @@ function validateViewerTokenForSession(sessionId: string, token: string | null |
     ? handles.get(sessionId)?.viewer || null
     : null;
   const stored = viewerTokens.get(sessionId);
-  if (!viewer || !stored || stored.token !== token || stored.expiresAt < Date.now()) {
+  if (!viewer || !stored || !secretsMatch(token, stored.token) || stored.expiresAt < Date.now()) {
     if (stored?.expiresAt && stored.expiresAt < Date.now()) {
       viewerTokens.delete(sessionId);
     }

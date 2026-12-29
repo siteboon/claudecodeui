@@ -60,7 +60,7 @@
 - **Terminal Shell Terintegrasi** - Akses langsung ke CLI agent melalui terminal bawaan, dengan panel tombol pintasan untuk ponsel
 - **File Explorer** - Struktur file interaktif dengan pencarian dan unggahan, serta editor dengan syntax highlighting, pengeditan langsung, dan pratinjau Markdown, gambar, PDF, video, dan audio
 - **Git Explorer** - Lihat perubahan, lakukan stage dan commit, fetch, pull, dan push, pindah dan bandingkan branch, telusuri commit, serta jalankan session berdampingan di Git worktree
-- **Penggunaan Browser** - Agent membuka session browser untuk riset web dan pengujian. Pantau di tab Browser, lalu klik atau ketik sendiri bila perlu. Nonaktif secara default; aktifkan di Pengaturan → Browser
+- **Penggunaan Browser** - Agent membuka session browser untuk riset web dan pengujian, dan Anda memantaunya di tab Browser. Ada dua engine: Playwright untuk pemeriksaan otomatis, dan Co-browse, browser yang terlihat dan bisa Anda ambil alih untuk masuk atau menyetujui sebuah langkah. Nonaktif secara default; aktifkan di Pengaturan → Browser
 - **Palet Perintah** - Tekan `Ctrl+K` / `⌘K` untuk melompat ke tindakan, file, session, commit, dan branch
 
 **Perluas dan otomatiskan**

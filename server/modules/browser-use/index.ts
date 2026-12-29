@@ -6,9 +6,11 @@
 export { VIEWER_COOKIE_NAME } from './browser-use.viewer.js';
 
 // createBrowserUseApiAuthentication: used by the server composition root to protect Browser APIs.
+// createBrowserUseViewerRateLimit: used by the same root to limit failed viewer-token attempts.
 // createBrowserUseViewerWebSocketAuthentication: used by WebSocket setup to validate viewer upgrades.
 export {
   createBrowserUseApiAuthentication,
+  createBrowserUseViewerRateLimit,
   createBrowserUseViewerWebSocketAuthentication,
 } from './browser-use.auth.js';
 

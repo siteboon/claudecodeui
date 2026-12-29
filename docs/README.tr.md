@@ -60,7 +60,7 @@
 - **Entegre Shell Terminali** — Yerleşik terminal üzerinden ajan CLI'larına doğrudan erişim ve telefonlar için kısayol tuşları paneli
 - **Dosya Gezgini** — Arama ve yükleme destekli etkileşimli dosya ağacı; sözdizimi vurgulama, canlı düzenleme ve Markdown, görsel, PDF, video ve ses önizlemesi sunan bir düzenleyici
 - **Git Gezgini** — Değişikliklerini görüntüle, staging'e ekle ve commit'le; fetch, pull ve push yap, dal değiştir ve dalları karşılaştır, commit'lere göz at ve Git çalışma ağaçlarında oturumları yan yana çalıştır
-- **Tarayıcı Kullanımı** — Ajanlar web araştırması ve test için tarayıcı oturumları açar. Onları Browser sekmesinde izle, istersen kendin tıkla veya yaz. Varsayılan olarak kapalıdır; Ayarlar → Tarayıcı bölümünden aç
+- **Tarayıcı Kullanımı** — Ajanlar web araştırması ve test için tarayıcı oturumları açar, sen de onları Browser sekmesinde izlersin. İki motor var: otomatik kontroller için Playwright ve oturum açmak ya da bir adımı onaylamak için devralabileceğin, görünür bir tarayıcı olan Co-browse. Varsayılan olarak kapalıdır; Ayarlar → Tarayıcı bölümünden aç
 - **Komut Paleti** — Eylemlere, dosyalara, oturumlara, commit'lere ve dallara atlamak için `Ctrl+K` / `⌘K` tuşlarına bas
 
 **Genişlet ve otomatikleştir**
