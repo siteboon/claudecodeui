@@ -644,28 +644,30 @@ export const sessionsDb = {
 
   /**
    * Records the title a session was last given with the provider CLI's
-   * /rename ('' for none), and with `rename` makes it the session's name.
+   * /rename ('' for none), and makes it the session's name when that still is
+   * `replacesName` (null when the title is only remembered).
    *
    * The session must still belong to `providerSessionId`, whose transcript
    * the title was read from, and `cli_title` must still be what the caller
-   * compared it with: two reads of one transcript can overlap, and the one
-   * that finishes last must not apply a rename a second time over a name the
-   * user typed in between.
+   * read before it: two reads of one transcript can overlap, and the one that
+   * finishes last must not bring an older title back. A name typed in the
+   * sidebar while the transcript was being read is kept, and the title is
+   * remembered all the same, so its next repetition does not replace it either.
    * Used by the Claude session synchronizer.
    */
   recordCliTitle(
     sessionId: string,
     providerSessionId: string,
     title: string,
-    options: { previous: string | null; rename: boolean },
+    options: { previous: string | null; replacesName: string | null },
   ): void {
     getConnection().prepare(
       `UPDATE sessions
        SET cli_title = ?,
-           custom_name = CASE WHEN ? THEN ? ELSE custom_name END,
-           name_is_provisional = CASE WHEN ? THEN 0 ELSE name_is_provisional END
+           custom_name = CASE WHEN custom_name = ? THEN ? ELSE custom_name END,
+           name_is_provisional = CASE WHEN custom_name = ? THEN 0 ELSE name_is_provisional END
        WHERE session_id = ? AND provider_session_id = ? AND cli_title IS ?`
-    ).run(title, options.rename ? 1 : 0, title, options.rename ? 1 : 0, sessionId, providerSessionId, options.previous);
+    ).run(title, options.replacesName, title, options.replacesName, sessionId, providerSessionId, options.previous);
   },
 
   getSessionById(sessionId: string): SessionRow | null {
