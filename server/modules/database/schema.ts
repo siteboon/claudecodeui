@@ -288,6 +288,20 @@ CREATE TABLE IF NOT EXISTS session_pins (
 CREATE INDEX IF NOT EXISTS idx_session_pins_user_order ON session_pins(user_id, pin_id DESC);
 `;
 
+/** Database initialization and migrations create the record of prompts that arrived over the chat socket. */
+export const RECEIVED_PROMPTS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS received_prompts (
+    -- Empty for a connection without a user.
+    user_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    -- JSON of the error the sender was given, when the prompt was not run.
+    refusal TEXT,
+    received_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, request_id)
+);
+CREATE INDEX IF NOT EXISTS idx_received_prompts_received_at ON received_prompts(received_at);
+`;
+
 export const INIT_SCHEMA_SQL = `
 -- Initialize authentication database
 PRAGMA foreign_keys = ON;
@@ -341,4 +355,6 @@ ${USER_PREFERENCES_TABLE_SCHEMA_SQL}
 ${SESSION_DRAFTS_TABLE_SCHEMA_SQL}
 
 ${SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL}
+
+${RECEIVED_PROMPTS_TABLE_SCHEMA_SQL}
 `;

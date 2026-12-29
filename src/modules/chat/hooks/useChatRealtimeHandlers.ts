@@ -156,6 +156,22 @@ export function useChatRealtimeHandlers({
       sessionStore.finalizeStreaming(streamSessionId);
     };
 
+    /**
+     * Drops the message a session is streaming, because the finished message
+     * that is about to be added holds all of it. Keeping both would show the
+     * reply twice whenever the streamed text is not exactly the final one:
+     * cut short by a reconnect, or by an attempt the provider began again.
+     */
+    const discardStreamedMessage = (streamSessionId: string) => {
+      const pendingFlush = streamTimersRef.current.get(streamSessionId);
+      if (pendingFlush) {
+        clearTimeout(pendingFlush);
+        streamTimersRef.current.delete(streamSessionId);
+      }
+      accumulatedStreamsRef.current.delete(streamSessionId);
+      sessionStore.discardStreaming(streamSessionId);
+    };
+
     const handleEvent = (msg: ServerEvent) => {
       if (!msg.kind) {
         return;
@@ -326,7 +342,8 @@ export function useChatRealtimeHandlers({
         // The buffered row `updateStreaming` writes is per session, so the
         // buffer feeding it is too — and it covers background sessions as
         // well, which is why the raw delta frames are not appended on top.
-        accumulatedStreamsRef.current.set(sid, (accumulatedStreamsRef.current.get(sid) ?? '') + text);
+        const streamedSoFar = msg.startsStreamedText ? '' : accumulatedStreamsRef.current.get(sid) ?? '';
+        accumulatedStreamsRef.current.set(sid, streamedSoFar + text);
         if (!streamTimersRef.current.has(sid)) {
           streamTimersRef.current.set(sid, window.setTimeout(() => {
             streamTimersRef.current.delete(sid);
@@ -341,6 +358,10 @@ export function useChatRealtimeHandlers({
           closeStreamedMessage(sid);
         }
         return;
+      }
+
+      if (sid && msg.replacesStreamedText) {
+        discardStreamedMessage(sid);
       }
 
       // --- Message boundary: the streamed row ends where a new row starts ---
