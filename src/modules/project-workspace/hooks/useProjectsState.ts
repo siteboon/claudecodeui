@@ -870,6 +870,32 @@ export function useProjectsState({
         return mergeProjectSelectionMetadata(previousProject, upsert.project);
       });
 
+      // A session created from the composer starts out named after its first
+      // message; the title generator later renames it and broadcasts the change.
+      // The sidebar row updates from `projects`, but the workspace header and the
+      // browser tab read `selectedSession`, which would keep the first message
+      // until the next full refresh. Only the summary is copied here: this event
+      // fires on every watcher tick, and replacing the whole object would churn
+      // the chat view's session identity for unrelated metadata.
+      const upsertedSummary = typeof upsert.session.summary === 'string' ? upsert.session.summary : '';
+      if (upsertedSummary) {
+        setSelectedSession((previousSession) => {
+          if (previousSession?.id !== upsert.sessionId || previousSession.summary === upsertedSummary) {
+            return previousSession;
+          }
+          // A session opened from a Conversations search hit carries the one-shot
+          // jump target the chat reads off every new `selectedSession` identity.
+          // Drop it as `renameSession` does, or this title-only update would
+          // scroll back to the matched message and flash the highlight again.
+          const {
+            __searchTargetSnippet: _snippet,
+            __searchTargetTimestamp: _timestamp,
+            ...session
+          } = previousSession;
+          return { ...session, summary: upsertedSummary };
+        });
+      }
+
       const aliasedSelectedSessionId =
         typeof upsert.providerSessionId === 'string' && upsert.providerSessionId !== upsert.sessionId
           ? upsert.providerSessionId
