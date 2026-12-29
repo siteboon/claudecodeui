@@ -21,7 +21,7 @@ let holdDiffs = false;
 const heldDiffs: ((payload: GitFileDiffResponse) => void)[] = [];
 
 // What the server answers to a discard or a delete.
-let removalResponse: { success?: boolean; error?: string } = {};
+let removalResponse: { success?: boolean; error?: string } | Promise<{ error: string }> = {};
 
 vi.mock('@/shared/hooks/useSelectedProvider', () => ({ useSelectedProvider: () => 'claude' }));
 
@@ -176,5 +176,19 @@ for (const action of ['discardChanges', 'deleteUntrackedFile'] as const) {
 
     assert.equal(result.current.operationError, '"scripts/a.mjs" is not listed');
     await waitFor(() => assert.deepEqual(result.current.gitStatus?.untracked, ['scripts/b.mjs']));
+  });
+
+  test(`${action} does not show a late refusal in the project opened since`, async () => {
+    const { result, rerender } = await renderController(project('one'));
+    let refuse: (payload: { error: string }) => void = () => {};
+    removalResponse = new Promise((resolve) => { refuse = resolve; });
+    let removed: Promise<void> | undefined;
+    act(() => { removed = result.current[action]('scripts/a.mjs'); });
+
+    rerender({ selectedProject: project('two') });
+    await waitFor(() => assert.ok(result.current.gitStatus));
+    await act(async () => { refuse({ error: 'refused in project one' }); await removed; });
+
+    assert.equal(result.current.operationError, null);
   });
 }

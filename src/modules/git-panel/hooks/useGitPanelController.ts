@@ -501,54 +501,43 @@ export function useGitPanelController({
     }
   }, [currentBranch, fetchGitStatus, fetchRemoteStatus, selectedProject]);
 
-  const discardChanges = useCallback(
-    async (filePath: string) => {
+  // Shared by discard and delete, which differ only in the request they send.
+  const removeChanges = useCallback(
+    async (sendRequest: (projectId: string) => Promise<Response>, fallbackError: string) => {
       if (!selectedProject) {
         return;
       }
 
-      try {
-        const response = await api.git.discard(selectedProject.projectId, filePath);
-
-        const data = await readJson<GitOperationResponse>(response);
-        if (data.success) {
-          void fetchGitStatus();
-          return;
+      const { projectId } = selectedProject;
+      // A late refusal must not appear in a project opened since.
+      const showError = (message: string) => {
+        if (selectedProjectIdRef.current === projectId) {
+          setOperationError(message);
         }
+      };
 
-        setOperationError(data.error ?? 'Discard failed');
-        // The usual cause is a file that changed after it was listed.
+      try {
+        const data = await readJson<GitOperationResponse>(await sendRequest(projectId));
+        if (!data.success) {
+          showError(data.error ?? fallbackError);
+        }
+        // Also after a refusal: its usual cause is a file that changed after it was listed.
         void fetchGitStatus();
       } catch (error) {
-        setOperationError(error instanceof Error ? error.message : 'Discard failed');
+        showError(error instanceof Error ? error.message : fallbackError);
       }
     },
     [fetchGitStatus, selectedProject],
   );
 
+  const discardChanges = useCallback(
+    (filePath: string) => removeChanges((projectId) => api.git.discard(projectId, filePath), 'Discard failed'),
+    [removeChanges],
+  );
+
   const deleteUntrackedFile = useCallback(
-    async (filePath: string) => {
-      if (!selectedProject) {
-        return;
-      }
-
-      try {
-        const response = await api.git.deleteUntracked(selectedProject.projectId, filePath);
-
-        const data = await readJson<GitOperationResponse>(response);
-        if (data.success) {
-          void fetchGitStatus();
-          return;
-        }
-
-        setOperationError(data.error ?? 'Delete failed');
-        // The usual cause is a file that changed after it was listed.
-        void fetchGitStatus();
-      } catch (error) {
-        setOperationError(error instanceof Error ? error.message : 'Delete failed');
-      }
-    },
-    [fetchGitStatus, selectedProject],
+    (filePath: string) => removeChanges((projectId) => api.git.deleteUntracked(projectId, filePath), 'Delete failed'),
+    [removeChanges],
   );
 
   const stageFiles = useCallback(

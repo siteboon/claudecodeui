@@ -14,6 +14,7 @@ import express from 'express';
 import { createGitRouter } from '@/modules/git/git.routes.js';
 
 const execFileAsync = promisify(execFile);
+const skipOnWindows = process.platform === 'win32' ? 'needs permission to create symlinks' : false;
 
 type DiscardContext = {
   repositoryPath: string;
@@ -120,15 +121,62 @@ for (const { title, change } of changedFiles) {
   });
 }
 
-test('discard only unstages a staged new file, which no commit could bring back', async () => {
-  await withRepository(async ({ write, git, post, read, changes }) => {
+for (const { title, edit } of [
+  { title: 'a staged new file', edit: 'only copy\n' },
+  { title: 'a staged new file that was edited again', edit: 'only copy, edited\n' },
+]) {
+  test(`discard only unstages ${title}, which no commit could bring back`, async () => {
+    await withRepository(async ({ write, git, post, read, changes }) => {
+      await write('src/new.txt', 'only copy\n');
+      await git('add', 'src/new.txt');
+      await write('src/new.txt', edit);
+
+      assert.equal((await post('discard', { file: 'src/new.txt' })).status, 200);
+
+      assert.equal(await read('src/new.txt'), edit);
+      assert.deepEqual(await changes(), ['?? src/new.txt']);
+    });
+  });
+}
+
+test('discard brings back a staged new file that was deleted, as its only copy is the staged one', async () => {
+  await withRepository(async ({ repositoryPath, write, git, post, read }) => {
     await write('src/new.txt', 'only copy\n');
     await git('add', 'src/new.txt');
+    await fs.rm(path.join(repositoryPath, 'src/new.txt'));
 
     assert.equal((await post('discard', { file: 'src/new.txt' })).status, 200);
 
     assert.equal(await read('src/new.txt'), 'only copy\n');
-    assert.deepEqual(await changes(), ['?? src/new.txt']);
+  });
+});
+
+test('discard refuses a staged deletion whose file was created again', async () => {
+  await withRepository(async ({ write, git, post, read, changes }) => {
+    await git('rm', '--quiet', 'src/a.txt');
+    await write('src/a.txt', 'only copy\n');
+    assert.deepEqual(await changes(), ['D  src/a.txt', '?? src/a.txt']);
+
+    const { status, error } = await post('discard', { file: 'src/a.txt' });
+
+    assert.equal(await read('src/a.txt'), 'only copy\n');
+    assert.equal(status, 400);
+    assert.match(error ?? '', /created again/);
+  });
+});
+
+test('discard keeps a symlink that took the place of a deleted folder', { skip: skipOnWindows }, async () => {
+  await withRepository(async ({ repositoryPath, write, git, post }) => {
+    await git('rm', '--quiet', 'src/a.txt');
+    await fs.rm(path.join(repositoryPath, 'src'), { recursive: true });
+    await write('elsewhere/a.txt', 'behind the link\n');
+    await fs.symlink('elsewhere', path.join(repositoryPath, 'src'));
+
+    const { status, error } = await post('discard', { file: 'src/a.txt' });
+
+    assert.equal((await fs.lstat(path.join(repositoryPath, 'src'))).isSymbolicLink(), true);
+    assert.equal(status, 400);
+    assert.match(error ?? '', /taken the place/);
   });
 });
 
@@ -156,9 +204,7 @@ for (const { title, removed, added } of [
   { title: 'a folder that took the place of a deleted file', removed: 'src/a.txt', added: 'src/a.txt/one.txt' },
   { title: 'a file that took the place of a deleted folder', removed: 'src', added: 'src' },
 ]) {
-  // Windows reports a path below a file as missing, not as ENOTDIR.
-  const skip = process.platform === 'win32' && removed === 'src' ? 'needs POSIX error codes' : false;
-  test(`discard keeps ${title}`, { skip }, async () => {
+  test(`discard keeps ${title}`, async () => {
     await withRepository(async ({ repositoryPath, write, post, read }) => {
       await fs.rm(path.join(repositoryPath, removed), { recursive: true });
       await write(added, 'only copy\n');

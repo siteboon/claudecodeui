@@ -49,18 +49,23 @@ async function removeUntracked({ repositoryRootPath, file, fileSystem }: Selecte
 }
 
 /**
- * True when a folder now has the name of the file, or a file the name of its folder.
- * Git would delete either one, new files included, to put the committed file back.
+ * True when a folder now has the name of the file, or a file or symlink the name of one
+ * of its folders. Git would delete it, new files included, to put the committed file back.
  */
 async function isPlaceTaken({ repositoryRootPath, file, fileSystem }: SelectedFileInput): Promise<boolean> {
-  try {
-    return (await fileSystem.lstat(path.join(repositoryRootPath, file))).isDirectory();
-  } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (code === 'ENOENT') return false;
-    if (code === 'ENOTDIR') return true;
-    throw error;
+  const names = file.split('/');
+  // One step at a time: lstat of the whole path would look through a symlinked folder.
+  for (let depth = 1; depth <= names.length; depth += 1) {
+    try {
+      const stats = await fileSystem.lstat(path.join(repositoryRootPath, ...names.slice(0, depth)));
+      const isFileItself = depth === names.length;
+      if (stats.isDirectory() === isFileItself) return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
   }
+  return false;
 }
 
 /** Used by the Git routes module to delete a new file selected in the Changes list. */
@@ -90,6 +95,11 @@ export async function discardFileChanges(input: SelectedFileInput): Promise<void
     throw refuse(`"${input.file}" has a merge conflict. Resolve it before discarding changes.`, 'GIT_FILE_CONFLICTED');
   }
 
+  if (codes.includes(UNTRACKED)) {
+    // Deleted in the index, but on disk with content that no commit has.
+    throw refuse(`"${input.file}" was deleted and created again. Untick it first, then discard its changes.`, 'GIT_FILE_RECREATED');
+  }
+
   // Only for a missing or replaced file; a changed submodule is a folder too, but `M`.
   if (/[DT]/.test(code) && await isPlaceTaken(input)) {
     throw refuse(`Something new has taken the place of "${input.file}". Move it before discarding changes.`, 'GIT_FILE_PLACE_TAKEN');
@@ -98,10 +108,11 @@ export async function discardFileChanges(input: SelectedFileInput): Promise<void
   if (!code.includes('A')) {
     // Both the index and the file: a staged change survives a restore of the file alone.
     await runGitOnFile(input, ['restore', '--source=HEAD', '--staged', '--worktree']);
-  } else if (/[MD]/.test(code)) {
-    // Not in the last commit, so the staged version is the only one to go back to.
+  } else if (code.includes('D')) {
+    // A new file deleted from disk: the staged version is the only copy left.
     await runGitOnFile(input, ['restore']);
   } else {
+    // A new file is only unstaged, since no commit could bring it back.
     await runGitOnFile(input, ['reset', 'HEAD']);
   }
 }
