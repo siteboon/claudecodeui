@@ -339,6 +339,7 @@ export type MessageKind =
  */
 export type GatewayEventKind =
   | 'chat_subscribed'
+  | 'chat_send_received'
   | 'session_upserted'
   | 'loading_progress'
   | 'protocol_error'
