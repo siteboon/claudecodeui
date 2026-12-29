@@ -46,8 +46,8 @@ export default defineConfig({
     url: APP_URL,
     // Every run needs the empty database that start-app.ts begins with.
     reuseExistingServer: false,
-    // Asked to stop, the launcher removes the file that marks its run folder as in
-    // use. Killed outright, it would leave the file behind.
+    // Asked to stop, the launcher ends the server and then gives the checkout
+    // free for the next run. Killed outright, it could do neither.
     gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
     // Most of it is the client build.
     timeout: 180_000,

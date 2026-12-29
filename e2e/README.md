@@ -25,6 +25,8 @@ database (see [What a run starts](#what-a-run-starts)).
 | `fake-agents/conversations.mjs` | The prompts the fakes know and what each answers. |
 | `fake-agents/*.test.mjs` | Tests of each fake itself, run the way CloudCLI runs that agent. |
 | `support/start-app.ts` | Starts the copy of CloudCLI the tests run against. |
+| `support/run-claim.ts`, `fake-commands.ts` | Two parts of that start: keeping a second run out of the checkout, and making each fake a command. |
+| `support/*.test.ts` | Tests of those two parts. |
 | `support/environment.ts` | Its ports, folders and test account. |
 | `support/journey.ts` | The `test` and `expect` every journey imports. |
 | `support/app.ts` | Steps several journeys share: create a project folder, add it as a project, choose the agent, send a prompt, switch between Chat, Shell, Files and Source Control. |
@@ -32,8 +34,8 @@ database (see [What a run starts](#what-a-run-starts)).
 
 ## What a run starts
 
-`npm run test:e2e` first runs the fakes' own tests, then lets Playwright start
-`support/start-app.ts`, which:
+`npm run test:e2e` first runs the tests of the fakes and of the launcher's
+parts, then lets Playwright start `support/start-app.ts`, which:
 
 1. empties `e2e/.run/app` and creates a home directory in which every agent is
    signed in, and a small git repository, `demo-project`, to add as a project;
@@ -56,7 +58,9 @@ Set `E2E_SERVER_PORT` or `E2E_CLIENT_PORT` if those ports are taken.
 
 The server does not see your shell's environment, apart from `PATH` and a few
 basics, and it does not read the repository's `.env`. Only one copy can run at
-a time, because a second one would empty the folders the first is using.
+a time, because a second one would empty the folders the first is using. The
+second one stops with a message that names the process still running. After a
+run that was killed, that can be its server: stop it, and the next run starts.
 
 To click around the same app yourself, with the fakes answering:
 
