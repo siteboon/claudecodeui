@@ -238,6 +238,7 @@ function isAssistantTextEchoedInSameTurnOnServer(
   message: NormalizedMessage,
   serverMessages: NormalizedMessage[],
   realtimeMessages: NormalizedMessage[],
+  isEcho: (serverText: string, assistantText: string) => boolean = (serverText, assistantText) => serverText === assistantText,
 ): boolean {
   const assistantText = (message.content || '').trim();
   if (!assistantText) {
@@ -255,7 +256,7 @@ function isAssistantTextEchoedInSameTurnOnServer(
     .some((serverMessage) =>
       serverMessage.kind === 'text'
       && serverMessage.role === 'assistant'
-      && (serverMessage.content || '').trim() === assistantText,
+      && isEcho((serverMessage.content || '').trim(), assistantText),
     );
 }
 
@@ -319,7 +320,15 @@ function pruneRealtimeSupersededByServer(
     }
 
     if (message.kind === 'stream_delta' || message.id === `__streaming_${message.sessionId}`) {
-      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, realtimeMessages)) {
+      // The beginning is enough: a connection lost while the reply was written
+      // leaves only that here. Should the reply still be going on, its next
+      // piece puts the row back.
+      if (isAssistantTextEchoedInSameTurnOnServer(
+        message,
+        serverMessages,
+        realtimeMessages,
+        (serverText, streamedText) => serverText.startsWith(streamedText),
+      )) {
         return false;
       }
       return true;
@@ -863,6 +872,19 @@ export function useSessionStore() {
   }, [notify]);
 
   /**
+   * Removes the row a session is streaming into. The finished message that
+   * holds its whole text is appended right after.
+   */
+  const discardStreaming = useCallback((sessionId: string) => {
+    const slot = storeRef.current.get(sessionId);
+    const streamId = `__streaming_${sessionId}`;
+    if (!slot?.realtimeMessages.some((message) => message.id === streamId)) return;
+    slot.realtimeMessages = slot.realtimeMessages.filter((message) => message.id !== streamId);
+    recomputeMergedIfNeeded(slot);
+    notify(sessionId);
+  }, [notify]);
+
+  /**
    * Get merged messages for a session (for rendering).
    */
   const getMessages = useCallback((sessionId: string): NormalizedMessage[] => {
@@ -886,11 +908,12 @@ export function useSessionStore() {
     isStale,
     updateStreaming,
     finalizeStreaming,
+    discardStreaming,
     getMessages,
     getSessionSlot,
   }), [
     fetchFromServer, fetchMore, appendRealtime, truncateAt, refreshLatestFromServer,
-    setActiveSession, isStale, updateStreaming, finalizeStreaming,
+    setActiveSession, isStale, updateStreaming, finalizeStreaming, discardStreaming,
     getMessages, getSessionSlot,
   ]);
 }

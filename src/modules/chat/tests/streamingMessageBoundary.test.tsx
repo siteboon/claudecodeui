@@ -17,6 +17,18 @@ import type { NormalizedMessage, ProjectSession, ServerEvent } from '@/shared/ty
  * against the real store.
  */
 
+const sessionMessages = vi.hoisted(() => vi.fn());
+vi.mock('@/shared/api', async (importOriginal) => {
+  const original = await importOriginal<{ api: { providers: Record<string, unknown> } }>();
+  return { ...original, api: { ...original.api, providers: { ...original.api.providers, sessionMessages } } };
+});
+
+/** What the history request answers with. */
+const savedHistory = (messages: Array<Record<string, unknown>>) => ({
+  ok: true,
+  json: async () => ({ data: { messages, total: messages.length, hasMore: false } }),
+});
+
 const VIEWED = 'viewed-session';
 
 const event = (fields: Record<string, unknown>, sessionId = VIEWED): ServerEvent => ({
@@ -77,7 +89,11 @@ const renderChat = () => {
     .getMessages(sessionId)
     .map((message: NormalizedMessage) => `${message.kind}:${message.content ?? message.toolName ?? ''}`);
 
-  return { dispatch, rows };
+  const refresh = () => act(async () => {
+    await view.result.current.fetchFromServer(VIEWED, { limit: 20, offset: 0 });
+  });
+
+  return { dispatch, rows, refresh };
 };
 
 beforeEach(() => {
@@ -108,6 +124,78 @@ describe('streamed message boundaries', () => {
       'tool_use:Read',
       'text:Found it.',
     ]);
+  });
+
+  it('puts the finished message in place of its streamed text', () => {
+    const { dispatch, rows } = renderChat();
+
+    dispatch(event({ kind: 'stream_delta', content: 'Let me check ' }));
+    assert.deepEqual(rows(), ['stream_delta:Let me check '], 'the text shows while it is written');
+
+    // The rest never streamed: the connection was away while it was written.
+    dispatch(event({ kind: 'text', role: 'assistant', content: 'Let me check the file.', replacesStreamedText: true }));
+    dispatch(event({ kind: 'tool_use', toolName: 'Read', toolId: 'call-1' }));
+    dispatch(event({ kind: 'stream_delta', content: 'Found it.' }));
+    dispatch(event({ kind: 'text', role: 'assistant', content: 'Found it.', replacesStreamedText: true }));
+    dispatch(event({ kind: 'complete', success: true }));
+
+    assert.deepEqual(rows(), ['text:Let me check the file.', 'tool_use:Read', 'text:Found it.']);
+  });
+
+  it('drops streamed text that was not shown yet when its finished message arrives', () => {
+    const { dispatch, rows } = renderChat();
+
+    // One batch: the message overtakes the timer that would show its pieces.
+    dispatch(
+      event({ kind: 'stream_delta', content: 'Let me ' }),
+      event({ kind: 'text', role: 'assistant', content: 'Let me check.', replacesStreamedText: true }),
+    );
+
+    assert.deepEqual(rows(), ['text:Let me check.']);
+  });
+
+  it('shows a reply once when its end was missed, and does not add the next one to it', async () => {
+    const { dispatch, rows, refresh } = renderChat();
+    const saved = (id: string, role: string, content: string, time: string) => ({
+      id, role, content, kind: 'text', provider: 'claude', sessionId: VIEWED, timestamp: `2026-08-21T10:${time}.000Z`,
+    });
+    vi.setSystemTime(new Date('2026-08-21T10:00:05.000Z'));
+    sessionMessages.mockResolvedValue(savedHistory([saved('1', 'user', 'Look at it', '00:00')]));
+    await refresh();
+    dispatch(event({ kind: 'stream_delta', content: 'Let me check ', startsStreamedText: true }));
+
+    // The connection dropped here. The reply was finished and saved meanwhile.
+    sessionMessages.mockResolvedValue(savedHistory([
+      saved('1', 'user', 'Look at it', '00:00'),
+      saved('2', 'assistant', 'Let me check the file.', '00:20'),
+    ]));
+    await refresh();
+    assert.deepEqual(rows(), ['text:Look at it', 'text:Let me check the file.']);
+
+    vi.setSystemTime(new Date('2026-08-21T10:01:00.000Z'));
+    dispatch(event({ kind: 'stream_delta', content: 'Next answer', startsStreamedText: true }));
+    assert.deepEqual(rows().at(-1), 'stream_delta:Next answer');
+  });
+
+  it('keeps an interrupted reply that was never saved', async () => {
+    const { dispatch, rows, refresh } = renderChat();
+    dispatch(event({ kind: 'stream_delta', content: 'Half a sen', startsStreamedText: true }));
+    sessionMessages.mockResolvedValue(savedHistory([{
+      id: '1', role: 'user', content: 'Look at it', kind: 'text', provider: 'claude', sessionId: VIEWED, timestamp: '2026-08-21T10:00:00.000Z',
+    }]));
+    await refresh();
+
+    assert.ok(rows().includes('stream_delta:Half a sen'));
+  });
+
+  it('starts the text over when the provider begins the message again', () => {
+    const { dispatch, rows } = renderChat();
+
+    dispatch(event({ kind: 'stream_delta', content: 'The answer i' }));
+    dispatch(event({ kind: 'stream_delta', content: 'It is ', startsStreamedText: true }));
+    dispatch(event({ kind: 'stream_delta', content: 'four.' }));
+
+    assert.deepEqual(rows(), ['stream_delta:It is four.']);
   });
 
   it('keeps each live session\'s text in its own row', () => {
