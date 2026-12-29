@@ -42,11 +42,15 @@ import {
   SIGNED_IN_STATE_FILE,
   WORKSPACES_DIRECTORY,
 } from './environment.js';
+import { writeFakeCommands } from './fake-commands.js';
+import { claimRun } from './run-claim.js';
 
 const SERVER_HOST = '127.0.0.1';
 const SERVER_START_TIMEOUT_MS = 60_000;
-/** Holds the process id of the copy that is running, so that a second one can tell. */
-const PID_FILE = path.join(RUN_DIRECTORY, 'start-app.pid');
+/** Less than the time playwright.config.ts gives this script to stop. */
+const SERVER_STOP_TIMEOUT_MS = 3_000;
+/** Where a copy that is running says so, for a second one to find. See run-claim.ts. */
+const CLAIMS_DIRECTORY = path.join(RUN_DIRECTORY, 'claims');
 
 /**
  * The only variables the server takes over from the shell that started this
@@ -80,7 +84,8 @@ const serverEnvironment: NodeJS.ProcessEnv = {
   TSX_TSCONFIG_PATH: path.join(REPOSITORY_ROOT, 'server', 'tsconfig.json'),
 };
 
-claimRunDirectory();
+// Before anything is emptied: another copy may be using it.
+const runClaim = claimRun(CLAIMS_DIRECTORY);
 prepareAppState();
 startServer();
 // The client takes much longer to build than the server takes to start.
@@ -88,32 +93,6 @@ await buildClient();
 await waitForServer();
 await serveClient();
 console.log(`CloudCLI for the end-to-end tests is at ${APP_URL}. It has no account yet: create one.`);
-
-/**
- * Refuses to start next to another copy that is still running: this one would
- * delete the database and home directory the other is using, whatever ports
- * the two were given.
- */
-function claimRunDirectory() {
-  fs.mkdirSync(RUN_DIRECTORY, { recursive: true });
-  const runningPid = Number(fs.existsSync(PID_FILE) ? fs.readFileSync(PID_FILE, 'utf8') : NaN);
-  if (Number.isInteger(runningPid) && isRunning(runningPid)) {
-    throw new Error(`Another end-to-end run (process ${runningPid}) is using ${RUN_DIRECTORY}. Stop it first.`);
-  }
-  fs.writeFileSync(PID_FILE, String(process.pid));
-  process.on('exit', () => fs.rmSync(PID_FILE, { force: true }));
-}
-
-function isRunning(pid: number) {
-  try {
-    // Signal 0 sends nothing; it only checks that the process exists.
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM: it exists and belongs to someone else.
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
 
 /** Empties the state of the previous run and lays out what a new install would find. */
 function prepareAppState() {
@@ -126,14 +105,7 @@ function prepareAppState() {
 
   // The chat is given the fake Claude by CLAUDE_CLI_PATH. Everything else runs
   // an agent by its name, so each fake is also a command of that name.
-  fs.mkdirSync(COMMANDS_DIRECTORY, { recursive: true });
-  for (const [command, fakeFile] of Object.entries(FAKE_AGENT_COMMANDS)) {
-    fs.writeFileSync(
-      path.join(COMMANDS_DIRECTORY, command),
-      `#!/bin/sh\nexec "${process.execPath}" "${fakeFile}" "$@"\n`,
-      { mode: 0o755 },
-    );
-  }
+  writeFakeCommands(COMMANDS_DIRECTORY, FAKE_AGENT_COMMANDS);
 
   fs.mkdirSync(DEMO_PROJECT_DIRECTORY, { recursive: true });
   fs.writeFileSync(
@@ -187,22 +159,45 @@ function startServer() {
     env: serverEnvironment,
     stdio: ['ignore', log, log],
   });
+  // The server is part of this run. Should this script be killed, the server
+  // lives on, and with it the claim on the database it is using.
+  if (child.pid !== undefined) {
+    runClaim.add(child.pid);
+  }
 
   // Without the server there is nothing to test, at any point of the run.
   child.on('exit', (code, signal) => {
     console.error(`The server stopped (${signal ?? `exit code ${code}`}). The end of ${SERVER_LOG_FILE}:`);
     console.error(fs.readFileSync(SERVER_LOG_FILE, 'utf8').trimEnd().split('\n').slice(-30).join('\n'));
+    runClaim.release();
     process.exit(1);
   });
 
-  const stop = () => {
-    child.removeAllListeners('exit');
-    child.kill();
-  };
-  process.on('exit', stop);
+  // Asked to stop, by Playwright or with Ctrl+C: the server first. The checkout
+  // is given free only once the server has ended, so that the next run cannot
+  // empty a database that is still in use.
+  let stopping = false;
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.on(signal, () => process.exit(0));
+    process.on(signal, () => {
+      if (stopping) {
+        return;
+      }
+      stopping = true;
+      child.removeAllListeners('exit');
+      child.once('exit', () => {
+        runClaim.release();
+        process.exit(0);
+      });
+      child.kill();
+      // A server that does not end when asked is ended anyway, before Playwright
+      // gives up on this script.
+      setTimeout(() => child.kill('SIGKILL'), SERVER_STOP_TIMEOUT_MS);
+    });
   }
+  // Any other way out, such as a client that does not build. Nothing can be
+  // waited for here, so the claim stays behind: the next run finds it and
+  // looks whether the server has ended.
+  process.on('exit', () => child.kill());
 }
 
 async function waitForServer() {
@@ -258,5 +253,13 @@ async function serveClient() {
   // is at once when this script is started without a terminal. It is stopped
   // by a signal instead.
   process.env.CI = 'true';
+  const listenersBefore = new Set(process.listeners('SIGTERM'));
   await preview({ ...clientOptions(), preview: { port: CLIENT_PORT, strictPort: true } });
+  // Vite adds a listener that ends this process as soon as it is asked to stop.
+  // How this script stops is decided in startServer(): the server first.
+  for (const listener of process.listeners('SIGTERM')) {
+    if (!listenersBefore.has(listener)) {
+      process.off('SIGTERM', listener);
+    }
+  }
 }
