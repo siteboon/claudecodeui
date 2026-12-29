@@ -74,8 +74,8 @@ async function runScript(steps: Step[], options: Record<string, unknown> = { str
     sdkOptions,
     shown: sent
       .filter((message) => message.kind === 'stream_delta' || message.kind === 'text')
-      .map(({ kind, content, replacesStreamedText, restartsStreamedText }) => (
-        [kind, content, ...(replacesStreamedText ? ['replaces'] : []), ...(restartsStreamedText ? ['restarts'] : [])]
+      .map(({ kind, content, replacesStreamedText, startsStreamedText }) => (
+        [kind, content, ...(replacesStreamedText ? ['replaces'] : []), ...(startsStreamedText ? ['starts'] : [])]
       )),
   };
 }
@@ -86,6 +86,8 @@ test('a reply is sent while it is written, then whole in place of the pieces', a
     wholeText('Let me check.', 'row-1'),
     // Finished before anything of it was sent: nothing is left to send late.
     messageStart(), piece('Done.'), wholeText('Done.', 'row-2'), flushed,
+    // The next message says that it starts, for a client that missed the end of the last.
+    messageStart(), piece('Then '), flushed, piece('this.'), flushed, wholeText('Then this.', 'row-4'),
     // Never streamed, as when the CLI falls back to an ordinary request.
     wholeText('Bye.', 'row-3'),
     result(),
@@ -93,10 +95,13 @@ test('a reply is sent while it is written, then whole in place of the pieces', a
 
   assert.equal(sdkOptions.includePartialMessages, true);
   assert.deepEqual(shown, [
-    ['stream_delta', 'Let me '],
+    ['stream_delta', 'Let me ', 'starts'],
     ['stream_delta', 'check.'],
     ['text', 'Let me check.', 'replaces'],
     ['text', 'Done.', 'replaces'],
+    ['stream_delta', 'Then ', 'starts'],
+    ['stream_delta', 'this.'],
+    ['text', 'Then this.', 'replaces'],
     ['text', 'Bye.'],
   ]);
 });
@@ -110,8 +115,8 @@ test('a message begun again after a broken attempt starts its text over', async 
   ]);
 
   assert.deepEqual(shown, [
-    ['stream_delta', 'The answer i'],
-    ['stream_delta', 'It is ', 'restarts'],
+    ['stream_delta', 'The answer i', 'starts'],
+    ['stream_delta', 'It is ', 'starts'],
     ['stream_delta', 'four.'],
     ['text', 'It is four.', 'replaces'],
   ]);

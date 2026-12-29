@@ -238,6 +238,7 @@ function isAssistantTextEchoedInSameTurnOnServer(
   message: NormalizedMessage,
   serverMessages: NormalizedMessage[],
   realtimeMessages: NormalizedMessage[],
+  isEcho: (serverText: string, assistantText: string) => boolean = (serverText, assistantText) => serverText === assistantText,
 ): boolean {
   const assistantText = (message.content || '').trim();
   if (!assistantText) {
@@ -255,7 +256,7 @@ function isAssistantTextEchoedInSameTurnOnServer(
     .some((serverMessage) =>
       serverMessage.kind === 'text'
       && serverMessage.role === 'assistant'
-      && (serverMessage.content || '').trim() === assistantText,
+      && isEcho((serverMessage.content || '').trim(), assistantText),
     );
 }
 
@@ -319,7 +320,15 @@ function pruneRealtimeSupersededByServer(
     }
 
     if (message.kind === 'stream_delta' || message.id === `__streaming_${message.sessionId}`) {
-      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, realtimeMessages)) {
+      // The beginning is enough: a connection lost while the reply was written
+      // leaves only that here. Should the reply still be going on, its next
+      // piece puts the row back.
+      if (isAssistantTextEchoedInSameTurnOnServer(
+        message,
+        serverMessages,
+        realtimeMessages,
+        (serverText, streamedText) => serverText.startsWith(streamedText),
+      )) {
         return false;
       }
       return true;

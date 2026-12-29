@@ -633,13 +633,14 @@ const STREAMED_TEXT_FLUSH_MS = 50;
  * `replacesStreamedText` by the run loop, which asks `finishText` whether
  * anything of it was streamed.
  */
-function createTextStreamer(sendText: (text: string, restarts: boolean) => void) {
+function createTextStreamer(sendText: (text: string, isStart: boolean) => void) {
   let pendingText = '';
   // Text of a message that has not arrived whole yet has been read.
   let isMidMessage = false;
-  // The API broke off mid-message and the CLI began it again, so the next
-  // text starts the message over instead of adding to it.
-  let restarts = false;
+  // The next text begins a message instead of adding to one. Also so when the
+  // API broke off mid-message and the CLI begins it again. Said on the wire,
+  // because a client can hold text whose end it never saw.
+  let isStart = true;
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
   const drop = () => {
@@ -655,7 +656,7 @@ function createTextStreamer(sendText: (text: string, restarts: boolean) => void)
     read(event: AnyRecord | undefined): void {
       if (event?.type === 'message_start' && isMidMessage) {
         drop();
-        restarts = true;
+        isStart = true;
         return;
       }
       if (event?.type !== 'content_block_delta' || event.delta?.type !== 'text_delta' || !event.delta.text) {
@@ -665,10 +666,10 @@ function createTextStreamer(sendText: (text: string, restarts: boolean) => void)
       pendingText += event.delta.text;
       flushTimer ??= setTimeout(() => {
         const text = pendingText;
-        const isRestart = restarts;
+        const startsMessage = isStart;
         drop();
-        restarts = false;
-        sendText(text, isRestart);
+        isStart = false;
+        sendText(text, startsMessage);
       }, STREAMED_TEXT_FLUSH_MS);
     },
     /** The block has arrived whole. Returns whether it was being streamed. */
@@ -676,7 +677,7 @@ function createTextStreamer(sendText: (text: string, restarts: boolean) => void)
       const wasStreamed = isMidMessage;
       drop();
       isMidMessage = false;
-      restarts = false;
+      isStart = true;
       return wasStreamed;
     },
     /** Sends nothing more: the run is over. */
@@ -1369,7 +1370,7 @@ async function queryClaudeSDK(
   // still owns the activeSessions entry (or was superseded by a newer run).
   let queryInstance: ClaudeQuery | null = null;
 
-  const textStreamer = createTextStreamer((text, restarts) => {
+  const textStreamer = createTextStreamer((text, isStart) => {
     // An aborted run has already told the client it is over, and a superseded
     // one no longer speaks for the session.
     if ((sessionKey() && abortedSessionIds.has(sessionKey()!)) || (queryInstance && supersededInstances.has(queryInstance))) {
@@ -1378,7 +1379,7 @@ async function queryClaudeSDK(
     ws.send(createNormalizedMessage({
       kind: 'stream_delta',
       content: text,
-      ...(restarts ? { restartsStreamedText: true } : {}),
+      ...(isStart ? { startsStreamedText: true } : {}),
       sessionId: capturedSessionId || sessionId || null,
       provider: 'claude',
     }));

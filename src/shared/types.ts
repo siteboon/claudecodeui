@@ -572,8 +572,8 @@ export type NormalizedMessage = {
    * frames before it showed, and takes the place of the streamed row.
    */
   replacesStreamedText?: boolean;
-  /** On a `stream_delta`: the message was begun again, so the text streamed of it so far is void. */
-  restartsStreamedText?: boolean;
+  /** On a `stream_delta`: a message starts with this text, so streamed text still held from before is void. */
+  startsStreamedText?: boolean;
   /**
    * Set only on the client-side optimistic echo of an edited message, naming
    * the anchor that echo replaces. Never sent by the backend.

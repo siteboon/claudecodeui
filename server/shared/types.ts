@@ -610,10 +610,12 @@ export type NormalizedMessage = {
    */
   replacesStreamedText?: boolean;
   /**
-   * On a `stream_delta`: the provider began the message again after a broken
-   * attempt, so what was streamed of it so far is void and this text starts it.
+   * On a `stream_delta`: a message starts with this text, so what is still held
+   * of streamed text before it is void. That is an attempt the provider broke
+   * off and began again, or, for a client that was disconnected, a reply whose
+   * end it missed. Set by the runtimes that set `replacesStreamedText`.
    */
-  restartsStreamedText?: boolean;
+  startsStreamedText?: boolean;
   sessionId: string;
   timestamp: string;
   provider: LLMProvider;
