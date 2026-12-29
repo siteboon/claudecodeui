@@ -1,14 +1,17 @@
 import { createRequire } from 'node:module';
 import { randomBytes, randomUUID } from 'node:crypto';
-import fs from 'node:fs';
+import fs, { constants as fsConstants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
 // cross-spawn: drop-in spawn with Windows .cmd/PATHEXT resolution.
 import spawn from 'cross-spawn';
+import mime from 'mime-types';
 
-import { appConfigDb } from '@/modules/database/index.js';
+import { appConfigDb, getDatabasePath, projectsDb } from '@/modules/database/index.js';
 import { providerMcpService } from '@/modules/providers/index.js';
+import { getGlobalImageAssetsDir } from '@/shared/image-attachments.js';
 import { getModuleDirectory } from '@/shared/utils.js';
 
 import { getBrowserUseRuntime } from './browser-use-runtime.js';
@@ -365,39 +368,167 @@ function normalizeUrl(rawUrl: string): string {
 
 const MAX_UPLOAD_FILES = 10;
 const MAX_UPLOAD_FILE_BYTES = 25 * 1024 * 1024;
+// Playwright refuses more than 50 MB of in-memory files in one call.
+const MAX_UPLOAD_TOTAL_BYTES = 50 * 1024 * 1024;
+const MEGABYTE = 1024 * 1024;
+
+function realPathOrNull(filePath: string): string | null {
+  try {
+    return fs.realpathSync(filePath);
+  } catch {
+    return null;
+  }
+}
+
+function isInsideDirectory(directory: string, candidate: string): boolean {
+  const relative = path.relative(directory, candidate);
+  return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+/** Whether a file is the server's database or one of its journal files, compared by identity. */
+function isDatabaseFile(info: fs.Stats): boolean {
+  return ['', '-wal', '-shm', '-journal'].some((suffix) => {
+    const candidate = fs.statSync(`${getDatabasePath()}${suffix}`, { throwIfNoEntry: false });
+    // Identity, not the name: a hard link elsewhere is the same database.
+    return candidate !== undefined && candidate.dev === info.dev && candidate.ino === info.ino;
+  });
+}
 
 /**
- * Validates file paths an agent wants to attach to a page's file input.
- * Only absolute paths to existing regular files within the size cap are accepted, and symlinks are
- * resolved so the size/type checks apply to the real target.
+ * Whether an agent may attach a file at this real path to a page: project
+ * content and chat attachments, never the server's own data. The page is the
+ * caller's choice, so an upload sends the file to whoever runs it.
  */
-function resolveUploadFiles(rawPaths: string[]): string[] {
+function isUploadableLocation(realPath: string): boolean {
+  const attachmentsDir = realPathOrNull(getGlobalImageAssetsDir());
+  if (attachmentsDir && isInsideDirectory(attachmentsDir, realPath)) {
+    return true;
+  }
+
+  // A registered project may contain the server's data folder.
+  const dataDir = realPathOrNull(path.join(os.homedir(), '.cloudcli'));
+  if (dataDir && isInsideDirectory(dataDir, realPath)) {
+    return false;
+  }
+
+  // Every working directory of a session becomes a project, the home directory
+  // included when a CLI was started there. A project that contains the home
+  // directory (or the filesystem root) would open ~/.ssh and every other
+  // credential store, so it is not a place uploads may come from.
+  const homeDir = realPathOrNull(os.homedir()) ?? path.resolve(os.homedir());
+  return projectsDb.getProjectPaths().some((project) => {
+    const root = realPathOrNull(project.project_path);
+    return root !== null
+      && root !== homeDir
+      && !isInsideDirectory(root, homeDir)
+      && isInsideDirectory(root, realPath);
+  });
+}
+
+type UploadFilePayload = {
+  name: string;
+  mimeType: string;
+  buffer: Buffer;
+};
+
+/**
+ * Reads one file an agent wants to attach. The contents are read from the
+ * handle that was checked and handed to the browser as a buffer, so the file
+ * sent is the file that passed the checks, even if the path changes meanwhile.
+ */
+async function readUploadFile(rawPath: string): Promise<UploadFilePayload> {
+  if (!path.isAbsolute(rawPath)) {
+    throw new Error(`File path must be absolute: ${rawPath}`);
+  }
+  // One message for a missing file and for one outside the allowed folders, so
+  // the tool does not report which files exist elsewhere on the host.
+  const refused = () => new Error(`Only files of a registered project or chat attachments can be uploaded: ${rawPath}`);
+
+  const realPath = realPathOrNull(rawPath);
+  if (!realPath || !isUploadableLocation(realPath)) {
+    throw refused();
+  }
+
+  // Non-blocking, so a FIFO or a device cannot hold the read.
+  const handle = await open(realPath, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0)).catch(() => {
+    throw refused();
+  });
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      throw new Error(`Not a regular file: ${rawPath}`);
+    }
+    if (isDatabaseFile(info)) {
+      throw refused();
+    }
+
+    // The opened file must still be the one at the checked path: a folder of the
+    // path could have been replaced by a link before the open, or after it.
+    const isCheckedFile = () => {
+      const atPath = fs.statSync(realPath, { throwIfNoEntry: false });
+      return realPathOrNull(rawPath) === realPath
+        && atPath !== undefined && atPath.dev === info.dev && atPath.ino === info.ino;
+    };
+    if (!isCheckedFile()) {
+      throw refused();
+    }
+
+    const tooLarge = () => new Error(`File is larger than ${MAX_UPLOAD_FILE_BYTES / MEGABYTE} MB: ${rawPath}`);
+    if (info.size > MAX_UPLOAD_FILE_BYTES) {
+      throw tooLarge();
+    }
+    // Limited again while reading, in case the file grows.
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    for (;;) {
+      const chunk = Buffer.allocUnsafe(64 * 1024);
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (bytesRead === 0) {
+        break;
+      }
+      totalBytes += bytesRead;
+      if (totalBytes > MAX_UPLOAD_FILE_BYTES) {
+        throw tooLarge();
+      }
+      chunks.push(chunk.subarray(0, bytesRead));
+    }
+    if (!isCheckedFile()) {
+      throw refused();
+    }
+
+    return {
+      name: path.basename(realPath),
+      mimeType: mime.lookup(realPath) || 'application/octet-stream',
+      buffer: Buffer.concat(chunks, totalBytes),
+    };
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Checks and reads the files an agent wants to attach to a page's file input:
+ * at most ten absolute paths to regular files of up to 25 MB each, 50 MB in all.
+ */
+async function readUploadFiles(rawPaths: string[]): Promise<UploadFilePayload[]> {
   if (rawPaths.length === 0) {
     throw new Error('Provide at least one file path.');
   }
   if (rawPaths.length > MAX_UPLOAD_FILES) {
     throw new Error(`At most ${MAX_UPLOAD_FILES} files can be uploaded at once.`);
   }
-  return rawPaths.map((rawPath) => {
-    if (!path.isAbsolute(rawPath)) {
-      throw new Error(`File path must be absolute: ${rawPath}`);
+
+  const files: UploadFilePayload[] = [];
+  let totalBytes = 0;
+  for (const rawPath of rawPaths) {
+    const file = await readUploadFile(rawPath);
+    totalBytes += file.buffer.length;
+    if (totalBytes > MAX_UPLOAD_TOTAL_BYTES) {
+      throw new Error(`The files are larger than ${MAX_UPLOAD_TOTAL_BYTES / MEGABYTE} MB together.`);
     }
-    let realPath: string;
-    let stat: fs.Stats;
-    try {
-      realPath = fs.realpathSync(rawPath);
-      stat = fs.statSync(realPath);
-    } catch {
-      throw new Error(`File not found: ${rawPath}`);
-    }
-    if (!stat.isFile()) {
-      throw new Error(`Not a regular file: ${rawPath}`);
-    }
-    if (stat.size > MAX_UPLOAD_FILE_BYTES) {
-      throw new Error(`File is larger than ${MAX_UPLOAD_FILE_BYTES / (1024 * 1024)} MB: ${rawPath}`);
-    }
-    return realPath;
-  });
+    files.push(file);
+  }
+  return files;
 }
 
 function publicSession(session: BrowserUseSession): PublicBrowserUseSession {
@@ -802,8 +933,8 @@ export const browserUseService = {
   },
 
   async agentUploadFiles(sessionId: string, input: { selector?: string; paths: string[] }) {
-    // Validate the files first so bad input fails fast, before taking the session lock.
-    const files = resolveUploadFiles(input.paths);
+    // Check and read the files first so bad input fails fast, before taking the session lock.
+    const files = await readUploadFiles(input.paths);
     return withSessionLock(sessionId, async () => {
       const session = await this.getAgentSession(sessionId);
       const handle = handles.get(sessionId);
@@ -815,7 +946,7 @@ export const browserUseService = {
       await handle.page.locator(selector).first().setInputFiles(files, { timeout: 10_000 });
       session.lastAction = `upload_files:${files.length}`;
       await captureSession(session, handle.page);
-      return { session: publicSession(session), uploaded: files.map((file) => path.basename(file)) };
+      return { session: publicSession(session), uploaded: files.map((file) => file.name) };
     });
   },
 
