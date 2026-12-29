@@ -117,6 +117,9 @@
     "arrowUp": "Arrow Up",
     "arrowDown": "Arrow Down",
     "scrollDown": "Scroll Down",
+    "pasteField": "Press and hold here, then choose Paste",
+    "pasteSend": "Send to the terminal",
+    "pasteClose": "Close",
     "handle": {
       "closePanel": "Close shortcuts panel",
       "openPanel": "Open shortcuts panel"

@@ -1,7 +1,7 @@
 <div align="center">
  <img src="../public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>Cloud CLI (일명 Claude Code UI)</h1>
- <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a>, 용 데스크톱 및 모바일 UI입니다.<br>로컬 또는 원격에서 실행하여 어디서나 활성 프로젝트와 세션을 확인하세요.</p>
+ <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a>, <a href="https://opencode.ai">OpenCode</a> 용 데스크톱 및 모바일 UI입니다.<br>로컬 또는 원격에서 실행하여 어디서나 활성 프로젝트와 세션을 확인하세요.</p>
 </div>
 
 <p align="center">
@@ -38,14 +38,6 @@
 <em>터치 내비게이션이 포함된 반응형 모바일 디자인</em>
 </td>
 </tr>
-<tr>
-<td align="center" colspan="2">
-<h3>CLI 선택</h3>
-<img src="../public/screenshots/cli-selection.png" alt="CLI 선택" width="400">
-<br>
-<em>Claude Code, Cursor CLI 및 Codex 중 선택</em>
-</td>
-</tr>
 </table>
 
 </div>
@@ -66,7 +58,7 @@
 
 ### CloudCLI Cloud (추천)
 
-가장 빠르게 시작하는 방법 — 로컬 설정 없이도 가능합니다. 웹, 모바일 앱, API 또는 선호하는 IDE에서 이용할 수 있는 완전 관리형 컨테이너화된 개발 환경을 제공합니다.
+가장 빠르게 시작하는 방법 — 로컬 설정 없이도 가능합니다. [웹, 모바일 앱, API 또는 선호하는 IDE](https://cloudcli.ai/cross-device)에서 이용할 수 있는 완전 관리형 [컨테이너화된 개발 환경](https://cloudcli.ai/cloud-environments)을 제공합니다.
 
 **[CloudCLI Cloud 시작하기](https://cloudcli.ai)**
 
@@ -105,24 +97,24 @@ Claude Code, Codex를 지원합니다. 자세한 내용은 [샌드박스 문서]
 
 ## 어느 옵션이 적합한가요?
 
-CloudCLI UI는 CloudCLI Cloud를 구동하는 오픈 소스 UI 계층입니다. 로컬 머신에서 직접 셀프 호스트하거나, CloudCLI Cloud(완전 관리형 클라우드 환경, 팀 기능, 심화 통합 제공)를 사용할 수 있습니다.
+CloudCLI UI는 CloudCLI Cloud를 구동하는 [오픈 소스 UI 계층](https://cloudcli.ai/open-source)입니다. 로컬 머신에서 직접 셀프 호스트하거나, CloudCLI Cloud(완전 관리형 클라우드 환경, 팀 기능, 심화 통합 제공)를 사용할 수 있습니다.
 
 | | CloudCLI UI (셀프 호스트) | CloudCLI Cloud |
 |---|---|---|
-| **적합한 대상** | 로컬 에이전트 세션을 위한 전체 UI가 필요한 개발자 | 어디서든 접근 가능한 클라우드에서 에이전트를 운영하고자 하는 팀 및 개발자 |
-| **접근 방법** | `[yourip]:port`를 통해 브라우저 접속 | 브라우저, IDE, REST API, n8n |
+| **적합한 대상** | 로컬 에이전트 세션을 위한 전체 UI가 필요한 개발자 | 어디서든 접근 가능한 클라우드에서 에이전트를 운영하고자 하는 [팀](https://cloudcli.ai/teams) 및 개발자 |
+| **접근 방법** | `[yourip]:port`를 통해 브라우저 접속 | 브라우저, IDE, [REST API, n8n](https://cloudcli.ai/integrations) |
 | **설정** | `npx @cloudcli-ai/cloudcli` | 설정 불필요 |
 | **기기 유지 필요 여부** | 예 (머신 켜둬야 함) | 아니오 |
-| **모바일 접근** | 네트워크 내 브라우저 | 모든 기기 (네이티브 앱 예정) |
+| **모바일 접근** | 네트워크 내 브라우저 | 모든 기기 (Android 앱 제공) |
 | **세션 접근** | `~/.claude`에서 자동 발견 | 클라우드 환경 내 세션 |
-| **지원 에이전트** | Claude Code, Cursor CLI, Codex | Claude Code, Cursor CLI, Codex |
+| **지원 에이전트** | Claude Code, Cursor CLI, Codex, OpenCode | [Claude Code, Cursor CLI, Codex, OpenCode](https://cloudcli.ai/ai-coding-agents) |
 | **파일 탐색기 및 Git** | UI에 통합됨 | UI에 통합됨 |
 | **MCP 구성** | UI에서 관리, 로컬 `~/.claude` 설정과 동기화됨 | UI에서 관리 |
 | **IDE 접근** | 로컬 IDE | 클라우드 환경에 연결된 모든 IDE |
 | **REST API** | 예 | 예 |
 | **n8n 노드** | 아니오 | 예 |
 | **팀 공유** | 아니오 | 예 |
-| **플랫폼 비용** | 무료, 오픈 소스 | 월 €7부터 |
+| **플랫폼 비용** | 무료, 오픈 소스 | [월 €7부터](https://cloudcli.ai/pricing) |
 
 > 둘 다 자체 AI 구독(Claude, Cursor 등)을 그대로 사용합니다 — CloudCLI는 환경만 제공합니다.
 
@@ -130,22 +122,12 @@ CloudCLI UI는 CloudCLI Cloud를 구동하는 오픈 소스 UI 계층입니다. 
 
 ## 보안 및 도구 구성
 
-**🔒 중요 공지**: 모든 Claude Code 도구는 **기본적으로 비활성화**되어 있습니다. 이는 잠재적인 유해 작업이 자동 실행되는 것을 방지하기 위한 조치입니다.
+미리 허용된 도구는 없습니다. 에이전트는 도구를 쓰기 전에 채팅에서 먼저 묻고, 한 번만 허용하거나 **항상 허용**을 선택할 수 있습니다.
 
-### 도구 활성화
-
-1. **도구 설정 열기** - 사이드바의 톱니바퀴 아이콘 클릭
-2. **선택적으로 활성화** - 필요한 도구만 켜기
-3. **설정 적용** - 선호도는 로컬에 저장됨
-
-<div align="center">
-
-![도구 설정 모달](../public/screenshots/tools-modal.png)
-*도구 설정 인터페이스 - 필요한 것만 켜세요*
-
-</div>
-
-**권장 방법**: 기본 도구를 먼저 켜고 필요할 때 추가하세요. 언제든지 조정 가능합니다.
+- **권한 모드**: 메시지 입력창의 메뉴에서 작업 승인 방식을 고릅니다. **기본 모드**(먼저 확인), **편집 허용**, **권한 우회**, **계획 모드**가 있으며, 입력창에서 Tab 키를 누르면 바뀝니다. 선택할 수 있는 모드는 에이전트마다 다릅니다.
+- **허용 및 차단 도구**: 설정 → 에이전트 → 권한에 **허용된 도구**(확인 없이 실행)와 **차단된 도구** 목록이 있으며, `Bash(git log:*)`나 `Bash(rm:*)`처럼 지정합니다. 채팅에서 **항상 허용**을 누르면 해당 도구가 **허용된 도구**에 추가됩니다.
+- **권한 확인 건너뛰기**: 같은 페이지에 있는 스위치로, 모든 도구를 확인 없이 실행합니다. 주의해서 사용하세요.
+- **API로 시작한 실행**(`/api/agent`)은 승인을 기다리지 않습니다. 요청에서 다른 `permissionMode`를 지정하지 않으면 `bypassPermissions`로 실행됩니다.
 
 ---
 
@@ -173,7 +155,7 @@ CloudCLI는 커스텀 탭과 선택적 Node.js 백엔드가 포함된 플러그�
 
 **[Plugin Starter Template →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)** — 이 저장소를 포크하여 플러그인 구축. 프런트엔드 렌더링, 실시간 컨텍스트 업데이트, RPC 통신 예제 포함.
 
-**[플러그인 문서 →](https://cloudcli.ai/docs/plugin-overview)** — 플러그인 API, 매니페스트 포맷, 보안 모델 등을 설명.
+**[플러그인 문서 →](https://cloudcli.ai/docs/plugins/plugin-overview)** — 플러그인 API, 매니페스트 포맷, 보안 모델 등을 설명.
 
 ---
 
@@ -188,7 +170,7 @@ CloudCLI UI와 CloudCLI Cloud는 Claude Code를 확장하며 별도로 존재하
 
 - **모든 세션을 다룬다** — CloudCLI UI는 `~/.claude` 폴더에서 모든 세션을 자동 발견합니다. Remote Control은 단일 활성 세션만 노출합니다.
 - **설정은 그대로** — CloudCLI UI에서 변경한 MCP, 도구 권한, 프로젝트 설정은 Claude Code에 즉시 반영됩니다.
-- **지원 에이전트가 더 많음** — Claude Code, Cursor CLI, Codex 지원.
+- **지원 에이전트가 더 많음** — Claude Code, Cursor CLI, Codex, OpenCode 지원.
 - **전체 UI 제공** — 단일 채팅 창이 아닌 파일 탐색기, Git 통합, MCP 관리 및 셸 터미널 포함.
 - **CloudCLI Cloud는 클라우드에서 실행** — 노트북을 닫아도 에이전트가 실행됩니다. 터미널을 계속 확인할 필요 없음.
 
@@ -204,7 +186,7 @@ CloudCLI UI와 CloudCLI Cloud는 Claude Code를 확장하며 별도로 존재하
 <details>
 <summary>CloudCLI UI를 휴대폰에서 사용할 수 있나요?</summary>
 
-네. 셀프 호스트인 경우 기계에서 서버를 실행하고 네트워크의 아무 브라우저에서 `[yourip]:port`를 열면 됩니다. CloudCLI Cloud는 어떤 기기에서도 열 수 있으며, 네이티브 앱도 준비 중입니다.
+네. 셀프 호스트인 경우 기계에서 서버를 실행하고 네트워크의 아무 브라우저에서 `[yourip]:port`를 열면 됩니다. CloudCLI Cloud는 어떤 기기에서도 열 수 있으며, [Android 앱](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile)도 사용할 수 있습니다. 앱에는 CloudCLI 계정이 필요하며 셀프 호스트 서버에는 연결되지 않습니다.
 
 </details>
 
@@ -236,6 +218,7 @@ GNU General Public License v3.0 - 자세한 내용은 [LICENSE](../LICENSE) 파�
 - **[Claude Code](https://docs.anthropic.com/en/docs/claude-code)** - Anthropic 공식 CLI
 - **[Cursor CLI](https://docs.cursor.com/en/cli/overview)** - Cursor 공식 CLI
 - **[Codex](https://developers.openai.com/codex)** - OpenAI Codex
+- **[OpenCode](https://opencode.ai)** - 오픈소스 코딩 에이전트
 - **[React](https://react.dev/)** - 사용자 인터페이스 라이브러리
 - **[Vite](https://vitejs.dev/)** - 빠른 빌드 도구 및 개발 서버
 - **[Tailwind CSS](https://tailwindcss.com/)** - 유틸리티 우선 CSS 프레임워크
