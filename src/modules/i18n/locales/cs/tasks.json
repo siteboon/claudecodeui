@@ -43,7 +43,8 @@
     "willStart": "Inicializace nástroje TaskMaster se spustí automaticky",
     "completed": "Nastavení nástroje TaskMaster je dokončeno. Nyní můžete toto okno zavřít.",
     "closeButton": "Zavřít",
-    "closeContinueButton": "Zavřít a pokračovat"
+    "closeContinueButton": "Zavřít a pokračovat",
+    "statusUnavailable": "Instalaci TaskMasteru se nepodařilo zkontrolovat. Načtěte stránku znovu a zkuste to znovu."
   },
   "helpGuide": {
     "title": "Jak začít s nástrojem TaskMaster",

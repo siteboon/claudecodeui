@@ -43,7 +43,8 @@
     "willStart": "La inicialización de TaskMaster comenzará automáticamente",
     "completed": "¡Configuración de TaskMaster completada! Ya puedes cerrar esta ventana.",
     "closeButton": "Cerrar",
-    "closeContinueButton": "Cerrar y continuar"
+    "closeContinueButton": "Cerrar y continuar",
+    "statusUnavailable": "No se pudo comprobar la instalación de TaskMaster. Recarga la página para intentarlo de nuevo."
   },
   "helpGuide": {
     "title": "Primeros pasos con TaskMaster",

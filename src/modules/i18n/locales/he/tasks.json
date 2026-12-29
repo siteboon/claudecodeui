@@ -43,7 +43,8 @@
     "willStart": "האתחול של TaskMaster יתחיל אוטומטית",
     "completed": "הגדרת TaskMaster הושלמה! אפשר לסגור את החלון.",
     "closeButton": "סגירה",
-    "closeContinueButton": "סגירה והמשך"
+    "closeContinueButton": "סגירה והמשך",
+    "statusUnavailable": "לא ניתן היה לבדוק את התקנת TaskMaster. יש לטעון מחדש את הדף כדי לנסות שוב."
   },
   "helpGuide": {
     "title": "תחילת עבודה עם TaskMaster",
