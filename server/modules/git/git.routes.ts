@@ -342,7 +342,13 @@ router.get('/status', async (req, res) => {
     const branch = await getCurrentBranchName(projectPath);
     const hasCommits = await repositoryHasCommits(projectPath);
 
-    const { stdout: statusOutput } = await spawnAsync('git', ['status', '--porcelain=v1', '-z'], { cwd: projectPath });
+    // Without `--untracked-files=all` git reports a new folder as one `folder/`
+    // entry, hiding the files inside it from the Changes list.
+    const { stdout: statusOutput } = await spawnAsync(
+      'git',
+      ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
+      { cwd: projectPath },
+    );
     const { modified, added, deleted, untracked, staged } = parseGitStatusOutput(statusOutput);
 
     res.json({

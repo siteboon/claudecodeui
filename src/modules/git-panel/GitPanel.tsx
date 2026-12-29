@@ -62,6 +62,7 @@ export default function GitPanel({
     operationError,
     clearOperationError,
     refreshAll,
+    loadFileDiff,
     switchBranch,
     createBranch,
     deleteBranch,
@@ -180,6 +181,7 @@ export default function GitPanel({
               isCreatingInitialCommit={isCreatingInitialCommit}
               onWrapTextChange={setWrapText}
               onCreateInitialCommit={createInitialCommit}
+              onLoadFileDiff={loadFileDiff}
               onOpenFile={openFile}
               onDiscardFile={discardChanges}
               onDeleteFile={deleteUntrackedFile}

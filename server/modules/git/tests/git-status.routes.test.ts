@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import fs from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { promisify } from 'node:util';
+
+import spawn from 'cross-spawn';
+import express from 'express';
+
+import { createGitRouter } from '@/modules/git/git.routes.js';
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * Runs against a real repository because the behaviour under test is git's own:
+ * by default `git status` reports a new folder as one `folder/` entry.
+ */
+async function withGitApi(
+  run: (context: { projectPath: string; baseUrl: string }) => Promise<void>,
+): Promise<void> {
+  const projectPath = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'git-status-routes-')));
+  const unexpectedProvider = async (): Promise<never> => { throw new Error('unexpected provider call'); };
+  const app = express();
+  app.use(express.json());
+  app.use('/api/git', createGitRouter({
+    fileSystem: fs,
+    spawnProcess: spawn,
+    resolveProjectPathById: () => projectPath,
+    queryClaude: unexpectedProvider,
+    queryCursor: unexpectedProvider,
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  try {
+    await execFileAsync('git', ['init', '--quiet'], { cwd: projectPath });
+    const { port } = server.address() as AddressInfo;
+    await run({ projectPath, baseUrl: `http://127.0.0.1:${port}/api/git` });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await fs.rm(projectPath, { recursive: true, force: true });
+  }
+}
+
+test('status lists each file inside a new folder and leaves ignored files out', async () => {
+  await withGitApi(async ({ projectPath, baseUrl }) => {
+    await fs.mkdir(path.join(projectPath, 'scripts/nested'), { recursive: true });
+    await fs.writeFile(path.join(projectPath, '.gitignore'), '*.log\n');
+    await fs.writeFile(path.join(projectPath, 'scripts/one.mjs'), 'one\n');
+    await fs.writeFile(path.join(projectPath, 'scripts/nested/two file.mjs'), 'two\n');
+    await fs.writeFile(path.join(projectPath, 'scripts/debug.log'), 'ignored\n');
+
+    const response = await fetch(`${baseUrl}/status?project=project-1`);
+    const body = await response.json() as { untracked: string[] };
+
+    assert.deepEqual([...body.untracked].sort(), [
+      '.gitignore',
+      'scripts/nested/two file.mjs',
+      'scripts/one.mjs',
+    ]);
+  });
+});
+
+test('a file listed from a new folder can be diffed, staged and deleted on its own', async () => {
+  await withGitApi(async ({ projectPath, baseUrl }) => {
+    await fs.mkdir(path.join(projectPath, 'scripts'));
+    await fs.writeFile(path.join(projectPath, 'scripts/one.mjs'), 'one\n');
+    await fs.writeFile(path.join(projectPath, 'scripts/two.mjs'), 'two\n');
+    await fs.writeFile(path.join(projectPath, 'scripts/three.mjs'), 'three\n');
+    const post = (endpoint: string, payload: object) => fetch(`${baseUrl}/${endpoint}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ project: 'project-1', ...payload }),
+    });
+
+    const diffResponse = await fetch(`${baseUrl}/diff?project=project-1&file=${encodeURIComponent('scripts/one.mjs')}`);
+    const { diff } = await diffResponse.json() as { diff: string };
+    assert.match(diff, /^\+one$/m);
+
+    assert.equal((await post('stage', { files: ['scripts/one.mjs'] })).status, 200);
+    assert.equal((await post('delete-untracked', { file: 'scripts/two.mjs' })).status, 200);
+
+    const statusResponse = await fetch(`${baseUrl}/status?project=project-1`);
+    const status = await statusResponse.json() as { staged: string[]; untracked: string[] };
+    assert.deepEqual(status.staged, ['scripts/one.mjs']);
+    assert.deepEqual(status.untracked, ['scripts/three.mjs']);
+  });
+});

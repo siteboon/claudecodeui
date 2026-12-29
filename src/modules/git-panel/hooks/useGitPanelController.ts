@@ -39,6 +39,8 @@ type GitPanelController = {
   operationError: string | null;
   clearOperationError: () => void;
   refreshAll: () => void;
+  /** Loads one file's diff into `gitDiff`; status refreshes then keep it current. */
+  loadFileDiff: (filePath: string) => Promise<void>;
   switchBranch: (branchName: string) => Promise<boolean>;
   createBranch: (branchName: string) => Promise<boolean>;
   deleteBranch: (branchName: string, force?: boolean) => Promise<boolean>;
@@ -134,9 +136,18 @@ export function useGitPanelController({
   // Tracks the DB projectId so async requests can detect stale responses when
   // the user switches projects mid-flight.
   const selectedProjectIdRef = useRef<string | null>(selectedProject?.projectId ?? null);
+  // Files whose diff the user opened, so a status refresh reloads those instead
+  // of requesting one diff per changed file.
+  const openedDiffPathsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    selectedProjectIdRef.current = selectedProject?.projectId ?? null;
+    const projectId = selectedProject?.projectId ?? null;
+    // Compared by id: the project object is also replaced when the sidebar
+    // re-syncs, and rows opened in the same project stay open through that.
+    if (selectedProjectIdRef.current !== projectId) {
+      openedDiffPathsRef.current.clear();
+    }
+    selectedProjectIdRef.current = projectId;
   }, [selectedProject]);
 
   const provider = useSelectedProvider();
@@ -178,6 +189,14 @@ export function useGitPanelController({
     [selectedProject],
   );
 
+  const loadFileDiff = useCallback(
+    (filePath: string) => {
+      openedDiffPathsRef.current.add(filePath);
+      return fetchFileDiff(filePath);
+    },
+    [fetchFileDiff],
+  );
+
   const fetchGitStatus = useCallback(async (signal?: AbortSignal) => {
     if (!selectedProject) {
       return;
@@ -215,10 +234,11 @@ export function useGitPanelController({
       setGitStatus(data);
       setCurrentBranch(data.branch || DEFAULT_BRANCH);
 
-      const changedFiles = getAllChangedFiles(data);
-      changedFiles.forEach((filePath) => {
-        void fetchFileDiff(filePath, signal);
-      });
+      getAllChangedFiles(data)
+        .filter((filePath) => openedDiffPathsRef.current.has(filePath))
+        .forEach((filePath) => {
+          void fetchFileDiff(filePath, signal);
+        });
     } catch (error) {
       if (signal?.aborted || isAbortError(error)) {
         return;
@@ -832,6 +852,7 @@ export function useGitPanelController({
     operationError,
     clearOperationError,
     refreshAll,
+    loadFileDiff,
     switchBranch,
     createBranch,
     deleteBranch,
