@@ -65,6 +65,9 @@ export function useShellConnection({
   const connectingRef = useRef(false);
   const forceRestartOnInitRef = useRef(false);
   const suppressAutoConnectRef = useRef(false);
+  // Set once this terminal asked for its process, until it is disconnected on
+  // purpose: a connection opened in between replaces one that was lost.
+  const hasAttachedRef = useRef(false);
 
   const handleProcessCompletion = useCallback(
     (output: string) => {
@@ -164,6 +167,8 @@ export function useShellConnection({
             currentFitAddon.fit();
             const forceRestart = forceRestartOnInitRef.current;
             forceRestartOnInitRef.current = false;
+            const isReconnect = hasAttachedRef.current;
+            hasAttachedRef.current = true;
 
             sendSocketMessage(socket, {
               type: 'init',
@@ -176,6 +181,7 @@ export function useShellConnection({
               initialCommand: initialCommandRef.current,
               isPlainShell: isPlainShellRef.current,
               forceRestart,
+              isReconnect,
               // Launch-time flag: bypass mode can only join the CLI's
               // shift+tab cycle when claude starts with it.
               bypassPermissions: bypassPermissionsRef.current,
@@ -251,6 +257,7 @@ export function useShellConnection({
     setClaudeLaunchColorScheme(null);
     connectingRef.current = false;
     forceRestartOnInitRef.current = false;
+    hasAttachedRef.current = false;
   }, [clearTerminalScreen, closeSocket]);
 
   useEffect(() => {

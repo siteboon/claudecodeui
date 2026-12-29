@@ -20,6 +20,7 @@ type ShellIncomingMessage = {
   initialCommand?: string;
   isPlainShell?: boolean;
   forceRestart?: boolean;
+  isReconnect?: boolean;
   bypassPermissions?: boolean;
   colorScheme?: string;
 };
@@ -607,6 +608,7 @@ export function handleShellConnection(
         const provider = readString(data.provider, 'claude');
         const initialCommand = readString(data.initialCommand);
         const forceRestart = readBoolean(data.forceRestart);
+        const isReconnect = readBoolean(data.isReconnect);
         const colorScheme = readColorScheme(data.colorScheme);
         const isPlainShell =
           readBoolean(data.isPlainShell) ||
@@ -628,7 +630,11 @@ export function handleShellConnection(
             : '';
         ptySessionKey = `${projectPath}_${sessionId ?? 'default'}${commandSuffix}`;
 
-        if (isLoginCommand || forceRestart) {
+        // Opening a sign-in starts it afresh, but a terminal that lost its
+        // connection meanwhile (a phone does, when the user switches to the
+        // browser to approve) gets the one it was showing back.
+        const startsAfresh = forceRestart || (isLoginCommand && !isReconnect);
+        if (startsAfresh) {
           const oldSession = ptySessionsMap.get(ptySessionKey);
           if (oldSession) {
             if (oldSession.timeoutId) {
@@ -639,8 +645,7 @@ export function handleShellConnection(
           }
         }
 
-        const existingSession =
-          isLoginCommand || forceRestart ? null : ptySessionsMap.get(ptySessionKey);
+        const existingSession = startsAfresh ? null : ptySessionsMap.get(ptySessionKey);
         if (existingSession) {
           shellProcess = existingSession.pty;
           if (existingSession.timeoutId) {

@@ -12,6 +12,9 @@ type ShellInitMessage = {
   initialCommand: string | null | undefined;
   isPlainShell: boolean;
   forceRestart?: boolean;
+  // This terminal was already attached and lost its connection, so a sign-in it
+  // was showing is resumed instead of started again.
+  isReconnect?: boolean;
   bypassPermissions?: boolean;
   // The app theme at launch, so the server can start a CLI in the colour scheme
   // the terminal is painted in.

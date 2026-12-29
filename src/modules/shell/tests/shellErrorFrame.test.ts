@@ -16,6 +16,7 @@ vi.mock('@/modules/shell/utils/socket', async (importOriginal) => ({
 }));
 
 class FakeSocket {
+  static readonly OPEN = 1;
   static last: FakeSocket | null = null;
 
   readyState = 1;
@@ -133,5 +134,39 @@ describe('shell socket error frames', () => {
     });
 
     expect(write).toHaveBeenCalledWith('hello');
+  });
+});
+
+describe('shell reconnects', () => {
+  beforeEach(() => {
+    FakeSocket.last = null;
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('says so after a lost connection, but not after a disconnect on purpose', () => {
+    const { view, socket } = renderConnection();
+    const readInit = () => {
+      act(() => { vi.runAllTimers(); });
+      return JSON.parse(FakeSocket.last!.sent[0]) as Record<string, unknown>;
+    };
+    const reconnect = () => {
+      act(() => { view.result.current.connectToShell(); });
+      act(() => { FakeSocket.last?.onopen?.(); });
+    };
+    expect(readInit().isReconnect).toBe(false);
+
+    act(() => { socket.onclose?.(); });
+    reconnect();
+    expect(readInit().isReconnect).toBe(true);
+
+    act(() => { view.result.current.disconnectFromShell(); });
+    reconnect();
+    expect(readInit().isReconnect).toBe(false);
   });
 });

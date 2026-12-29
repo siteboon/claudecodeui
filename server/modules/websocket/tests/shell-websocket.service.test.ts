@@ -87,6 +87,50 @@ test('a stale socket close cannot detach the socket that replaced it', () => {
   pty.emitExit();
 });
 
+test('a sign-in survives a lost connection, and is started again when reopened', () => {
+  const ptys: ReturnType<typeof createFakePty>[] = [];
+  const dependencies = {
+    resolveProviderSessionId: () => null,
+    spawnPty: () => {
+      const pty = createFakePty();
+      ptys.push(pty);
+      return pty as never;
+    },
+  };
+  const sessionId = `login-${Date.now()}`;
+  const connect = (isReconnect: boolean) => {
+    const socket = createFakeSocket();
+    handleShellConnection(socket as never, dependencies);
+    socket.emit('message', JSON.stringify({
+      type: 'init',
+      projectPath: process.cwd(),
+      sessionId,
+      hasSession: false,
+      provider: 'plain-shell',
+      isPlainShell: true,
+      initialCommand: 'claude auth login',
+      isReconnect,
+    }));
+    return socket;
+  };
+
+  const first = connect(false);
+  ptys[0].emitData('Paste code here');
+  first.emit('close');
+
+  const reconnected = connect(true);
+  assert.equal(ptys.length, 1);
+  assert.equal(ptys[0].killed, false);
+  assert.ok(reconnected.frames.some((frame) => frame.includes('Paste code here')));
+
+  reconnected.emit('close');
+  connect(false);
+  assert.equal(ptys.length, 2);
+  assert.equal(ptys[0].killed, true);
+
+  ptys[1].emitExit();
+});
+
 test('shell output detects and normalizes a wrapped authentication URL', () => {
   const pty = createFakePty();
   const socket = createFakeSocket();
