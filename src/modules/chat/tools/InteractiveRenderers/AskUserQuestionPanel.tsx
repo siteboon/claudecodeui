@@ -356,7 +356,10 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
                     value={otherTexts.get(currentStep) || ''}
                     onChange={(e) => setOtherText(currentStep, e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
+                      // An Enter that only confirms an IME candidate (ja/ko/zh) is not an
+                      // answer. Safari reports isComposing as false on that keydown, so
+                      // keyCode 229 is checked too.
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                         e.preventDefault();
                         if (isLast) handleSubmit();
                         else setCurrentStep(s => s + 1);
