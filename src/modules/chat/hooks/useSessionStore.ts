@@ -261,6 +261,34 @@ function isAssistantTextEchoedInSameTurnOnServer(
 }
 
 /**
+ * A failed turn is reported live and, once the provider has recorded it, by the
+ * transcript as well, under another id. The live row gives way to the stored
+ * one of the same turn; an identical error from an earlier turn does not count.
+ */
+function isErrorEchoedInSameTurnOnServer(
+  message: NormalizedMessage,
+  serverMessages: NormalizedMessage[],
+  realtimeMessages: NormalizedMessage[],
+): boolean {
+  const errorText = (message.content || '').trim();
+  if (!errorText) {
+    return false;
+  }
+
+  const turnOrdinal = getUserTurnOrdinalBefore(message, serverMessages, realtimeMessages);
+  const turnRange = findServerTurnRangeByOrdinal(serverMessages, turnOrdinal);
+  if (!turnRange) {
+    return false;
+  }
+
+  return serverMessages
+    .slice(turnRange.start + 1, turnRange.end)
+    .some((serverMessage) =>
+      serverMessage.kind === 'error' && (serverMessage.content || '').trim() === errorText,
+    );
+}
+
+/**
  * After `finalizeStreaming`, the client holds a synthetic assistant `text` row
  * while the sessions API soon returns the same reply with a different id.
  * Those sit back-to-back in merged order and look like duplicate bubbles until
@@ -343,6 +371,12 @@ function pruneRealtimeSupersededByServer(
 
     if (message.kind === 'text' && message.role === 'user') {
       return true;
+    }
+
+    if (message.kind === 'error') {
+      // Counted without the prompt's own optimistic echo, which the transcript
+      // has replaced by now and would otherwise count as a turn of its own.
+      return !isErrorEchoedInSameTurnOnServer(message, serverMessages, reconciledRealtimeMessages);
     }
 
     if (message.kind === 'tool_use' && message.toolId) {
