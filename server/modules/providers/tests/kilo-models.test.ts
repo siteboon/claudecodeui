@@ -6,6 +6,8 @@ import test from 'node:test';
 
 import Database from 'better-sqlite3';
 
+import { closeConnection, initializeDatabase } from '@/modules/database/index.js';
+
 import {
   KiloProviderModels,
   type KiloListModel,
@@ -24,6 +26,7 @@ const KILO_ENV_KEYS = [
   'KILO_CONFIG_DIR',
   'XDG_CACHE_HOME',
   'XDG_DATA_HOME',
+  'XDG_CONFIG_HOME',
 ];
 
 const fakeModel = (value: string, label = value): KiloListModel => ({
@@ -60,6 +63,30 @@ const withIsolatedHome = async (
       }
     }
     await rm(homeDir, { recursive: true, force: true });
+  }
+};
+
+
+/** Boots a throwaway CloudCLI database, so `sessionsDb` reads land in a real
+ * `sessions` table on machines where the app database was never created. */
+const withAppDatabase = async (runTest: () => Promise<void>): Promise<void> => {
+  const previousDatabasePath = process.env.DATABASE_PATH;
+  const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'kilo-models-db-'));
+  const databasePath = path.join(tempDirectory, 'auth.db');
+
+  closeConnection();
+  process.env.DATABASE_PATH = databasePath;
+  try {
+    await initializeDatabase();
+    await runTest();
+  } finally {
+    closeConnection();
+    if (previousDatabasePath === undefined) {
+      delete process.env.DATABASE_PATH;
+    } else {
+      process.env.DATABASE_PATH = previousDatabasePath;
+    }
+    await rm(tempDirectory, { recursive: true, force: true });
   }
 };
 
@@ -183,19 +210,23 @@ test('a v1 provider config entry connects that provider', async () => {
 });
 
 test('the active model resolves from the kilo.db session row', async () => {
+  await withAppDatabase(async () => {
   await withIsolatedHome(async (homeDir) => {
     await seedKiloSessionModel(homeDir, 'kilo-ses-1', { id: 'kilo-auto/free', providerID: 'kilo' });
     const provider = getModel([fakeModel('kilo/kilo-auto/free', 'Auto Free')]);
     const active = await provider.getCurrentActiveModel('kilo-ses-1');
     assert.equal(active.model, 'kilo/kilo-auto/free');
   });
+  });
 });
 
 test('a session without a stored model falls back to the connected default', async () => {
+  await withAppDatabase(async () => {
   await withIsolatedHome(async (homeDir) => {
     await seedKiloSessionModel(homeDir, 'kilo-ses-2', null);
     const provider = getModel([fakeModel('kilo/kilo-auto/free', 'Auto Free')]);
     const active = await provider.getCurrentActiveModel('kilo-ses-2');
     assert.equal(active.model, 'kilo/kilo-auto/free');
+  });
   });
 });

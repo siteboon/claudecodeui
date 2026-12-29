@@ -13,9 +13,26 @@ import { appendImagesInputTag } from '@/shared/image-attachments.js';
 
 const patchHomeDir = (nextHomeDir: string) => {
   const original = os.homedir;
+  // Kilo prefers XDG_DATA_HOME for its database and XDG_CONFIG_HOME for its
+  // config: leave them inherited and the fixtures would read an unrelated
+  // installation's rows instead of the seeded ones.
+  const previousXdgDataHome = process.env.XDG_DATA_HOME;
+  const previousXdgConfigHome = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_DATA_HOME = path.join(nextHomeDir, '.local', 'share');
+  process.env.XDG_CONFIG_HOME = path.join(nextHomeDir, '.config');
   (os as any).homedir = () => nextHomeDir;
   return () => {
     (os as any).homedir = original;
+    if (previousXdgDataHome === undefined) {
+      delete process.env.XDG_DATA_HOME;
+    } else {
+      process.env.XDG_DATA_HOME = previousXdgDataHome;
+    }
+    if (previousXdgConfigHome === undefined) {
+      delete process.env.XDG_CONFIG_HOME;
+    } else {
+      process.env.XDG_CONFIG_HOME = previousXdgConfigHome;
+    }
   };
 };
 

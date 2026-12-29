@@ -130,6 +130,10 @@ const KILO_ENV_PROVIDER_IDS: Record<string, string> = {
   ANTHROPIC_API_KEY: 'anthropic',
   OPENAI_API_KEY: 'openai',
   GOOGLE_API_KEY: 'google',
+  // Kilo's CLI documents these too (the auth provider counts them), and a
+  // missing entry here would filter that provider's cached models out.
+  GROQ_API_KEY: 'groq',
+  OPENROUTER_API_KEY: 'openrouter',
 };
 
 /** How long a models-cache listing is served before it is read again. */

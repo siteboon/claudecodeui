@@ -37,6 +37,12 @@ async function withKiloDatabase(
 ): Promise<void> {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'kilo-history-pages-'));
   const originalHomedir = os.homedir;
+  // Same isolation as the XDG comment above: an inherited XDG_DATA_HOME
+  // would point the provider at a different database than the seeded one.
+  const previousXdgDataHome = process.env.XDG_DATA_HOME;
+  const previousXdgConfigHome = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_DATA_HOME = path.join(homeDir, '.local', 'share');
+  process.env.XDG_CONFIG_HOME = path.join(homeDir, '.config');
   (os as any).homedir = () => homeDir;
 
   try {
@@ -54,6 +60,16 @@ async function withKiloDatabase(
     await runTest(new KiloSessionsProvider(), dbPath);
   } finally {
     (os as any).homedir = originalHomedir;
+    if (previousXdgDataHome === undefined) {
+      delete process.env.XDG_DATA_HOME;
+    } else {
+      process.env.XDG_DATA_HOME = previousXdgDataHome;
+    }
+    if (previousXdgConfigHome === undefined) {
+      delete process.env.XDG_CONFIG_HOME;
+    } else {
+      process.env.XDG_CONFIG_HOME = previousXdgConfigHome;
+    }
     await rm(homeDir, { recursive: true, force: true });
   }
 }

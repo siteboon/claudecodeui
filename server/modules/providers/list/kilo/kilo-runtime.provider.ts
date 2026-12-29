@@ -130,6 +130,8 @@ const OWNER_PID_ENV = 'CLOUDCLI_KILO_OWNER_PID';
 
 /** How long stopping a turn waits for Kilo's session abort before stopping the server anyway. */
 const SESSION_ABORT_TIMEOUT_MS = 5_000;
+/** Budget for a side question's fork cleanup, so dismissal always reaches server.close(). */
+const SIDE_QUESTION_CLEANUP_TIMEOUT_MS = SESSION_ABORT_TIMEOUT_MS;
 
 const readTimeoutFromEnv = (name: string, fallback: number): number => {
   const parsed = Number.parseInt(process.env[name] ?? '', 10);
@@ -756,6 +758,17 @@ async function startKiloServer(
     childEnv.KILO_PERMISSION = undefined;
   }
 
+  const cli = resolveKiloCli();
+  const pathEnvKey = findPathEnvKey(process.env);
+  const previousPath = cli ? process.env[pathEnvKey] : undefined;
+  // The shim (needed only when the configured executable is not itself
+  // `kilo`) is created before any environment mutation: a failure here
+  // leaves the caller's environment untouched, and no await sits between the
+  // password write below and the SDK spawn that reads it — concurrent starts
+  // cannot exchange passwords while this one is preparing its shim.
+  const shimDir = cli ? await makeKiloShimDir(cli.command) : null;
+  const pathDir = shimDir ?? cli?.binDir ?? null;
+
   const previousEnv = new Map<string, string | undefined>();
   for (const [name, value] of Object.entries(childEnv)) {
     previousEnv.set(name, process.env[name]);
@@ -766,11 +779,6 @@ async function startKiloServer(
     }
   }
 
-  const cli = resolveKiloCli();
-  const pathEnvKey = findPathEnvKey(process.env);
-  const previousPath = cli ? process.env[pathEnvKey] : undefined;
-  const shimDir = cli ? await makeKiloShimDir(cli.command) : null;
-  const pathDir = shimDir ?? cli?.binDir ?? null;
   if (pathDir) {
     const rest = (previousPath ?? '').split(path.delimiter).filter((entry) => entry && entry !== pathDir);
     process.env[pathEnvKey] = [pathDir, ...rest].join(path.delimiter);
@@ -786,7 +794,7 @@ async function startKiloServer(
       config: options.config ?? readInlineConfig(),
     });
   } finally {
-    if (cli) {
+    if (pathDir) {
       if (previousPath === undefined) {
         delete process.env[pathEnvKey];
       } else {
@@ -1853,7 +1861,11 @@ async function askKiloSideQuestion(
     signal.removeEventListener('abort', stopStart);
     loopAbort.abort();
     if (forkId) {
-      await client?.session.delete({ sessionID: forkId }).catch(() => undefined);
+      // A stalled delete must not keep the private server from stopping:
+      // dismissal already released its caller, so the cleanup runs on a
+      // short budget and the fork row is left behind instead.
+      const deleteCall = client?.session.delete({ sessionID: forkId }).then(() => undefined).catch(() => undefined) ?? Promise.resolve();
+      await withTimeout(deleteCall, SIDE_QUESTION_CLEANUP_TIMEOUT_MS, 'The Kilo fork cleanup did not finish in time.').catch(() => undefined);
       kiloSideQuestionForks.delete(forkId);
     }
     kiloSideQuestionForks.clearPending(pendingToken);

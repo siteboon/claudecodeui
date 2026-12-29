@@ -229,7 +229,7 @@ const SHELL_COMMAND_SEPARATOR = /(;|\|\||&&)/;
 function rewriteKiloCommandWords(command: string, kilo: string): string {
   return command
     .split(SHELL_COMMAND_SEPARATOR)
-    .map((part, index) => (index % 2 === 1 ? part : part.replace(/^(\s*)kilo(?=\s|$)/, `$1${kilo}`)))
+    .map((part, index) => (index % 2 === 1 ? part : part.replace(/^(\s*)kilo(?=\s|$)/, (_match, whitespace) => `${whitespace}${kilo}`)))
     .join('');
 }
 
@@ -321,7 +321,7 @@ function buildShellCommand(
     if (initialCommand && /^\s*kilo(?=\s|$)/.test(initialCommand)) {
       // The login modal sends `kilo auth login` as the initial command: point
       // its leading bare `kilo` at the resolved install.
-      return otherProgram(initialCommand.replace(/^(\s*)kilo(?=\s|$)/, kilo));
+      return otherProgram(initialCommand.replace(/^(\s*)kilo(?=\s|$)/, (_match, whitespace) => `${whitespace}${kilo}`));
     }
     return otherProgram(initialCommand || kilo);
   }
