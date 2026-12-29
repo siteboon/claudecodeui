@@ -1,17 +1,30 @@
 import { createRequire } from 'node:module';
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 
 import { WebSocket } from 'ws';
 import spawn from 'cross-spawn';
 
 import { providerMcpService } from '@/modules/providers/index.js';
-import { getModuleDirectory } from '@/shared/utils.js';
+import { getModuleDirectory, IS_PLATFORM } from '@/shared/utils.js';
 
+import { getBrowserUseRuntime } from './browser-use-runtime.js';
+import {
+  describePlaywrightMismatch,
+  forgetCoBrowseBrowserLookup,
+  getAdminCommandPrefix,
+  getCoBrowseBrowserExecutable,
+  getPlaywrightPackageToInstall,
+  installCoBrowseRuntime,
+  isNoVncInstalled,
+  isPlaywrightTooNewForCoBrowse,
+  listMissingViewerParts,
+  NOVNC_ROOT,
+  resolveWebsockifyBin,
+  resolveX11vncBin,
+} from './browser-use.cobrowse-runtime.js';
 import {
   getOrCreateMcpToken,
   getProfilePath,
@@ -34,15 +47,35 @@ import { getViewerUrl, handleViewerWebSocket, VIEWER_TOKEN_TTL_MS } from './brow
 
 const require = createRequire(import.meta.url);
 const __dirname = getModuleDirectory(import.meta.url);
-const IS_PLATFORM = process.env.VITE_IS_PLATFORM === 'true';
 const MAX_SESSIONS_PER_OWNER = Number.parseInt(process.env.CLOUDCLI_BROWSER_USE_MAX_SESSIONS_PER_OWNER || '3', 10);
 const SESSION_TTL_MS = Number.parseInt(process.env.CLOUDCLI_BROWSER_USE_SESSION_TTL_MS || String(30 * 60 * 1000), 10);
 
 const sessions = new Map<string, BrowserUseSession>();
 const handles = new Map<string, RuntimeHandle>();
 const viewerTokens = new Map<string, { token: string; expiresAt: number }>();
+
+const sessionLocks = new Map<string, Promise<unknown>>();
+
+/**
+ * Runs page actions for one session one at a time. Agent and panel actions share the same
+ * page, so without this a Tab from the agent could move focus while the user's text is
+ * being typed, and an older screenshot could overwrite a newer one.
+ */
+function withSessionLock<T>(sessionId: string, action: () => Promise<T>): Promise<T> {
+  const previous = sessionLocks.get(sessionId) ?? Promise.resolve();
+  const run = previous.then(action, action);
+  const tail = run.catch(() => undefined);
+  sessionLocks.set(sessionId, tail);
+  void tail.then(() => {
+    if (sessionLocks.get(sessionId) === tail) sessionLocks.delete(sessionId);
+  });
+  return run;
+}
 let installPromise: Promise<{ success: boolean; message: string }> | null = null;
 let lastInstallMessage: string | null = null;
+// What stopped the last install, until the next one starts. It names the exact next step
+// (for example the one command an administrator has to run), so the status shows it first.
+let lastInstallFailure: string | null = null;
 let runtimeProbeCache: { value: RuntimeProbe; updatedAt: number } | null = null;
 
 const AGENT_OWNER_ID = 'agent';
@@ -51,68 +84,30 @@ const LEGACY_MCP_SERVER_NAMES = ['cloudcli-browser-use'];
 const RUNTIME_READINESS_CACHE_TTL_MS = 30_000;
 const VISIBLE_BROWSER_ENABLED = process.env.CLOUDCLI_BROWSER_USE_VISIBLE !== 'false';
 // The noVNC viewer pipeline (Xvfb + x11vnc + websockify) only exists on Linux.
-// On other platforms visible Camoufox sessions open a normal window on the host desktop.
+// On other platforms visible co-browse sessions open a normal window on the host desktop.
 const VNC_VIEWER_SUPPORTED = process.platform === 'linux';
-const RUNTIME_ROOT = process.env.CLOUDCLI_BROWSER_USE_RUNTIME_ROOT || '/opt/claudecodeui/.runtime-browser';
-const NOVNC_ROOT = process.env.CLOUDCLI_BROWSER_USE_NOVNC_ROOT || path.join(RUNTIME_ROOT, 'novnc');
-const X11VNC_BIN = process.env.CLOUDCLI_BROWSER_USE_X11VNC_BIN || path.join(RUNTIME_ROOT, 'rootfs/usr/bin/x11vnc');
-const X11VNC_LIB_DIR = process.env.CLOUDCLI_BROWSER_USE_X11VNC_LIB_DIR || path.join(RUNTIME_ROOT, 'rootfs/usr/lib/x86_64-linux-gnu');
-const X11VNC_EXTRA_LIB_DIR = process.env.CLOUDCLI_BROWSER_USE_X11VNC_EXTRA_LIB_DIR || path.join(RUNTIME_ROOT, 'rootfs/lib/x86_64-linux-gnu');
 const LOG_RUNTIME_PROCESS_OUTPUT = process.env.CLOUDCLI_BROWSER_USE_RUNTIME_LOGS === 'true';
 const RUNTIME_PROCESS_SHUTDOWN_TIMEOUT_MS = 1_500;
-// Camoufox 135 is compatible with Playwright 1.51's Firefox protocol.
-// Later Playwright versions crash when Camoufox emits certain WebSocket events.
-const PLAYWRIGHT_RUNTIME_PACKAGE = 'playwright@1.51.1';
 
-function getRuntime(): 'cloud' | 'local' {
-  return IS_PLATFORM ? 'cloud' : 'local';
+/**
+ * Hosted images name two library folders for x11vnc and the browser. Elsewhere the programs
+ * come from the system's own packages and need nothing extra.
+ */
+function getViewerLibraryEnv(): NodeJS.ProcessEnv {
+  const libraryPath = [
+    process.env.CLOUDCLI_BROWSER_USE_X11VNC_LIB_DIR,
+    process.env.CLOUDCLI_BROWSER_USE_X11VNC_EXTRA_LIB_DIR,
+    process.env.LD_LIBRARY_PATH,
+  ].filter(Boolean).join(':');
+  return libraryPath ? { LD_LIBRARY_PATH: libraryPath } : {};
 }
 
-const CAMOUFOX_CLI_CANDIDATES = [
-  path.join(os.homedir(), '.local/bin/camoufox'),
-  // PATH lookup covers pipx on Linux/macOS and the pip Scripts dir on Windows.
-  'camoufox',
-];
-const CAMOUFOX_BINARY_CANDIDATES = process.platform === 'win32'
-  ? ['camoufox.exe', 'camoufox']
-  : process.platform === 'darwin'
-    ? ['Camoufox.app/Contents/MacOS/camoufox', 'camoufox']
-    : ['camoufox'];
-
-function findCamoufoxBinary(installPath: string): string | null {
-  if (!fs.statSync(installPath).isDirectory()) {
-    return fs.existsSync(installPath) ? installPath : null;
+function getPlaywrightVersion(): string | null {
+  try {
+    return require('playwright/package.json').version;
+  } catch {
+    return null;
   }
-  for (const candidate of CAMOUFOX_BINARY_CANDIDATES) {
-    const executablePath = path.join(installPath, candidate);
-    if (fs.existsSync(executablePath)) {
-      return executablePath;
-    }
-  }
-  return null;
-}
-
-function getCamoufoxExecutablePath(): string | null {
-  const configured = process.env.CLOUDCLI_BROWSER_USE_CAMOUFOX_EXECUTABLE;
-  if (configured && fs.existsSync(configured)) {
-    return findCamoufoxBinary(configured);
-  }
-
-  for (const cli of CAMOUFOX_CLI_CANDIDATES) {
-    try {
-      const output = execFileSync(cli, ['path'], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }).trim();
-      const executablePath = findCamoufoxBinary(output);
-      if (executablePath) {
-        return executablePath;
-      }
-    } catch {
-      // Try the next candidate.
-    }
-  }
-  return null;
 }
 
 function getSetupMessage(settings: BrowserUseSettings, readiness: RuntimeReadiness): string {
@@ -120,30 +115,36 @@ function getSetupMessage(settings: BrowserUseSettings, readiness: RuntimeReadine
     return 'Browser is disabled in settings.';
   }
 
+  // While an install runs, say which step it is on (one of them is a 1.3 GB download).
+  if (readiness.installInProgress && readiness.installMessage) {
+    return readiness.installMessage;
+  }
+
   if (!readiness.playwrightInstalled) {
     return 'Install Playwright and Chromium to use browser sessions.';
   }
 
-  if (settings.browserBackend === 'camoufox-vnc' && !getCamoufoxExecutablePath()) {
-    return 'Camoufox is selected, but Camoufox is not installed.';
-  }
-
   if (useVisibleCamoufoxBackend(settings)) {
     if (!VISIBLE_BROWSER_ENABLED) {
-      return 'Camoufox is selected, but visible browser sessions are disabled.';
+      return 'Co-browse is selected, but visible browser sessions are disabled.';
     }
-    if (!getCamoufoxExecutablePath()) {
-      return 'Camoufox is selected, but Camoufox is not installed.';
+    if (lastInstallFailure && !readiness.installInProgress) {
+      return lastInstallFailure;
     }
-    if (VNC_VIEWER_SUPPORTED) {
-      if (!fs.existsSync(X11VNC_BIN)) {
-        return 'Camoufox is selected, but x11vnc is missing.';
-      }
-      if (!fs.existsSync(path.join(NOVNC_ROOT, 'vnc.html'))) {
-        return 'Camoufox is selected, but noVNC is missing.';
-      }
+    const playwrightVersion = getPlaywrightVersion();
+    if (playwrightVersion && isPlaywrightTooNewForCoBrowse(playwrightVersion)) {
+      return describePlaywrightMismatch(playwrightVersion);
     }
-    return readiness.installMessage || 'Camoufox runtime is not ready.';
+    // A hosted environment gets these parts from its image, not from the button.
+    const nextStep = IS_PLATFORM ? '' : ' Press Install Runtime to install it.';
+    if (!getCoBrowseBrowserExecutable()) {
+      return `Co-browse is selected, but its browser (Camoucat) is not installed.${nextStep}`;
+    }
+    const missingViewerParts = listMissingViewerParts();
+    if (missingViewerParts.length > 0) {
+      return `Co-browse is selected, but ${missingViewerParts.join(', ')} ${missingViewerParts.length === 1 ? 'is' : 'are'} missing.${nextStep}`;
+    }
+    return readiness.installMessage || 'The co-browse runtime is not ready.';
   }
 
   if (!readiness.chromiumInstalled) {
@@ -153,14 +154,11 @@ function getSetupMessage(settings: BrowserUseSettings, readiness: RuntimeReadine
   return readiness.installMessage || 'Browser runtime is not ready.';
 }
 
-function isVncRuntimeInstalled(): boolean {
-  return fs.existsSync(X11VNC_BIN) && fs.existsSync(path.join(NOVNC_ROOT, 'vnc.html'));
-}
-
 function isVisibleCamoufoxReady(): boolean {
   return VISIBLE_BROWSER_ENABLED
-    && Boolean(getCamoufoxExecutablePath())
-    && (!VNC_VIEWER_SUPPORTED || isVncRuntimeInstalled());
+    && !isPlaywrightTooNewForCoBrowse(getPlaywrightVersion())
+    && Boolean(getCoBrowseBrowserExecutable())
+    && listMissingViewerParts().length === 0;
 }
 
 function getPlaywright(): any | null {
@@ -464,10 +462,11 @@ async function startVisibleRuntime(): Promise<NonNullable<RuntimeHandle['viewer'
 
     assertRuntimeProcessesAlive(processes, 'Xvfb');
 
-    if (!fs.existsSync(X11VNC_BIN)) {
-      throw new Error(`x11vnc is missing at ${X11VNC_BIN}.`);
+    const x11vncBin = resolveX11vncBin();
+    if (!x11vncBin) {
+      throw new Error('x11vnc is missing.');
     }
-    processes.push(spawnRuntimeProcess(X11VNC_BIN, [
+    processes.push(spawnRuntimeProcess(x11vncBin, [
       '-display',
       display,
       '-localhost',
@@ -478,16 +477,18 @@ async function startVisibleRuntime(): Promise<NonNullable<RuntimeHandle['viewer'
       '-nopw',
       '-quiet',
     ], {
-      env: {
-        LD_LIBRARY_PATH: `${X11VNC_LIB_DIR}:${X11VNC_EXTRA_LIB_DIR}:${process.env.LD_LIBRARY_PATH || ''}`,
-      },
+      env: getViewerLibraryEnv(),
     }));
     await waitForRuntimePort(vncPort, 'x11vnc', processes);
 
-    if (!fs.existsSync(path.join(NOVNC_ROOT, 'vnc.html'))) {
+    if (!isNoVncInstalled()) {
       throw new Error(`noVNC is missing at ${NOVNC_ROOT}.`);
     }
-    processes.push(spawnRuntimeProcess(path.join(os.homedir(), '.local/bin/websockify'), [
+    const websockifyBin = resolveWebsockifyBin();
+    if (!websockifyBin) {
+      throw new Error('websockify is missing.');
+    }
+    processes.push(spawnRuntimeProcess(websockifyBin, [
       '--web',
       NOVNC_ROOT,
       `127.0.0.1:${websockifyPort}`,
@@ -513,11 +514,16 @@ const INSTALL_COMMAND_TIMEOUT_MS = Number.parseInt(
   10,
 );
 
-function runCommand(command: string, args: string[]): Promise<void> {
+function runCommand(
+  command: string,
+  args: string[],
+  options: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
+): Promise<void> {
+  const timeoutMs = options.timeoutMs ?? INSTALL_COMMAND_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: process.cwd(),
-      env: process.env,
+      env: { ...process.env, ...options.env },
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -535,9 +541,9 @@ function runCommand(command: string, args: string[]): Promise<void> {
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
       finish(() => reject(new Error(
-        `${command} ${args.join(' ')} timed out after ${INSTALL_COMMAND_TIMEOUT_MS}ms.`,
+        `${command} ${args.join(' ')} timed out after ${timeoutMs}ms.`,
       )));
-    }, INSTALL_COMMAND_TIMEOUT_MS);
+    }, timeoutMs);
     timer.unref?.();
 
     // stdio config above guarantees the pipes exist; cross-spawn's types
@@ -564,30 +570,114 @@ function formatInstallError(error: unknown): string {
   return message || 'Failed to install Browser runtime.';
 }
 
+/**
+ * Node keeps the files of a loaded package in memory. After "Install Runtime" has replaced
+ * Playwright with another version, the next `require` has to read the disk again.
+ */
+function forgetLoadedPlaywright(): void {
+  for (const loadedFile of Object.keys(require.cache)) {
+    if (/[\\/]node_modules[\\/]playwright(-core)?[\\/]/.test(loadedFile)) {
+      delete require.cache[loadedFile];
+    }
+  }
+}
+
+/**
+ * Starts a browser once and closes it, and returns what went wrong if it did not start.
+ * System libraries that are missing only show when the browser starts, so this is the check
+ * that an install really finished.
+ */
+async function findBrowserStartError(browserType: any, launchOptions: Record<string, unknown>): Promise<string | null> {
+  try {
+    const browser = await browserType.launch({ headless: true, timeout: 60_000, ...launchOptions });
+    await browser.close();
+    return null;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return message.replace(/[\u2500-\u257f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) || 'unknown error';
+  }
+}
+
+function describeStartFailure(browserLabel: string, playwrightBrowserName: string, startError: string): string {
+  if (process.platform !== 'linux') {
+    return `${browserLabel} is installed but did not start: ${startError}`;
+  }
+  return `${browserLabel} is installed but did not start, which on Linux usually means system packages are missing. `
+    + `Installing them requires administrator privileges: run \`sudo npx playwright install-deps ${playwrightBrowserName}\` `
+    + `on the machine where CloudCLI runs, then press Install Runtime again. (${startError})`;
+}
+
 async function installRuntime(): Promise<{ success: boolean; message: string }> {
   if (installPromise) {
     return installPromise;
   }
 
   const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const coBrowseSelected = useVisibleCamoufoxBackend(readSettings());
+  const reportProgress = (message: string) => {
+    lastInstallMessage = message;
+  };
   runtimeProbeCache = null;
+  lastInstallFailure = null;
+  forgetCoBrowseBrowserLookup();
   installPromise = (async () => {
     try {
-      lastInstallMessage = 'Installing compatible Playwright package...';
-      await runCommand(npmCommand, ['install', '--no-save', '--no-package-lock', PLAYWRIGHT_RUNTIME_PACKAGE]);
-
-      if (process.platform === 'linux') {
-        lastInstallMessage = 'Installing Chromium system dependencies...';
-        await runCommand(npmCommand, ['exec', '--', 'playwright', 'install-deps', 'chromium']);
+      if (coBrowseSelected && isPlaywrightTooNewForCoBrowse(getPlaywrightVersion())) {
+        // Open sessions run on the Playwright that is about to be replaced.
+        await browserUseService.stopAllSessions();
       }
 
-      lastInstallMessage = 'Installing Chromium runtime...';
+      reportProgress('Installing Playwright package...');
+      await runCommand(npmCommand, [
+        'install', '--no-save', '--no-package-lock', getPlaywrightPackageToInstall(coBrowseSelected),
+      ]);
+      forgetLoadedPlaywright();
+
+      // Playwright installs system packages through sudo. Where nobody can type a password
+      // that fails on every attempt, even when the packages are already there, so it is only
+      // asked when it can work. The browser is started for real further down, which shows
+      // whether anything is still missing.
+      if (process.platform === 'linux' && getAdminCommandPrefix()) {
+        reportProgress('Installing browser system dependencies...');
+        await runCommand(npmCommand, [
+          'exec', '--', 'playwright', 'install-deps', 'chromium', ...(coBrowseSelected ? ['firefox'] : []),
+        ]);
+      }
+
+      reportProgress('Installing Chromium runtime...');
       await runCommand(npmCommand, ['exec', '--', 'playwright', 'install', 'chromium']);
+
+      const playwright = getPlaywright();
+      if (!playwright) {
+        throw new Error('Playwright was installed but cannot be loaded. Restart CloudCLI and try again.');
+      }
+
+      if (coBrowseSelected) {
+        // A hosted environment gets the co-browse parts from its image, never from here.
+        const browserExecutable = IS_PLATFORM
+          ? getCoBrowseBrowserExecutable()
+          : await installCoBrowseRuntime(runCommand, reportProgress);
+        if (!browserExecutable || listMissingViewerParts().length > 0) {
+          throw new Error('Co-browse is not installed in this environment yet. Choose the Playwright engine to browse in the meantime.');
+        }
+        reportProgress('Starting the co-browse browser once to check it...');
+        const startError = await findBrowserStartError(playwright.firefox, { executablePath: browserExecutable });
+        if (startError) {
+          throw new Error(describeStartFailure('The co-browse browser (Camoucat)', 'firefox', startError));
+        }
+      } else {
+        reportProgress('Starting Chromium once to check it...');
+        const startError = await findBrowserStartError(playwright.chromium, { args: ['--disable-dev-shm-usage'] });
+        if (startError) {
+          throw new Error(describeStartFailure('Chromium', 'chromium', startError));
+        }
+      }
 
       lastInstallMessage = 'Browser runtime installed.';
       return { success: true, message: lastInstallMessage };
     } catch (error) {
       lastInstallMessage = formatInstallError(error);
+      lastInstallFailure = lastInstallMessage;
       return { success: false, message: lastInstallMessage };
     }
   })();
@@ -597,6 +687,7 @@ async function installRuntime(): Promise<{ success: boolean; message: string }> 
   } finally {
     installPromise = null;
     runtimeProbeCache = null;
+    forgetCoBrowseBrowserLookup();
   }
 }
 
@@ -615,6 +706,43 @@ function normalizeUrl(rawUrl: string): string {
   }
 
   return parsed.toString();
+}
+
+const MAX_UPLOAD_FILES = 10;
+const MAX_UPLOAD_FILE_BYTES = 25 * 1024 * 1024;
+
+/**
+ * Validates file paths an agent wants to attach to a page's file input.
+ * Only absolute paths to existing regular files within the size cap are accepted, and symlinks are
+ * resolved so the size/type checks apply to the real target.
+ */
+function resolveUploadFiles(rawPaths: string[]): string[] {
+  if (rawPaths.length === 0) {
+    throw new Error('Provide at least one file path.');
+  }
+  if (rawPaths.length > MAX_UPLOAD_FILES) {
+    throw new Error(`At most ${MAX_UPLOAD_FILES} files can be uploaded at once.`);
+  }
+  return rawPaths.map((rawPath) => {
+    if (!path.isAbsolute(rawPath)) {
+      throw new Error(`File path must be absolute: ${rawPath}`);
+    }
+    let realPath: string;
+    let stat: fs.Stats;
+    try {
+      realPath = fs.realpathSync(rawPath);
+      stat = fs.statSync(realPath);
+    } catch {
+      throw new Error(`File not found: ${rawPath}`);
+    }
+    if (!stat.isFile()) {
+      throw new Error(`Not a regular file: ${rawPath}`);
+    }
+    if (stat.size > MAX_UPLOAD_FILE_BYTES) {
+      throw new Error(`File is larger than ${MAX_UPLOAD_FILE_BYTES / (1024 * 1024)} MB: ${rawPath}`);
+    }
+    return realPath;
+  });
 }
 
 function publicSession(session: BrowserUseSession): PublicBrowserUseSession {
@@ -693,6 +821,14 @@ async function expireStaleSessions(now = Date.now()): Promise<void> {
   }));
 }
 
+/** Caller must hold the session lock for `session.id`. */
+async function navigateLocked(session: BrowserUseSession, handle: RuntimeHandle, rawUrl: string): Promise<void> {
+  const url = normalizeUrl(rawUrl);
+  await handle.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  session.lastAction = `navigate:${url}`;
+  session.cursor = null;
+}
+
 async function captureSession(session: BrowserUseSession, page: any): Promise<void> {
   const screenshot = await page.screenshot({ type: 'jpeg', quality: 72, fullPage: false });
   session.screenshotDataUrl = `data:image/jpeg;base64,${Buffer.from(screenshot).toString('base64')}`;
@@ -767,16 +903,16 @@ export const browserUseService = {
 
     return {
       enabled: settings.enabled,
-      runtime: getRuntime(),
+      runtime: getBrowserUseRuntime(),
       backend: useVisibleBackend ? 'camoufox-vnc' : 'playwright',
       browserBackend: settings.browserBackend,
       viewerMode: VNC_VIEWER_SUPPORTED ? 'novnc' : 'window',
       available,
       playwrightInstalled: readiness.playwrightInstalled,
       chromiumInstalled: readiness.chromiumInstalled,
-      camoufoxInstalled: Boolean(getCamoufoxExecutablePath()),
-      noVncInstalled: fs.existsSync(path.join(NOVNC_ROOT, 'vnc.html')),
-      x11vncInstalled: fs.existsSync(X11VNC_BIN),
+      camoufoxInstalled: Boolean(getCoBrowseBrowserExecutable()),
+      noVncInstalled: isNoVncInstalled(),
+      x11vncInstalled: Boolean(resolveX11vncBin()),
       installInProgress: readiness.installInProgress,
       sessionCount: sessions.size,
       message: available
@@ -842,7 +978,7 @@ export const browserUseService = {
       id: randomUUID(),
       ownerId: AGENT_OWNER_ID,
       createdBy: 'agent',
-      runtime: getRuntime(),
+      runtime: getBrowserUseRuntime(),
       status: 'unavailable',
       url: null,
       title: null,
@@ -891,9 +1027,9 @@ export const browserUseService = {
 
     try {
       if (useVisibleBackend) {
-        const camoufoxExecutable = getCamoufoxExecutablePath();
+        const camoufoxExecutable = getCoBrowseBrowserExecutable();
         if (!camoufoxExecutable) {
-          throw new Error('Camoufox is not installed.');
+          throw new Error('The co-browse browser (Camoucat) is not installed.');
         }
         launchOptions.executablePath = camoufoxExecutable;
         launchOptions.args = [];
@@ -911,7 +1047,7 @@ export const browserUseService = {
           launchOptions.env = {
             ...process.env,
             DISPLAY: runtime.display,
-            LD_LIBRARY_PATH: `${X11VNC_LIB_DIR}:${X11VNC_EXTRA_LIB_DIR}:${process.env.LD_LIBRARY_PATH || ''}`,
+            ...getViewerLibraryEnv(),
           };
           const viewerToken = createViewerToken(session.id);
           session.viewerUrl = getViewerUrl(session.id, viewerToken);
@@ -974,196 +1110,264 @@ export const browserUseService = {
   },
 
   async agentNavigate(sessionId: string, rawUrl: string) {
-    await this.getAgentSession(sessionId);
-    await expireStaleSessions();
+    return withSessionLock(sessionId, async () => {
+      await this.getAgentSession(sessionId);
+      await expireStaleSessions();
 
-    const session = sessions.get(sessionId);
-    if (!session || session.ownerId !== AGENT_OWNER_ID) {
-      throw new Error('Browser session not found.');
-    }
+      const session = sessions.get(sessionId);
+      if (!session || session.ownerId !== AGENT_OWNER_ID) {
+        throw new Error('Browser session not found.');
+      }
 
-    if (session.status !== 'ready') {
-      throw new Error(session.message || 'Browser session is not available.');
-    }
+      if (session.status !== 'ready') {
+        throw new Error(session.message || 'Browser session is not available.');
+      }
 
-    const handle = handles.get(sessionId);
-    if (!handle?.page) {
-      throw new Error('Browser runtime handle is not available.');
-    }
+      const handle = handles.get(sessionId);
+      if (!handle?.page) {
+        throw new Error('Browser runtime handle is not available.');
+      }
 
-    const url = normalizeUrl(rawUrl);
-    await handle.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    session.lastAction = `navigate:${url}`;
-    session.cursor = null;
-    await captureSession(session, handle.page);
-    return publicSession(session);
+      await navigateLocked(session, handle, rawUrl);
+      await captureSession(session, handle.page);
+      return publicSession(session);
+    });
   },
 
   async agentSnapshot(sessionId: string) {
-    const session = await this.getAgentSession(sessionId);
-    const handle = handles.get(sessionId);
-    if (!handle?.page) {
-      throw new Error('Browser runtime handle is not available.');
-    }
-    await captureSession(session, handle.page);
-    const text = await handle.page.locator('body').innerText({ timeout: 5_000 }).catch(() => '');
-    return {
-      session: publicSession(session),
-      text: text.slice(0, 30_000),
-    };
+    return withSessionLock(sessionId, async () => {
+      const session = await this.getAgentSession(sessionId);
+      const handle = handles.get(sessionId);
+      if (!handle?.page) {
+        throw new Error('Browser runtime handle is not available.');
+      }
+      await captureSession(session, handle.page);
+      const text = await handle.page.locator('body').innerText({ timeout: 5_000 }).catch(() => '');
+      return {
+        session: publicSession(session),
+        text: text.slice(0, 30_000),
+      };
+    });
   },
 
   async agentClick(sessionId: string, input: { selector?: string; text?: string; x?: number; y?: number }) {
-    const session = await this.getAgentSession(sessionId);
-    const handle = handles.get(sessionId);
-    if (!handle?.page) {
-      throw new Error('Browser runtime handle is not available.');
-    }
-    const point = await getActionPoint(handle.page, input);
+    return withSessionLock(sessionId, async () => {
+      const session = await this.getAgentSession(sessionId);
+      const handle = handles.get(sessionId);
+      if (!handle?.page) {
+        throw new Error('Browser runtime handle is not available.');
+      }
+      const point = await getActionPoint(handle.page, input);
 
-    if (input.selector) {
-      await handle.page.locator(input.selector).first().click({ timeout: 10_000 });
-    } else if (input.text) {
-      await handle.page.getByText(input.text, { exact: false }).first().click({ timeout: 10_000 });
-    } else if (typeof input.x === 'number' && typeof input.y === 'number') {
-      await handle.page.mouse.click(input.x, input.y);
-    } else {
-      throw new Error('Provide selector, text, or x/y coordinates.');
-    }
+      if (input.selector) {
+        await handle.page.locator(input.selector).first().click({ timeout: 10_000 });
+      } else if (input.text) {
+        await handle.page.getByText(input.text, { exact: false }).first().click({ timeout: 10_000 });
+      } else if (typeof input.x === 'number' && typeof input.y === 'number') {
+        await handle.page.mouse.click(input.x, input.y);
+      } else {
+        throw new Error('Provide selector, text, or x/y coordinates.');
+      }
 
-    session.lastAction = 'click';
-    session.cursor = point ? { ...point, actor: 'agent' } : null;
-    await captureSession(session, handle.page);
-    return publicSession(session);
+      session.lastAction = 'click';
+      session.cursor = point ? { ...point, actor: 'agent' } : null;
+      await captureSession(session, handle.page);
+      return publicSession(session);
+    });
   },
 
   async agentType(sessionId: string, input: { selector?: string; text: string; submit?: boolean }) {
-    const session = await this.getAgentSession(sessionId);
-    const handle = handles.get(sessionId);
-    if (!handle?.page) {
-      throw new Error('Browser runtime handle is not available.');
-    }
+    return withSessionLock(sessionId, async () => {
+      const session = await this.getAgentSession(sessionId);
+      const handle = handles.get(sessionId);
+      if (!handle?.page) {
+        throw new Error('Browser runtime handle is not available.');
+      }
 
-    if (input.selector) {
-      await handle.page.locator(input.selector).first().fill(input.text, { timeout: 10_000 });
-      session.cursor = await getActionPoint(handle.page, input).then((point) => (
-        point ? { ...point, actor: 'agent' as const } : null
-      ));
-    } else {
-      await handle.page.keyboard.type(input.text);
-    }
-    if (input.submit) {
-      await handle.page.keyboard.press('Enter');
-    }
+      if (input.selector) {
+        await handle.page.locator(input.selector).first().fill(input.text, { timeout: 10_000 });
+        session.cursor = await getActionPoint(handle.page, input).then((point) => (
+          point ? { ...point, actor: 'agent' as const } : null
+        ));
+      } else {
+        await handle.page.keyboard.type(input.text);
+      }
+      if (input.submit) {
+        await handle.page.keyboard.press('Enter');
+      }
 
-    session.lastAction = 'type';
-    await captureSession(session, handle.page);
-    return publicSession(session);
+      session.lastAction = 'type';
+      await captureSession(session, handle.page);
+      return publicSession(session);
+    });
   },
 
   async agentFillForm(sessionId: string, fields: Array<{ selector: string; value: string }>) {
-    const session = await this.getAgentSession(sessionId);
-    const handle = handles.get(sessionId);
-    if (!handle?.page) {
-      throw new Error('Browser runtime handle is not available.');
-    }
-    for (const field of fields) {
-      await handle.page.locator(field.selector).first().fill(field.value, { timeout: 10_000 });
-    }
-    session.lastAction = 'fill_form';
-    if (fields[0]) {
-      session.cursor = await getActionPoint(handle.page, { selector: fields[0].selector }).then((point) => (
-        point ? { ...point, actor: 'agent' as const } : null
-      ));
-    }
-    await captureSession(session, handle.page);
-    return publicSession(session);
+    return withSessionLock(sessionId, async () => {
+      const session = await this.getAgentSession(sessionId);
+      const handle = handles.get(sessionId);
+      if (!handle?.page) {
+        throw new Error('Browser runtime handle is not available.');
+      }
+      for (const field of fields) {
+        await handle.page.locator(field.selector).first().fill(field.value, { timeout: 10_000 });
+      }
+      session.lastAction = 'fill_form';
+      if (fields[0]) {
+        session.cursor = await getActionPoint(handle.page, { selector: fields[0].selector }).then((point) => (
+          point ? { ...point, actor: 'agent' as const } : null
+        ));
+      }
+      await captureSession(session, handle.page);
+      return publicSession(session);
+    });
   },
 
   async agentPressKey(sessionId: string, key: string) {
-    const session = await this.getAgentSession(sessionId);
-    const handle = handles.get(sessionId);
-    if (!handle?.page) {
-      throw new Error('Browser runtime handle is not available.');
-    }
-    await handle.page.keyboard.press(key);
-    session.lastAction = `press_key:${key}`;
-    await captureSession(session, handle.page);
-    return publicSession(session);
+    return withSessionLock(sessionId, async () => {
+      const session = await this.getAgentSession(sessionId);
+      const handle = handles.get(sessionId);
+      if (!handle?.page) {
+        throw new Error('Browser runtime handle is not available.');
+      }
+      await handle.page.keyboard.press(key);
+      session.lastAction = `press_key:${key}`;
+      await captureSession(session, handle.page);
+      return publicSession(session);
+    });
   },
 
   async agentSelectOption(sessionId: string, selector: string, values: string[]) {
-    const session = await this.getAgentSession(sessionId);
-    const handle = handles.get(sessionId);
-    if (!handle?.page) {
-      throw new Error('Browser runtime handle is not available.');
-    }
-    await handle.page.locator(selector).first().selectOption(values, { timeout: 10_000 });
-    session.lastAction = 'select_option';
-    session.cursor = await getActionPoint(handle.page, { selector }).then((point) => (
-      point ? { ...point, actor: 'agent' as const } : null
-    ));
-    await captureSession(session, handle.page);
-    return publicSession(session);
+    return withSessionLock(sessionId, async () => {
+      const session = await this.getAgentSession(sessionId);
+      const handle = handles.get(sessionId);
+      if (!handle?.page) {
+        throw new Error('Browser runtime handle is not available.');
+      }
+      await handle.page.locator(selector).first().selectOption(values, { timeout: 10_000 });
+      session.lastAction = 'select_option';
+      session.cursor = await getActionPoint(handle.page, { selector }).then((point) => (
+        point ? { ...point, actor: 'agent' as const } : null
+      ));
+      await captureSession(session, handle.page);
+      return publicSession(session);
+    });
+  },
+
+  async agentUploadFiles(sessionId: string, input: { selector?: string; paths: string[] }) {
+    // Validate the files first so bad input fails fast, before taking the session lock.
+    const files = resolveUploadFiles(input.paths);
+    return withSessionLock(sessionId, async () => {
+      const session = await this.getAgentSession(sessionId);
+      const handle = handles.get(sessionId);
+      if (!handle?.page) {
+        throw new Error('Browser runtime handle is not available.');
+      }
+      const selector = input.selector || 'input[type="file"]';
+      // setInputFiles works on hidden inputs too, which is how most upload widgets are built.
+      await handle.page.locator(selector).first().setInputFiles(files, { timeout: 10_000 });
+      session.lastAction = `upload_files:${files.length}`;
+      await captureSession(session, handle.page);
+      return { session: publicSession(session), uploaded: files.map((file) => path.basename(file)) };
+    });
   },
 
   async agentWaitFor(sessionId: string, input: { text?: string; url?: string; timeoutMs?: number }) {
-    const session = await this.getAgentSession(sessionId);
-    const handle = handles.get(sessionId);
-    if (!handle?.page) {
-      throw new Error('Browser runtime handle is not available.');
-    }
-    const timeout = Math.max(250, Math.min(input.timeoutMs || 5_000, 30_000));
-    if (input.text) {
-      await handle.page.getByText(input.text, { exact: false }).first().waitFor({ timeout });
-    } else if (input.url) {
-      await handle.page.waitForURL(input.url, { timeout });
-    } else {
-      await handle.page.waitForTimeout(timeout);
-    }
-    session.lastAction = 'wait_for';
-    await captureSession(session, handle.page);
-    return publicSession(session);
+    return withSessionLock(sessionId, async () => {
+      const session = await this.getAgentSession(sessionId);
+      const handle = handles.get(sessionId);
+      if (!handle?.page) {
+        throw new Error('Browser runtime handle is not available.');
+      }
+      const timeout = Math.max(250, Math.min(input.timeoutMs || 5_000, 30_000));
+      if (input.text) {
+        await handle.page.getByText(input.text, { exact: false }).first().waitFor({ timeout });
+      } else if (input.url) {
+        await handle.page.waitForURL(input.url, { timeout });
+      } else {
+        await handle.page.waitForTimeout(timeout);
+      }
+      session.lastAction = 'wait_for';
+      await captureSession(session, handle.page);
+      return publicSession(session);
+    });
   },
 
   async agentTabs(sessionId: string, input: { action?: 'list' | 'new' | 'select' | 'close'; index?: number; url?: string }) {
-    const session = await this.getAgentSession(sessionId);
-    const handle = handles.get(sessionId);
-    if (!handle?.context || !handle?.page) {
-      throw new Error('Browser runtime handle is not available.');
-    }
-    const action = input.action || 'list';
-    if (action === 'new') {
-      const page = await handle.context.newPage();
-      handles.set(sessionId, { ...handle, page });
-      if (input.url) {
-        await this.agentNavigate(sessionId, input.url);
+    return withSessionLock(sessionId, async () => {
+      const session = await this.getAgentSession(sessionId);
+      const handle = handles.get(sessionId);
+      if (!handle?.context || !handle?.page) {
+        throw new Error('Browser runtime handle is not available.');
       }
-    } else if (action === 'select') {
-      const page = handle.context.pages()[input.index || 0];
-      if (!page) {
-        throw new Error('Tab not found.');
+      const action = input.action || 'list';
+      if (action === 'new') {
+        const page = await handle.context.newPage();
+        const newHandle = { ...handle, page };
+        handles.set(sessionId, newHandle);
+        if (input.url) {
+          // Not agentNavigate: it would wait on the session lock this call already holds.
+          await navigateLocked(session, newHandle, input.url);
+        }
+      } else if (action === 'select') {
+        const page = handle.context.pages()[input.index || 0];
+        if (!page) {
+          throw new Error('Tab not found.');
+        }
+        handles.set(sessionId, { ...handle, page });
+      } else if (action === 'close') {
+        const pages = handle.context.pages();
+        const page = pages[input.index ?? pages.indexOf(handle.page)];
+        if (!page) {
+          throw new Error('Tab not found.');
+        }
+        await page.close();
+        handles.set(sessionId, { ...handle, page: handle.context.pages()[0] || await handle.context.newPage() });
       }
-      handles.set(sessionId, { ...handle, page });
-    } else if (action === 'close') {
-      const pages = handle.context.pages();
-      const page = pages[input.index ?? pages.indexOf(handle.page)];
-      if (!page) {
-        throw new Error('Tab not found.');
+      const updatedHandle = handles.get(sessionId);
+      await captureSession(session, updatedHandle?.page || handle.page);
+      return {
+        session: publicSession(session),
+        tabs: handle.context.pages().map((page: any, index: number) => ({
+          index,
+          url: page.url(),
+          active: page === (updatedHandle?.page || handle.page),
+        })),
+      };
+    });
+  },
+
+  /** Lets the signed-in user drive an agent-owned session (e.g. to complete a login the agent must not handle). */
+  async userInput(
+    sessionId: string,
+    input: { type: 'click'; x: number; y: number } | { type: 'text'; text: string } | { type: 'key'; key: string },
+  ) {
+    return withSessionLock(sessionId, async () => {
+      const session = sessions.get(sessionId);
+      if (!session || session.ownerId !== AGENT_OWNER_ID) {
+        throw new Error('Browser session not found.');
       }
-      await page.close();
-      handles.set(sessionId, { ...handle, page: handle.context.pages()[0] || await handle.context.newPage() });
-    }
-    const updatedHandle = handles.get(sessionId);
-    await captureSession(session, updatedHandle?.page || handle.page);
-    return {
-      session: publicSession(session),
-      tabs: handle.context.pages().map((page: any, index: number) => ({
-        index,
-        url: page.url(),
-        active: page === (updatedHandle?.page || handle.page),
-      })),
-    };
+      if (session.status !== 'ready') {
+        throw new Error(session.message || 'Browser session is not available.');
+      }
+      const handle = handles.get(sessionId);
+      if (!handle?.page) {
+        throw new Error('Browser runtime handle is not available.');
+      }
+
+      if (input.type === 'click') {
+        await handle.page.mouse.click(input.x, input.y);
+      } else if (input.type === 'text') {
+        await handle.page.keyboard.type(input.text);
+      } else {
+        await handle.page.keyboard.press(input.key);
+      }
+
+      session.lastAction = `user_${input.type}`;
+      session.cursor = null;
+      await captureSession(session, handle.page);
+      return publicSession(session);
+    });
   },
 
   async stopSession(sessionId: string) {

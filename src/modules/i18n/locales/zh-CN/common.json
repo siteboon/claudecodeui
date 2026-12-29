@@ -1,0 +1,437 @@
+{
+  "buttons": {
+    "save": "保存",
+    "cancel": "取消",
+    "delete": "删除",
+    "create": "创建",
+    "edit": "编辑",
+    "close": "关闭",
+    "confirm": "确认",
+    "submit": "提交",
+    "retry": "重试",
+    "refresh": "刷新",
+    "search": "搜索",
+    "clear": "清除",
+    "copy": "复制",
+    "download": "下载",
+    "upload": "上传",
+    "browse": "浏览"
+  },
+  "tabs": {
+    "chat": "聊天",
+    "shell": "终端",
+    "files": "文件",
+    "git": "源代码管理",
+    "tasks": "任务",
+    "browser": "浏览器",
+    "computer": "计算机",
+    "views": "工作区视图"
+  },
+  "status": {
+    "loading": "加载中...",
+    "success": "成功",
+    "error": "错误",
+    "failed": "失败",
+    "pending": "待处理",
+    "completed": "已完成",
+    "inProgress": "进行中",
+    "reconnecting": "正在重新连接...",
+    "chatConnectionLost": "聊天连接已断开，正在重新连接..."
+  },
+  "messages": {
+    "savedSuccessfully": "保存成功",
+    "deletedSuccessfully": "删除成功",
+    "updatedSuccessfully": "更新成功",
+    "operationFailed": "操作失败",
+    "networkError": "网络错误，请检查您的连接。",
+    "unauthorized": "未授权，请登录。",
+    "notFound": "未找到",
+    "invalidInput": "输入无效",
+    "requiredField": "此字段为必填项",
+    "unknownError": "发生未知错误"
+  },
+  "navigation": {
+    "settings": "设置",
+    "home": "首页",
+    "back": "返回",
+    "next": "下一步",
+    "previous": "上一步",
+    "logout": "退出登录",
+    "scrollTabsLeft": "向左滚动标签页",
+    "scrollTabsRight": "向右滚动标签页"
+  },
+  "common": {
+    "language": "语言",
+    "theme": "主题",
+    "darkMode": "深色模式",
+    "lightMode": "浅色模式",
+    "name": "名称",
+    "description": "描述",
+    "enabled": "已启用",
+    "disabled": "已禁用",
+    "optional": "可选",
+    "version": "版本",
+    "select": "选择",
+    "selectAll": "全选",
+    "deselectAll": "取消全选",
+    "cancel": "取消",
+    "done": "完成",
+    "failed": "失败"
+  },
+  "time": {
+    "justNow": "刚刚",
+    "minutesAgo": "{{count}} 分钟前",
+    "hoursAgo": "{{count}} 小时前",
+    "daysAgo": "{{count}} 天前",
+    "yesterday": "昨天"
+  },
+  "fileOperations": {
+    "newFile": "新建文件",
+    "newFolder": "新建文件夹",
+    "rename": "重命名",
+    "move": "移动",
+    "copyPath": "复制路径",
+    "openInEditor": "在编辑器中打开"
+  },
+  "mainContent": {
+    "loading": "正在加载 CloudCLI",
+    "settingUpWorkspace": "正在设置您的工作空间...",
+    "chooseProject": "选择您的项目",
+    "selectProjectDescription": "从侧边栏选择一个项目以开始使用 Claude 进行编程。每个项目包含您的聊天会话和文件历史。",
+    "tip": "提示",
+    "createProjectMobile": "点击上方的菜单按钮以访问项目",
+    "createProjectDesktop": "点击侧边栏中的文件夹图标以创建新项目",
+    "newSession": "新会话",
+    "untitledSession": "未命名会话",
+    "projectFiles": "项目文件",
+    "renameSessionHint": "{{title}}（双击重命名）",
+    "renameSessionLabel": "会话标题"
+  },
+  "fileTree": {
+    "loading": "正在加载文件...",
+    "files": "文件",
+    "simpleView": "简单视图",
+    "compactView": "紧凑视图",
+    "detailedView": "详细视图",
+    "searchPlaceholder": "搜索文件和文件夹...",
+    "clearSearch": "清除搜索",
+    "name": "名称",
+    "size": "大小",
+    "modified": "修改时间",
+    "permissions": "权限",
+    "noFilesFound": "未找到文件",
+    "checkProjectPath": "检查项目路径是否可访问",
+    "loadFailed": "无法加载文件",
+    "noMatchesFound": "未找到匹配项",
+    "tryDifferentSearch": "尝试不同的搜索词或清除搜索",
+    "justNow": "刚刚",
+    "minAgo": "{{count}} 分钟前",
+    "hoursAgo": "{{count}} 小时前",
+    "daysAgo": "{{count}} 天前",
+    "newFile": "新建文件 (Cmd+N)",
+    "newFolder": "新建文件夹 (Cmd+Shift+N)",
+    "refresh": "刷新",
+    "collapseAll": "全部折叠",
+    "context": {
+      "rename": "重命名",
+      "delete": "删除",
+      "copyPath": "复制路径",
+      "download": "下载",
+      "newFile": "新建文件",
+      "newFolder": "新建文件夹",
+      "upload": "上传文件",
+      "refresh": "刷新",
+      "menuLabel": "文件上下文菜单",
+      "loading": "加载中..."
+    },
+    "uploadToFolder": "上传文件到“{{folder}}”",
+    "dropToUploadTo": "将文件拖到此处，上传至“{{folder}}”",
+    "dropToUpload": "将文件拖到此处上传",
+    "delete": {
+      "title": "确认删除",
+      "folderWarning": "此文件夹及其所有内容将被永久删除。",
+      "fileWarning": "此文件将被永久删除。",
+      "confirm": "删除"
+    },
+    "uploadingFiles": "正在上传文件",
+    "uploadComplete": "上传完成",
+    "uploadFailed": "上传失败",
+    "uploadedCount": "已上传 {{uploaded}} 个文件，共 {{total}} 个",
+    "validation": {
+      "emptyName": "文件名不能为空",
+      "invalidChars": "文件名包含无效字符",
+      "reserved": "此文件名为系统保留名称",
+      "dotsOnly": "文件名不能仅由点组成"
+    },
+    "toast": {
+      "renamed": "重命名成功",
+      "folderDeleted": "文件夹已删除",
+      "fileDeleted": "文件已删除",
+      "fileCreated": "文件创建成功",
+      "folderCreated": "文件夹创建成功",
+      "pathCopied": "路径已复制到剪贴板",
+      "copyFailed": "路径复制失败",
+      "folderDownloaded": "文件夹已打包为 ZIP 并下载"
+    },
+    "uploadFiles": "上传文件（每个文件不超过 {{size}}）"
+  },
+  "projectWizard": {
+    "title": "创建新项目",
+    "steps": {
+      "type": "类型",
+      "configure": "配置",
+      "confirm": "确认"
+    },
+    "step1": {
+      "question": "您已经有工作区，还是想创建一个新的工作区？",
+      "existing": {
+        "title": "现有工作区",
+        "description": "我的服务器上已经有工作区，只需要将其添加到项目列表中"
+      },
+      "new": {
+        "title": "新建工作区",
+        "description": "创建一个新工作区，可选择从 GitHub 仓库克隆"
+      }
+    },
+    "step2": {
+      "existingPath": "工作区路径",
+      "newPath": "工作区路径",
+      "existingPlaceholder": "/path/to/existing/workspace",
+      "newPlaceholder": "/path/to/new/workspace",
+      "existingHelp": "您现有工作区目录的完整路径",
+      "newHelp": "工作区目录的完整路径",
+      "githubUrl": "GitHub URL（可选）",
+      "githubPlaceholder": "https://github.com/username/repository",
+      "githubHelp": "可选：提供 GitHub URL 以克隆仓库",
+      "githubAuth": "GitHub 身份验证（可选）",
+      "githubAuthHelp": "仅私有仓库需要。公共仓库无需身份验证即可克隆。",
+      "loadingTokens": "正在加载已保存的令牌...",
+      "storedToken": "已保存的令牌",
+      "newToken": "新令牌",
+      "nonePublic": "无（公共）",
+      "selectToken": "选择令牌",
+      "selectTokenPlaceholder": "-- 选择令牌 --",
+      "tokenPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tokenHelp": "此令牌仅用于此操作",
+      "publicRepoInfo": "公共仓库不需要身份验证。如果克隆公共仓库，可以跳过提供令牌。",
+      "noTokensHelp": "没有可用的已保存令牌。您可以在 设置 → API 密钥 中添加令牌以便重复使用。",
+      "optionalTokenPublic": "GitHub 令牌（公共仓库可选）",
+      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx（公共仓库可留空）"
+    },
+    "step3": {
+      "reviewConfig": "查看您的配置",
+      "existingWorkspace": "现有工作区",
+      "newWorkspace": "新建工作区",
+      "path": "路径：",
+      "cloneFrom": "克隆自：",
+      "authentication": "身份验证：",
+      "usingStoredToken": "使用已保存的令牌：",
+      "usingProvidedToken": "使用提供的令牌",
+      "noAuthentication": "无身份验证",
+      "sshKey": "SSH 密钥",
+      "existingInfo": "工作区将被添加到您的项目列表中，并可用于 Claude/Cursor 会话。",
+      "newWithClone": "仓库将从此文件夹克隆。",
+      "newEmpty": "工作区将被添加到您的项目列表中，并可用于 Claude/Cursor 会话。",
+      "cloningRepository": "正在克隆仓库..."
+    },
+    "buttons": {
+      "cancel": "取消",
+      "back": "返回",
+      "next": "下一步",
+      "createProject": "创建项目",
+      "creating": "创建中...",
+      "cloning": "正在克隆..."
+    },
+    "errors": {
+      "selectType": "请选择您已有现有工作区还是想创建新工作区",
+      "providePath": "请提供工作区路径",
+      "failedToCreate": "创建工作区失败",
+      "failedToCreateFolder": "创建文件夹失败"
+    }
+  },
+  "notifications": {
+    "genericTool": "工具",
+    "codes": {
+      "generic": {
+        "info": {
+          "title": "通知"
+        }
+      },
+      "permission": {
+        "required": {
+          "title": "需要处理",
+          "body": "{{toolName}} 正在等待你的决策。"
+        }
+      },
+      "run": {
+        "stopped": {
+          "title": "运行已停止",
+          "body": "原因：{{reason}}"
+        },
+        "failed": {
+          "title": "运行失败"
+        }
+      },
+      "agent": {
+        "notification": {
+          "title": "Agent 通知"
+        }
+      }
+    }
+  },
+  "versionUpdate": {
+    "title": "有可用更新",
+    "newVersionReady": "新版本已准备就绪",
+    "currentVersion": "当前版本",
+    "latestVersion": "最新版本",
+    "whatsNew": "新内容：",
+    "viewFullRelease": "查看完整发布",
+    "updateProgress": "更新进度：",
+    "manualUpgrade": "手动升级：",
+    "npmUpgradeCommand": "npm install -g @cloudcli-ai/cloudcli@latest",
+    "manualUpgradeHint": "或点击'立即更新'以自动运行更新。",
+    "updateCompleted": "更新成功完成！",
+    "restartServer": "请重启服务器以应用更改。",
+    "updateFailed": "更新失败",
+    "buttons": {
+      "close": "关闭",
+      "later": "稍后",
+      "copyCommand": "复制命令",
+      "updateNow": "立即更新",
+      "updating": "更新中..."
+    },
+    "ariaLabels": {
+      "closeModal": "关闭版本升级模态框",
+      "showSidebar": "显示侧边栏",
+      "settings": "设置",
+      "updateAvailable": "有可用更新",
+      "closeSidebar": "关闭侧边栏",
+      "resizeSidebar": "调整侧边栏宽度"
+    },
+    "startingUpdate": "正在启动更新...",
+    "updateStartedRestarting": "更新已启动，服务器似乎正在重启以应用更新。",
+    "unexpectedResponse": "更新接口返回了异常响应（HTTP {{status}}）。请使用下方命令手动更新。",
+    "connectionInterrupted": "与服务器的连接已中断，服务器可能正在重启以应用更新。",
+    "unknownError": "未知错误",
+    "refreshNow": "正在刷新窗口...",
+    "refreshIn_one": "窗口将在 {{count}} 秒后刷新。如果更新未生效，请重启运行环境。",
+    "refreshIn_other": "窗口将在 {{count}} 秒后刷新。如果更新未生效，请重启运行环境。"
+  },
+  "commandPalette": {
+    "title": "命令面板",
+    "pages": {
+      "actions": "操作",
+      "files": "文件",
+      "sessions": "会话",
+      "commits": "提交",
+      "branches": "分支"
+    },
+    "backToAll": "返回全部",
+    "backspaceHint": "按 Backspace 返回",
+    "searchPage": "搜索{{page}}…",
+    "searchAnything": "输入内容以搜索…",
+    "noResults": "无搜索结果",
+    "groupActions": "操作",
+    "groupNavigate": "导航",
+    "groupGit": "Git",
+    "groupSettings": "设置",
+    "groupSessions": "会话",
+    "groupFiles": "文件",
+    "groupCommits": "提交",
+    "groupBranches": "分支",
+    "startNewChat": "发起新对话",
+    "selectProjectFirst": "请先选择项目",
+    "openSettings": "打开设置",
+    "toggleTheme": "切换主题",
+    "navChat": "前往聊天",
+    "navFiles": "前往文件",
+    "navShell": "前往终端",
+    "navGit": "前往 Git",
+    "navTasks": "前往任务",
+    "gitFetch": "Git：获取",
+    "gitPull": "Git：拉取",
+    "gitPush": "Git：推送",
+    "settingsItem": "设置：{{label}}",
+    "browseAllSessions": "浏览全部会话（{{count}}）",
+    "browseAllFiles": "浏览全部文件（{{count}}）",
+    "browseAllCommits": "浏览全部提交（{{count}}）",
+    "browseAllBranches": "浏览全部分支（{{count}}）",
+    "switchTo": "切换到：{{name}}"
+  },
+  "folderBrowser": {
+    "title": "选择文件夹",
+    "hideHidden": "不显示隐藏文件夹",
+    "showHidden": "显示隐藏文件夹",
+    "createNew": "新建文件夹",
+    "newFolderPlaceholder": "新文件夹名称",
+    "create": "创建",
+    "loadFailed": "加载文件夹失败",
+    "createFailed": "创建文件夹失败",
+    "noSubfolders": "未找到子文件夹",
+    "select": "选择",
+    "pathLabel": "路径：",
+    "useThisFolder": "使用此文件夹"
+  },
+  "misc": {
+    "errorTitle": "出了点问题",
+    "errorDescription": "加载聊天界面时出错。",
+    "errorDetails": "错误详情",
+    "tryAgain": "重试",
+    "projectFallback": "项目",
+    "openMenu": "打开菜单",
+    "noProjectSelected": "未选择项目",
+    "projectRequiredForShell": "请先选择项目再打开终端",
+    "completedBadge": "（已完成）",
+    "close": "关闭",
+    "hideToken": "隐藏令牌",
+    "showToken": "显示令牌",
+    "unknownProvider": "未知",
+    "browseFolders": "浏览文件夹",
+    "closeLoginModal": "关闭登录对话框",
+    "pluginLoadFailed": "插件加载失败：{{error}}"
+  },
+  "workflow": {
+    "title": "工作流",
+    "status": {
+      "running": "运行中",
+      "completed": "已完成",
+      "failed": "失败",
+      "stopped": "无结果"
+    },
+    "stoppedHint": "本次运行已结束，但此工作流尚未返回结果",
+    "phases": "阶段",
+    "agents": "智能体",
+    "agentsFinished_one": "{{count}} 个智能体中已有 {{finished}} 个完成",
+    "agentsFinished_other": "{{count}} 个智能体中已有 {{finished}} 个完成",
+    "agentsFailed": "{{count}} 个失败",
+    "agentsProgress_one": "{{finished}}/{{count}} 个智能体",
+    "agentsProgress_other": "{{finished}}/{{count}} 个智能体",
+    "agentStatus": {
+      "queued": "排队中",
+      "running": "运行中",
+      "completed": "已完成",
+      "failed": "失败",
+      "stopped": "无结果"
+    },
+    "agentTokens": "{{tokens}} 个 Token",
+    "agentToolCalls_one": "{{count}} 次工具调用",
+    "agentToolCalls_other": "{{count}} 次工具调用",
+    "agentTimelineLoading": "正在读取智能体的执行步骤…",
+    "agentTimelineEmpty": "暂无记录",
+    "agentTimelineUnavailable": "无法获取执行步骤：{{reason}}",
+    "usage": "{{toolUses}} 次工具调用 · {{elapsed}}",
+    "currentAgent": "当前：{{label}}",
+    "result": "结果",
+    "script": "脚本",
+    "backgroundTasks": "后台任务",
+    "backgroundAgent": "智能体",
+    "backgroundCommand": "命令",
+    "backgroundMonitor": "监视器",
+    "stopTask": "停止",
+    "stopAllTasks": "全部停止",
+    "stopAllTasksConfirm": "停止全部 {{count}} 个？",
+    "taskRowNotLoaded": "此任务在本次对话中较早时已启动，点击加载",
+    "taskOfAgent": "由本次会话中的某个智能体启动"
+  },
+  "cancel": "取消"
+}

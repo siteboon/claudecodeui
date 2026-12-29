@@ -70,7 +70,7 @@ test('live events are remapped to the app session id and sequenced', async () =>
 });
 
 test('session_created is swallowed and persisted as the provider-id mapping', async () => {
-  await withIsolatedDatabase(() => {
+  await withIsolatedDatabase(async () => {
     sessionsDb.createAppSession('app-run-2', 'cursor', '/workspace/demo');
     const connection = new FakeConnection();
     connectedClients.add(connection as never);
@@ -89,6 +89,10 @@ test('session_created is swallowed and persisted as the provider-id mapping', as
       sessionId: 'cursor-native-7',
       newSessionId: 'cursor-native-7',
     });
+
+    // The upsert is broadcast without blocking the run: resolving the owning
+    // project's display name is async, so let that settle before asserting.
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
 
     // The provider-native event itself is never forwarded...
     const sessionUpserts = connection.frames.filter((frame) => frame.kind === 'session_upserted');
@@ -222,7 +226,7 @@ test('replayEvents returns only events after the requested seq', async () => {
   });
 });
 
-test('attachConnection reroutes the live stream to a new socket', async () => {
+test('attachConnection adds a socket without cutting off the ones already watching', async () => {
   await withIsolatedDatabase(() => {
     sessionsDb.createAppSession('app-run-5', 'opencode', '/workspace/demo');
     const firstConnection = new FakeConnection();
@@ -237,12 +241,39 @@ test('attachConnection reroutes the live stream to a new socket', async () => {
 
     run.writer.send({ kind: 'stream_delta', provider: 'opencode', sessionId: 'o', content: 'before' });
 
+    // A second tab on the same session subscribes mid-run.
     const secondConnection = new FakeConnection();
     assert.equal(chatRunRegistry.attachConnection('app-run-5', secondConnection), true);
     run.writer.send({ kind: 'stream_delta', provider: 'opencode', sessionId: 'o', content: 'after' });
 
-    assert.deepEqual(firstConnection.frames.map((frame) => frame.content), ['before']);
+    assert.deepEqual(firstConnection.frames.map((frame) => frame.content), ['before', 'after']);
     assert.deepEqual(secondConnection.frames.map((frame) => frame.content), ['after']);
+  });
+});
+
+test('a refreshed tab stops receiving once its old socket is closed', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('app-run-5b', 'opencode', '/workspace/demo');
+    const staleConnection = new FakeConnection();
+    const run = chatRunRegistry.startRun({
+      appSessionId: 'app-run-5b',
+      provider: 'opencode',
+      providerSessionId: null,
+      connection: staleConnection,
+      userId: null,
+    });
+    assert.ok(run);
+
+    // The page reloads: the original socket closes and the fresh one subscribes.
+    staleConnection.readyState = 3;
+    const reloadedConnection = new FakeConnection();
+    assert.equal(chatRunRegistry.attachConnection('app-run-5b', reloadedConnection), true);
+
+    run.writer.send({ kind: 'stream_delta', provider: 'opencode', sessionId: 'o', content: 'after' });
+    run.writer.send({ kind: 'stream_delta', provider: 'opencode', sessionId: 'o', content: 'later' });
+
+    assert.deepEqual(staleConnection.frames, []);
+    assert.deepEqual(reloadedConnection.frames.map((frame) => frame.content), ['after', 'later']);
   });
 });
 
@@ -278,5 +309,54 @@ test('startRun rejects a second concurrent run for the same session', async () =
       userId: null,
     });
     assert.ok(third);
+  });
+});
+
+test('a replay brings a finished message once, without the pieces it was streamed in', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('app-run-stream', 'claude', '/workspace/demo');
+    const run = chatRunRegistry.startRun({
+      appSessionId: 'app-run-stream', provider: 'claude', providerSessionId: null, connection: new FakeConnection(), userId: 'user-1',
+    });
+    assert.ok(run);
+    const send = (fields: Record<string, unknown>) => run.writer.send({ provider: 'claude', sessionId: 'native', ...fields } as never);
+
+    send({ kind: 'stream_delta', content: 'Let me ' });
+    send({ kind: 'stream_delta', content: 'check.' });
+    send({ kind: 'text', role: 'assistant', content: 'Let me check.', replacesStreamedText: true });
+    send({ kind: 'stream_delta', content: 'Still being ' });
+
+    const replayed = (afterSeq: number) => chatRunRegistry.replayEvents('app-run-stream', afterSeq).map((event) => `${event.seq} ${event.kind} ${event.content}`);
+    // The message being written has only its pieces so far, so those stay.
+    assert.deepEqual(replayed(0), ['3 text Let me check.', '4 stream_delta Still being ']);
+    // A client that left in the middle of the first message gets it whole.
+    assert.deepEqual(replayed(1), ['3 text Let me check.', '4 stream_delta Still being ']);
+  });
+});
+
+test('a reply streamed for very long does not push earlier events out of the replay', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('app-run-long', 'claude', '/workspace/demo');
+    const run = chatRunRegistry.startRun({
+      appSessionId: 'app-run-long', provider: 'claude', providerSessionId: null, connection: new FakeConnection(), userId: 'user-1',
+    });
+    assert.ok(run);
+    const send = (fields: Record<string, unknown>) => run.writer.send({ provider: 'claude', sessionId: 'native', ...fields } as never);
+    const replayed = () => chatRunRegistry.replayEvents('app-run-long', 0);
+
+    send({ kind: 'tool_use', toolName: 'Read', toolId: 'call-1' });
+    for (let piece = 0; piece < 5_100; piece += 1) send({ kind: 'stream_delta', content: `${piece} ` });
+    assert.equal(replayed().length, 5_000, 'still bounded');
+    assert.equal(replayed()[0].kind, 'tool_use');
+    assert.equal(replayed().at(-1)?.content, '5099 ', 'the newest text is kept');
+
+    send({ kind: 'text', role: 'assistant', content: 'whole', replacesStreamedText: true });
+    assert.deepEqual(replayed().map((event) => event.kind), ['tool_use', 'text']);
+
+    // Full of finished events, it drops the oldest and still takes new text.
+    for (let call = 0; call < 5_000; call += 1) send({ kind: 'tool_use', toolName: 'Read', toolId: `later-${call}` });
+    send({ kind: 'stream_delta', content: 'new' });
+    assert.equal(replayed().length, 5_000);
+    assert.equal(replayed().at(-1)?.content, 'new');
   });
 });

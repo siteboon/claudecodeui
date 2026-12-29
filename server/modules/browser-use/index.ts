@@ -1,5 +1,6 @@
-// browserUseService: used by the server composition root to manage browser sessions and viewers.
-export { browserUseService } from './browser-use.service.js';
+// The Browser service itself is not exported here. It loads every agent provider, and this
+// file is also imported where only the small pieces below are wanted (the CLI start-up
+// check, WebSocket authentication). The server entry file imports the service directly.
 
 // VIEWER_COOKIE_NAME: used by WebSocket authentication to read the scoped viewer token.
 export { VIEWER_COOKIE_NAME } from './browser-use.viewer.js';
@@ -19,3 +20,6 @@ export {
 export async function startBrowserUseMcp(): Promise<void> {
   await import('./browser-use-mcp.js');
 }
+
+// getBrowserUseRuntime: used by Browser Use services and environment-mode regression coverage.
+export { getBrowserUseRuntime } from './browser-use-runtime.js';
