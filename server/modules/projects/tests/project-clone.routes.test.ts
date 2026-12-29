@@ -244,3 +244,34 @@ test('GET /clone-progress cancels a clone whose client left before the git proce
     assert.equal(cancelled, 1, 'the operation is cancelled as soon as it exists');
   });
 });
+
+test('POST /clone accepts a githubUrls array and forwards it to startCloneProject', async () => {
+  const inputs: CloneInput[] = [];
+  await withProjectsServer({ startCloneProject: createFakeCloneRunner(inputs) }, async (baseUrl) => {
+    const multiRepoBody = {
+      path: '/workspace/root',
+      githubUrls: [
+        'https://github.com/example/frontend.git',
+        'https://github.com/example/backend.git',
+      ],
+      githubTokenId: null,
+      newGithubToken: null,
+    };
+    const { status, body } = await postClone(baseUrl, 7, multiRepoBody);
+    assert.equal(status, 200);
+
+    const stream = await openProgress(baseUrl, 7, body.cloneId ?? '');
+    assert.equal(stream.status, 200);
+    assert.deepEqual(inputs, [{
+      workspacePath: '/workspace/root',
+      githubUrl: 'https://github.com/example/frontend.git',
+      githubUrls: [
+        'https://github.com/example/frontend.git',
+        'https://github.com/example/backend.git',
+      ],
+      githubTokenId: null,
+      newGithubToken: null,
+      userId: 7,
+    }]);
+  });
+});

@@ -19,13 +19,13 @@ type ProjectCreationWizardProps = {
 
 const initialFormState: WizardFormState = {
   workspacePath: '',
-  githubUrl: '',
+  githubUrls: [''],
   tokenMode: 'stored',
   selectedGithubToken: '',
   newGithubToken: '',
 };
 
-/** Rendered by the sidebar module's modal layer to create a new project or clone one from GitHub. */
+/** Rendered by the sidebar module's modal layer to create a new project or clone one or more repositories from GitHub. */
 export default function ProjectCreationWizard({
   onClose,
   onProjectCreated,
@@ -38,7 +38,7 @@ export default function ProjectCreationWizard({
   const [cloneProgress, setCloneProgress] = useState('');
 
   const shouldLoadTokens =
-    step === 1 && shouldShowGithubAuthentication(formState.githubUrl);
+    step === 1 && shouldShowGithubAuthentication(formState.githubUrls);
 
   const autoSelectToken = useCallback((tokenId: string) => {
     setFormState((previous) => ({ ...previous, selectedGithubToken: tokenId }));
@@ -88,13 +88,13 @@ export default function ProjectCreationWizard({
     setCloneProgress('');
 
     try {
-      const shouldCloneRepository = isCloneWorkflow(formState.githubUrl);
+      const shouldCloneRepository = isCloneWorkflow(formState.githubUrls);
 
       if (shouldCloneRepository) {
         const project = await cloneWorkspaceWithProgress(
           {
             workspacePath: formState.workspacePath,
-            githubUrl: formState.githubUrl,
+            githubUrls: formState.githubUrls,
             tokenMode: formState.tokenMode,
             selectedGithubToken: formState.selectedGithubToken,
             newGithubToken: formState.newGithubToken,
@@ -127,8 +127,8 @@ export default function ProjectCreationWizard({
   }, [formState, onClose, onProjectCreated, t]);
 
   const shouldCloneRepository = useMemo(
-    () => isCloneWorkflow(formState.githubUrl),
-    [formState.githubUrl],
+    () => isCloneWorkflow(formState.githubUrls),
+    [formState.githubUrls],
   );
 
   return (
@@ -160,7 +160,7 @@ export default function ProjectCreationWizard({
           {step === 1 && (
             <StepConfiguration
               workspacePath={formState.workspacePath}
-              githubUrl={formState.githubUrl}
+              githubUrls={formState.githubUrls}
               tokenMode={formState.tokenMode}
               selectedGithubToken={formState.selectedGithubToken}
               newGithubToken={formState.newGithubToken}
@@ -169,7 +169,7 @@ export default function ProjectCreationWizard({
               tokenLoadError={tokenLoadError}
               isCreating={isCreating}
               onWorkspacePathChange={(workspacePath) => updateField('workspacePath', workspacePath)}
-              onGithubUrlChange={(githubUrl) => updateField('githubUrl', githubUrl)}
+              onGithubUrlsChange={(githubUrls) => updateField('githubUrls', githubUrls)}
               onTokenModeChange={updateTokenMode}
               onSelectedGithubTokenChange={(selectedGithubToken) =>
                 updateField('selectedGithubToken', selectedGithubToken)

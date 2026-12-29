@@ -6,11 +6,19 @@ export const isSshGitUrl = (url: string): boolean => {
   return SSH_PREFIXES.some((prefix) => trimmedUrl.startsWith(prefix));
 };
 
-export const shouldShowGithubAuthentication = (githubUrl: string): boolean =>
-  githubUrl.trim().length > 0 && !isSshGitUrl(githubUrl);
+export const getNormalizedGithubUrls = (githubUrls: string[]): string[] =>
+  githubUrls.map((url) => url.trim()).filter((url) => url.length > 0);
 
-export const isCloneWorkflow = (githubUrl: string): boolean =>
-  githubUrl.trim().length > 0;
+export const shouldShowGithubAuthentication = (githubUrls: string[]): boolean =>
+  getNormalizedGithubUrls(githubUrls).some((url) => !isSshGitUrl(url));
+
+export const areAllSshGitUrls = (githubUrls: string[]): boolean => {
+  const normalizedUrls = getNormalizedGithubUrls(githubUrls);
+  return normalizedUrls.length > 0 && normalizedUrls.every((url) => isSshGitUrl(url));
+};
+
+export const isCloneWorkflow = (githubUrls: string[]): boolean =>
+  getNormalizedGithubUrls(githubUrls).length > 0;
 
 export const getSuggestionRootPath = (inputPath: string): string => {
   const trimmedPath = inputPath.trim();

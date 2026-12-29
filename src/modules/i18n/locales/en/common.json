@@ -216,7 +216,10 @@
       "publicRepoInfo": "Public repositories don't require authentication. You can skip providing a token if cloning a public repo.",
       "noTokensHelp": "No stored tokens available. You can add tokens in Settings → API Keys for easier reuse.",
       "optionalTokenPublic": "GitHub Token (Optional for Public Repos)",
-      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (leave empty for public repos)"
+      "tokenPublicPlaceholder": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (leave empty for public repos)",
+      "githubMultiHelp": "Each repository will be cloned into its own subfolder inside the workspace directory.",
+      "addAnotherRepo": "Add another repository",
+      "removeRepository": "Remove repository URL"
     },
     "step3": {
       "reviewConfig": "Review Your Configuration",
@@ -232,7 +235,9 @@
       "existingInfo": "The workspace will be added to your project list and will be available for Claude/Cursor sessions.",
       "newWithClone": "The repository will be cloned from this folder.",
       "newEmpty": "The workspace will be added to your project list and will be available for Claude/Cursor sessions.",
-      "cloningRepository": "Cloning repository..."
+      "cloningRepository": "Cloning repository...",
+      "newWithMultiClone": "{{count}} repositories will be cloned into subfolders of this workspace.",
+      "cloningRepositories": "Cloning repositories..."
     },
     "buttons": {
       "cancel": "Cancel",

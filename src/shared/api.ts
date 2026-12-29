@@ -249,7 +249,8 @@ export const api = {
   // carries — URLs land in access logs, proxy logs and browser history.
   startProjectClone: (cloneRequest: {
     path: string;
-    githubUrl: string;
+    githubUrl?: string;
+    githubUrls?: string[];
     githubTokenId: number | null;
     newGithubToken: string | null;
   }) => post('/api/projects/clone', cloneRequest),

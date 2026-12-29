@@ -1,6 +1,9 @@
 import express, { type Request } from 'express';
 
-import type { PendingCloneRequests } from '@/modules/projects/services/project-clone-request.service.js';
+import type {
+  PendingCloneRequest,
+  PendingCloneRequests,
+} from '@/modules/projects/services/project-clone-request.service.js';
 import type { startCloneProject } from '@/modules/projects/services/project-clone.service.js';
 import { AppError, asyncHandler } from '@/shared/utils.js';
 
@@ -38,6 +41,35 @@ function resolveRouteErrorMessage(error: unknown): string {
   return 'Failed to clone repository';
 }
 
+function parseCloneRequestBody(requestBody: Record<string, unknown>): PendingCloneRequest {
+  const githubTokenId = typeof requestBody.githubTokenId === 'number' ? requestBody.githubTokenId : null;
+  const newGithubToken = typeof requestBody.newGithubToken === 'string' ? requestBody.newGithubToken : null;
+  const workspacePath = typeof requestBody.path === 'string' ? requestBody.path : '';
+
+  if (Array.isArray(requestBody.githubUrls)) {
+    const githubUrls = requestBody.githubUrls.filter((entry): entry is string => typeof entry === 'string');
+    const primaryUrl =
+      typeof requestBody.githubUrl === 'string' && requestBody.githubUrl.trim().length > 0
+        ? requestBody.githubUrl
+        : (githubUrls[0] ?? '');
+
+    return {
+      workspacePath,
+      githubUrl: primaryUrl,
+      githubUrls,
+      githubTokenId,
+      newGithubToken,
+    };
+  }
+
+  return {
+    workspacePath,
+    githubUrl: typeof requestBody.githubUrl === 'string' ? requestBody.githubUrl : '',
+    githubTokenId,
+    newGithubToken,
+  };
+}
+
 /**
  * Creates the two halves of a repository clone. The browser's EventSource can
  * only issue a bare GET, and a GET's URL is written to access logs, proxy logs
@@ -56,12 +88,10 @@ export function createProjectCloneRouter(dependencies: ProjectCloneRouterDepende
     asyncHandler(async (req, res) => {
       const userId = requireAuthenticatedUserId(req);
       const requestBody = req.body as Record<string, unknown>;
-      const cloneId = dependencies.pendingCloneRequests.add(userId, {
-        workspacePath: typeof requestBody.path === 'string' ? requestBody.path : '',
-        githubUrl: typeof requestBody.githubUrl === 'string' ? requestBody.githubUrl : '',
-        githubTokenId: typeof requestBody.githubTokenId === 'number' ? requestBody.githubTokenId : null,
-        newGithubToken: typeof requestBody.newGithubToken === 'string' ? requestBody.newGithubToken : null,
-      });
+      const cloneId = dependencies.pendingCloneRequests.add(
+        userId,
+        parseCloneRequestBody(requestBody),
+      );
 
       res.json({ cloneId });
     }),

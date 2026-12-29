@@ -1,7 +1,10 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { isSshGitUrl } from '@/modules/project-creation-wizard/utils/pathUtils';
+import {
+  areAllSshGitUrls,
+  getNormalizedGithubUrls,
+} from '@/modules/project-creation-wizard/utils/pathUtils';
 import type { WizardFormState } from '@/shared/types';
 
 type StepReviewProps = {
@@ -19,6 +22,12 @@ export default function StepReview({
   cloneProgress,
 }: StepReviewProps) {
   const { t } = useTranslation();
+  const normalizedGithubUrls = useMemo(
+    () => getNormalizedGithubUrls(formState.githubUrls),
+    [formState.githubUrls],
+  );
+  const hasCloneUrls = normalizedGithubUrls.length > 0;
+  const isMultiRepo = normalizedGithubUrls.length > 1;
 
   const authenticationLabel = useMemo(() => {
     if (formState.tokenMode === 'stored' && formState.selectedGithubToken) {
@@ -29,7 +38,7 @@ export default function StepReview({
       return t('projectWizard.step3.usingProvidedToken');
     }
 
-    if (isSshGitUrl(formState.githubUrl)) {
+    if (areAllSshGitUrls(formState.githubUrls)) {
       return t('projectWizard.step3.sshKey', { defaultValue: 'SSH Key' });
     }
 
@@ -44,26 +53,41 @@ export default function StepReview({
         </h4>
 
         <div className="space-y-2">
-          <div className="flex justify-between text-sm">
-            <span className="text-gray-600 dark:text-gray-400">{t('projectWizard.step3.path')}</span>
-            <span className="break-all font-mono text-xs text-gray-900 dark:text-white">
+          <div className="flex justify-between gap-4 text-sm">
+            <span className="shrink-0 text-gray-600 dark:text-gray-400">
+              {t('projectWizard.step3.path')}
+            </span>
+            <span className="break-all text-right font-mono text-xs text-gray-900 dark:text-white">
               {formState.workspacePath}
             </span>
           </div>
 
-          {formState.githubUrl && (
+          {hasCloneUrls && (
             <>
-              <div className="flex justify-between text-sm">
-                <span className="text-gray-600 dark:text-gray-400">
+              <div className="flex justify-between gap-4 text-sm">
+                <span className="shrink-0 text-gray-600 dark:text-gray-400">
                   {t('projectWizard.step3.cloneFrom')}
                 </span>
-                <span className="break-all font-mono text-xs text-gray-900 dark:text-white">
-                  {formState.githubUrl}
-                </span>
+                {isMultiRepo ? (
+                  <ul className="space-y-1 text-right">
+                    {normalizedGithubUrls.map((url, index) => (
+                      <li
+                        key={`${url}-${index}`}
+                        className="break-all font-mono text-xs text-gray-900 dark:text-white"
+                      >
+                        {url}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="break-all text-right font-mono text-xs text-gray-900 dark:text-white">
+                    {normalizedGithubUrls[0]}
+                  </span>
+                )}
               </div>
 
-              <div className="flex justify-between text-sm">
-                <span className="text-gray-600 dark:text-gray-400">
+              <div className="flex justify-between gap-4 text-sm">
+                <span className="shrink-0 text-gray-600 dark:text-gray-400">
                   {t('projectWizard.step3.authentication')}
                 </span>
                 <span className="text-xs text-gray-900 dark:text-white">{authenticationLabel}</span>
@@ -77,7 +101,13 @@ export default function StepReview({
         {isCreating && cloneProgress ? (
           <div className="space-y-2">
             <p className="text-sm font-medium text-blue-800 dark:text-blue-200">
-              {t('projectWizard.step3.cloningRepository', { defaultValue: 'Cloning repository...' })}
+              {isMultiRepo
+                ? t('projectWizard.step3.cloningRepositories', {
+                    defaultValue: 'Cloning repositories...',
+                  })
+                : t('projectWizard.step3.cloningRepository', {
+                    defaultValue: 'Cloning repository...',
+                  })}
             </p>
             <code className="block whitespace-pre-wrap break-all font-mono text-xs text-blue-700 dark:text-blue-300">
               {cloneProgress}
@@ -85,9 +115,15 @@ export default function StepReview({
           </div>
         ) : (
           <p className="text-sm text-blue-800 dark:text-blue-200">
-            {formState.githubUrl
-              ? t('projectWizard.step3.newWithClone')
-              : t('projectWizard.step3.newEmpty')}
+            {isMultiRepo
+              ? t('projectWizard.step3.newWithMultiClone', {
+                  count: normalizedGithubUrls.length,
+                  defaultValue:
+                    '{{count}} repositories will be cloned into subfolders of this workspace.',
+                })
+              : hasCloneUrls
+                ? t('projectWizard.step3.newWithClone')
+                : t('projectWizard.step3.newEmpty')}
           </p>
         )}
       </div>

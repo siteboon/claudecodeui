@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 export type PendingCloneRequest = {
   workspacePath: string;
   githubUrl: string;
+  githubUrls?: string[];
   githubTokenId: number | null;
   newGithubToken: string | null;
 };
