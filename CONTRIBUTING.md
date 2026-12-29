@@ -65,6 +65,7 @@ claudecodeui/
 - `npm test` — Run the backend tests
 - `npm run test:client` — Run the frontend tests
 - `npm run test:desktop` — Run the desktop app tests
+- `npm run test:e2e` — Run the end-to-end tests in a real browser, with a fake Claude ([how they work](e2e/README.md))
 
 ## Making Changes
 
@@ -137,6 +138,7 @@ GitHub fills the description of a new pull request with [our template](.github/p
 - Link any related issues
 - Include screenshots for UI changes
 - Run `npm run typecheck`, `npm run lint`, `npm run build`, `npm test` and `npm run test:client` (and `npm run test:desktop` for a change in `electron/`). List any test failure in the PR
+- CI runs the same commands and the end-to-end tests on every pull request. A failed end-to-end run attaches a report with a screenshot of the failure
 - Keep PRs focused — avoid unrelated changes
 
 ## Releases
