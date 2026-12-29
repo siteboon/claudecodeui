@@ -85,9 +85,10 @@ function talkToTheSdk() {
   readJsonLines(process.stdin, (line) => {
     logForTests({ received: line });
     if (line.type === 'user') {
-      // A prompt that arrives while a reply is being written waits for its turn.
+      // A prompt that arrives while a reply is being written waits for its turn. Any
+      // other prompt starts its turn at once: a stop may be right behind it.
       turnsWaiting += 1;
-      turnsInOrder = turnsInOrder.then(() => runTurn(line));
+      turnsInOrder = turnsWaiting === 1 ? runTurn(line) : turnsInOrder.then(() => runTurn(line));
     } else if (line.type === 'control_request') {
       answerControlRequest(line);
     } else if (line.type === 'control_response') {
@@ -326,6 +327,10 @@ async function useTool(turn, scriptedTool, usage) {
   writeAndSave('assistant', assistantMessageWith([toolUse], 'tool_use', usage));
 
   const decision = await askPermission(turn, toolUse);
+  if (turn.stopped) {
+    // The stop arrived right behind the answer, before this line could run.
+    throw new TurnStopped();
+  }
   const allowed = decision?.behavior === 'allow';
   const toolResult = allowed
     ? { type: 'tool_result', tool_use_id: toolUse.id, content: runTool({ ...toolUse, input: decision.updatedInput ?? input }) }
@@ -336,7 +341,7 @@ async function useTool(turn, scriptedTool, usage) {
 
 async function runTurn(userLine) {
   const startedAt = Date.now();
-  const turn = { timer: null, stop: null };
+  const turn = { timer: null, stop: null, stopped: false };
   activeTurn = turn;
 
   const prompt = textOf(userLine.message);
@@ -461,6 +466,7 @@ function stopTurn() {
     return;
   }
   logForTests({ stopped: 'interrupt' });
+  activeTurn.stopped = true;
   clearTimeout(activeTurn.timer);
   pendingPermissions.clear();
   activeTurn.stop?.();
