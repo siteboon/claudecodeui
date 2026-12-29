@@ -19,6 +19,8 @@ test('the Shell tab opens Claude in a terminal on the open session, and a prompt
   await openView(page, 'Shell');
 
   // In the Shell tab Claude is the `claude` command, started on the session of the chat.
+  // The terminal's screen has no role or label to find it by: `.xterm` is the
+  // class xterm.js gives the element it draws the screen into.
   const terminal = page.locator('.xterm');
   await expect(terminal).toContainText(`Resumed the conversation that began with "${prompt}".`);
 
