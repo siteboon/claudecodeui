@@ -117,6 +117,9 @@
     "arrowUp": "上矢印",
     "arrowDown": "下矢印",
     "scrollDown": "下にスクロール",
+    "pasteField": "ここを長押しして「ペースト」を選んでください",
+    "pasteSend": "ターミナルに送信",
+    "pasteClose": "閉じる",
     "handle": {
       "closePanel": "ショートカットパネルを閉じる",
       "openPanel": "ショートカットパネルを開く"

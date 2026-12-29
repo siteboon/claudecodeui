@@ -1,5 +1,7 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
 
+import { readClaudeConfiguredModel } from '@/modules/providers/list/claude/claude-configured-model.provider.js';
+import { CLAUDE_PREDEFINED_MODELS } from '@/modules/providers/list/claude/claude-models.provider.js';
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import { errorMessage, SIDE_QUESTION_ANSWER_SEPARATOR } from '@/shared/utils.js';
 import type {
@@ -209,18 +211,27 @@ export async function askClaudeSideQuestion(
     createQuery?: ProviderRuntimeContext['createQuery'];
     liveTasks: BackgroundTaskSummary[];
     now?: () => number;
+    /** Reads the model the user configured for the CLI; replaced in tests. */
+    readConfiguredModel?: (cwd: string | undefined) => Promise<string | undefined>;
   },
 ): Promise<SideQuestionOutcome> {
   const createQueryFn = deps.createQuery
     ?? (query as unknown as NonNullable<ProviderRuntimeContext['createQuery']>);
   const now = deps.now ?? Date.now;
   const promptText = buildForkPromptText(request.question, deps.liveTasks, now);
+  // "Default" is the model the user configured for the CLI when there is one,
+  // exactly as for the turn this question is asked beside. Passing the alias
+  // on would put the fork on the account's default: another model than the
+  // session runs on, and one a gateway with its own model names does not have.
+  const configuredModel = request.model === CLAUDE_PREDEFINED_MODELS.DEFAULT
+    ? await (deps.readConfiguredModel ?? readClaudeConfiguredModel)(request.projectPath ?? undefined)
+    : undefined;
 
   return runSideQuestionQuery(request, sink, promptText, {
     resume: request.providerSessionId ?? undefined,
     forkSession: true,
     // Keeps the fork on the session's prompt cache; left unset lets the SDK
     // pick its own default instead of sending another provider's model id.
-    model: request.model || undefined,
+    model: configuredModel ?? (request.model || undefined),
   }, createQueryFn);
 }
