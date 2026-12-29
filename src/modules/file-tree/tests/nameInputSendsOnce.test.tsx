@@ -24,13 +24,35 @@ const project: Project = { projectId: 'p1', displayName: 'repo', fullPath: ROOT,
 type CreateRequest = { path: string; type: string; name: string };
 type RenameRequest = { oldPath: string; newName: string };
 
-// The files the stubbed server holds, and every create and rename it was asked for.
+// The files the stubbed server holds, by their path below the project folder, and every
+// create and rename it was asked for.
 let fileNames: string[] = [];
 let createRequests: CreateRequest[] = [];
 let renameRequests: RenameRequest[] = [];
 
 const answer = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+type ListedEntry = { type: 'file' | 'directory'; name: string; path: string; children?: ListedEntry[] };
+
+// The files as the server lists them: a file in a folder is a child of that folder.
+const listFiles = () => {
+  const entries: ListedEntry[] = [];
+  for (const filePath of fileNames) {
+    const [first, ...rest] = filePath.split('/');
+    if (rest.length === 0) {
+      entries.push({ type: 'file', name: first, path: `${ROOT}/${first}` });
+      continue;
+    }
+    let folder = entries.find((entry) => entry.type === 'directory' && entry.name === first);
+    if (!folder) {
+      folder = { type: 'directory', name: first, path: `${ROOT}/${first}`, children: [] };
+      entries.push(folder);
+    }
+    folder.children?.push({ type: 'file', name: rest.join('/'), path: `${ROOT}/${filePath}` });
+  }
+  return entries;
+};
 
 // Answers the way the real routes do: a name that exists cannot be created again, and a
 // file that is gone cannot be renamed.
@@ -51,17 +73,19 @@ const stubbedServer = async (url: string, options: { body?: string } = {}) => {
     const request = JSON.parse(options.body ?? '{}') as RenameRequest;
     renameRequests.push(request);
     const oldName = request.oldPath.slice(ROOT.length + 1);
+    // A renamed file stays in its folder.
+    const newName = [...oldName.split('/').slice(0, -1), request.newName].join('/');
     if (!fileNames.includes(oldName)) {
       return answer(404, { error: 'File or directory not found' });
     }
-    if (fileNames.includes(request.newName)) {
+    if (fileNames.includes(newName)) {
       return answer(409, { error: 'A file or directory with this name already exists' });
     }
-    fileNames = fileNames.map((name) => (name === oldName ? request.newName : name));
+    fileNames = fileNames.map((name) => (name === oldName ? newName : name));
     return answer(200, { success: true });
   }
   if (url.startsWith('/api/file-tree/projects/p1/files')) {
-    return answer(200, fileNames.map((name) => ({ type: 'file', name, path: `${ROOT}/${name}` })));
+    return answer(200, listFiles());
   }
   throw new Error(`unexpected request ${url}`);
 };
@@ -90,8 +114,12 @@ const openNewFileInput = async (name: string) => {
   return input;
 };
 
-const openRenameInput = async (fileName: string, newName: string) => {
+const openRenameInput = async (fileName: string, newName: string, { inFolder }: { inFolder?: string } = {}) => {
   render(<FileTree selectedProject={project} />);
+  if (inFolder) {
+    // A folder is closed until it is clicked.
+    fireEvent.click(await screen.findByText(inFolder));
+  }
   fireEvent.contextMenu(await screen.findByText(fileName));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
   const input = screen.getByDisplayValue<HTMLInputElement>(fileName);
@@ -216,6 +244,41 @@ test('a refused new name is not sent again when the input loses focus', async ()
 
   assert.deepEqual(renameRequests, [{ oldPath: `${ROOT}/README.md`, newName: 'GUIDE.md' }]);
   assert.ok(screen.getByText('A file or directory with this name already exists'));
+});
+
+test('clicking away from the input renames a file inside a folder once', async () => {
+  fileNames = ['README.md', 'docs/guide.md'];
+  const input = await openRenameInput('guide.md', 'manual.md', { inFolder: 'docs' });
+
+  fireEvent.blur(input);
+  await everythingSettles();
+
+  assert.deepEqual(renameRequests, [{ oldPath: `${ROOT}/docs/guide.md`, newName: 'manual.md' }]);
+  assert.ok(screen.getByText('Renamed successfully'));
+});
+
+// Escape wins over a blur that came just before it: the name the input lost focus with
+// is waiting to be confirmed, and must not be.
+test('Escape right after the input lost focus cancels the new file', async () => {
+  const input = await openNewFileInput('notes.md');
+
+  fireEvent.blur(input);
+  fireEvent.keyDown(input, { key: 'Escape' });
+  await everythingSettles();
+
+  assert.deepEqual(createRequests, []);
+  assert.equal(screen.queryByDisplayValue('notes.md'), null, 'the input is closed');
+});
+
+test('Escape right after the input lost focus cancels the rename', async () => {
+  const input = await openRenameInput('README.md', 'GUIDE.md');
+
+  fireEvent.blur(input);
+  fireEvent.keyDown(input, { key: 'Escape' });
+  await everythingSettles();
+
+  assert.deepEqual(renameRequests, []);
+  assert.ok(screen.getByText('README.md'), 'the file keeps its name');
 });
 
 // The wait after a blur passes and the name is sent, but no answer has come yet.
