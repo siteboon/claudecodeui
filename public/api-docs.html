@@ -846,11 +846,13 @@ data: {"type":"done"}</code></pre>
         });
 
         // Populate model documentation from the live provider API
+        // POST /api/agent rejects `provider: "kilo"` (the agent runtime is not
+        // wired for it yet), so its models are not advertised here even though
+        // the chat endpoints list them.
         const PROVIDER_ORDER = [
             { id: 'claude',   name: 'Anthropic' },
             { id: 'codex',    name: 'OpenAI' },
             { id: 'cursor',   name: 'Cursor' },
-            { id: 'kilo',     name: 'Kilo' },
             { id: 'opencode', name: 'OpenCode' },
         ];
 

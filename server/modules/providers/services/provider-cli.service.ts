@@ -1,6 +1,7 @@
 import spawn from 'cross-spawn';
 
 import { findUserCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
+import { resolveKiloCli } from '@/modules/providers/list/kilo/kilo-cli.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
@@ -95,7 +96,16 @@ const CLI_UPDATERS: Partial<Record<LLMProvider, CliUpdater>> = {
     npmPackage: null,
   },
   kilo: {
-    resolveUpdate: () => ({ command: 'kilo', args: ['upgrade'] }),
+    // The install the auth probe resolves — a `KILO_CLI_PATH` override, the
+    // first `kilo` on PATH or the installer's default — is the one that
+    // upgrades itself; the bare name would update whatever a fresh PATH
+    // finds instead of it. Nothing resolved only means Kilo is not installed,
+    // which updateCli refuses before any updater starts (the bare name keeps
+    // the status row's command unchanged there).
+    resolveUpdate: () => {
+      const command = resolveKiloCli()?.command ?? 'kilo';
+      return { command, args: ['upgrade'], displayCommand: 'kilo upgrade' };
+    },
     npmPackage: '@kilocode/cli',
   },
   opencode: {

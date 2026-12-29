@@ -6,13 +6,13 @@ import test from 'node:test';
 
 import Database from 'better-sqlite3';
 
-import { OpenCodeSessionsProvider } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
+import { KiloSessionsProvider } from '@/modules/providers/list/kilo/kilo-sessions.provider.js';
 import { appendFilesInputTag, appendImagesInputTag } from '@/shared/image-attachments.js';
 import { sliceTailPage } from '@/shared/utils.js';
 
-// opencode.db's message and part tables and their indexes, without the NOT NULL
+// kilo.db's message and part tables and their indexes, without the NOT NULL
 // constraints, so rows with missing timestamps or data can be seeded too.
-const OPENCODE_SCHEMA = `
+const KILO_SCHEMA = `
   CREATE TABLE session (
     id TEXT PRIMARY KEY,
     parent_id TEXT,
@@ -31,27 +31,27 @@ const OPENCODE_SCHEMA = `
   CREATE INDEX part_session_idx ON part (session_id);
 `;
 
-async function withOpenCodeDatabase(
+async function withKiloDatabase(
   seed: (db: Database.Database) => void,
-  runTest: (provider: OpenCodeSessionsProvider, dbPath: string) => Promise<void>,
+  runTest: (provider: KiloSessionsProvider, dbPath: string) => Promise<void>,
 ): Promise<void> {
-  const homeDir = await mkdtemp(path.join(os.tmpdir(), 'opencode-history-pages-'));
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), 'kilo-history-pages-'));
   const originalHomedir = os.homedir;
   (os as any).homedir = () => homeDir;
 
   try {
-    const dataDir = path.join(homeDir, '.local', 'share', 'opencode');
+    const dataDir = path.join(homeDir, '.local', 'share', 'kilo');
     await mkdir(dataDir, { recursive: true });
-    const dbPath = path.join(dataDir, 'opencode.db');
+    const dbPath = path.join(dataDir, 'kilo.db');
     const db = new Database(dbPath);
     try {
-      db.exec(OPENCODE_SCHEMA);
+      db.exec(KILO_SCHEMA);
       db.transaction(() => seed(db))();
     } finally {
       db.close();
     }
 
-    await runTest(new OpenCodeSessionsProvider(), dbPath);
+    await runTest(new KiloSessionsProvider(), dbPath);
   } finally {
     (os as any).homedir = originalHomedir;
     await rm(homeDir, { recursive: true, force: true });
@@ -243,12 +243,12 @@ const readExpectedHistory = (dbPath: string, sessionId: string, expectations: Se
   }
 };
 
-test('OpenCode history pages are exactly the matching slices of the full history', { concurrency: false }, async (t) => {
+test('Kilo history pages are exactly the matching slices of the full history', { concurrency: false }, async (t) => {
   // Rows without a timestamp are stamped with the current time.
   t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   const expectations: SeededExpectations = { shownErrors: new Set(), partKinds: new Map() };
 
-  await withOpenCodeDatabase((db) => {
+  await withKiloDatabase((db) => {
     seedRandomSession(db, 'ses_a', 1, 90, expectations);
     seedRandomSession(db, 'ses_b', 2, 40, expectations);
     seedRandomSession(db, 'ses_c', 3, 7, expectations);
@@ -318,10 +318,10 @@ test('OpenCode history pages are exactly the matching slices of the full history
   });
 });
 
-test('an OpenCode history page reads tool output and subagent timelines only for the rows it shows', { concurrency: false }, async (t) => {
+test('an Kilo history page reads tool output and subagent timelines only for the rows it shows', { concurrency: false }, async (t) => {
   const turns = 300;
   const stepsPerSubagent = 3;
-  await withOpenCodeDatabase((db) => {
+  await withKiloDatabase((db) => {
     const insertMessage = db.prepare('INSERT INTO message (id, session_id, time_created, data) VALUES (?, ?, ?, ?)');
     const insertPart = db.prepare('INSERT INTO part (id, message_id, session_id, time_created, data) VALUES (?, ?, ?, ?, ?)');
     db.prepare('INSERT INTO session (id) VALUES (?)').run('ses_long');
@@ -396,8 +396,8 @@ test('an OpenCode history page reads tool output and subagent timelines only for
   });
 });
 
-test('an OpenCode history page is cut from the rows its total counted while OpenCode rewrites one', { concurrency: false }, async (t) => {
-  await withOpenCodeDatabase((db) => {
+test('an Kilo history page is cut from the rows its total counted while Kilo rewrites one', { concurrency: false }, async (t) => {
+  await withKiloDatabase((db) => {
     const insertMessage = db.prepare('INSERT INTO message (id, session_id, time_created, data) VALUES (?, ?, ?, ?)');
     const insertPart = db.prepare('INSERT INTO part (id, message_id, session_id, time_created, data) VALUES (?, ?, ?, ?, ?)');
     db.prepare('INSERT INTO session (id) VALUES (?)').run('ses_live');
@@ -409,10 +409,10 @@ test('an OpenCode history page is cut from the rows its total counted while Open
       insertPart.run(`prt_${turn}_2`, `msg_${turn}_2`, 'ses_live', time + 1, JSON.stringify({ type: 'text', text: `Answer ${turn}` }));
     }
   }, async (provider, dbPath) => {
-    // OpenCode runs in WAL mode, so it can commit while a history read is open.
+    // Kilo runs in WAL mode, so it can commit while a history read is open.
     const writer = new Database(dbPath);
     writer.pragma('journal_mode = WAL');
-    // OpenCode rewrites parts in place, as it does for a streaming text part or
+    // Kilo rewrites parts in place, as it does for a streaming text part or
     // a tool changing state.
     const rewritePart = writer.prepare('UPDATE part SET data = ? WHERE id = ?');
     const setNewestAnswer = (text: string) => rewritePart.run(JSON.stringify({ type: 'text', text }), 'prt_2_2');
@@ -477,9 +477,9 @@ type HistoryRowNormalizer = {
   ) => unknown[];
 };
 
-test('the OpenCode history outline counts every part type as the normalizer shows it', { concurrency: false }, async () => {
-  // One part of each type in OpenCode's `Part` union (@opencode-ai/sdk), the
-  // hidden forms of text and reasoning, and a type OpenCode does not write.
+test('the Kilo history outline counts every part type as the normalizer shows it', { concurrency: false }, async () => {
+  // One part of each type in Kilo's `Part` union (@kilocode/sdk), the
+  // hidden forms of text and reasoning, and a type Kilo does not write.
   // The outline decides from a digest of a part what the normalizer decides
   // from the whole part, so a part type handled by only one of them fails here.
   const parts: Record<string, unknown>[] = [
@@ -512,7 +512,7 @@ test('the OpenCode history outline counts every part type as the normalizer show
   })));
   const time = 1_700_000_000_000;
 
-  await withOpenCodeDatabase((db) => {
+  await withKiloDatabase((db) => {
     const insertSession = db.prepare('INSERT INTO session (id) VALUES (?)');
     const insertMessage = db.prepare('INSERT INTO message (id, session_id, time_created, data) VALUES (?, ?, ?, ?)');
     const insertPart = db.prepare('INSERT INTO part (id, message_id, session_id, time_created, data) VALUES (?, ?, ?, ?, ?)');

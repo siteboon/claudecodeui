@@ -708,6 +708,26 @@ test('kilo launches the resolved install by path, including the login command', 
   ]);
 });
 
+// The plain-shell rewrite only touches a `kilo` that is a `;`/`&&`/`||`
+// segment's command word: `printf '%s\n' kilo` must still print the literal
+// word, not the install path, and quoted text must keep its own arguments.
+test('the plain-shell kilo rewrite spares arguments and quoted text', () => {
+  const { calls, dependencies } = spawnRecorder(null, null, ['/opt/kilo bin/kilo']);
+
+  launch(dependencies, { provider: 'plain-shell', initialCommand: "printf '%s\\n' kilo" });
+  launch(dependencies, { provider: 'plain-shell', initialCommand: 'echo "run kilo later"' });
+  launch(dependencies, { provider: 'plain-shell', initialCommand: 'echo kilo && kilo account login' });
+  launch(dependencies, { provider: 'plain-shell', initialCommand: 'kilo account logout; kilo account login' });
+
+  const kilo = `'/opt/kilo bin/kilo'`;
+  assert.deepEqual(calls.map((call) => call.command), [
+    "printf '%s\\n' kilo",
+    'echo "run kilo later"',
+    `echo kilo && ${kilo} account login`,
+    `${kilo} account logout; ${kilo} account login`,
+  ]);
+});
+
 test('kilo without a resolved install falls back to the bare command', () => {
   const { calls, dependencies } = spawnRecorder(null, null, null);
 

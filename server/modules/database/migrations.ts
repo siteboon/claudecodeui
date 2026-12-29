@@ -579,8 +579,33 @@ const rebuildProviderModelsWithKiloProvider = (db: Database): void => {
         effort_default
       FROM provider_models
     `);
+    // Preserve the AUTOINCREMENT high-water mark: the copy keeps existing row
+    // ids, but dropping the old table drops its sqlite_sequence entry, so a
+    // table whose last rows were ever deleted would re-issue those ids.
+    let previousSequence: number | undefined;
+    try {
+      previousSequence = (
+        db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'provider_models'").get() as
+          | { seq: number }
+          | undefined
+      )?.seq;
+    } catch {
+      // No sqlite_sequence table yet: the old table never assigned an id.
+    }
     db.exec('DROP TABLE provider_models');
     db.exec('ALTER TABLE provider_models__new RENAME TO provider_models');
+    if (previousSequence !== undefined) {
+      // sqlite_sequence declares no unique constraint, so upsert is not
+      // available: update the rebuilt table's entry first, inserting it
+      // only when the copy left none behind.
+      const updated = db
+        .prepare('UPDATE sqlite_sequence SET seq = ? WHERE name = ?')
+        .run(previousSequence, 'provider_models');
+      if (updated.changes === 0) {
+        db.prepare('INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)')
+          .run('provider_models', previousSequence);
+      }
+    }
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_provider_models_provider_order
       ON provider_models(provider, sort_order, id)

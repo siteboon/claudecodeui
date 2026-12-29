@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import type { AnyRecord, LLMProvider } from '@/shared/types.js';
-import { AppError, getKiloDatabasePath, getOpenCodeDatabasePath } from '@/shared/utils.js';
+import { AppError, getKiloDatabasePath, getOpenCodeDatabasePath, readObjectRecord } from '@/shared/utils.js';
 
 type SessionRow = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 
@@ -345,6 +345,70 @@ function claudeEntriesHaveUsage(entries: AnyRecord[]): boolean {
  * only the unsupported-schema message and the missing-session error name the
  * provider the session row points at.
  */
+/**
+ * Sums per-message token usage from kilo.db's `message` rows: newer Kilo
+ * builds keep usage only on assistant messages (`data.tokens`, with the
+ * cache split under `data.tokens.cache`) and can drop the session-level
+ * counters entirely.
+ *
+ * Returns the unsupported-schema result when no message carries usage, so
+ * a session that has not run a turn does not masquerade as zero usage.
+ */
+function readKiloMessageTokenUsage(
+  database: Database.Database,
+  providerLabel: string,
+  providerSessionId: string,
+): TokenUsageResult {
+  const rows = database
+    .prepare('SELECT data FROM message WHERE session_id = ?')
+    .all(providerSessionId) as Array<{ data: string | null }>;
+
+  let sawUsage = false;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let reasoningTokens = 0;
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
+  for (const row of rows) {
+    let message: AnyRecord | undefined;
+    try {
+      message = readObjectRecord(JSON.parse(row.data ?? '') as unknown) ?? undefined;
+    } catch {
+      continue;
+    }
+    const tokens = readObjectRecord(message?.tokens);
+    if (!tokens) {
+      continue;
+    }
+    const cache = readObjectRecord(tokens.cache);
+    sawUsage = true;
+    inputTokens += readUsageNumber(tokens.input);
+    outputTokens += readUsageNumber(tokens.output);
+    reasoningTokens += readUsageNumber(tokens.reasoning);
+    cacheReadTokens += readUsageNumber(cache?.read);
+    cacheWriteTokens += readUsageNumber(cache?.write);
+  }
+
+  if (!sawUsage) {
+    return {
+      used: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      breakdown: { input: 0, output: 0 },
+      unsupported: true,
+      message: `Token usage tracking is not available in this ${providerLabel} database schema`,
+    };
+  }
+
+  const used = inputTokens + outputTokens + reasoningTokens + cacheReadTokens + cacheWriteTokens;
+  return {
+    used,
+    inputTokens: inputTokens + cacheReadTokens,
+    outputTokens,
+    breakdown: { input: inputTokens + cacheReadTokens, output: outputTokens },
+  };
+}
+
 function readSharedSchemaTokenUsage(
   provider: Extract<LLMProvider, 'kilo' | 'opencode'>,
   databasePath: string,
@@ -364,6 +428,13 @@ function readSharedSchemaTokenUsage(
     ];
 
     if (!requiredColumns.every((column) => columnNames.has(column))) {
+      if (provider === 'kilo') {
+        // Newer Kilo builds keep usage only on the assistant messages
+        // (`message.data.tokens`) and can drop the session-level counters;
+        // sum the per-message usage instead of reporting the schema as
+        // unsupported.
+        return readKiloMessageTokenUsage(database, providerLabel, providerSessionId);
+      }
       return {
         used: 0,
         inputTokens: 0,

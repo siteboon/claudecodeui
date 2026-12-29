@@ -66,6 +66,13 @@ export class KiloSessionSynchronizer implements IProviderSessionSynchronizer {
   private childSessionsReconciled = false;
 
   /**
+   * How long a just-created app session stays adoptable by directory: long
+   * enough to cover a watcher scan after a slow runtime announcement, short
+   * enough that an unrelated external session cannot claim a stale chat.
+   */
+  private static readonly PENDING_ADOPTION_WINDOW_MS = 10 * 60 * 1000;
+
+  /**
    * Scans Kilo's shared kilo.db and upserts active sessions into DB.
    */
   async synchronize(since?: Date): Promise<number> {
@@ -84,6 +91,34 @@ export class KiloSessionSynchronizer implements IProviderSessionSynchronizer {
 
     const result = this.synchronizeRows(undefined, 1);
     return result.firstSessionId;
+  }
+
+  /**
+   * The newest unmapped, non-archived app row of this provider and directory,
+   * while it is still fresh enough to be the row the runtime just started a
+   * Kilo session for. The runtime announces the provider id through the
+   * websocket mapping moments after creating the app row, and the watcher can
+   * index kilo.db before that announcement lands — adopting the fresh row
+   * here keeps that race from creating a duplicate sidebar entry. Beyond the
+   * window the announcement either already happened (the row is mapped and
+   * matched by id) or will never come (for example a chat created while the
+   * CLI was unavailable), and binding an unrelated external session to that
+   * chat would serve it the wrong history.
+   *
+   * Used by the upsert path; exact-id matches never go through this.
+   */
+  private findAdoptablePendingAppSession(
+    projectPath: string,
+  ): ReturnType<typeof sessionsDb.findLatestPendingAppSession> {
+    const candidate = sessionsDb.findLatestPendingAppSession(this.provider, projectPath);
+    if (!candidate) {
+      return null;
+    }
+    const touchedAt = Date.parse(candidate.updated_at || candidate.created_at);
+    if (!Number.isFinite(touchedAt) || Date.now() - touchedAt > KiloSessionSynchronizer.PENDING_ADOPTION_WINDOW_MS) {
+      return null;
+    }
+    return candidate;
   }
 
   private synchronizeRows(
@@ -162,7 +197,14 @@ export class KiloSessionSynchronizer implements IProviderSessionSynchronizer {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.warn('[KiloProvider] Failed to synchronize sessions:', message);
-      return { processed: 0, firstSessionId: null };
+      // A failed query or upsert must reach the shared orchestrator
+      // (session-synchronizer.service.ts): it records the failure and keeps the
+      // previous `last_scanned_at` cursor, so the next scan retries what this
+      // one could not index. Returning a count here would report success, let
+      // the orchestrator advance the cursor, and permanently skip every
+      // session whose timestamp now sits before the new boundary. Only the
+      // missing-db-file case above stays a benign zero-count result.
+      throw error;
     } finally {
       db.close();
     }
@@ -222,14 +264,19 @@ export class KiloSessionSynchronizer implements IProviderSessionSynchronizer {
     }
 
     const fallbackTitle = 'Untitled Kilo Session';
+    // The sqlite watcher can index kilo.db before the runtime reports the
+    // provider id of the session it just started through the websocket
+    // mapping. Binding that id to the freshest unmapped app row of the same
+    // project directory resolves the race at write time, so the watcher never
+    // creates a temporary provider-id sidebar entry for the same session. The
+    // adoption expires: an unbounded directory match would let an unrelated
+    // external Kilo session bind itself to an old chat the runtime will never
+    // announce (for example one created while the CLI was unavailable) and
+    // serve it the wrong history.
     const pendingAppSession = sessionsDb.getSessionByProviderSessionId(sessionId)
       ?? sessionsDb.getSessionById(sessionId)
-      ?? sessionsDb.findLatestPendingAppSession(this.provider, projectPath);
+      ?? this.findAdoptablePendingAppSession(projectPath);
     if (pendingAppSession && !pendingAppSession.provider_session_id) {
-      // Slow networks can let the sqlite watcher index kilo.db before the
-      // runtime reports its provider id back through the websocket mapping.
-      // Bind that id to the fresh app row first so the watcher does not create
-      // a temporary provider-id sidebar entry for the same session.
       sessionsDb.assignProviderSessionId(pendingAppSession.session_id, sessionId);
     }
 

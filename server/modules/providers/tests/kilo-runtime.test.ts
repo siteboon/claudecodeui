@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -209,6 +209,8 @@ before(async () => {
   setEnv('HOME', tempRoot);
   setEnv('USERPROFILE', tempRoot);
   setEnv('KILO_SERVER_PASSWORD', undefined);
+  // A developer's own KILO_CLI_PATH would win over the fixture on PATH above.
+  setEnv('KILO_CLI_PATH', undefined);
 });
 
 after(async () => {
@@ -815,6 +817,46 @@ test('a missing CLI is reported as not installed', async () => {
     assert.equal(turn.frames.at(-1)?.exitCode, 1);
   } finally {
     process.env[pathKey] = previousPath;
+  }
+});
+
+test('the KILO_CLI_PATH install serves the turn, whatever its file is named', async () => {
+  // An install that PATH cannot serve under the bare name `kilo` the SDK
+  // spawns: only the runtime's shim of the configured command may start it.
+  // Its marker tells it apart from the fixture `kilo` that a PATH-only fix
+  // would start instead.
+  const marker = path.join(tempRoot, 'resolved-cli-started');
+  const renamedDir = path.join(tempRoot, 'renamed');
+  await mkdir(renamedDir);
+  const renamedCommand = path.join(renamedDir, process.platform === 'win32' ? 'my-kilo.cmd' : 'my-kilo');
+  if (process.platform === 'win32') {
+    await writeFile(
+      renamedCommand,
+      `@echo off\r\necho started> "${marker}"\r\n"${process.execPath}" --import "${TSX_LOADER}" "${FIXTURE_PATH}" %*\r\n`,
+    );
+  } else {
+    await writeFile(
+      renamedCommand,
+      `#!/bin/sh\necho started > "${marker}"\nexec "${process.execPath}" --import "${TSX_LOADER}" "${FIXTURE_PATH}" "$@"\n`,
+    );
+    await chmod(renamedCommand, 0o755);
+  }
+
+  const shimDirsOnDisk = () =>
+    readdir(os.tmpdir()).then((entries) => entries.filter((entry) => entry.startsWith('kilo-shim-')).length);
+  const shimsBefore = await shimDirsOnDisk();
+  setEnv('KILO_CLI_PATH', renamedCommand);
+  try {
+    const turn = await runTurn({ scenario: { steps: [{ type: 'text', text: 'from the resolved install' }] } });
+
+    assert.equal(turn.error, null);
+    assert.ok(turn.started, 'the resolved install served the turn');
+    const markerWritten = await readFile(marker, 'utf8').then(() => true, () => false);
+    assert.equal(markerWritten, true, 'the configured command started, not another `kilo` from PATH');
+    // The throwaway shim directory never outlives the server it started.
+    assert.equal(await shimDirsOnDisk(), shimsBefore);
+  } finally {
+    setEnv('KILO_CLI_PATH', undefined);
   }
 });
 

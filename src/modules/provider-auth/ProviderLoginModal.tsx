@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 
 import { StandaloneShell } from '@/modules/standalone-shell';
+import { useProviderAuthStatus } from '@/modules/provider-auth/hooks/useProviderAuthStatus';
 import { IS_PLATFORM } from '@/shared/utils';
 import type { LLMProvider } from '@/shared/types';
 
@@ -89,6 +90,17 @@ export default function ProviderLoginModal({
   isAuthenticated = false,
 }: ProviderLoginModalProps) {
   const { t } = useTranslation();
+  // A login changes auth state without exiting cleanly: the Kilo refresh logs
+  // out first, so quitting mid re-login signs the provider out and the status
+  // the settings dialog showed before is stale. Re-read every provider's
+  // status when the modal closes.
+  const { refreshProviderAuthStatuses } = useProviderAuthStatus();
+
+  const handleClose = () => {
+    void refreshProviderAuthStatuses();
+    onClose();
+  };
+
   if (!isOpen) {
     return null;
   }
@@ -110,7 +122,7 @@ export default function ProviderLoginModal({
         <div className="flex items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700">
           <h3 className="text-lg font-semibold text-gray-900 dark:text-white">{title}</h3>
           <button
-            onClick={onClose}
+            onClick={handleClose}
             className="text-gray-400 transition-colors hover:text-gray-600 dark:hover:text-gray-300"
             aria-label={t('common:misc.closeLoginModal')}
           >

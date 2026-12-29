@@ -34,8 +34,9 @@
 
 import crypto from 'node:crypto';
 import fsSync from 'node:fs';
-import { readdir, readFile, readlink } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, readlink, symlink, writeFile } from 'node:fs/promises';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 
 import Database from 'better-sqlite3';
@@ -669,6 +670,52 @@ const findPathEnvKey = (env: NodeJS.ProcessEnv): string =>
     : 'PATH';
 
 /**
+ * The file names a directory on PATH serves for the SDK's bare `kilo` spawn:
+ * `kilo` itself, plus the Windows names cross-spawn resolves through PATHEXT.
+ * They match the names [[resolveKiloCli]] looks for; a configured command with
+ * any other name is started through the shim directory below.
+ */
+const BARE_KILO_SERVED_NAMES = process.platform === 'win32' ? ['kilo.exe', 'kilo.cmd'] : ['kilo'];
+
+/** Whether the SDK's bare `kilo` spawn finds `command` under its own name in its directory. */
+const isSpawnableAsBareKilo = (command: string): boolean => {
+  const name = path.basename(command);
+  return process.platform === 'win32'
+    ? BARE_KILO_SERVED_NAMES.includes(name.toLowerCase())
+    : BARE_KILO_SERVED_NAMES.includes(name);
+};
+
+/**
+ * A throwaway directory whose `kilo` is the resolved install — a symlink on
+ * POSIX; on Windows, where a symlink needs privileges, a `kilo.cmd` that
+ * invokes it. It serves a `KILO_CLI_PATH` whose command is named anything
+ * else (`my-kilo`, a `kilo` a shell alias stands for): putting the install's
+ * own directory on PATH would still let another `kilo` from PATH win the
+ * SDK's bare-name spawn. Null when the resolved command's own name serves it.
+ */
+async function makeKiloShimDir(command: string): Promise<string | null> {
+  if (isSpawnableAsBareKilo(command)) {
+    return null;
+  }
+
+  const shimDir = await mkdtemp(path.join(os.tmpdir(), 'kilo-shim-'));
+  const shim = path.join(shimDir, process.platform === 'win32' ? 'kilo.cmd' : 'kilo');
+  if (process.platform === 'win32') {
+    await writeFile(shim, `@echo off\r\n"${command}" %*\r\n`);
+  } else {
+    await symlink(command, shim);
+  }
+  return shimDir;
+}
+
+/** Removes a shim directory whose server has stopped, or never started. Never throws. */
+function removeKiloShimDir(shimDir: string | null): void {
+  if (shimDir) {
+    fsSync.rmSync(shimDir, { recursive: true, force: true });
+  }
+}
+
+/**
  * Starts a private `kilo serve` for one turn through the SDK.
  *
  * The server listens on loopback only, and a random Basic-auth password keeps
@@ -678,11 +725,15 @@ const findPathEnvKey = (env: NodeJS.ProcessEnv): string =>
  * so the variables are set just around that call and restored right after.
  * The question tool is switched on explicitly, since the chat can answer it.
  *
- * The SDK spawns the bare name `kilo`, so the resolved install's directory
- * (typically the installer's `~/.kilo/bin`) goes first on PATH around the
- * spawn too: a server process's PATH often lacks it. When no install is
- * resolved the spawn fails with its own ENOENT, which the turn reports
- * through the not-installed message.
+ * The SDK spawns the bare name `kilo`, so the resolved install goes first on
+ * PATH around the spawn too: a server process's PATH often lacks it. The
+ * resolved command's own directory is enough when the command is named
+ * `kilo`; anything else ([[makeKiloShimDir]]'s directory, whose `kilo` is the
+ * configured command) goes first instead, so the install the user configured
+ * is the one that serves the turn. The shim's directory is removed when the
+ * server is stopped, wherever that happens. When no install is resolved the
+ * spawn fails with its own ENOENT, which the turn reports through the
+ * not-installed message.
  */
 async function startKiloServer(
   signal: AbortSignal,
@@ -715,12 +766,14 @@ async function startKiloServer(
     }
   }
 
-  const binDir = resolveKiloCli()?.binDir ?? null;
+  const cli = resolveKiloCli();
   const pathEnvKey = findPathEnvKey(process.env);
-  const previousPath = binDir ? process.env[pathEnvKey] : undefined;
-  if (binDir) {
-    const rest = (previousPath ?? '').split(path.delimiter).filter((entry) => entry && entry !== binDir);
-    process.env[pathEnvKey] = [binDir, ...rest].join(path.delimiter);
+  const previousPath = cli ? process.env[pathEnvKey] : undefined;
+  const shimDir = cli ? await makeKiloShimDir(cli.command) : null;
+  const pathDir = shimDir ?? cli?.binDir ?? null;
+  if (pathDir) {
+    const rest = (previousPath ?? '').split(path.delimiter).filter((entry) => entry && entry !== pathDir);
+    process.env[pathEnvKey] = [pathDir, ...rest].join(path.delimiter);
   }
 
   let starting: Promise<KiloServer>;
@@ -733,7 +786,7 @@ async function startKiloServer(
       config: options.config ?? readInlineConfig(),
     });
   } finally {
-    if (binDir) {
+    if (cli) {
       if (previousPath === undefined) {
         delete process.env[pathEnvKey];
       } else {
@@ -749,7 +802,30 @@ async function startKiloServer(
     }
   }
 
-  return { server: await starting, password };
+  let server: KiloServer;
+  try {
+    server = await starting;
+  } catch (error) {
+    // A failed start leaves no server behind that could still need the shim;
+    // a retried start makes a fresh one.
+    removeKiloShimDir(shimDir);
+    throw error;
+  }
+  if (shimDir) {
+    const closeServer = server.close.bind(server);
+    // The shim is only needed while its server runs, so its directory goes
+    // when the server does — through this close, which every stop site calls
+    // (the turn's and the side question's finally, and the exit hook).
+    server = {
+      url: server.url,
+      close: () => {
+        closeServer();
+        removeKiloShimDir(shimDir);
+      },
+    };
+  }
+
+  return { server, password };
 }
 
 /**

@@ -3,12 +3,7 @@ import { access, readFile, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import {
-  readObjectRecord,
-  readOptionalString,
-  stripJsonComments,
-  stripTrailingCommas,
-} from '@/shared/utils.js';
+import { readObjectRecord, readOptionalString } from '@/shared/utils.js';
 
 /**
  * Global Kilo config files, in the order the CLI loads them. Kilo still reads
@@ -60,10 +55,99 @@ export type KiloConfiguredProvider = {
 
 const NO_CREDENTIAL: KiloCredential = { kind: 'none' };
 
+/**
+ * Removes JSONC comments (`//` line and `/*` block comments) and the trailing
+ * commas JSONC allows before a closing `}` or `]`, in one pass that tracks
+ * whether it is inside a string literal: comment markers and comma sequences
+ * inside a value are copied verbatim, so `"a,b" // note` parses to `a,b`.
+ *
+ * Used by Kilo config (files and inline config) and Kilo MCP (reading and
+ * editing the `mcp` block), in place of the shared `stripJsonComments` +
+ * `stripTrailingCommas` pair, whose regex-based comma removal also edits
+ * comma sequences inside strings and would persist that corruption back to
+ * unrelated settings on every config edit. The output is for `JSON.parse`
+ * only: it is not re-serializable JSONC and malformed input stays malformed.
+ */
+export const sanitizeKiloJsonc = (content: string): string => {
+  let output = '';
+  // A comma is held back until the next significant character shows whether it
+  // separated two values (kept) or trailed a container's last entry before a
+  // closer (dropped). Whitespace and comments in between do not decide it.
+  let pendingComma = false;
+  let inString = false;
+  let escaped = false;
+  let index = 0;
+
+  while (index < content.length) {
+    const char = content[index];
+
+    if (inString) {
+      output += char;
+      if (escaped) {
+        escaped = false;
+      } else if (char === '\\') {
+        escaped = true;
+      } else if (char === '"') {
+        inString = false;
+      }
+      index += 1;
+      continue;
+    }
+
+    if (char === '/' && content[index + 1] === '/') {
+      // Skip to the line's own newline and let the main loop copy it, so the
+      // surrounding tokens stay separated.
+      while (index < content.length && content[index] !== '\n') {
+        index += 1;
+      }
+      continue;
+    }
+
+    if (char === '/' && content[index + 1] === '*') {
+      index += 2;
+      while (index < content.length && !(content[index] === '*' && content[index + 1] === '/')) {
+        index += 1;
+      }
+      index += 2;
+      continue;
+    }
+
+    if (char === ',') {
+      // A comma while one is still pending is malformed JSON (`[1,,2]`); keep
+      // both commas so `JSON.parse` rejects the file instead of this silently
+      // repairing content an edit would then write back.
+      if (pendingComma) {
+        output += ',';
+      }
+      pendingComma = true;
+      index += 1;
+      continue;
+    }
+
+    if (pendingComma) {
+      const isJsonWhitespace = char === ' ' || char === '\t' || char === '\n' || char === '\r';
+      if (!isJsonWhitespace) {
+        if (char !== '}' && char !== ']') {
+          output += ',';
+        }
+        pendingComma = false;
+      }
+    }
+
+    if (char === '"') {
+      inString = true;
+    }
+    output += char;
+    index += 1;
+  }
+
+  return output;
+};
+
 /** Kilo accepts JSONC in its config files and inline config. */
 const parseKiloJsonc = (content: string): Record<string, unknown> | null => {
   try {
-    return readObjectRecord(JSON.parse(stripTrailingCommas(stripJsonComments(content))));
+    return readObjectRecord(JSON.parse(sanitizeKiloJsonc(content)));
   } catch {
     return null;
   }
@@ -89,6 +173,24 @@ const readXdgDir = (envKey: string, ...fallback: string[]): string =>
 const getKiloGlobalConfigDir = (): string => path.join(readXdgDir('XDG_CONFIG_HOME', '.config'), 'kilo');
 
 /**
+ * Directories Kilo loads its global config files from, in load order: the
+ * `XDG_CONFIG_HOME` directory first, then `KILO_CONFIG_DIR` when set. Used by
+ * `readKiloConfigs` (Kilo auth) and Kilo MCP, whose user-scope config must
+ * resolve to a file Kilo itself reads — a hard-coded `~/.config/kilo` would
+ * read and write a different file than the one Kilo loads whenever these
+ * variables are set.
+ */
+export const getKiloConfigDirs = (): string[] => {
+  const configDirs = [getKiloGlobalConfigDir()];
+  const extraConfigDir = readOptionalString(process.env.KILO_CONFIG_DIR);
+  if (extraConfigDir) {
+    configDirs.push(path.resolve(extraConfigDir));
+  }
+
+  return configDirs;
+};
+
+/**
  * Kilo's data directory, which holds `auth.json` and `kilo.db`, under
  * `XDG_DATA_HOME` or `~/.local/share`. Used by Kilo auth, which reads the
  * auth store there.
@@ -102,12 +204,14 @@ export const getKiloDataDir = (): string => path.join(readXdgDir('XDG_DATA_HOME'
  * classifies the provider keys the sources declare.
  */
 export const readKiloConfigs = async (): Promise<KiloConfigSource[]> => {
-  const configDir = getKiloGlobalConfigDir();
+  // The first directory is the XDG global one, which also holds Kilo's own
+  // `config.json`; the rest are `KILO_CONFIG_DIR` directories, which hold only
+  // the OpenCode-style names.
+  const [configDir, ...extraConfigDirs] = getKiloConfigDirs();
   const filePaths = KILO_CONFIG_FILES.map((fileName) => path.join(configDir, fileName));
 
-  const extraConfigDir = readOptionalString(process.env.KILO_CONFIG_DIR);
-  if (extraConfigDir) {
-    filePaths.push(...KILO_DIR_CONFIG_FILES.map((fileName) => path.join(path.resolve(extraConfigDir), fileName)));
+  for (const extraConfigDir of extraConfigDirs) {
+    filePaths.push(...KILO_DIR_CONFIG_FILES.map((fileName) => path.join(extraConfigDir, fileName)));
   }
 
   const customConfigPath = readOptionalString(process.env.KILO_CONFIG);

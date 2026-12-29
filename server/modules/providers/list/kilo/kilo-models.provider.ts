@@ -1,3 +1,4 @@
+import fsSync from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -291,18 +292,54 @@ const readConnectedKiloProviderIds = async (): Promise<Set<string>> => {
     }
   }
 
-  // v2 keeps its logins in its own database (`kilo.db`'s account and
-  // credential tables), which is not read here, so a v2 `providers` entry
-  // cannot show what else is connected. It joins a filter something else
-  // started, but never starts one: alone it would hide the models of every
-  // provider logged in through v2.
+  // v2 keeps its config logins in its own section, which never starts a
+  // filter on its own: alone it would hide the models of every provider
+  // logged in through v2. It joins a filter something else started.
   for (const { id, section } of configuredProviders) {
     if (section === 'providers') {
       providerIds.add(id);
     }
   }
 
+  // `kilo auth login` stores provider credentials in kilo.db's `credential`
+  // table, where neither auth.json nor the config files show them. A row
+  // there means Kilo can route that integration's models.
+  for (const integrationId of databaseConnectedProviderIds()) {
+    providerIds.add(integrationId);
+  }
+
   return providerIds;
+};
+
+/**
+ * Integration ids holding a stored credential in kilo.db's `credential`
+ * table — written by `kilo auth login` for the gateway and BYOK providers,
+ * and invisible to the auth-store, environment, and config checks.
+ *
+ * Read-only access; any failure (missing or moved database, schema change)
+ * contributes nothing rather than failing the model listing.
+ */
+const databaseConnectedProviderIds = (): string[] => {
+  const dbPath = getKiloDatabasePath();
+  if (!fsSync.existsSync(dbPath)) {
+    return [];
+  }
+
+  let database: Database.Database | null = null;
+  try {
+    database = new Database(dbPath, { readonly: true, fileMustExist: true });
+    return (
+      database
+        .prepare('SELECT DISTINCT integration_id FROM credential')
+        .all() as Array<{ integration_id: string }>
+    )
+      .map((row) => row.integration_id)
+      .filter((integrationId): integrationId is string => Boolean(integrationId));
+  } catch {
+    return [];
+  } finally {
+    database?.close();
+  }
 };
 
 /**

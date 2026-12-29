@@ -214,6 +214,33 @@ type ShellLaunch = {
 };
 
 /**
+ * Splits a command line into the shell's sequencing operators (`;`, `&&`,
+ * `||`) and the commands around them. Keeping the operators as their own
+ * parts lets `join('')` rebuild the original text unchanged.
+ */
+const SHELL_COMMAND_SEPARATOR = /(;|\|\||&&)/;
+
+/**
+ * Rewrites the leading bare `kilo` of every command segment into the resolved
+ * install, so both commands of the login modal's `kilo account logout; kilo
+ * account login` run from it. A `kilo` that is not a segment's command word —
+ * an argument, or text inside quotes — is left alone.
+ */
+function rewriteKiloCommandWords(command: string, kilo: string): string {
+  return command
+    .split(SHELL_COMMAND_SEPARATOR)
+    .map((part, index) => (index % 2 === 1 ? part : part.replace(/^(\s*)kilo(?=\s|$)/, `$1${kilo}`)))
+    .join('');
+}
+
+/** Whether a command line runs a bare `kilo` as one of its segments' command words. */
+function runsKiloCommandWord(command: string): boolean {
+  return command
+    .split(SHELL_COMMAND_SEPARATOR)
+    .some((part, index) => index % 2 === 0 && /^\s*kilo(?=\s|$)/.test(part));
+}
+
+/**
  * Resolves provider command line for plain shell and agent-backed shell modes.
  */
 function buildShellCommand(
@@ -237,16 +264,16 @@ function buildShellCommand(
     // plain-shell command (the frontend reports every plain shell as provider
     // `plain-shell`), and a user typing `kilo …` in a plain shell tab hits
     // the same problem: a fresh non-interactive shell does not have
-    // ~/.kilo/bin on its PATH, so every standalone bare `kilo` token points
-    // at the resolved install instead.
-    if (/(^|\s)kilo(?=\s|$)/.test(initialCommand)) {
+    // ~/.kilo/bin on its PATH, so a segment whose command word is a bare
+    // `kilo` points at the resolved install instead.
+    if (runsKiloCommandWord(initialCommand)) {
       const commandLine = (dependencies.resolveKiloCommandLine ?? resolveKiloCommandLine)();
       if (commandLine) {
         let kilo = commandLine.map(quoteShellArgument).join(' ');
         if (os.platform() === 'win32') {
           kilo = `& ${kilo}`;
         }
-        return otherProgram(initialCommand.replace(/(^|\s)kilo(?=\s|$)/g, `$1${kilo}`));
+        return otherProgram(rewriteKiloCommandWords(initialCommand, kilo));
       }
     }
     return otherProgram(initialCommand);

@@ -24,7 +24,11 @@ const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly stri
   // valid Max/Ultra selection from being reset during catalog hydration.
   codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
   opencode: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
-  kilo: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+  // Superset used only before the model catalog loads, mirroring the Kilo
+  // capability entry's effort levels: `minimal` (the GPT-5 and Gemini tier)
+  // and `thinking` are real levels Kilo accepts, so a saved pick of either
+  // survives until the catalog narrows this per model.
+  kilo: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'thinking'],
 };
 
 const toProviderEffortOptions = (

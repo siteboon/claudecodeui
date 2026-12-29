@@ -1,5 +1,4 @@
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 
 import { McpProvider } from '@/modules/providers/shared/mcp/mcp.provider.js';
@@ -10,9 +9,9 @@ import {
   readOptionalString,
   readStringArray,
   readStringRecord,
-  stripJsonComments,
-  stripTrailingCommas,
 } from '@/shared/utils.js';
+
+import { getKiloConfigDirs, sanitizeKiloJsonc } from './kilo-config.js';
 
 type KiloConfigPath = {
   filePath: string;
@@ -31,7 +30,7 @@ const fileExists = async (filePath: string): Promise<boolean> => {
 const readKiloConfig = async (filePath: string): Promise<Record<string, unknown>> => {
   try {
     const content = await readFile(filePath, 'utf8');
-    const parsed = JSON.parse(stripTrailingCommas(stripJsonComments(content))) as unknown;
+    const parsed = JSON.parse(sanitizeKiloJsonc(content)) as unknown;
     return readObjectRecord(parsed) ?? {};
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -71,8 +70,14 @@ const PROJECT_CONFIG_ROOTS = ['', '.kilo'];
  */
 const resolveKiloConfigPath = async (scope: McpScope, workspacePath: string): Promise<KiloConfigPath> => {
   const isUser = scope === 'user';
+  // The user roots are the directories Kilo itself loads global config from
+  // (`XDG_CONFIG_HOME` first, then `KILO_CONFIG_DIR`); reading or writing a
+  // hard-coded `~/.config/kilo` would manage a file Kilo never reads when
+  // either variable is set. Kilo loads only the OpenCode-style names from the
+  // extra directory, which is exactly `USER_CONFIG_FILE_NAMES`, so one file
+  // list still serves every user root.
   const roots = isUser
-    ? [path.join(os.homedir(), '.config', 'kilo')]
+    ? getKiloConfigDirs()
     : PROJECT_CONFIG_ROOTS.map((projectRoot) => path.join(workspacePath, projectRoot));
   const fileNames = isUser ? USER_CONFIG_FILE_NAMES : PROJECT_CONFIG_FILE_NAMES;
 

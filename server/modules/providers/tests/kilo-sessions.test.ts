@@ -360,6 +360,38 @@ test('Kilo session synchronizer adopts the pending app session before watcher sy
   }
 });
 
+test('an unrelated external Kilo session does not bind to a stale unmapped chat', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'kilo-session-stale-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tempRoot);
+
+  try {
+    await createKiloDatabase(tempRoot, workspacePath);
+    await withIsolatedDatabase(() => {
+      // An app chat whose runtime announcement will never come: after this
+      // shift, its row is older than the adoption window and still unmapped.
+      sessionsDb.createAppSession('stale-kilo-chat', 'kilo', workspacePath);
+      const realNow = Date.now;
+      Date.now = () => realNow() + 2 * 60 * 60 * 1000;
+      return new KiloSessionSynchronizer()
+        .synchronizeFile(path.join(tempRoot, '.local', 'share', 'kilo', 'kilo.db'))
+        .then((sessionId) => {
+          assert.notEqual(sessionId, 'stale-kilo-chat');
+          assert.equal(sessionsDb.getSessionById('stale-kilo-chat')?.provider_session_id, null);
+          // The external session is indexed as its own row instead.
+          assert.equal(sessionsDb.getSessionByProviderSessionId(sessionId ?? '')?.project_path, workspacePath);
+        })
+        .finally(() => {
+          Date.now = realNow;
+        });
+    });
+  } finally {
+    restoreHomeDir();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
 test('Kilo sessions provider strips <images_input> from user turns and exposes attachments', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'kilo-session-images-'));
   const workspacePath = path.join(tempRoot, 'workspace');

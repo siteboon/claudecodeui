@@ -1154,11 +1154,22 @@ export function getOpenCodeDatabasePath(): string {
  * this path for read-only access and should never store it as a deletable
  * transcript path for an individual app session row.
  *
- * Used by the Kilo runtime (token usage), session reader (transcript history)
- * and synchronizer (session indexing), mirroring [[getOpenCodeDatabasePath]].
+ * The data directory honors `XDG_DATA_HOME` (`$XDG_DATA_HOME/kilo/kilo.db`),
+ * matching the data-dir helper in the Kilo config module; with the variable
+ * unset it falls back to the home-directory default (`~/.local/share`). Shared
+ * utilities cannot import feature modules, so that fallback is resolved inline
+ * here rather than through the helper.
+ *
+ * Used by the Kilo runtime (token usage), session reader (transcript history),
+ * models adapter (connected providers) and synchronizer (session indexing),
+ * mirroring [[getOpenCodeDatabasePath]].
  */
 export function getKiloDatabasePath(): string {
-  return path.join(os.homedir(), '.local', 'share', 'kilo', 'kilo.db');
+  return path.join(
+    readOptionalString(process.env.XDG_DATA_HOME) ?? path.join(os.homedir(), '.local', 'share'),
+    'kilo',
+    'kilo.db',
+  );
 }
 
 /**
