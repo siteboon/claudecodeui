@@ -2,11 +2,15 @@
  * Claude Desktop live-session bridge.
  *
  * Claude Desktop 3P runs a bundled `claude.exe` per open conversation. That
- * process exposes a private cross-session message pipe and writes the same
- * JSONL transcript Claude Code uses. This adapter lets the web UI inject a
- * user turn into the *running* Desktop process and stream its reply back from
- * the transcript, instead of spawning a second CLI process that would fight
- * the Desktop window over the same session.
+ * process writes the same JSONL transcript Claude Code uses. This adapter
+ * injects a user turn into the *running* Desktop process and streams its
+ * reply back from the transcript, instead of spawning a second CLI process
+ * that would fight the Desktop window over the same session.
+ *
+ * On Windows the turn goes straight into the child's libuv stdin pipe, so the
+ * Desktop window receives an ordinary user message. When that handle cannot be
+ * resolved the private cross-session messaging pipe is used instead; it still
+ * reaches the same process, but the receiver labels it as another session.
  *
  * Consumed by `claude-runtime.provider.ts` before it starts an SDK query.
  */
@@ -163,6 +167,195 @@ Add-Type -TypeDefinition $code -Language CSharp
 [BridgeProcEnv]::GetEnv(PID_PLACEHOLDER, 'NAME_PLACEHOLDER')
 `;
 
+const WINDOWS_STDIN_BRIDGE = String.raw`
+param(
+  [int]$ChildPid,
+  [string]$JsonBase64
+)
+
+$code = @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public class ClaudeDesktopStdin {
+  const uint PROCESS_QUERY_INFORMATION = 0x0400;
+  const uint PROCESS_VM_READ = 0x0010;
+  const uint PROCESS_DUP_HANDLE = 0x0040;
+  const uint DUPLICATE_SAME_ACCESS = 0x00000002;
+  const uint FILE_TYPE_PIPE = 3;
+  const int ObjectNameInformation = 1;
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct PBI {
+    public IntPtr ExitStatus;
+    public IntPtr PebBaseAddress;
+    public IntPtr AffinityMask;
+    public IntPtr BasePriority;
+    public IntPtr UniqueProcessId;
+    public IntPtr InheritedFromUniqueProcessId;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct US {
+    public ushort Length;
+    public ushort MaximumLength;
+    public IntPtr Buffer;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct SHE {
+    public IntPtr Object;
+    public IntPtr UniqueProcessId;
+    public IntPtr HandleValue;
+    public uint GrantedAccess;
+    public ushort CreatorBackTraceIndex;
+    public ushort ObjectTypeIndex;
+    public uint HandleAttributes;
+    public uint Reserved;
+  }
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+
+  [DllImport("kernel32.dll")]
+  static extern bool CloseHandle(IntPtr handle);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, int size, out IntPtr read);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool DuplicateHandle(IntPtr sourceProcess, IntPtr source, IntPtr targetProcess, out IntPtr target, uint access, bool inherit, uint options);
+
+  [DllImport("kernel32.dll")]
+  static extern IntPtr GetCurrentProcess();
+
+  [DllImport("kernel32.dll")]
+  static extern uint GetFileType(IntPtr handle);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool WriteFile(IntPtr handle, byte[] buffer, uint size, out uint written, IntPtr overlapped);
+
+  [DllImport("ntdll.dll")]
+  static extern int NtQueryInformationProcess(IntPtr handle, int infoClass, ref PBI pbi, int length, out int returned);
+
+  [DllImport("ntdll.dll")]
+  static extern int NtQueryObject(IntPtr handle, int infoClass, IntPtr buffer, int length, out int returned);
+
+  [DllImport("ntdll.dll")]
+  static extern int NtQuerySystemInformation(int infoClass, IntPtr buffer, int length, out int returned);
+
+  static IntPtr ReadPointer(IntPtr process, long address) {
+    byte[] buffer = new byte[8];
+    IntPtr read;
+    if (!ReadProcessMemory(process, (IntPtr)address, buffer, 8, out read)) return IntPtr.Zero;
+    return (IntPtr)BitConverter.ToInt64(buffer, 0);
+  }
+
+  static string ObjectName(IntPtr handle) {
+    IntPtr buffer = Marshal.AllocHGlobal(4096);
+    try {
+      int returned;
+      int status = NtQueryObject(handle, ObjectNameInformation, buffer, 4096, out returned);
+      if (status != 0) return null;
+      US text = (US)Marshal.PtrToStructure(buffer, typeof(US));
+      return text.Buffer == IntPtr.Zero ? "" : Marshal.PtrToStringUni(text.Buffer, text.Length / 2);
+    } finally {
+      Marshal.FreeHGlobal(buffer);
+    }
+  }
+
+  static bool GetStdoutInfo(int childPid, out int parentPid, out string stdoutName) {
+    parentPid = 0;
+    stdoutName = null;
+    IntPtr process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE, false, childPid);
+    if (process == IntPtr.Zero) return false;
+    try {
+      PBI pbi = new PBI();
+      int returned;
+      if (NtQueryInformationProcess(process, 0, ref pbi, Marshal.SizeOf(pbi), out returned) != 0) return false;
+      parentPid = pbi.InheritedFromUniqueProcessId.ToInt32();
+      IntPtr parameters = ReadPointer(process, (long)pbi.PebBaseAddress + 0x20);
+      if (parameters == IntPtr.Zero) return false;
+      IntPtr stdout = ReadPointer(process, (long)parameters + 0x28);
+      if (stdout == IntPtr.Zero) return false;
+      IntPtr duplicate;
+      if (!DuplicateHandle(process, stdout, GetCurrentProcess(), out duplicate, 0, false, DUPLICATE_SAME_ACCESS)) return false;
+      try {
+        stdoutName = ObjectName(duplicate);
+      } finally {
+        CloseHandle(duplicate);
+      }
+      return !string.IsNullOrEmpty(stdoutName);
+    } finally {
+      CloseHandle(process);
+    }
+  }
+
+  static IntPtr FindParentPipe(int parentPid, string targetName) {
+    IntPtr parent = OpenProcess(PROCESS_DUP_HANDLE, false, parentPid);
+    if (parent == IntPtr.Zero) return IntPtr.Zero;
+    int size = 32 * 1024 * 1024;
+    IntPtr buffer = Marshal.AllocHGlobal(size);
+    try {
+      int returned;
+      int status = NtQuerySystemInformation(64, buffer, size, out returned);
+      if (status != 0) return IntPtr.Zero;
+      long count = Marshal.ReadIntPtr(buffer).ToInt64();
+      int header = IntPtr.Size * 2;
+      int entrySize = Marshal.SizeOf(typeof(SHE));
+      for (long index = 0; index < count; index++) {
+        IntPtr entryPointer = (IntPtr)((long)buffer + header + index * entrySize);
+        SHE entry = (SHE)Marshal.PtrToStructure(entryPointer, typeof(SHE));
+        if (entry.UniqueProcessId.ToInt32() != parentPid) continue;
+        IntPtr duplicate;
+        if (!DuplicateHandle(parent, entry.HandleValue, GetCurrentProcess(), out duplicate, 0, false, DUPLICATE_SAME_ACCESS)) continue;
+        if (GetFileType(duplicate) == FILE_TYPE_PIPE) {
+          string name = ObjectName(duplicate);
+          if (string.Equals(name, targetName, StringComparison.OrdinalIgnoreCase)) return duplicate;
+        }
+        CloseHandle(duplicate);
+      }
+      return IntPtr.Zero;
+    } finally {
+      Marshal.FreeHGlobal(buffer);
+      CloseHandle(parent);
+    }
+  }
+
+  public static string Write(int childPid, string json) {
+    int parentPid;
+    string stdoutName;
+    if (!GetStdoutInfo(childPid, out parentPid, out stdoutName)) return "ERROR: cannot read stdout pipe";
+    string prefix = "\\Device\\NamedPipe\\uv\\";
+    if (!stdoutName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return "ERROR: unexpected stdout pipe " + stdoutName;
+    string rest = stdoutName.Substring(prefix.Length);
+    int dash = rest.LastIndexOf('-');
+    if (dash <= 0) return "ERROR: bad pipe name";
+    ulong stdoutIndex;
+    if (!ulong.TryParse(rest.Substring(0, dash), out stdoutIndex)) return "ERROR: bad pipe index";
+    ulong stdinIndex = unchecked(stdoutIndex - 1);
+    string target = prefix + stdinIndex + "-" + parentPid;
+    IntPtr pipe = FindParentPipe(parentPid, target);
+    if (pipe == IntPtr.Zero) return "ERROR: stdin pipe not found " + target;
+    try {
+      byte[] data = Encoding.UTF8.GetBytes(json + "\n");
+      uint written;
+      if (!WriteFile(pipe, data, (uint)data.Length, out written, IntPtr.Zero)) return "ERROR: WriteFile " + Marshal.GetLastWin32Error();
+      return "OK " + written;
+    } finally {
+      CloseHandle(pipe);
+    }
+  }
+}
+"@
+
+Add-Type -TypeDefinition $code -Language CSharp
+
+$json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($JsonBase64))
+[ClaudeDesktopStdin]::Write($ChildPid, $json)
+`;
+
 async function readProcessEnvironmentVariable(pid: number, name: string): Promise<string | undefined> {
   if (process.platform === 'win32') {
     const script = WINDOWS_ENV_READER
@@ -236,6 +429,57 @@ async function injectClaudeDesktopMessage(session: ClaudeDesktopLiveSession, tok
       setTimeout(() => finish(), PIPE_CLOSE_DELAY_MS);
     });
   });
+}
+
+let stdinBridgePathPromise: Promise<string> | undefined;
+
+async function stdinBridgePath(): Promise<string> {
+  if (!stdinBridgePathPromise) {
+    stdinBridgePathPromise = (async () => {
+      const scriptPath = path.join(os.tmpdir(), `cloudcli-claude-desktop-stdin-${process.pid}.ps1`);
+      await fsp.writeFile(scriptPath, WINDOWS_STDIN_BRIDGE, 'utf8');
+      return scriptPath;
+    })();
+  }
+  return stdinBridgePathPromise;
+}
+
+/**
+ * Writes one user frame straight into the Desktop child's stdin.
+ *
+ * The child is a libuv child process: stdout/stderr are named pipes
+ * `uv\<n>-<parent>` and stdin is the pipe one index lower. Finding the
+ * parent's matching write handle gives a direct user message, without the
+ * cross-session wrapper the peer messaging socket adds.
+ */
+async function writeClaudeDesktopStdin(pid: number, content: string): Promise<boolean> {
+  if (process.platform !== 'win32') {
+    return false;
+  }
+  const frame = JSON.stringify({ type: 'user', message: { role: 'user', content } });
+  const base64 = Buffer.from(frame, 'utf8').toString('base64');
+  const scriptPath = await stdinBridgePath();
+  try {
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        scriptPath,
+        '-ChildPid',
+        String(pid),
+        '-JsonBase64',
+        base64,
+      ],
+      { timeout: 15_000, windowsHide: true, maxBuffer: 64 * 1024 },
+    );
+    return stdout.trim().startsWith('OK ');
+  } catch {
+    return false;
+  }
 }
 
 function transcriptPathFor(sessionId: string, providerSessionId: string, cwd?: string): string | undefined {
@@ -418,19 +662,29 @@ export async function runClaudeDesktopLiveTurn(input: ClaudeDesktopLiveTurnInput
     return true;
   }
 
-  const token = await messagingToken(session);
-  if (!token) {
-    fail('无法读取 Claude Desktop 的消息管道认证信息。请确认 Claude Desktop 正在运行。');
-    return true;
-  }
-
   let startOffset = 0;
+  let sentDirectly = false;
   try {
     startOffset = (await fsp.stat(transcriptPath)).size;
-    await injectClaudeDesktopMessage(session, token, input.command);
-  } catch (error) {
-    fail(`发送到 Claude Desktop 失败：${error instanceof Error ? error.message : String(error)}`);
-    return true;
+    sentDirectly = await writeClaudeDesktopStdin(session.pid, input.command);
+  } catch {
+    sentDirectly = false;
+  }
+
+  if (!sentDirectly) {
+    // Fall back to the cross-session messaging socket. It still reaches the
+    // same Desktop process, but the receiver labels it as another session.
+    const token = await messagingToken(session);
+    if (!token) {
+      fail('无法读取 Claude Desktop 的消息管道认证信息。请确认 Claude Desktop 正在运行。');
+      return true;
+    }
+    try {
+      await injectClaudeDesktopMessage(session, token, input.command);
+    } catch (error) {
+      fail(`发送到 Claude Desktop 失败：${error instanceof Error ? error.message : String(error)}`);
+      return true;
+    }
   }
 
   await streamDesktopTranscript(transcriptPath, startOffset, input, input.ws);
