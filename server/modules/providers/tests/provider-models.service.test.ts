@@ -419,7 +419,7 @@ test('allowed effort levels come from the provider, not from the built-in models
   // weakest first, and an empty list where effort is unsupported.
   const expectedLevels: Record<LLMProvider, string[]> = {
     claude: ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'],
-    codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+    codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
     cursor: [],
     opencode: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'thinking'],
   };
