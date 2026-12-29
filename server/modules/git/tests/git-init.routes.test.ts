@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 
@@ -129,6 +133,44 @@ test('delete branch rejects a non-boolean force value before running Git', async
     const body = await response.json() as { error: string };
     assert.equal(response.status, 400);
     assert.equal(body.error, 'force must be a boolean');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('commit diff keeps non-ASCII file names readable', async (t) => {
+  const repositoryPath = await mkdtemp(path.join(tmpdir(), 'git-commit-diff-'));
+  t.after(() => rm(repositoryPath, { recursive: true, force: true }));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repositoryPath });
+  git('init', '--quiet');
+  git('config', 'core.quotepath', 'true');
+  await writeFile(path.join(repositoryPath, 'گزارش.md'), 'hello\n');
+  git('add', '.');
+  git(
+    '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false',
+    'commit', '--quiet', '--no-verify', '-m', 'Add report',
+  );
+
+  const unexpectedProvider = async (): Promise<never> => { throw new Error('unexpected provider call'); };
+  const router = createGitRouter({
+    fileSystem: {} as Parameters<typeof createGitRouter>[0]['fileSystem'],
+    spawnProcess: spawn as Parameters<typeof createGitRouter>[0]['spawnProcess'],
+    resolveProjectPathById: () => repositoryPath,
+    queryClaude: unexpectedProvider,
+    queryCursor: unexpectedProvider,
+  });
+  const app = express();
+  app.use('/api/git', router);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  try {
+    const address = server.address() as AddressInfo;
+    const response = await fetch(
+      `http://127.0.0.1:${address.port}/api/git/commit-diff?project=project-1&commit=HEAD`,
+    );
+    const body = await response.json() as { diff: string };
+    assert.match(body.diff, /^diff --git a\/گزارش\.md b\/گزارش\.md$/m);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
