@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import JSZip from 'jszip';
 
@@ -9,6 +9,26 @@ import { copyTextToClipboard, downloadBlob } from '@/shared/utils';
 // Invalid filename characters
 const INVALID_FILENAME_CHARS = /[<>:"/\\|?*\x00-\x1f]/;
 const RESERVED_NAMES = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+
+// Where an open name input (rename or new item) stands with the server:
+//   editing  its current name has not been sent
+//   sending  the name is on its way
+//   refused  the server refused that name, and it has not been changed since
+type NameInputStage = 'closed' | 'editing' | 'sending' | 'refused';
+
+// The wait between a name input losing focus and its name being confirmed.
+const NAME_INPUT_BLUR_DELAY_MS = 100;
+
+// Losing focus confirms a name, but only one that has not been sent yet. The input is
+// disabled while its request runs and a browser takes focus off a disabled input, so
+// without this check Enter would send the name and the blur would send it again.
+const confirmAfterBlur = (stageRef: { current: NameInputStage }, confirm: () => void) => {
+  if (stageRef.current !== 'editing') return;
+
+  setTimeout(() => {
+    if (stageRef.current === 'editing') confirm();
+  }, NAME_INPUT_BLUR_DELAY_MS);
+};
 
 export type ToastMessage = {
   message: string;
@@ -33,6 +53,7 @@ export type UseFileTreeOperationsResult = {
   handleStartRename: (item: FileTreeNode) => void;
   handleCancelRename: () => void;
   handleConfirmRename: () => Promise<void>;
+  handleRenameInputBlur: () => void;
   setRenameValue: (value: string) => void;
 
   // Delete operations
@@ -49,6 +70,7 @@ export type UseFileTreeOperationsResult = {
   handleStartCreate: (parentPath: string, type: 'file' | 'directory') => void;
   handleCancelCreate: () => void;
   handleConfirmCreate: () => Promise<void>;
+  handleCreateInputBlur: () => void;
   setNewItemName: (name: string) => void;
 
   // Other operations
@@ -81,6 +103,12 @@ export function useFileTreeOperations({
   const [newItemName, setNewItemName] = useState('');
   const [operationLoading, setOperationLoading] = useState(false);
 
+  // Stage of the rename input and of the new-item input. Refs, not state: a blur is acted
+  // on 100 ms after it happens, from a render that can be out of date by then, and it has
+  // to see the stage as it is at that moment.
+  const renameStageRef = useRef<NameInputStage>('closed');
+  const createStageRef = useRef<NameInputStage>('closed');
+
   // Validation
   const validateFilename = useCallback((name: string): string | null => {
     if (!name || !name.trim()) {
@@ -100,18 +128,29 @@ export function useFileTreeOperations({
 
   // Rename operations
   const handleStartRename = useCallback((item: FileTreeNode) => {
+    renameStageRef.current = 'editing';
+    createStageRef.current = 'closed';
     setRenamingItem(item);
     setRenameValue(item.name);
     setIsCreating(false);
   }, []);
 
   const handleCancelRename = useCallback(() => {
+    renameStageRef.current = 'closed';
     setRenamingItem(null);
     setRenameValue('');
   }, []);
 
+  const changeRenameValue = useCallback((value: string) => {
+    // A refused name that is changed is a name the server has not seen.
+    if (renameStageRef.current === 'refused') renameStageRef.current = 'editing';
+    setRenameValue(value);
+  }, []);
+
   const handleConfirmRename = useCallback(async () => {
     if (!renamingItem || !selectedProject) return;
+    // The name is already on its way, or the input closed after this call was scheduled.
+    if (renameStageRef.current === 'sending' || renameStageRef.current === 'closed') return;
 
     const error = validateFilename(renameValue);
     if (error) {
@@ -124,6 +163,7 @@ export function useFileTreeOperations({
       return;
     }
 
+    renameStageRef.current = 'sending';
     setOperationLoading(true);
     try {
       const response = await api.renameFile(selectedProject.projectId, {
@@ -140,11 +180,16 @@ export function useFileTreeOperations({
       onRefresh();
       handleCancelRename();
     } catch (err) {
+      if (renameStageRef.current === 'sending') renameStageRef.current = 'refused';
       showToast((err as Error).message, 'error');
     } finally {
       setOperationLoading(false);
     }
   }, [renamingItem, renameValue, selectedProject, validateFilename, showToast, t, onRefresh, handleCancelRename]);
+
+  const handleRenameInputBlur = useCallback(() => {
+    confirmAfterBlur(renameStageRef, handleConfirmRename);
+  }, [handleConfirmRename]);
 
   // Delete operations
   const handleStartDelete = useCallback((item: FileTreeNode) => {
@@ -188,6 +233,8 @@ export function useFileTreeOperations({
 
   // Create operations
   const handleStartCreate = useCallback((parentPath: string, type: 'file' | 'directory') => {
+    createStageRef.current = 'editing';
+    renameStageRef.current = 'closed';
     setNewItemParent(parentPath || '');
     setNewItemType(type);
     setNewItemName(type === 'file' ? 'untitled.txt' : 'new-folder');
@@ -196,13 +243,22 @@ export function useFileTreeOperations({
   }, []);
 
   const handleCancelCreate = useCallback(() => {
+    createStageRef.current = 'closed';
     setIsCreating(false);
     setNewItemParent('');
     setNewItemName('');
   }, []);
 
+  const changeNewItemName = useCallback((name: string) => {
+    // A refused name that is changed is a name the server has not seen.
+    if (createStageRef.current === 'refused') createStageRef.current = 'editing';
+    setNewItemName(name);
+  }, []);
+
   const handleConfirmCreate = useCallback(async () => {
     if (!selectedProject) return;
+    // The name is already on its way, or the input closed after this call was scheduled.
+    if (createStageRef.current === 'sending' || createStageRef.current === 'closed') return;
 
     const error = validateFilename(newItemName);
     if (error) {
@@ -210,6 +266,7 @@ export function useFileTreeOperations({
       return;
     }
 
+    createStageRef.current = 'sending';
     setOperationLoading(true);
     try {
       const response = await api.createFile(selectedProject.projectId, {
@@ -232,11 +289,16 @@ export function useFileTreeOperations({
       onRefresh();
       handleCancelCreate();
     } catch (err) {
+      if (createStageRef.current === 'sending') createStageRef.current = 'refused';
       showToast((err as Error).message, 'error');
     } finally {
       setOperationLoading(false);
     }
   }, [selectedProject, newItemParent, newItemType, newItemName, validateFilename, showToast, t, onRefresh, handleCancelCreate]);
+
+  const handleCreateInputBlur = useCallback(() => {
+    confirmAfterBlur(createStageRef, handleConfirmCreate);
+  }, [handleConfirmCreate]);
 
   // Copy path to clipboard. The shared helper falls back to `execCommand('copy')` when the
   // Clipboard API is missing (plain-HTTP access) or rejects the write (some mobile browsers);
@@ -337,7 +399,8 @@ export function useFileTreeOperations({
     handleStartRename,
     handleCancelRename,
     handleConfirmRename,
-    setRenameValue,
+    handleRenameInputBlur,
+    setRenameValue: changeRenameValue,
 
     // Delete operations
     deleteConfirmation,
@@ -353,7 +416,8 @@ export function useFileTreeOperations({
     handleStartCreate,
     handleCancelCreate,
     handleConfirmCreate,
-    setNewItemName,
+    handleCreateInputBlur,
+    setNewItemName: changeNewItemName,
 
     // Other operations
     handleCopyPath,

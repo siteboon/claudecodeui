@@ -33,6 +33,7 @@ type FileTreeBodyProps = {
   renameValue?: string;
   setRenameValue?: (value: string) => void;
   handleConfirmRename?: () => void;
+  handleRenameInputBlur?: () => void;
   handleCancelRename?: () => void;
   renameInputRef?: RefObject<HTMLInputElement>;
   operationLoading?: boolean;
@@ -64,6 +65,7 @@ export default function FileTreeBody({
   renameValue,
   setRenameValue,
   handleConfirmRename,
+  handleRenameInputBlur,
   handleCancelRename,
   renameInputRef,
   operationLoading,
@@ -113,6 +115,7 @@ export default function FileTreeBody({
           renameValue={renameValue}
           setRenameValue={setRenameValue}
           handleConfirmRename={handleConfirmRename}
+          handleRenameInputBlur={handleRenameInputBlur}
           handleCancelRename={handleCancelRename}
           renameInputRef={renameInputRef}
           operationLoading={operationLoading}
