@@ -72,6 +72,12 @@ function runGitOnFile(repositoryRootPath, args, filePath) {
   return spawnAsync('git', ['--literal-pathspecs', ...args, '--', filePath], { cwd: repositoryRootPath });
 }
 
+// Asks for untracked files explicitly, as `/status` does: a git config with
+// `status.showUntrackedFiles=no` would otherwise make a listed file look unchanged.
+function readFileStatus(repositoryRootPath, filePath) {
+  return runGitOnFile(repositoryRootPath, ['status', '--porcelain', '--untracked-files=all'], filePath);
+}
+
 // Input validation helpers (defense-in-depth)
 function validateCommitRef(commit) {
   // Allow hex hashes, HEAD, HEAD~N, HEAD^N, tag names, branch names
@@ -300,7 +306,7 @@ async function resolveRepositoryFilePath(projectPath, filePath) {
   const candidateFilePaths = buildFilePathCandidates(projectPath, repositoryRootPath, filePath);
 
   for (const candidateFilePath of candidateFilePaths) {
-    const { stdout } = await runGitOnFile(repositoryRootPath, ['status', '--porcelain'], candidateFilePath);
+    const { stdout } = await readFileStatus(repositoryRootPath, candidateFilePath);
     if (stdout.trim()) {
       return {
         repositoryRootPath,
@@ -437,7 +443,7 @@ router.get('/diff', async (req, res) => {
     } = await resolveRepositoryFilePath(projectPath, file);
 
     // Check if file is untracked or deleted
-    const { stdout: statusOutput } = await runGitOnFile(repositoryRootPath, ['status', '--porcelain'], repositoryRelativeFilePath);
+    const { stdout: statusOutput } = await readFileStatus(repositoryRootPath, repositoryRelativeFilePath);
     const isUntracked = statusOutput.startsWith('??');
     const isDeleted = statusOutput.trim().startsWith('D ') || statusOutput.trim().startsWith(' D');
 
@@ -511,7 +517,7 @@ router.get('/file-with-diff', async (req, res) => {
     } = await resolveRepositoryFilePath(projectPath, file);
 
     // Check file status
-    const { stdout: statusOutput } = await runGitOnFile(repositoryRootPath, ['status', '--porcelain'], repositoryRelativeFilePath);
+    const { stdout: statusOutput } = await readFileStatus(repositoryRootPath, repositoryRelativeFilePath);
     const isUntracked = statusOutput.startsWith('??');
     const isDeleted = statusOutput.trim().startsWith('D ') || statusOutput.trim().startsWith(' D');
 
@@ -1600,7 +1606,7 @@ router.post('/discard', async (req, res) => {
     } = await resolveRepositoryFilePath(projectPath, file);
 
     // Check file status to determine correct discard command
-    const { stdout: statusOutput } = await runGitOnFile(repositoryRootPath, ['status', '--porcelain'], repositoryRelativeFilePath);
+    const { stdout: statusOutput } = await readFileStatus(repositoryRootPath, repositoryRelativeFilePath);
 
     if (!statusOutput.trim()) {
       return res.status(400).json({ error: 'No changes to discard for this file' });
@@ -1650,7 +1656,7 @@ router.post('/delete-untracked', async (req, res) => {
     } = await resolveRepositoryFilePath(projectPath, file);
 
     // Check if file is actually untracked
-    const { stdout: statusOutput } = await runGitOnFile(repositoryRootPath, ['status', '--porcelain'], repositoryRelativeFilePath);
+    const { stdout: statusOutput } = await readFileStatus(repositoryRootPath, repositoryRelativeFilePath);
     
     if (!statusOutput.trim()) {
       return res.status(400).json({ error: 'File is not untracked or does not exist' });

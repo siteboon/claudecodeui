@@ -189,3 +189,27 @@ for (const endpoint of ['delete-untracked', 'discard']) {
     });
   });
 }
+
+test('new files can be diffed and deleted when the git config hides untracked files', async () => {
+  await withGitApi(async ({ projectPath, baseUrl }) => {
+    await execFileAsync('git', ['config', 'status.showUntrackedFiles', 'no'], { cwd: projectPath });
+    await fs.mkdir(path.join(projectPath, 'scripts'));
+    await fs.writeFile(path.join(projectPath, 'scripts/one.mjs'), 'one\n');
+    const query = `project=project-1&file=${encodeURIComponent('scripts/one.mjs')}`;
+
+    const status = await (await fetch(`${baseUrl}/status?project=project-1`)).json() as { untracked: string[] };
+    assert.deepEqual(status.untracked, ['scripts/one.mjs']);
+    const { diff } = await (await fetch(`${baseUrl}/diff?${query}`)).json() as { diff: string };
+    assert.match(diff, /^\+one$/m);
+    const opened = await (await fetch(`${baseUrl}/file-with-diff?${query}`)).json() as { isUntracked: boolean };
+    assert.equal(opened.isUntracked, true);
+
+    const deleteResponse = await fetch(`${baseUrl}/delete-untracked`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ project: 'project-1', file: 'scripts/one.mjs' }),
+    });
+    assert.equal(deleteResponse.status, 200);
+    assert.deepEqual(await fs.readdir(path.join(projectPath, 'scripts')), []);
+  });
+});
