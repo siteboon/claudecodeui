@@ -33,6 +33,7 @@ import {
   FAKE_CLAUDE_LOG_FILE,
   HOME_DIRECTORY,
   REPOSITORY_ROOT,
+  RUN_DIRECTORY,
   SERVER_LOG_FILE,
   SERVER_PORT,
   SIGNED_IN_STATE_FILE,
@@ -41,13 +42,13 @@ import {
 
 const SERVER_HOST = '127.0.0.1';
 const SERVER_START_TIMEOUT_MS = 60_000;
+/** Holds the process id of the copy that is running, so that a second one can tell. */
+const PID_FILE = path.join(RUN_DIRECTORY, 'start-app.pid');
 
 /**
  * The only variables the server takes over from the shell that started this
  * script. A Claude API key, a real `CLAUDE_CONFIG_DIR` or anything else that
  * could connect the tests to a real account stays behind.
- *
- * The server still reads the repository's .env for variables not set below.
  */
 const INHERITED_VARIABLES = ['PATH', 'LANG', 'LC_ALL', 'TERM', 'SHELL', 'TMPDIR'];
 
@@ -63,10 +64,14 @@ const serverEnvironment: NodeJS.ProcessEnv = {
   CLAUDE_CLI_PATH: FAKE_CLAUDE_FILE,
   FAKE_CLAUDE_LOG: FAKE_CLAUDE_LOG_FILE,
   VITE_IS_PLATFORM: 'false',
+  // Keeps the repository's .env out as well: the server would take from it any
+  // variable not set here, such as a CLAUDE_CONFIG_DIR that points at real sessions.
+  CLOUDCLI_SKIP_ENV_FILE: '1',
   // The server is run from source, as `npm run server:dev` does.
   TSX_TSCONFIG_PATH: path.join(REPOSITORY_ROOT, 'server', 'tsconfig.json'),
 };
 
+claimRunDirectory();
 prepareAppState();
 startServer();
 // The client takes much longer to build than the server takes to start.
@@ -74,6 +79,32 @@ await buildClient();
 await waitForServer();
 await serveClient();
 console.log(`CloudCLI for the end-to-end tests is at ${APP_URL}. It has no account yet: create one.`);
+
+/**
+ * Refuses to start next to another copy that is still running: this one would
+ * delete the database and home directory the other is using, whatever ports
+ * the two were given.
+ */
+function claimRunDirectory() {
+  fs.mkdirSync(RUN_DIRECTORY, { recursive: true });
+  const runningPid = Number(fs.existsSync(PID_FILE) ? fs.readFileSync(PID_FILE, 'utf8') : NaN);
+  if (Number.isInteger(runningPid) && isRunning(runningPid)) {
+    throw new Error(`Another end-to-end run (process ${runningPid}) is using ${RUN_DIRECTORY}. Stop it first.`);
+  }
+  fs.writeFileSync(PID_FILE, String(process.pid));
+  process.on('exit', () => fs.rmSync(PID_FILE, { force: true }));
+}
+
+function isRunning(pid: number) {
+  try {
+    // Signal 0 sends nothing; it only checks that the process exists.
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM: it exists and belongs to someone else.
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
 
 /** Empties the state of the previous run and lays out what a new install would find. */
 function prepareAppState() {
