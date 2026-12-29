@@ -1,9 +1,10 @@
 import { createRequire } from 'node:module';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 // cross-spawn: drop-in spawn with Windows .cmd/PATHEXT resolution.
 import spawn from 'cross-spawn';
@@ -235,35 +236,44 @@ function probeRuntime(): RuntimeProbe {
   return readiness;
 }
 
-// Cached "Chrome/<major>" user agent; undefined = not probed yet, null = probe failed.
-let desktopUserAgentCache: string | null | undefined;
+const execFileAsync = promisify(execFile);
+
+// The user agent built from the installed Chromium, or the probe still working
+// it out, so sessions opened at the same time share one. Null = not read yet,
+// or the last probe failed and the next session tries again.
+let desktopUserAgentProbe: Promise<string | null> | null = null;
+
+async function readDesktopUserAgent(executablePath: string): Promise<string | null> {
+  const { stdout } = await execFileAsync(executablePath, ['--version'], { encoding: 'utf8', timeout: 10_000 });
+  const major = stdout.match(/(\d+)\.\d+\.\d+\.\d+/)?.[1];
+  if (!major) {
+    return null;
+  }
+  const platform = process.platform === 'darwin'
+    ? 'Macintosh; Intel Mac OS X 10_15_7'
+    : process.platform === 'win32' ? 'Windows NT 10.0; Win64; x64' : 'X11; Linux x86_64';
+  return `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+}
 
 /**
  * Headless Chromium advertises "HeadlessChrome" in its user agent, which makes
  * sites like Google sign-in refuse the browser ("This browser may not be secure").
- * Build a regular desktop Chrome user agent from the installed Chromium major version.
+ * Build a regular desktop Chrome user agent from the installed Chromium major
+ * version. Null keeps Playwright's default one, when the version cannot be read.
+ *
+ * Exported for this module's tests only.
  */
-function getDesktopUserAgent(executablePath: string | null): string | null {
-  if (desktopUserAgentCache !== undefined) {
-    return desktopUserAgentCache;
-  }
-  desktopUserAgentCache = null;
+export async function getDesktopUserAgent(executablePath: string | null): Promise<string | null> {
   if (!executablePath) {
     return null;
   }
-  try {
-    const versionOutput = execFileSync(executablePath, ['--version'], { encoding: 'utf8', timeout: 10_000 });
-    const major = versionOutput.match(/(\d+)\.\d+\.\d+\.\d+/)?.[1];
-    if (major) {
-      const platform = process.platform === 'darwin'
-        ? 'Macintosh; Intel Mac OS X 10_15_7'
-        : process.platform === 'win32' ? 'Windows NT 10.0; Win64; x64' : 'X11; Linux x86_64';
-      desktopUserAgentCache = `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
-    }
-  } catch {
-    // Keep Playwright's default user agent when the version cannot be read.
+  desktopUserAgentProbe ??= readDesktopUserAgent(executablePath).catch(() => null);
+  const probe = desktopUserAgentProbe;
+  const userAgent = await probe;
+  if (!userAgent && desktopUserAgentProbe === probe) {
+    desktopUserAgentProbe = null;
   }
-  return desktopUserAgentCache;
+  return userAgent;
 }
 
 function getRuntimeReadiness(options: { force?: boolean } = {}): RuntimeReadiness {
@@ -645,7 +655,7 @@ export const browserUseService = {
       ignoreDefaultArgs: ['--enable-automation'],
       args: ['--disable-dev-shm-usage', '--disable-blink-features=AutomationControlled'],
     };
-    const desktopUserAgent = getDesktopUserAgent(readiness.chromiumExecutablePath);
+    const desktopUserAgent = await getDesktopUserAgent(readiness.chromiumExecutablePath);
     const contextOptions = {
       viewport: { width: 1440, height: 900 },
       serviceWorkers: 'block',
