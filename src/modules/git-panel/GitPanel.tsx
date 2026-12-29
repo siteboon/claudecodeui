@@ -42,6 +42,7 @@ export default function GitPanel({
   const {
     gitStatus,
     gitDiff,
+    gitDiffErrors,
     isLoading,
     isLoadingCommits,
     currentBranch,
@@ -176,6 +177,7 @@ export default function GitPanel({
               projectPath={selectedProject.fullPath}
               gitStatus={gitStatus}
               gitDiff={gitDiff}
+              gitDiffErrors={gitDiffErrors}
               isLoading={isLoading}
               wrapText={wrapText}
               isCreatingInitialCommit={isCreatingInitialCommit}

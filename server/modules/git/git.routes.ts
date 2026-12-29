@@ -249,12 +249,13 @@ async function getRepositoryRootPath(projectPath) {
   return stdout.trim();
 }
 
+// Never trims: a file name may start or end with a space, and trimming it would
+// point a diff or a delete at a different file.
 function normalizeRepositoryRelativeFilePath(filePath) {
   return String(filePath)
     .replace(/\\/g, '/')
     .replace(/^\.\/+/, '')
-    .replace(/^\/+/, '')
-    .trim();
+    .replace(/^\/+/, '');
 }
 
 function parseStatusFilePaths(statusOutput) {
@@ -1622,9 +1623,9 @@ router.post('/discard', async (req, res) => {
     const status = statusOutput.substring(0, 2);
 
     if (status === '??') {
-      // Untracked file or directory - delete it
+      // Untracked file or directory - delete it (lstat: a symlink itself, not its target)
       const filePath = path.join(repositoryRootPath, repositoryRelativeFilePath);
-      const stats = await fs.stat(filePath);
+      const stats = await fs.lstat(filePath);
 
       if (stats.isDirectory()) {
         await fs.rm(filePath, { recursive: true, force: true });
@@ -1679,9 +1680,9 @@ router.post('/delete-untracked', async (req, res) => {
       return res.status(400).json({ error: 'File is not untracked. Use discard for tracked files.' });
     }
 
-    // Delete the untracked file or directory
+    // Delete the untracked file or directory (lstat: a symlink itself, not its target)
     const filePath = path.join(repositoryRootPath, repositoryRelativeFilePath);
-    const stats = await fs.stat(filePath);
+    const stats = await fs.lstat(filePath);
 
     if (stats.isDirectory()) {
       // Use rm with recursive option for directories

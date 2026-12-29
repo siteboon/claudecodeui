@@ -13,6 +13,7 @@ type ChangesViewProps = {
   projectPath: string;
   gitStatus: GitStatusResponse | null;
   gitDiff: GitDiffMap;
+  gitDiffErrors: Record<string, string>;
   isLoading: boolean;
   wrapText: boolean;
   isCreatingInitialCommit: boolean;
@@ -35,6 +36,7 @@ export default function ChangesView({
   projectPath,
   gitStatus,
   gitDiff,
+  gitDiffErrors,
   isLoading,
   wrapText,
   isCreatingInitialCommit,
@@ -252,6 +254,7 @@ export default function ChangesView({
               <FileChangeList
                 gitStatus={gitStatus}
                 gitDiff={gitDiff}
+                gitDiffErrors={gitDiffErrors}
                 expandedFiles={expandedFiles}
                 selectedFiles={selectedFiles}
                 isMobile={isMobile}
@@ -289,6 +292,7 @@ export default function ChangesView({
               <FileChangeList
                 gitStatus={gitStatus}
                 gitDiff={gitDiff}
+                gitDiffErrors={gitDiffErrors}
                 expandedFiles={expandedFiles}
                 selectedFiles={selectedFiles}
                 isMobile={isMobile}

@@ -90,3 +90,54 @@ test('a file listed from a new folder can be diffed, staged and deleted on its o
     assert.deepEqual(status.untracked, ['scripts/three.mjs']);
   });
 });
+
+// Windows drops a trailing space from file names and restricts symlinks.
+const skipOnWindows = process.platform === 'win32' ? 'needs POSIX file names and symlinks' : false;
+
+test('a file name ending in a space is never mistaken for its neighbour', { skip: skipOnWindows }, async () => {
+  await withGitApi(async ({ projectPath, baseUrl }) => {
+    const plainFile = path.join(projectPath, 'scripts/one.mjs');
+    const spacedFile = path.join(projectPath, 'scripts/one.mjs ');
+    await fs.mkdir(path.join(projectPath, 'scripts'));
+    await fs.writeFile(plainFile, 'plain\n');
+    await fs.writeFile(spacedFile, 'spaced\n');
+
+    const diffResponse = await fetch(`${baseUrl}/diff?project=project-1&file=${encodeURIComponent('scripts/one.mjs ')}`);
+    const { diff } = await diffResponse.json() as { diff: string };
+    assert.match(diff, /^\+spaced$/m);
+
+    const deleteResponse = await fetch(`${baseUrl}/delete-untracked`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ project: 'project-1', file: 'scripts/one.mjs ' }),
+    });
+    assert.equal(deleteResponse.status, 200);
+    assert.deepEqual(await fs.readdir(path.join(projectPath, 'scripts')), ['one.mjs']);
+    assert.equal(await fs.readFile(plainFile, 'utf8'), 'plain\n');
+  });
+});
+
+for (const endpoint of ['delete-untracked', 'discard']) {
+  test(`${endpoint} removes a symlink itself, whether or not its target exists`, { skip: skipOnWindows }, async () => {
+    await withGitApi(async ({ projectPath, baseUrl }) => {
+      const targetFile = path.join(projectPath, '.git/target/keep.txt');
+      await fs.mkdir(path.dirname(targetFile));
+      await fs.writeFile(targetFile, 'keep\n');
+      await fs.mkdir(path.join(projectPath, 'links'));
+      await fs.symlink('missing-target', path.join(projectPath, 'links/dangling'));
+      await fs.symlink(path.dirname(targetFile), path.join(projectPath, 'links/to-folder'));
+
+      for (const file of ['links/dangling', 'links/to-folder']) {
+        const response = await fetch(`${baseUrl}/${endpoint}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ project: 'project-1', file }),
+        });
+        assert.equal(response.status, 200, `${file}: ${await response.text()}`);
+      }
+
+      assert.deepEqual(await fs.readdir(path.join(projectPath, 'links')), []);
+      assert.equal(await fs.readFile(targetFile, 'utf8'), 'keep\n');
+    });
+  });
+}

@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, test, vi } from 'vitest';
 
 import { useGitPanelController } from '@/modules/git-panel/hooks/useGitPanelController';
-import type { GitStatusResponse, Project } from '@/shared/types';
+import type { GitFileDiffResponse, GitStatusResponse, Project } from '@/shared/types';
 
 /**
  * When the Changes tab asks for diffs. Status lists every file of a new folder,
@@ -16,6 +16,9 @@ const diffCalls: { projectId: string; filePath: string }[] = [];
 let statusResponse: GitStatusResponse = {};
 // Bumped by tests to tell a reloaded diff from the one loaded first.
 let diffVersion = 1;
+// While true, diff requests stay pending until a test answers them, in any order.
+let holdDiffs = false;
+const heldDiffs: ((payload: GitFileDiffResponse) => void)[] = [];
 
 vi.mock('@/shared/hooks/useSelectedProvider', () => ({ useSelectedProvider: () => 'claude' }));
 
@@ -27,6 +30,10 @@ vi.mock('@/shared/api', () => ({
       remoteStatus: async () => ({ json: async () => ({ hasRemote: false }) }),
       diff: async (projectId: string, filePath: string) => {
         diffCalls.push({ projectId, filePath });
+        if (holdDiffs) {
+          const payload = await new Promise<GitFileDiffResponse>((resolve) => { heldDiffs.push(resolve); });
+          return { json: async () => payload };
+        }
         return { json: async () => ({ diff: `+${filePath} v${diffVersion}` }) };
       },
     },
@@ -48,6 +55,8 @@ const renderController = async (selectedProject: Project) => {
 beforeEach(() => {
   diffCalls.length = 0;
   diffVersion = 1;
+  holdDiffs = false;
+  heldDiffs.length = 0;
   statusResponse = { branch: 'main', hasCommits: true, untracked: ['scripts/a.mjs', 'scripts/b.mjs'] };
 });
 
@@ -88,5 +97,45 @@ test('opened diffs survive a new object for the same project but not a project s
   rerender({ selectedProject: project('two') });
   await waitFor(() => assert.ok(result.current.gitStatus));
   assert.deepEqual(diffCalls, []);
+  assert.deepEqual(result.current.gitDiff, {});
+});
+
+test('a slow diff response never replaces the one a later request loaded', async () => {
+  const { result } = await renderController(project('one'));
+  holdDiffs = true;
+  let opened: Promise<void> | undefined;
+  act(() => { opened = result.current.loadFileDiff('scripts/a.mjs'); });
+  act(() => result.current.refreshAll());
+  await waitFor(() => assert.equal(heldDiffs.length, 2));
+
+  await act(async () => heldDiffs[1]({ diff: '+newer' }));
+  await waitFor(() => assert.equal(result.current.gitDiff['scripts/a.mjs'], '+newer'));
+  await act(async () => { heldDiffs[0]({ diff: '+older' }); await opened; });
+
+  assert.equal(result.current.gitDiff['scripts/a.mjs'], '+newer');
+});
+
+test('a diff requested before leaving a project is dropped after coming back to it', async () => {
+  const { result, rerender } = await renderController(project('one'));
+  holdDiffs = true;
+  let opened: Promise<void> | undefined;
+  act(() => { opened = result.current.loadFileDiff('scripts/a.mjs'); });
+
+  rerender({ selectedProject: project('two') });
+  rerender({ selectedProject: project('one') });
+  await waitFor(() => assert.ok(result.current.gitStatus));
+  await act(async () => { heldDiffs[0]({ diff: '+from the earlier visit' }); await opened; });
+
+  assert.deepEqual(result.current.gitDiff, {});
+});
+
+test('a diff that cannot be loaded is reported for its row', async () => {
+  const { result } = await renderController(project('one'));
+  holdDiffs = true;
+  let opened: Promise<void> | undefined;
+  act(() => { opened = result.current.loadFileDiff('scripts/a.mjs'); });
+  await act(async () => { heldDiffs[0]({ error: 'ENOENT' }); await opened; });
+
+  assert.deepEqual(result.current.gitDiffErrors, { 'scripts/a.mjs': 'ENOENT' });
   assert.deepEqual(result.current.gitDiff, {});
 });

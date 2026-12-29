@@ -18,6 +18,8 @@ type UseGitPanelControllerOptions = {
 type GitPanelController = {
   gitStatus: GitStatusResponse | null;
   gitDiff: GitDiffMap;
+  /** Why a file's diff could not be loaded, keyed by path. */
+  gitDiffErrors: Record<string, string>;
   isLoading: boolean;
   isLoadingCommits: boolean;
   currentBranch: string;
@@ -107,6 +109,8 @@ export function useGitPanelController({
 }: UseGitPanelControllerOptions): GitPanelController {
   const [gitStatus, setGitStatus] = useState<GitStatusResponse | null>(null);
   const [gitDiff, setGitDiff] = useState<GitDiffMap>({});
+  // Lets an opened row explain a failed load instead of showing a spinner forever.
+  const [gitDiffErrors, setGitDiffErrors] = useState<Record<string, string>>({});
   const [isLoading, setIsLoading] = useState(false);
   const [currentBranch, setCurrentBranch] = useState('');
   const [branches, setBranches] = useState<string[]>([]);
@@ -139,6 +143,9 @@ export function useGitPanelController({
   // Files whose diff the user opened, so a status refresh reloads those instead
   // of requesting one diff per changed file.
   const openedDiffPathsRef = useRef<Set<string>>(new Set());
+  // The newest diff request per file. Only its response is shown, so a slow
+  // older one cannot overwrite it; cleared together with `gitDiff`.
+  const latestDiffRequestsRef = useRef<Map<string, symbol>>(new Map());
 
   useEffect(() => {
     const projectId = selectedProject?.projectId ?? null;
@@ -158,32 +165,32 @@ export function useGitPanelController({
         return;
       }
 
-      // Git endpoints receive the DB projectId via the `project` query param.
-      const projectId = selectedProject.projectId;
+      const request = Symbol(filePath);
+      latestDiffRequestsRef.current.set(filePath, request);
+      const isSuperseded = () => signal?.aborted || latestDiffRequestsRef.current.get(filePath) !== request;
 
       try {
-        const response = await api.git.diff(projectId, filePath, { signal });
+        // Git endpoints receive the DB projectId via the `project` query param.
+        const response = await api.git.diff(selectedProject.projectId, filePath, { signal });
         const data = await readJson<GitFileDiffResponse>(response, signal);
 
-        if (
-          signal?.aborted ||
-          selectedProjectIdRef.current !== projectId
-        ) {
+        if (isSuperseded()) {
           return;
         }
 
-        if (!data.error && data.diff) {
-          setGitDiff((previous) => ({
-            ...previous,
-            [filePath]: data.diff as string,
-          }));
+        if (data.error) {
+          setGitDiffErrors((previous) => ({ ...previous, [filePath]: data.error as string }));
+          return;
         }
+
+        setGitDiff((previous) => ({ ...previous, [filePath]: data.diff ?? '' }));
       } catch (error) {
-        if (signal?.aborted || isAbortError(error)) {
+        if (isSuperseded() || isAbortError(error)) {
           return;
         }
 
         console.error('Error fetching file diff:', error);
+        setGitDiffErrors((previous) => ({ ...previous, [filePath]: String(error) }));
       }
     },
     [selectedProject],
@@ -798,6 +805,8 @@ export function useGitPanelController({
     setGitStatus(null);
     setRemoteStatus(null);
     setGitDiff({});
+    setGitDiffErrors({});
+    latestDiffRequestsRef.current.clear();
     setRecentCommits([]);
     setCommitDiffs({});
     setIsLoading(false);
@@ -830,6 +839,7 @@ export function useGitPanelController({
   return {
     gitStatus,
     gitDiff,
+    gitDiffErrors,
     isLoading,
     // History is "loading" until the first commits response for this project
     // lands, so an empty list never renders before the data exists.
