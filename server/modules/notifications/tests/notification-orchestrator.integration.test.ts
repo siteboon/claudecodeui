@@ -19,6 +19,7 @@ import {
 import {
   buildNotificationPayload,
   createNotificationEvent,
+  notifyApprovalRequired,
   notifyUserIfEnabled,
 } from '../services/notification-orchestrator.service.js';
 
@@ -137,6 +138,39 @@ function pushServiceResponse(statusCode: number, body: string) {
     endpoint: APPLE_ENDPOINT,
   });
 }
+
+test('an approval request is pushed once, naming the agent and the tool', async () => {
+  await withIsolatedDatabase(async () => {
+    const userId = Number(userDb.createUser('approval-user', 'hash').id);
+    pushSubscriptionsDb.saveSubscription(userId, APPLE_ENDPOINT, 'p256dh-key', 'auth-key');
+    const preferences = notificationPreferencesDb.getPreferences(userId);
+    notificationPreferencesDb.updatePreferences(userId, {
+      ...preferences,
+      channels: { ...preferences.channels, webPush: true, desktop: false },
+    });
+    const bodies: string[] = [];
+    const sendNotification = mock.method(webPush, 'sendNotification', async (_subscription: unknown, payload: string) => {
+      bodies.push(JSON.parse(payload).body);
+    });
+
+    try {
+      for (const provider of ['claude', 'opencode', 'antigravity']) {
+        const request = { userId, provider, sessionId: `${provider}-chat`, requestId: 'request-1', toolName: 'Bash' };
+        notifyApprovalRequired(request);
+        notifyApprovalRequired(request);
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+      sendNotification.mock.restore();
+    }
+
+    assert.equal(bodies.length, 3);
+    for (const [index, label] of ['Claude', 'OpenCode', 'Antigravity'].entries()) {
+      assert.ok(bodies[index].startsWith(`${label}: `), bodies[index]);
+      assert.match(bodies[index], /Tool "Bash" needs approval/);
+    }
+  });
+});
 
 test('a push service rejection is logged with its status and reason, never the device token', async () => {
   const { warnings, storedEndpoints } = await deliverFailingWebPush(

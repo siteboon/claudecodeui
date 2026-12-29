@@ -84,11 +84,15 @@ test('a provider with no stored model falls back to its own default, not another
     assert.ok(result.current.providerModels.claude);
   });
 
-  const models = result.current.providerModels;
+  // Claude and Antigravity both leave the choice to their CLI until their
+  // models are listed; every other provider starts on a model of its own.
+  const { claude, antigravity, ...named } = result.current.providerModels;
+  assert.equal(claude, 'default');
+  assert.equal(antigravity, 'default');
   assert.equal(
-    new Set(Object.values(models)).size,
-    Object.keys(models).length,
-    'each provider must have a distinct default model',
+    new Set(['default', ...Object.values(named)]).size,
+    Object.keys(named).length + 1,
+    'each provider must have a default model of its own',
   );
 });
 

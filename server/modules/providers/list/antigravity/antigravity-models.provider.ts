@@ -1,4 +1,8 @@
 import { runAntigravityCommand } from '@/modules/providers/list/antigravity/antigravity-cli.js';
+import {
+  CliModelListing,
+  type CliModelListingStore,
+} from '@/modules/providers/shared/models/cli-model-listing.js';
 import type {
   IProviderModels,
   ProviderCurrentActiveModel,
@@ -9,7 +13,11 @@ import { buildDefaultProviderCurrentActiveModel, parseAntigravityModelVariant } 
 
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-/** Lists a reasoning family once and retains the exact ID for each available level. */
+/**
+ * Lists a reasoning family once and retains the exact ID for each available
+ * level. No default level is set: an untouched control sends none, and the CLI
+ * then applies its own for that model, which its listing does not name.
+ */
 function withReasoningEffort(options: ProviderModelOption[]): ProviderModelOption[] {
   const byId = new Map(options.map((option) => [option.value, option]));
   const families = new Map<string, Map<string, ProviderModelOption>>();
@@ -34,17 +42,16 @@ function withReasoningEffort(options: ProviderModelOption[]): ProviderModelOptio
     }
     if (visible.has(family)) continue;
 
-    const [defaultLevel, defaultOption] = members.entries().next().value!;
-    const label = defaultOption.label === defaultOption.value
+    const [firstMember] = members.values();
+    const label = firstMember.label === firstMember.value
       ? family
-      : defaultOption.label.replace(/\s*\((low|medium|high|xhigh|max)\)\s*$/i, '');
+      : firstMember.label.replace(/\s*\((low|medium|high|xhigh|max)\)\s*$/i, '');
     visible.set(family, {
-      ...defaultOption,
+      ...firstMember,
       ...baseOption,
       value: family,
       label: baseOption?.label || label || family,
       effort: {
-        default: defaultLevel,
         values: EFFORT_LEVELS.flatMap((value) => {
           const member = members.get(value);
           return member ? [{ value, modelId: member.value }] : [];
@@ -54,6 +61,19 @@ function withReasoningEffort(options: ProviderModelOption[]): ProviderModelOptio
   }
   return [...visible.values()];
 }
+
+/**
+ * The built-in catalog: only the CLI's own choice of model. Which models exist
+ * depends on the account, and the CLI refuses to start on one it does not
+ * offer, so none is named here. The Antigravity runtime starts the CLI without
+ * a model for it. Used by the runtime, the models adapter and the tests.
+ */
+export const ANTIGRAVITY_PREDEFINED_MODELS: ProviderModelsDefinition = {
+  OPTIONS: [
+    { value: 'default', label: 'Default', description: 'The model the Antigravity CLI is set to' },
+  ],
+  DEFAULT: 'default',
+};
 
 /**
  * Used by the Antigravity runtime to turn the picked model and thinking level
@@ -72,89 +92,12 @@ export function resolveAntigravityModelArgs(
   return level ? ['--model', model, '--effort', effort] : ['--model', model];
 }
 
-/** Used by AntigravityProviderModels and its tests when live discovery is unavailable; not an entitlement check. */
-export const ANTIGRAVITY_FALLBACK_MODELS: ProviderModelsDefinition = {
-  OPTIONS: withReasoningEffort([
-    {
-      value: 'gemini-3.8-flash-medium',
-      label: 'Gemini 3.8 Flash (Medium)',
-      description: 'Antigravity CLI model',
-    },
-    {
-      value: 'gemini-3.8-flash-high',
-      label: 'Gemini 3.8 Flash (High)',
-      description: 'Antigravity CLI model',
-    },
-    {
-      value: 'gemini-3.8-flash-low',
-      label: 'Gemini 3.8 Flash (Low)',
-      description: 'Antigravity CLI model',
-    },
-    {
-      value: 'gemini-3.7-flash-high',
-      label: 'Gemini 3.7 Flash (High)',
-      description: 'Antigravity CLI model',
-    },
-    {
-      value: 'gemini-3.7-flash-medium',
-      label: 'Gemini 3.7 Flash (Medium)',
-      description: 'Antigravity CLI model',
-    },
-    {
-      value: 'gemini-3.7-flash-low',
-      label: 'Gemini 3.7 Flash (Low)',
-      description: 'Antigravity CLI model',
-    },
-    {
-      value: 'gemini-3.6-flash-high',
-      label: 'Gemini 3.6 Flash (High)',
-      description: 'Antigravity CLI model',
-    },
-    {
-      value: 'gemini-3.6-flash-medium',
-      label: 'Gemini 3.6 Flash (Medium)',
-      description: 'Antigravity CLI model',
-    },
-    {
-      value: 'gemini-3.6-flash-low',
-      label: 'Gemini 3.6 Flash (Low)',
-      description: 'Antigravity CLI model',
-    },
-    {
-      value: 'gemini-3.1-pro-high',
-      label: 'Gemini 3.1 Pro (High)',
-      description: 'Antigravity CLI model',
-    },
-    {
-      value: 'gemini-3.1-pro-low',
-      label: 'Gemini 3.1 Pro (Low)',
-      description: 'Antigravity CLI model',
-    },
-    {
-      value: 'claude-sonnet-4-6',
-      label: 'Claude Sonnet 4.6 (Thinking)',
-      description: 'Antigravity CLI model',
-    },
-    {
-      value: 'claude-opus-4-6-thinking',
-      label: 'Claude Opus 4.6 (Thinking)',
-      description: 'Antigravity CLI model',
-    },
-    {
-      value: 'gpt-oss-120b-medium',
-      label: 'GPT-OSS 120B (Medium)',
-      description: 'Antigravity CLI model',
-    },
-  ]),
-  DEFAULT: 'gemini-3.8-flash',
-};
-
 const MODELS_TIMEOUT_MS = 20_000;
 
 /** Used by the auth check and the model catalog: `agy models` answers whether the account works and what it may use. */
 export const runAntigravityModelsCommand = () => runAntigravityCommand(['models'], { timeoutMs: MODELS_TIMEOUT_MS });
 
-/** Auth and model adapters share discovered rows without applying a fallback. */
+/** Used by the auth check and the model catalog to read the models `agy models` printed. */
 export const parseAntigravityModelRows = (stdout: string): ProviderModelOption[] => stdout
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -171,30 +114,63 @@ export const parseAntigravityModelRows = (stdout: string): ProviderModelOption[]
       };
     });
 
-/** Providers model catalog retains account rows, applying fallback only when discovery is empty. */
-export const parseAntigravityModelsStdout = (stdout: string): ProviderModelsDefinition => {
-  const models = parseAntigravityModelRows(stdout);
-  if (models.length === 0) {
-    return ANTIGRAVITY_FALLBACK_MODELS;
-  }
-
-  const options = withReasoningEffort(models);
-  return {
-    OPTIONS: options,
-    DEFAULT: options[0].value,
-  };
+/** The neighbours this adapter reads its models through, replaceable in tests. */
+type AntigravityProviderModelsDependencies = {
+  /** Resolves to what `agy models` printed, and rejects when it failed. */
+  readListing?: () => Promise<string>;
+  /** Keeps the CLI's last good listing across restarts; without one it is only cached. */
+  listingStore?: CliModelListingStore<ProviderModelOption[]>;
 };
 
-/** Used by AntigravityProvider to query the current account's native model catalog. */
+const readAntigravityListing = async (): Promise<string> => {
+  const { exitCode, stdout, error } = await runAntigravityModelsCommand();
+  if (error || exitCode !== 0) {
+    throw error ?? new Error(`agy models exited with code ${exitCode ?? 'unknown'}.`);
+  }
+  return stdout;
+};
+
+/** Used by AntigravityProvider to offer the models the CLI lists for the account signed in. */
 export class AntigravityProviderModels implements IProviderModels {
-  /** Queries `agy models`, falling back to a stable catalog on probe failures. */
+  private readonly cliModels: CliModelListing<ProviderModelOption[]>;
+
+  constructor(dependencies: AntigravityProviderModelsDependencies = {}) {
+    const readListing = dependencies.readListing ?? readAntigravityListing;
+    this.cliModels = new CliModelListing(
+      async () => {
+        const rows = parseAntigravityModelRows(await readListing());
+        // An empty listing is a failed one: it must not replace the last good one.
+        if (rows.length === 0) {
+          throw new Error('The Antigravity CLI listed no models.');
+        }
+        return rows;
+      },
+      { store: dependencies.listingStore },
+    );
+  }
+
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
-    const { exitCode, stdout } = await runAntigravityModelsCommand();
-    return exitCode === 0 ? parseAntigravityModelsStdout(stdout) : ANTIGRAVITY_FALLBACK_MODELS;
+    return this.buildCatalog(await this.cliModels.read());
+  }
+
+  /** Runs `agy models` again and returns the catalog built from it. */
+  async refreshSupportedModels(): Promise<ProviderModelsDefinition> {
+    return this.buildCatalog(await this.cliModels.refresh());
   }
 
   /** Resolves the default active model from the current AGY catalog. */
   async getCurrentActiveModel(): Promise<ProviderCurrentActiveModel> {
     return buildDefaultProviderCurrentActiveModel(await this.getSupportedModels());
+  }
+
+  /** The CLI's own choice first, then the models it lists, once it has listed any. */
+  private buildCatalog(listed: ProviderModelOption[] | null): ProviderModelsDefinition {
+    return {
+      OPTIONS: [
+        ...ANTIGRAVITY_PREDEFINED_MODELS.OPTIONS,
+        ...withReasoningEffort(listed ?? []).map((option) => ({ ...option, fromCli: true })),
+      ],
+      DEFAULT: ANTIGRAVITY_PREDEFINED_MODELS.DEFAULT,
+    };
   }
 }

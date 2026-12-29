@@ -7,6 +7,7 @@ import { AntigravitySessionSynchronizer } from '@/modules/providers/list/antigra
 import { AntigravitySessionsProvider } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import { AntigravitySkillsProvider } from '@/modules/providers/list/antigravity/antigravity-skills.provider.js';
 import { AbstractProvider } from '@/modules/providers/shared/base/abstract.provider.js';
+import { createCliModelListingStore } from '@/modules/providers/shared/models/cli-model-listing.js';
 import type {
   IProviderAuth,
   IProviderModels,
@@ -20,7 +21,9 @@ import type {
 export class AntigravityProvider extends AbstractProvider {
   readonly fork = new AntigravityForkProvider();
   readonly runtime: IProviderRuntime = antigravityRuntime;
-  readonly models: IProviderModels = new AntigravityProviderModels();
+  readonly models: IProviderModels = new AntigravityProviderModels({
+    listingStore: createCliModelListingStore('antigravity'),
+  });
   readonly mcp = new AntigravityMcpProvider();
   readonly auth: IProviderAuth = new AntigravityProviderAuth();
   readonly skills: IProviderSkills = new AntigravitySkillsProvider();

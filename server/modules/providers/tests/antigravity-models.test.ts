@@ -4,23 +4,39 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { appConfigDb, closeConnection, initializeDatabase } from '@/modules/database/index.js';
 import {
-  ANTIGRAVITY_FALLBACK_MODELS,
+  ANTIGRAVITY_PREDEFINED_MODELS,
   AntigravityProviderModels,
-  parseAntigravityModelsStdout,
   resolveAntigravityModelArgs,
 } from '@/modules/providers/list/antigravity/antigravity-models.provider.js';
+import { AntigravityProvider } from '@/modules/providers/list/antigravity/antigravity.provider.js';
+import type { ProviderModelsDefinition } from '@/shared/index.js';
 
-test('parseAntigravityModelsStdout converts agy model lines to model options', () => {
-  const models = parseAntigravityModelsStdout(`
+/** The catalog the adapter builds when `agy models` prints this. */
+const catalogFor = (stdout: string) => (
+  new AntigravityProviderModels({ readListing: async () => stdout }).getSupportedModels()
+);
+
+/** The rows the CLI listed, without the built-in "Default" the catalog opens with. */
+const listedRows = ({ OPTIONS }: ProviderModelsDefinition) => (
+  OPTIONS.slice(1).map(({ fromCli: _fromCli, ...option }) => option)
+);
+
+const listedIds = (catalog: ProviderModelsDefinition) => listedRows(catalog).map((option) => option.value);
+
+test('the catalog is the CLI\'s own choice followed by the models `agy models` lists', async () => {
+  const models = await catalogFor(`
 gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)
 claude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)
 
 legacy-model
 `);
 
-  assert.equal(models.DEFAULT, 'gemini-3.8-flash-medium');
-  assert.deepEqual(models.OPTIONS, [
+  assert.equal(models.DEFAULT, 'default');
+  assert.deepEqual(models.OPTIONS[0], ANTIGRAVITY_PREDEFINED_MODELS.OPTIONS[0]);
+  assert.ok(models.OPTIONS.slice(1).every((option) => option.fromCli));
+  assert.deepEqual(listedRows(models), [
     {
       value: 'gemini-3.8-flash-medium',
       label: 'Gemini 3.8 Flash (Medium)',
@@ -39,34 +55,40 @@ legacy-model
   ]);
 });
 
-test('parseAntigravityModelsStdout falls back when agy returns no models', () => {
-  assert.deepEqual(parseAntigravityModelsStdout(''), ANTIGRAVITY_FALLBACK_MODELS);
+test('without a listing only the CLI\'s own choice is offered, never a model the account may lack', async () => {
+  // `agy` refuses to start on a model the account is not offered, so a list of
+  // models shipped with CloudCLI would break every chat of such an account.
+  assert.deepEqual(await catalogFor(''), ANTIGRAVITY_PREDEFINED_MODELS);
+  const failing = new AntigravityProviderModels({ readListing: async () => { throw new Error('signed out'); } });
+  assert.deepEqual(await failing.getSupportedModels(), ANTIGRAVITY_PREDEFINED_MODELS);
+  assert.deepEqual(ANTIGRAVITY_PREDEFINED_MODELS.OPTIONS.map((option) => option.value), ['default']);
 });
 
-test('level variants collapse into one model whose effort menu lists only the levels present', () => {
-  const models = parseAntigravityModelsStdout(
+test('level variants collapse into one model whose effort menu lists only the levels present', async () => {
+  const models = await catalogFor(
     'gemini-pro-high\tPro (High)\ngemini-pro-low\tPro (Low)\nfixed-thinking\tFixed\nsingle-high\tSingle (High)\n',
   );
-  assert.deepEqual(models.OPTIONS.map((option) => option.value), ['gemini-pro', 'fixed-thinking', 'single-high']);
-  assert.equal(models.OPTIONS[0].label, 'Pro');
-  assert.deepEqual(models.OPTIONS[0].effort, {
-    default: 'high',
+  assert.deepEqual(listedIds(models), ['gemini-pro', 'fixed-thinking', 'single-high']);
+  const [family, fixed, single] = listedRows(models);
+  assert.equal(family.label, 'Pro');
+  // No default level: `agy models` does not say which one the CLI uses when it is given none.
+  assert.deepEqual(family.effort, {
     values: [{ value: 'low', modelId: 'gemini-pro-low' }, { value: 'high', modelId: 'gemini-pro-high' }],
   });
-  assert.equal(models.OPTIONS[1].effort, undefined);
-  assert.equal(models.OPTIONS[2].effort, undefined);
-  assert.equal(models.DEFAULT, 'gemini-pro');
+  assert.equal(fixed.effort, undefined);
+  assert.equal(single.effort, undefined);
 });
 
-test('a family present as both a bare ID and level variants appears once with its native label', () => {
-  const models = parseAntigravityModelsStdout('gemini-pro-low\nfixed\tFixed\ngemini-pro\tPro\ngemini-pro-low\n');
-  assert.deepEqual(models.OPTIONS.map((model) => model.value), ['gemini-pro', 'fixed']);
-  assert.equal(models.OPTIONS[0].label, 'Pro');
-  assert.deepEqual(models.OPTIONS[0].effort?.values, [{ value: 'low', modelId: 'gemini-pro-low' }]);
+test('a family present as both a bare ID and level variants appears once with its native label', async () => {
+  const models = await catalogFor('gemini-pro-low\nfixed\tFixed\ngemini-pro\tPro\ngemini-pro-low\n');
+  assert.deepEqual(listedIds(models), ['gemini-pro', 'fixed']);
+  const [family] = listedRows(models);
+  assert.equal(family.label, 'Pro');
+  assert.deepEqual(family.effort?.values, [{ value: 'low', modelId: 'gemini-pro-low' }]);
 });
 
-test('a grouped model selects a native level and a custom model still uses the separate effort flag', () => {
-  const catalog = parseAntigravityModelsStdout('gemini-pro-high\tPro (High)\ngemini-pro-low\tPro (Low)\nfixed\tFixed\n');
+test('a grouped model selects a native level and a custom model still uses the separate effort flag', async () => {
+  const catalog = await catalogFor('gemini-pro-high\tPro (High)\ngemini-pro-low\tPro (Low)\nfixed\tFixed\n');
   catalog.OPTIONS.push({ value: 'custom', label: 'Custom', isCustom: true, effort: { values: [{ value: 'low' }] } });
   assert.deepEqual(resolveAntigravityModelArgs(catalog, 'gemini-pro', 'low'), ['--model', 'gemini-pro-low']);
   // An id that already names its level is passed on as it is: the CLI refuses a second, different level.
@@ -78,62 +100,56 @@ test('a grouped model selects a native level and a custom model still uses the s
   assert.deepEqual(resolveAntigravityModelArgs(catalog, 'gemini-pro', 'xhigh'), ['--model', 'gemini-pro']);
 });
 
-test('all supported effort levels use the corresponding published CLI ID', () => {
+test('all supported effort levels use the corresponding published CLI ID', async () => {
   const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
-  const catalog = parseAntigravityModelsStdout(
+  const catalog = await catalogFor(
     levels.map((level) => `test-model-${level}\tTest (${level})`).join('\n'),
   );
-  assert.deepEqual(catalog.OPTIONS[0].effort?.values.map(({ value }) => value), levels);
+  assert.deepEqual(listedRows(catalog)[0].effort?.values.map(({ value }) => value), levels);
   for (const level of levels) {
     assert.deepEqual(resolveAntigravityModelArgs(catalog, 'test-model', level), ['--model', `test-model-${level}`]);
   }
 });
 
-test('fallback catalog includes every model family reported for Free and Plus accounts', () => {
-  const byId = new Map(ANTIGRAVITY_FALLBACK_MODELS.OPTIONS.map((model) => [model.value, model]));
-  for (const version of ['3.8', '3.7', '3.6']) {
-    const levels = byId.get(`gemini-${version}-flash`)?.effort?.values.map((value) => value.value);
-    assert.deepEqual(levels, ['low', 'medium', 'high']);
-  }
-  assert.deepEqual(byId.get('gemini-3.1-pro')?.effort?.values.map((value) => value.value), ['low', 'high']);
-  for (const id of ['claude-sonnet-4-6', 'claude-opus-4-6-thinking', 'gpt-oss-120b-medium']) {
-    assert.ok(byId.has(id));
-  }
-  assert.ok(byId.has(ANTIGRAVITY_FALLBACK_MODELS.DEFAULT));
+test('the listing is cached, and an explicit refresh lists the models of another account', async () => {
+  let stdout = 'gemini-3.7-flash-low\tGemini 3.7 Flash (Low)\n';
+  let runs = 0;
+  const adapter = new AntigravityProviderModels({ readListing: async () => { runs += 1; return stdout; } });
+  assert.deepEqual(listedIds(await adapter.getSupportedModels()), ['gemini-3.7-flash-low']);
+
+  stdout = 'claude-sonnet-5-5\tClaude Sonnet 5.5 (Thinking)\nclaude-opus-5-5-thinking\tClaude Opus 5.5 (Thinking)\n';
+  assert.deepEqual(listedIds(await adapter.getSupportedModels()), ['gemini-3.7-flash-low']);
+  assert.equal(runs, 1);
+  assert.deepEqual(listedIds(await adapter.refreshSupportedModels()), ['claude-sonnet-5-5', 'claude-opus-5-5-thinking']);
+  assert.equal(runs, 2);
+
+  // A failed listing, also one that prints only a notice, keeps the last good one.
+  stdout = 'Account ineligible: Verify your account.';
+  assert.deepEqual(listedIds(await adapter.refreshSupportedModels()), ['claude-sonnet-5-5', 'claude-opus-5-5-thinking']);
 });
 
-test('live subscription catalogs are queried again after an account change', { concurrency: false }, async () => {
-  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'antigravity-account-models-'));
-  const executablePath = path.join(tempRoot, process.platform === 'win32' ? 'agy.cmd' : 'agy');
-  const catalogPath = path.join(tempRoot, 'models.txt');
-  const previousPath = process.env.AGY_CLI_PATH;
+test('the listing survives a restart in which `agy models` fails', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'antigravity-models-db-'));
+  const previousDatabase = process.env.DATABASE_PATH;
+  const previousCli = process.env.AGY_CLI_PATH;
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(tempRoot, 'auth.db');
+  process.env.AGY_CLI_PATH = path.join(tempRoot, 'no-such-agy');
 
   try {
-    if (process.platform === 'win32') {
-      await writeFile(executablePath, '@echo off\r\ntype "%~dp0models.txt"\r\n', 'utf8');
-    } else {
-      await writeFile(executablePath, '#!/bin/sh\ncat "$(dirname "$0")/models.txt"\n', 'utf8');
-      await chmod(executablePath, 0o755);
-    }
-    process.env.AGY_CLI_PATH = executablePath;
-    const adapter = new AntigravityProviderModels();
-    await writeFile(catalogPath, 'gemini-3.7-flash-low\tGemini 3.7 Flash (Low)\n', 'utf8');
-    assert.deepEqual((await adapter.getSupportedModels()).OPTIONS.map((model) => model.value),
-      ['gemini-3.7-flash-low']);
-
-    await writeFile(catalogPath, 'claude-sonnet-5-5\tClaude Sonnet 5.5 (Thinking)\n'
-      + 'claude-opus-5-5-thinking\tClaude Opus 5.5 (Thinking)\n', 'utf8');
-    const subscribed = await adapter.getSupportedModels();
-    assert.equal(subscribed.DEFAULT, 'claude-sonnet-5-5');
-    assert.deepEqual(subscribed.OPTIONS.map((model) => model.value),
-      ['claude-sonnet-5-5', 'claude-opus-5-5-thinking']);
-
-    await writeFile(catalogPath, 'gemini-3.6-flash-medium\tGemini 3.6 Flash (Medium)\n', 'utf8');
-    assert.deepEqual((await adapter.getSupportedModels()).OPTIONS.map((model) => model.value),
-      ['gemini-3.6-flash-medium']);
+    await initializeDatabase();
+    appConfigDb.set('provider_models_cli_listing:antigravity', JSON.stringify([
+      { value: 'gemini-pro-high', label: 'Pro (High)' },
+      { value: 'gemini-pro-low', label: 'Pro (Low)' },
+      { value: '' },
+    ]));
+    assert.deepEqual(listedIds(await new AntigravityProvider().models.getSupportedModels()), ['gemini-pro']);
   } finally {
-    if (previousPath === undefined) delete process.env.AGY_CLI_PATH;
-    else process.env.AGY_CLI_PATH = previousPath;
+    closeConnection();
+    if (previousDatabase === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDatabase;
+    if (previousCli === undefined) delete process.env.AGY_CLI_PATH;
+    else process.env.AGY_CLI_PATH = previousCli;
     await rm(tempRoot, { recursive: true, force: true });
   }
 });
@@ -153,12 +169,11 @@ test('Antigravity model discovery uses AGY_CLI_PATH', { concurrency: false }, as
     process.env.AGY_CLI_PATH = executablePath;
 
     const models = await new AntigravityProviderModels().getSupportedModels();
-    assert.equal(models.DEFAULT, 'custom-model');
-    assert.deepEqual(models.OPTIONS[0], {
+    assert.deepEqual(listedRows(models), [{
       value: 'custom-model',
       label: 'Custom Model',
       description: 'Antigravity CLI model',
-    });
+    }]);
   } finally {
     if (previousPath === undefined) {
       delete process.env.AGY_CLI_PATH;
@@ -169,27 +184,21 @@ test('Antigravity model discovery uses AGY_CLI_PATH', { concurrency: false }, as
   }
 });
 
-test('space-aligned and tab-delimited native model rows preserve slug values', () => {
-  const result = parseAntigravityModelsStdout('native-model    Native Model Label\nother-model\tOther Model');
-  assert.equal(result.DEFAULT, 'native-model');
-  assert.deepEqual(result.OPTIONS.map(({ value, label }) => ({ value, label })), [
+test('space-aligned and tab-delimited native model rows preserve slug values', async () => {
+  const result = await catalogFor('native-model    Native Model Label\nother-model\tOther Model');
+  assert.deepEqual(listedRows(result).map(({ value, label }) => ({ value, label })), [
     { value: 'native-model', label: 'Native Model Label' },
     { value: 'other-model', label: 'Other Model' },
   ]);
 });
 
-
-test('stdout notices cannot become catalog defaults', () => {
-  const catalog = parseAntigravityModelsStdout('Account ineligible: Verify your account.\nWARNING: login notice\n[notice] probe completed\nnative-model\tNative model\n');
-  assert.equal(catalog.DEFAULT, 'native-model');
-  assert.deepEqual(catalog.OPTIONS.map((model) => model.value), ['native-model']);
-  assert.deepEqual(parseAntigravityModelsStdout('Account ineligible: Verify your account.'), ANTIGRAVITY_FALLBACK_MODELS);
-});
-
-
-test('lowercase warning-only stdout falls back and cannot precede a valid default', () => {
-  const warning = 'warning: account verification required';
-  assert.deepEqual(parseAntigravityModelsStdout(warning), ANTIGRAVITY_FALLBACK_MODELS);
-  assert.equal(parseAntigravityModelsStdout(`${warning}\nnative-model\tNative Model`).DEFAULT, 'native-model');
-  assert.deepEqual(parseAntigravityModelsStdout('vendor:model\tVendor Model\nwarning-model\tWarning Model').OPTIONS.map((row) => row.value), ['vendor:model', 'warning-model']);
+test('notices on stdout are never listed as models', async () => {
+  const notices = 'Account ineligible: Verify your account.\nWARNING: login notice\n[notice] probe completed\n'
+    + 'warning: account verification required\n';
+  assert.deepEqual(listedIds(await catalogFor(`${notices}native-model\tNative model\n`)), ['native-model']);
+  assert.deepEqual(await catalogFor(notices), ANTIGRAVITY_PREDEFINED_MODELS);
+  assert.deepEqual(
+    listedIds(await catalogFor('vendor:model\tVendor Model\nwarning-model\tWarning Model')),
+    ['vendor:model', 'warning-model'],
+  );
 });

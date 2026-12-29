@@ -1,6 +1,6 @@
 import crossSpawn from 'cross-spawn';
 
-import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
+import { notifyApprovalRequired, notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
 import {
   AntigravityAcpPermissions,
   AntigravityAcpTurn,
@@ -8,7 +8,10 @@ import {
 } from '@/modules/providers/list/antigravity/antigravity-acp.provider.js';
 import { resolveAntigravityExecutable } from '@/modules/providers/list/antigravity/antigravity-cli.js';
 import { AntigravityForkProvider } from '@/modules/providers/list/antigravity/antigravity-fork.provider.js';
-import { resolveAntigravityModelArgs } from '@/modules/providers/list/antigravity/antigravity-models.provider.js';
+import {
+  ANTIGRAVITY_PREDEFINED_MODELS,
+  resolveAntigravityModelArgs,
+} from '@/modules/providers/list/antigravity/antigravity-models.provider.js';
 import { antigravityRunBindings } from '@/modules/providers/services/antigravity-run-bindings.service.js';
 import type {
   AnyRecord,
@@ -78,8 +81,8 @@ const NOT_INSTALLED_MESSAGE = 'Antigravity CLI is not installed. Install it from
  * response step or the end of the turn.
  *
  * Every message is sent whole when it is finished; that is what the Agent API
- * and commit messages read. With `streamsText` its pieces are sent as they
- * arrive as well, and the whole message then takes their place.
+ * reads. With `streamsText` its pieces are sent as they arrive as well, and the
+ * whole message then takes their place.
  */
 function createReplyWriter(
   streamsText: boolean,
@@ -219,6 +222,17 @@ async function runAntigravity(
       console.error('[Antigravity] Terminal notification failed:', error);
     }
   };
+  const notifyApproval = (requestId: string, toolName: string) => {
+    try {
+      notifyApprovalRequired({
+        userId: writer.userId ?? null, provider: 'antigravity', sessionId: fallbackSessionId,
+        requestId, toolName, sessionName: sessionSummary,
+      });
+    } catch (error) {
+      // The approval itself is already in the chat and must keep working.
+      console.error('[Antigravity] Approval notification failed:', error);
+    }
+  };
   const reportError = (error: Error) => {
     writer.send(createNormalizedMessage({
       kind: 'error', content: error.message.slice(-STDERR_BUFFER_LIMIT),
@@ -233,6 +247,8 @@ async function runAntigravity(
   let resolvedModel: string | undefined;
   try {
     resolvedModel = await context.resolveResumeModel(appSessionId, readOptionalString(options.model));
+    // "Default" is not a model id: the CLI picks its own model when it is given none.
+    if (resolvedModel === ANTIGRAVITY_PREDEFINED_MODELS.DEFAULT) resolvedModel = undefined;
   } catch (error) {
     if (startup.aborted || sideQuestion?.signal.aborted) return;
     const resolvedError = error instanceof Error ? error : new Error(String(error));
@@ -538,7 +554,10 @@ async function runAntigravity(
       acp = new AntigravityAcpTurn({
         cwd: workingDirectory, appSessionId, providerSessionId, model, effort, mode: permissionMode.acpMode ?? 'default',
         prompt, permissions, onEvent: readEvent,
-        onPermission: send,
+        onPermission: (fields) => {
+          send(fields);
+          if (fields.kind === 'permission_request') notifyApproval(String(fields.requestId), String(fields.toolName));
+        },
         onFailure: (error) => {
           failure ??= error;
           terminateAntigravityProcess(child, dependencies.abortTimeoutMs);

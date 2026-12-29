@@ -34,6 +34,7 @@ import { readClaudeConfiguredModel } from '@/modules/providers/list/claude/claud
 import { askClaudeSideQuestion } from '@/modules/providers/list/claude/claude-side-question.provider.js';
 import {
   createNotificationEvent,
+  notifyApprovalRequired,
   notifyBackgroundWorkCompleted,
   notifyRunFailed,
   notifyRunStopped,
@@ -1557,16 +1558,14 @@ async function queryClaudeSDK(
 
       const requestId = createRequestId();
       ws.send(createNormalizedMessage({ kind: 'permission_request', requestId, toolName, input, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
-      emitNotification(notificationEvent({
+      notifyApprovalRequired({
+        userId: ws?.userId || null,
         provider: 'claude',
         sessionId: sessionId || capturedSessionId || null,
-        kind: 'action_required',
-        code: 'permission.required',
-        meta: { toolName, sessionName: sessionSummary },
-        severity: 'warning',
-        requiresUserAction: true,
-        dedupeKey: `claude:permission:${sessionId || capturedSessionId || 'none'}:${requestId}`
-      }));
+        requestId,
+        toolName,
+        sessionName: sessionSummary,
+      });
 
       const decision = await waitForToolApproval(requestId, {
         timeoutMs: requiresInteraction ? 0 : undefined,

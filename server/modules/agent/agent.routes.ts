@@ -672,8 +672,9 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                        which is the first custom model while "Use only my models" is on. Cursor
    *                        without that setting leaves the choice to its CLI.
    *
-   *                        Claude and Codex list the models their CLI offers the account signed in,
-   *                        so the catalog is the place to read them (GET /api/providers/:provider/models).
+   *                        Claude, Codex, OpenCode and Antigravity list the models their CLI offers the
+   *                        account signed in, so the catalog is the place to read them
+   *                        (GET /api/providers/:provider/models).
    *                        Claude models: 'default' (default), 'opus', 'fable', 'sonnet', 'haiku', or an exact
    *                                       version such as 'claude-opus-5-5' (full list in the catalog)
    *                        Cursor models: 'gpt-5' (default), 'gpt-5.2', 'gpt-5.2-high', 'sonnet-4.5', 'opus-4.5',
@@ -683,11 +684,13 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                        Codex models: such as 'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6-luna'. The default is
    *                                      the model set in ~/.codex/config.toml when the account is offered
    *                                      it, else the first model the CLI lists
-   *                        Antigravity models: whatever `agy models` lists for the account
+   *                        Antigravity models: 'default' (default), the model the CLI is set to, or one the
+   *                                            CLI lists, such as 'gemini-4-hydrogen'. It refuses any other
    *
    * @param {string} effort - (Optional) Reasoning effort for providers/models that support it.
    *                          Claude supports: 'low', 'medium', 'high', 'xhigh', 'max' depending on model.
    *                          Codex supports: 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent' depending on model.
+   *                          Antigravity supports: 'low', 'medium', 'high', 'xhigh', 'max' depending on model.
    *                          'default' or omission lets the provider decide.
    *
    * @param {string} permissionMode - (Optional) How the run's tool calls are approved. Default: "bypassPermissions".

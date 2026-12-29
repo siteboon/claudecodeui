@@ -50,8 +50,8 @@ Current provider ids in this repo are:
 Antigravity has no SDK, so its adapter depends on what the `agy` CLI offers:
 
 - A chat runs over `agy acp`, the only mode that can show an approval request.
-  Bypass mode, runs without a browser (Agent API, commit messages) and a CLI
-  that lacks the chosen mode or thinking level use the
+  Bypass mode, runs without a browser (Agent API) and a CLI that lacks the
+  chosen mode or thinking level use the
   [headless stream](https://antigravity.google/docs/cli/headless/) instead,
   which denies whatever would need an approval.
 - Forks, message edits and side questions copy the conversation's own SQLite
@@ -111,16 +111,26 @@ import the service from `server/modules/providers/index.ts`.
 1. Add the provider id everywhere it is part of the contract.
 
 - Update `server/shared/types.ts` `LLMProvider`.
-- Update `src/types/app.ts` `LLMProvider` if the frontend should know about it.
+- Update `src/shared/types.ts` `LLMProvider`, `src/shared/selectedProvider.ts` and
+  the `PROVIDERS` lists under `src/`.
 - Update `server/modules/providers/provider.routes.ts`.
 - Update `server/modules/agent/agent.routes.ts` if the provider is launchable from the agent runtime.
 - Update `server/index.ts` if the provider needs runtime boot or shutdown wiring.
-- Update the `PROVIDER_ORDER` list in `public/api-docs.html` if the provider should appear in the public API docs.
-- Update `src/components/chat/hooks/useChatProviderState.ts` and
-  `src/components/chat/view/subcomponents/ProviderSelectionEmptyState.tsx` if
-  the provider should be selectable in chat.
-- Update `src/components/provider-auth/view/ProviderLoginModal.tsx` if the
-  provider has a login/setup flow.
+- Update the provider list and the parameter descriptions in `public/api-docs.html`.
+- Update `src/modules/chat/hooks/useChatProviderState.ts` and
+  `src/modules/chat/transcript/ProviderSelectionEmptyState.tsx` if the provider
+  should be selectable in chat.
+- Update `src/modules/provider-auth/ProviderLoginModal.tsx` if the provider has a
+  login/setup flow.
+- Name the provider in `README.md`, its translations in `docs/`, and
+  `redirect-package/README.md`.
+
+To find a place this list misses, compare the files that name an existing
+provider with those that name the new one:
+
+```bash
+comm -23 <(git grep -il opencode | sort) <(git grep -il <provider> | sort)
+```
 
 2. Create the wrapper class.
 
@@ -128,7 +138,8 @@ import the service from `server/modules/providers/index.ts`.
 - Add `server/modules/providers/list/<provider>/<provider>-runtime.provider.ts`
   when the provider supports live SDK/CLI execution.
 - Extend `AbstractProvider`.
-- Expose readonly `auth`, `mcp`, `skills`, `sessions`, and `sessionSynchronizer`.
+- Expose readonly `runtime`, `models`, `auth`, `mcp`, `skills`, `sessions`, and
+  `sessionSynchronizer`.
 - Call `super('<provider>')`.
 
 3. Implement auth.
@@ -142,7 +153,27 @@ import the service from `server/modules/providers/index.ts`.
 - Keep provider-specific credential discovery inside the auth provider.
 - If the provider has no auth step, return a stable unauthenticated or not-installed status instead of omitting the facet.
 
-4. Implement MCP.
+4. Implement models.
+
+- List what the provider's CLI reports for the account signed in, through
+  `CliModelListing` and `createCliModelListingStore('<provider>')` from
+  `shared/models/cli-model-listing.ts`. They cache the listing, refresh it in the
+  background and keep the last good one across restarts.
+- Throw when the CLI fails or lists nothing. The adapter then serves its
+  built-in catalog, which must not name a model the account may lack.
+- Implement `refreshSupportedModels()` with the same listing.
+- Set `FALLBACK_DEFAULT_MODEL` in `useChatProviderState.ts` to the built-in
+  catalog's `DEFAULT`.
+
+| Provider | Models come from | Until the first listing |
+| --- | --- | --- |
+| Claude | The Agent SDK's `supportedModels()`, or Amazon Bedrock | Built-in catalog, `default` first |
+| Codex | `codex debug models`, or Amazon Bedrock | Copy of the bundled CLI's own list |
+| Cursor | Built-in catalog | - |
+| OpenCode | `opencode models` | Built-in models of the connected providers |
+| Antigravity | `agy models` | Only `default`, which starts the CLI without a model |
+
+5. Implement MCP.
 
 - Extend `McpProvider`.
 - Pass the supported scopes and transports to `super(...)`.
@@ -164,7 +195,7 @@ Current MCP formats in this repo are:
 | OpenCode | `~/.config/opencode/opencode.json` or `<workspace>/opencode.json` (`.jsonc` is read when present) | `user`, `project` | `stdio`, `http` |
 | Antigravity | `~/.gemini/config/mcp_config.json`, `<workspace>/.agents/mcp_config.json` | `user`, `project` | `stdio`, `http` (`serverUrl`) |
 
-5. Implement skills.
+6. Implement skills.
 
 - Extend `SkillsProvider`.
 - Implement `getSkillSources(workspacePath)`.
@@ -194,7 +225,7 @@ Command forms currently used by the providers are:
 - OpenCode skills: `/skill-name`
 - Antigravity skills: `/skill-name`
 
-6. Implement sessions.
+7. Implement sessions.
 
 - Implement `normalizeMessage(raw, sessionId)` and `fetchHistory(sessionId, options)`.
 - Use `createNormalizedMessage(...)` and `generateMessageId(...)` for emitted messages.
@@ -207,7 +238,7 @@ Command forms currently used by the providers are:
 - Sanitize any filesystem-derived ids before using them in file or database paths.
 - Do not assume a provider's history format matches another provider's format.
 
-7. Implement session synchronization.
+8. Implement session synchronization.
 
 - Implement `synchronize(since?: Date)` to scan provider artifacts and upsert
   sessions into `sessionsDb`.
@@ -232,13 +263,13 @@ Current session sync roots are:
 | OpenCode | `~/.local/share/opencode/opencode.db` | Reads active sessions/messages/parts from OpenCode's shared SQLite database and stores `jsonl_path` as `null` so deleting one app session cannot remove the shared DB. |
 | Antigravity | `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl` | Uses `~/.gemini/antigravity-cli/history.jsonl` for workspace and title metadata. |
 
-8. Register the provider.
+9. Register the provider.
 
 - Add the new provider class to `server/modules/providers/provider.registry.ts`.
 - Update `server/modules/providers/provider.routes.ts` provider parsing.
 - If the provider introduces a new service or lifecycle hook, export it from the module entrypoint that consumes providers.
 
-9. Wire runtime and UI surfaces outside the providers module when needed.
+10. Wire runtime and UI surfaces outside the providers module when needed.
 
 If the provider can run live chat sessions, update the runtime entrypoints too:
 
@@ -247,18 +278,27 @@ If the provider can run live chat sessions, update the runtime entrypoints too:
 - `server/modules/agent/agent.routes.ts`
 - `server/index.ts`
 
+The runtime reports to the user's devices through `@/modules/notifications`:
+
+- `notifyRunStopped(...)` and `notifyRunFailed(...)` when a run ends.
+- `notifyApprovalRequired(...)` with every `permission_request` it sends to the
+  chat; without it nobody hears that the agent waits.
+- Add the provider's name to `PROVIDER_LABELS` in
+  `notification-orchestrator.service.js`, or its messages say "Assistant".
+
 If the provider is visible in the UI, update:
 
-- provider model fallback files under `server/modules/providers/list/<provider>/`
-- `src/components/chat/hooks/useChatProviderState.ts`
-- `src/components/chat/view/subcomponents/ProviderSelectionEmptyState.tsx`
-- `src/components/provider-auth/view/ProviderLoginModal.tsx`
-- `src/components/mcp/constants.ts`
+- `src/modules/chat/hooks/useChatProviderState.ts`
+- `src/modules/chat/transcript/ProviderSelectionEmptyState.tsx`
+- `src/modules/provider-auth/ProviderLoginModal.tsx`
+- `src/modules/mcp/McpServers.tsx`
+- `src/modules/skills/ProviderSkills.tsx`
 
 ## Minimal Wrapper Template
 
 ```ts
 import { AbstractProvider } from '@/modules/providers/shared/base/abstract.provider.js';
+import { createCliModelListingStore } from '@/modules/providers/shared/models/cli-model-listing.js';
 import { <Provider>ProviderAuth } from './<provider>-auth.provider.js';
 import { <Provider>ProviderModels } from './<provider>-models.provider.js';
 import { <Provider>McpProvider } from './<provider>-mcp.provider.js';
@@ -278,7 +318,9 @@ import type {
 
 export class <Provider>Provider extends AbstractProvider {
   readonly runtime: IProviderRuntime = <provider>Runtime;
-  readonly models: IProviderModels = new <Provider>ProviderModels();
+  readonly models: IProviderModels = new <Provider>ProviderModels({
+    listingStore: createCliModelListingStore('<provider>'),
+  });
   readonly auth: IProviderAuth = new <Provider>ProviderAuth();
   readonly mcp: IProviderMcp = new <Provider>McpProvider();
   readonly skills: IProviderSkills = new <Provider>SkillsProvider();
@@ -354,15 +396,17 @@ Requirements:
     - server/modules/providers/provider.registry.ts
     - server/modules/providers/provider.routes.ts
    - server/shared/types.ts LLMProvider
-   - src/types/app.ts LLMProvider
+   - src/shared/types.ts LLMProvider
 3) Mirror the nearest existing provider implementation for file naming, style,
    and error handling.
-4) Implement skills support with SkillsProvider and the current skill roots.
-5) Implement session synchronization if the provider stores transcript files.
-6) Ensure sessions use unique ids, safe path handling, and correct pagination.
-7) Keep `sessions` and `sessionSynchronizer` separate.
-8) Run:
-   - npx eslint <touched files>
+4) List the models the provider's CLI reports, through CliModelListing. Do not
+   hardcode models that depend on the account.
+5) Implement skills support with SkillsProvider and the current skill roots.
+6) Implement session synchronization if the provider stores transcript files.
+7) Ensure sessions use unique ids, safe path handling, and correct pagination.
+8) Keep `sessions` and `sessionSynchronizer` separate.
+9) Run:
+   - npx oxlint <touched files>
    - npx tsc --noEmit -p server/tsconfig.json
 ```
 
@@ -371,7 +415,7 @@ Requirements:
 After adding or changing a provider, run the relevant checks:
 
 ```bash
-npx eslint server/modules/providers/**/*.ts server/shared/types.ts server/shared/interfaces.ts
+npx oxlint server/modules/providers server/shared
 npx tsc --noEmit -p server/tsconfig.json
 ```
 
@@ -391,7 +435,8 @@ alongside the implementation.
 - Adding provider files but forgetting `provider.registry.ts` or
   `provider.routes.ts`.
 - Adding a live runtime without exposing it from the provider wrapper.
-- Updating backend provider ids but not `src/types/app.ts` or the frontend
+- Hardcoding the models of one account: the CLI refuses them on another.
+- Updating backend provider ids but not `src/shared/types.ts` or the frontend
   provider constants.
 - Omitting `runtime`, `skills`, or `sessionSynchronizer` from the wrapper.
 - Returning duplicate normalized message ids for split content.

@@ -14,6 +14,7 @@ const PROVIDER_LABELS = {
   claude: 'Claude',
   cursor: 'Cursor',
   codex: 'Codex',
+  opencode: 'OpenCode',
   antigravity: 'Antigravity',
   system: 'System'
 };
@@ -331,6 +332,34 @@ function notifyRunStopped({ userId, provider, sessionId = null, stopReason = 'co
 }
 
 /**
+ * Tells the user that a tool waits for their approval, through every channel
+ * they enabled.
+ *
+ * @param {object} input
+ * @param {string | number | null} input.userId - Owner of the run; nothing is sent without one.
+ * @param {string} input.provider - Provider whose tool waits.
+ * @param {string | null} [input.sessionId] - App session id the notification opens.
+ * @param {string} input.requestId - Id of the approval request; each request is reported once.
+ * @param {string} input.toolName - Tool the approval is for.
+ * @param {string | null} [input.sessionName] - Session title; looked up from the session when absent.
+ */
+function notifyApprovalRequired({ userId, provider, sessionId = null, requestId, toolName, sessionName = null }) {
+  notifyUserIfEnabled({
+    userId,
+    event: createNotificationEvent({
+      provider,
+      sessionId,
+      kind: 'action_required',
+      code: 'permission.required',
+      meta: { toolName, sessionName },
+      severity: 'warning',
+      requiresUserAction: true,
+      dedupeKey: `${provider}:permission:${sessionId || 'none'}:${requestId}`
+    })
+  });
+}
+
+/**
  * Reports background work that finished after its turn had already completed.
  *
  * Uses the `stop` kind so it rides the existing "run stopped" preference rather
@@ -383,6 +412,7 @@ export {
   buildNotificationPayload,
   createNotificationEvent,
   notifyUserIfEnabled,
+  notifyApprovalRequired,
   notifyRunStopped,
   notifyRunFailed,
   notifyBackgroundWorkCompleted

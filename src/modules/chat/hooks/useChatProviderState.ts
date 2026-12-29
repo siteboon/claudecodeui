@@ -39,7 +39,7 @@ const FALLBACK_DEFAULT_MODEL: Record<LLMProvider, string> = {
   // the catalog's own DEFAULT, which follows the account signed in to Codex.
   codex: 'gpt-6.3-astra',
   opencode: 'anthropic/claude-sonnet-4-5',
-  antigravity: 'gemini-3.8-flash',
+  antigravity: 'default',
 };
 
 const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'antigravity'];

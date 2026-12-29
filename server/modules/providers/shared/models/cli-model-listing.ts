@@ -12,18 +12,18 @@ const DEFAULT_RETRY_MS = 2 * 60_000;
  */
 const DEFAULT_FIRST_READ_WAIT_MS = 5_000;
 
-/** Where the last good listing is kept across restarts. Used by the Claude, Codex and OpenCode model adapters. */
+/** Where the last good listing is kept across restarts. Used by the Claude, Codex, OpenCode and Antigravity model adapters. */
 export type CliModelListingStore<T> = {
   load(): T | null;
   save(listing: T): void;
 };
 
 /**
- * Used by the Claude, Codex and OpenCode providers to keep their CLI's last good
- * listing in `app_config`. Without it, a restart followed by a slow or failed
- * listing would serve the built-in catalog in place of the CLI's, and the
- * browser would take a saved model the built-in catalog lacks for removed and
- * reset it to the default.
+ * Used by the Claude, Codex, OpenCode and Antigravity providers to keep their
+ * CLI's last good listing in `app_config`. Without it, a restart followed by a
+ * slow or failed listing would serve the built-in catalog in place of the
+ * CLI's, and the browser would take a saved model the built-in catalog lacks
+ * for removed and reset it to the default.
  *
  * Stored rows that `isUsableRow` refuses are dropped. By default a row must have
  * a usable model id as its `value`.
@@ -51,9 +51,10 @@ type CliModelListingOptions<T> = {
 };
 
 /**
- * Used by the Claude, Codex and OpenCode model adapters to cache the models
- * their CLI reports for this install. That list is what the picker shows, so it
- * follows the account signed in and the CLI version without a CloudCLI release.
+ * Used by the Claude, Codex, OpenCode and Antigravity model adapters to cache the
+ * models their CLI reports for this install. That list is what the picker
+ * shows, so it follows the account signed in and the CLI version without a
+ * CloudCLI release.
  *
  * Listing starts a CLI process and takes seconds, while every picker load and
  * every chat turn reads the catalog. So reads wait only for the first listing

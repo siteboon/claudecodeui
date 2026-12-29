@@ -6,12 +6,16 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 
-import { parseAntigravityModelsStdout } from '@/modules/providers/list/antigravity/antigravity-models.provider.js';
+import { AntigravityProviderModels } from '@/modules/providers/list/antigravity/antigravity-models.provider.js';
 import { createAntigravityRuntime } from '@/modules/providers/list/antigravity/antigravity-runtime.provider.js';
 import { AntigravitySessionsProvider } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter, SideQuestionRequest } from '@/shared/types.js';
 
 const sessionsProvider = new AntigravitySessionsProvider();
+/** The catalog of an account that `agy models` offers one model at two levels. */
+const readHydrogenCatalog = () => new AntigravityProviderModels({
+  readListing: async () => 'gemini-4-hydrogen-high\tHydrogen (High)\ngemini-4-hydrogen-low\tHydrogen (Low)\n',
+}).getSupportedModels();
 function createRuntimeContext(overrides: Partial<ProviderRuntimeContext> = {}): ProviderRuntimeContext {
   return {
     resolveProviderSessionId: () => null,
@@ -188,9 +192,7 @@ test('AGY runs a model at its own default when it does not offer the chosen leve
 });
 
 test('AGY resumes a recorded model at the requested level, asking for the catalog only when it needs it', async () => {
-  const catalog = parseAntigravityModelsStdout(
-    'gemini-4-hydrogen-high\tHydrogen (High)\ngemini-4-hydrogen-low\tHydrogen (Low)\n',
-  );
+  const catalog = await readHydrogenCatalog();
   for (const selection of [
     { recordedModel: 'gemini-4-hydrogen', effort: 'low', nativeModel: 'gemini-4-hydrogen-low', probes: 1 },
     { recordedModel: 'gemini-4-hydrogen-high', effort: 'default', nativeModel: 'gemini-4-hydrogen-high', probes: 0 },
@@ -215,6 +217,27 @@ test('AGY resumes a recorded model at the requested level, asking for the catalo
     assert.equal(args[args.indexOf('--model') + 1], selection.nativeModel);
     assert.equal(args.includes('--effort'), false);
     assert.equal(probes, selection.probes);
+    finish(child);
+    await pending;
+  }
+});
+
+test('AGY starts without a model on "Default", since the CLI refuses it as a model id', async () => {
+  for (const options of [
+    { model: 'default' },
+    { model: 'default', effort: 'default' },
+    // Left over from another model; "Default" has no levels to pick from.
+    { model: 'default', effort: 'high' },
+  ]) {
+    const child = createFakeProcess();
+    let args: string[] = [];
+    const runtime = createAntigravityRuntime({ spawnProcess: (_command, flags) => { args = flags; return child as never; } });
+    const pending = runtime.run('hello', options, createWriter().writer, createRuntimeContext({
+      getProviderModels: readHydrogenCatalog,
+    }));
+    await tick();
+    assert.equal(args.includes('--model'), false);
+    assert.equal(args.includes('--effort'), false);
     finish(child);
     await pending;
   }
@@ -793,6 +816,7 @@ function createAcpHarness(
   options: AnyRecord = {},
   configOptions: AnyRecord[] = [],
   sessionExtra: AnyRecord = {},
+  userId: number | null = null,
 ) {
   const child = createFakeProcess();
   const sent: AnyRecord[] = [];
@@ -817,12 +841,11 @@ function createAcpHarness(
   } });
   const { messages, writer, getProviderSessionId } = createWriter();
   writer.isWebSocketWriter = true;
+  writer.userId = userId;
   const run = runtime.run('please run the tool', { sessionId: 'app', permissionMode: 'default', ...options },
     writer, createRuntimeContext({
       resolveProviderSessionId: () => providerSessionId,
-      getProviderModels: async () => parseAntigravityModelsStdout(
-        'gemini-4-hydrogen-high\tHydrogen (High)\ngemini-4-hydrogen-low\tHydrogen (Low)',
-      ),
+      getProviderModels: readHydrogenCatalog,
     }));
   const ask = (id: string, sessionId = nativeId, options = [
     { optionId: 'always', kind: 'allow_always' },
@@ -871,6 +894,30 @@ test('AGY ACP default mode exposes one-time approvals and binds the native sessi
   await acp.run;
   assert.ok(acp.sent.some((frame) => frame.method === 'session/close'));
   assert.equal(acp.messages.at(-1)?.kind, 'complete');
+  assert.equal(acp.messages.at(-1)?.success, true);
+});
+
+test('AGY ACP tells the user once per approval, and a failing notification leaves the approval working', async (t) => {
+  t.mock.method(sessionsDb, 'getSessionById', () => null);
+  t.mock.method(sessionsDb, 'getSessionByProviderSessionId', () => null);
+  const reported: AnyRecord[] = [];
+  t.mock.method(notificationPreferencesDb, 'getPreferences', () => {
+    reported.push({});
+    throw new Error('notification lookup failed');
+  });
+  const acp = createAcpHarness(null, {}, [], {}, 1);
+  await tick();
+  assert.equal(reported.length, 0);
+
+  acp.ask('permit-1');
+  assert.equal(reported.length, 1);
+  const [pending] = (acp.runtime.permissions?.listPending('app') ?? []) as AnyRecord[];
+  acp.runtime.permissions?.resolve(pending.requestId, { allow: true });
+  assert.deepEqual(acp.result('permit-1'), { outcome: { outcome: 'selected', optionId: 'yes' } });
+  assert.equal(reported.length, 1, 'an answered approval is not reported again');
+
+  acp.reply(acp.sent.find((frame) => frame.method === 'session/prompt')?.id, { stopReason: 'end_turn' });
+  await acp.run;
   assert.equal(acp.messages.at(-1)?.success, true);
 });
 
@@ -928,6 +975,19 @@ test('AGY ACP applies the selected variant and waits for tool arguments before r
   assert.equal(result?.content, 'hello');
   const prompt = acp.sent.find((frame) => frame.method === 'session/prompt');
   acp.reply(prompt?.id, { stopReason: 'end_turn' });
+  await acp.run;
+});
+
+test('AGY ACP leaves the model as the CLI has it on "Default"', async () => {
+  const acp = createAcpHarness('existing-native', { model: 'default' }, [
+    { id: 'model', category: 'model', currentValue: 'neon', options: [{ value: 'neon' }] },
+    { id: 'thought_level', currentValue: 'high', options: [{ value: 'high' }] },
+  ]);
+  await tick();
+  assert.equal(acp.sent.some((frame) => frame.method === 'session/set_config_option'), false);
+  const prompt = acp.sent.find((frame) => frame.method === 'session/prompt');
+  assert.ok(prompt);
+  acp.reply(prompt.id, { stopReason: 'end_turn' });
   await acp.run;
 });
 

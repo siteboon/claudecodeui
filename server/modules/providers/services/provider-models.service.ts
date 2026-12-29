@@ -213,8 +213,8 @@ type AdapterCatalog = {
  * Commands, and provider runtimes.
  *
  * Each adapter answers with its source-controlled catalog, plus what its CLI
- * reports where it asks (OpenCode, Claude and Codex do, each with its own
- * short-lived cache), and that is merged at read time with custom SQLite rows.
+ * reports where it asks (OpenCode, Claude, Codex and Antigravity do, each with
+ * its own short-lived cache), and that is merged at read time with custom SQLite rows.
  * This service keeps no copy of the predefined models itself.
  * Tests inject a small custom-model store through the same boundary.
  */
@@ -280,8 +280,9 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
 
   /**
    * Has the adapter list its models again where it lists them from outside
-   * the source tree (Claude, Codex and OpenCode, from their CLI or Amazon
-   * Bedrock), and returns the merged catalog. For every other adapter this reads the catalog as usual.
+   * the source tree (Claude, Codex, OpenCode and Antigravity, from their CLI or
+   * Amazon Bedrock), and returns the merged catalog. For every other adapter
+   * this reads the catalog as usual.
    */
   const refreshProviderModels = async (provider: LLMProvider): Promise<ProviderModelsDefinition> => {
     const models = resolveProvider(provider).models;
