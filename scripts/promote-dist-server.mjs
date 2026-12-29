@@ -48,3 +48,13 @@ try {
   throw error;
 }
 fs.rmSync(OLD, { recursive: true, force: true });
+
+// npm's `bin` entries are symlinks to this file, and a symlink's target must
+// be executable for the command to run. tsc writes cli.js without the exec
+// bit, so a build that lands under an npm-linked installation (or under a
+// bin symlink of any kind) would leave the `cloudcli` launcher failing with
+// EACCES until the next package install chmods it back.
+const CLI_ENTRY = 'server/modules/cli/cli.js';
+if (fs.existsSync(`${LIVE}/${CLI_ENTRY}`)) {
+  fs.chmodSync(`${LIVE}/${CLI_ENTRY}`, 0o755);
+}

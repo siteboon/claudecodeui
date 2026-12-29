@@ -463,6 +463,16 @@ test('custom model routes accept, validate, and return reasoning-effort levels',
     assert.equal(openCodeModel.status, 201, JSON.stringify(openCodeModel.payload));
     assert.deepEqual(openCodeModel.payload.data?.model.effort, { values: [{ value: 'none' }, { value: 'high' }] });
 
+    // Kilo's allowed levels do not depend on which upstream providers the
+    // machine running the tests has connected either.
+    const kiloModel = await postModel('kilo', {
+      model: 'Kilo router model',
+      id: 'openrouter/kilo-router-model',
+      effort: { values: ['none', 'high'] },
+    });
+    assert.equal(kiloModel.status, 201, JSON.stringify(kiloModel.payload));
+    assert.deepEqual(kiloModel.payload.data?.model.effort, { values: [{ value: 'none' }, { value: 'high' }] });
+
     // A PATCH from a client that predates effort metadata keeps the levels.
     const renameResponse = await fetch(
       `${baseUrl}/api/providers/claude/models/${created.payload.data?.model.recordId}`,

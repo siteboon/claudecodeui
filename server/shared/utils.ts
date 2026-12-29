@@ -1144,6 +1144,34 @@ export function getOpenCodeDatabasePath(): string {
   return path.join(os.homedir(), '.local', 'share', 'opencode', 'opencode.db');
 }
 
+//----------------- KILO SESSION STORAGE UTILITIES ------------
+/**
+ * Resolves the Kilo SQLite session database path.
+ *
+ * Kilo (an OpenCode fork) stores session, message, part, and project metadata
+ * in one shared `kilo.db` file under its XDG data directory, with the same
+ * core schema as `opencode.db`. Provider readers and synchronizers should use
+ * this path for read-only access and should never store it as a deletable
+ * transcript path for an individual app session row.
+ *
+ * The data directory honors `XDG_DATA_HOME` (`$XDG_DATA_HOME/kilo/kilo.db`),
+ * matching the data-dir helper in the Kilo config module; with the variable
+ * unset it falls back to the home-directory default (`~/.local/share`). Shared
+ * utilities cannot import feature modules, so that fallback is resolved inline
+ * here rather than through the helper.
+ *
+ * Used by the Kilo runtime (token usage), session reader (transcript history),
+ * models adapter (connected providers) and synchronizer (session indexing),
+ * mirroring [[getOpenCodeDatabasePath]].
+ */
+export function getKiloDatabasePath(): string {
+  return path.join(
+    readOptionalString(process.env.XDG_DATA_HOME) ?? path.join(os.homedir(), '.local', 'share'),
+    'kilo',
+    'kilo.db',
+  );
+}
+
 /**
  * Decodes an OpenCode text payload that was persisted as a JSON string literal.
  *

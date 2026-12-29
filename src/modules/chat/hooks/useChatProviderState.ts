@@ -24,6 +24,11 @@ const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly stri
   // valid Max/Ultra selection from being reset during catalog hydration.
   codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
   opencode: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+  // Superset used only before the model catalog loads, mirroring the Kilo
+  // capability entry's effort levels: `minimal` (the GPT-5 and Gemini tier)
+  // and `thinking` are real levels Kilo accepts, so a saved pick of either
+  // survives until the catalog narrows this per model.
+  kilo: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'thinking'],
 };
 
 const toProviderEffortOptions = (
@@ -38,9 +43,13 @@ const FALLBACK_DEFAULT_MODEL: Record<LLMProvider, string> = {
   // any other model runs on the CLI's fallback metadata.
   codex: 'gpt-5.6-sol',
   opencode: 'anthropic/claude-sonnet-4-5',
+  // Placeholder only until the backend catalog loads, which replaces it with
+  // Kilo's own DEFAULT (the Kilo gateway routes by `kilo/<model>`; the
+  // gateway's `kilo-auto` router picks per request, with `free` as its tier).
+  kilo: 'kilo/kilo-auto/free',
 };
 
-const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode'];
+const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'kilo'];
 
 type ComposerSession = { provider: LLMProvider; sessionId: string };
 type SeededSession = ComposerSession & { newSessionTrigger: number | undefined; projectPath: string | null };
@@ -71,6 +80,7 @@ const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = {
   cursor: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
   codex: ['default', 'acceptEdits', 'bypassPermissions'],
   opencode: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
+  kilo: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
 };
 
 type ProviderCapabilities = {

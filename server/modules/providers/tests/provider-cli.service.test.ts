@@ -12,6 +12,7 @@ import spawn from 'cross-spawn';
 import { ClaudeProviderAuth } from '@/modules/providers/list/claude/claude-auth.provider.js';
 import { CodexProviderAuth } from '@/modules/providers/list/codex/codex-auth.provider.js';
 import { CursorProviderAuth } from '@/modules/providers/list/cursor/cursor-auth.provider.js';
+import { KiloProviderAuth } from '@/modules/providers/list/kilo/kilo-auth.provider.js';
 import { OpenCodeProviderAuth } from '@/modules/providers/list/opencode/opencode-auth.provider.js';
 import { createProviderCliService } from '@/modules/providers/services/provider-cli.service.js';
 import type { LLMProvider } from '@/shared/types.js';
@@ -109,7 +110,9 @@ async function createFakeCli(dir: string, name: string): Promise<FakeCli> {
 
 /**
  * Runs `fn` with a temp dir whose `bin` is the only PATH entry and with
- * CLAUDE_CLI_PATH pointing into it, so no real CLI on this machine is found.
+ * CLAUDE_CLI_PATH and KILO_CLI_PATH pointing into it, so no real CLI on this
+ * machine is found. KILO_CLI_PATH is what keeps Kilo auth from falling back to
+ * an installer copy under the real home directory.
  */
 async function withIsolatedCliEnv(fn: (binDir: string) => Promise<void>): Promise<void> {
   const rootDir = await mkdtemp(path.join(os.tmpdir(), 'provider-cli-test-'));
@@ -119,6 +122,7 @@ async function withIsolatedCliEnv(fn: (binDir: string) => Promise<void>): Promis
     [pathKey]: process.env[pathKey],
     [pathExtKey]: process.env[pathExtKey],
     CLAUDE_CLI_PATH: process.env.CLAUDE_CLI_PATH,
+    KILO_CLI_PATH: process.env.KILO_CLI_PATH,
   };
 
   process.env[pathKey] = binDir;
@@ -216,12 +220,20 @@ test('each provider reports the version its CLI prints for --version', async () 
     await cursor.set('version', '2026.07.20-8cc9c0b\n');
     const opencode = await createFakeCli(binDir, 'opencode');
     await opencode.set('version', '1.18.25\n');
+    const kilo = await createFakeCli(binDir, 'kilo');
+    await kilo.set('version', '7.10.0\n');
+    // Kilo auth probes the resolved install; the override stands in for a PATH
+    // entry a server process would not have.
+    process.env.KILO_CLI_PATH = path.join(binDir, process.platform === 'win32' ? 'kilo.cmd' : 'kilo');
 
     assert.deepEqual(new ClaudeProviderAuth().checkInstalled(), { installed: true, exitCode: 0, version: '2.1.295' });
     assert.equal(new CursorProviderAuth().checkInstalled().version, '2026.07.20-8cc9c0b');
     const openCodeStatus = await new OpenCodeProviderAuth().getStatus();
     assert.equal(openCodeStatus.installed, true);
     assert.equal(openCodeStatus.installedVersion, '1.18.25');
+    const kiloStatus = await new KiloProviderAuth().getStatus();
+    assert.equal(kiloStatus.installed, true);
+    assert.equal(kiloStatus.installedVersion, '7.10.0');
 
     // With no Codex of the user's own on PATH, chats run the @openai/codex build CloudCLI depends on.
     const bundledCodex = createRequire(import.meta.url)('@openai/codex/package.json') as { version: string };
@@ -232,7 +244,7 @@ test('each provider reports the version its CLI prints for --version', async () 
 });
 
 test('a CLI that cannot be started is reported as not installed, with no version', async () => {
-  await withIsolatedCliEnv(async () => {
+  await withIsolatedCliEnv(async (binDir) => {
     // cross-spawn's sync spawn returns ENOENT instead of throwing, which used to read as installed.
     const claudeStatus = await new ClaudeProviderAuth().getStatus();
     assert.equal(claudeStatus.installed, false);
@@ -247,6 +259,13 @@ test('a CLI that cannot be started is reported as not installed, with no version
     const openCodeStatus = await new OpenCodeProviderAuth().getStatus();
     assert.equal(openCodeStatus.installed, false);
     assert.equal(openCodeStatus.installedVersion, null);
+
+    // A KILO_CLI_PATH that names nothing resolves to nothing, so no fallback
+    // install (e.g. an installer copy under the real home) is probed either.
+    process.env.KILO_CLI_PATH = path.join(binDir, 'missing', 'kilo');
+    const kiloStatus = await new KiloProviderAuth().getStatus();
+    assert.equal(kiloStatus.installed, false);
+    assert.equal(kiloStatus.installedVersion, null);
   });
 });
 
@@ -332,6 +351,9 @@ test('getCliStatus never fails on an unreachable registry and does not retry it 
   await withIsolatedCliEnv(async (binDir) => {
     const opencode = await createFakeCli(binDir, 'opencode');
     await opencode.set('version', '1.18.20\n');
+    const kilo = await createFakeCli(binDir, 'kilo');
+    await kilo.set('version', '7.10.0\n');
+    process.env.KILO_CLI_PATH = path.join(binDir, process.platform === 'win32' ? 'kilo.cmd' : 'kilo');
     let now = 0;
     let answer: () => Promise<Response> = async () => {
       throw new TypeError('fetch failed');
@@ -356,6 +378,13 @@ test('getCliStatus never fails on an unreachable registry and does not retry it 
     now += 6 * 60 * 1000;
     answer = async () => jsonResponse({ version: 'not-a-version' });
     assert.equal((await service.getCliStatus('opencode')).latestVersion, null);
+
+    // Kilo upgrades itself the same way, against its own npm package.
+    const kiloStatus = await service.getCliStatus('kilo');
+    assert.equal(kiloStatus.installedVersion, '7.10.0');
+    assert.equal(kiloStatus.updateCommand, 'kilo upgrade');
+    assert.equal(kiloStatus.latestVersion, null);
+    assert.equal(registry.calls.at(-1)?.url, 'https://registry.npmjs.org/@kilocode%2Fcli/latest');
   });
 });
 

@@ -509,6 +509,116 @@ const addProviderModelEffortColumns = (db: Database): void => {
   addColumnToTableIfNotExists(db, 'provider_models', columnNames, 'effort_default', 'TEXT DEFAULT NULL');
 };
 
+/**
+ * Widens the `provider` CHECK constraint on the custom-model library to accept
+ * `kilo`.
+ *
+ * SQLite cannot alter a CHECK in place, so the table is rebuilt: a new table
+ * with the current schema receives every row (ids included), the old table is
+ * dropped and the new one renamed over it, and `idx_provider_models_provider_order`
+ * is recreated because a table drop takes its indexes with it.
+ *
+ * Runs after `addProviderModelEffortColumns`, so the columns the copy selects
+ * exist on tables created before effort metadata was introduced. A no-op when
+ * the table already lists `kilo` (fresh installs create the widened table
+ * straight from `PROVIDER_MODELS_TABLE_SCHEMA_SQL`).
+ */
+const rebuildProviderModelsWithKiloProvider = (db: Database): void => {
+  if (!tableExists(db, 'provider_models')) {
+    return;
+  }
+
+  const tableSql = (db.prepare(
+    'SELECT sql FROM sqlite_master WHERE type = \'table\' AND name = \'provider_models\'',
+  ).get() as { sql: string | null } | undefined)?.sql ?? '';
+  if (tableSql.includes("'kilo'")) {
+    return;
+  }
+
+  console.log('Running migration: Widening provider_models provider CHECK to accept kilo');
+
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    db.exec('BEGIN TRANSACTION');
+    db.exec('DROP TABLE IF EXISTS provider_models__new');
+    db.exec(`
+      CREATE TABLE provider_models__new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        provider TEXT NOT NULL CHECK (provider IN ('claude', 'cursor', 'codex', 'kilo', 'opencode')),
+        model_id TEXT NOT NULL,
+        model_name TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        effort_values TEXT DEFAULT NULL,
+        effort_default TEXT DEFAULT NULL,
+        UNIQUE(provider, model_id)
+      )
+    `);
+    db.exec(`
+      INSERT INTO provider_models__new (
+        id,
+        provider,
+        model_id,
+        model_name,
+        sort_order,
+        created_at,
+        updated_at,
+        effort_values,
+        effort_default
+      )
+      SELECT
+        id,
+        provider,
+        model_id,
+        model_name,
+        sort_order,
+        created_at,
+        updated_at,
+        effort_values,
+        effort_default
+      FROM provider_models
+    `);
+    // Preserve the AUTOINCREMENT high-water mark: the copy keeps existing row
+    // ids, but dropping the old table drops its sqlite_sequence entry, so a
+    // table whose last rows were ever deleted would re-issue those ids.
+    let previousSequence: number | undefined;
+    try {
+      previousSequence = (
+        db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'provider_models'").get() as
+          | { seq: number }
+          | undefined
+      )?.seq;
+    } catch {
+      // No sqlite_sequence table yet: the old table never assigned an id.
+    }
+    db.exec('DROP TABLE provider_models');
+    db.exec('ALTER TABLE provider_models__new RENAME TO provider_models');
+    if (previousSequence !== undefined) {
+      // sqlite_sequence declares no unique constraint, so upsert is not
+      // available: update the rebuilt table's entry first, inserting it
+      // only when the copy left none behind.
+      const updated = db
+        .prepare('UPDATE sqlite_sequence SET seq = ? WHERE name = ?')
+        .run(previousSequence, 'provider_models');
+      if (updated.changes === 0) {
+        db.prepare('INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)')
+          .run('provider_models', previousSequence);
+      }
+    }
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_provider_models_provider_order
+      ON provider_models(provider, sort_order, id)
+    `);
+    db.exec('COMMIT');
+  } catch (migrationError) {
+    db.exec('ROLLBACK');
+    throw migrationError;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+};
+
 const ensureProjectsForSessionPaths = (db: Database): void => {
   if (!tableExists(db, 'sessions')) {
     return;
@@ -557,6 +667,7 @@ export const runMigrations = (db: Database) => {
       ON provider_models(provider, sort_order, id)
     `);
     addProviderModelEffortColumns(db);
+    rebuildProviderModelsWithKiloProvider(db);
     db.exec(USER_PREFERENCES_TABLE_SCHEMA_SQL);
     db.exec(SESSION_DRAFTS_TABLE_SCHEMA_SQL);
     db.exec(SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL);

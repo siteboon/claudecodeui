@@ -5,7 +5,7 @@ import path from 'node:path';
 import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
-import { resolveCodexCommandLine } from '@/modules/providers/index.js';
+import { resolveCodexCommandLine, resolveKiloCommandLine } from '@/modules/providers/index.js';
 import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
 
 type ShellIncomingMessage = {
@@ -128,6 +128,8 @@ type ShellWebSocketDependencies = {
   spawnPty?: typeof pty.spawn;
   /** Program and arguments that start Codex; tests replace the real resolver. */
   resolveCodexCommandLine?: () => string[] | null;
+  /** Program and arguments that start Kilo; tests replace the real resolver. */
+  resolveKiloCommandLine?: () => string[] | null;
 };
 
 /**
@@ -212,6 +214,33 @@ type ShellLaunch = {
 };
 
 /**
+ * Splits a command line into the shell's sequencing operators (`;`, `&&`,
+ * `||`) and the commands around them. Keeping the operators as their own
+ * parts lets `join('')` rebuild the original text unchanged.
+ */
+const SHELL_COMMAND_SEPARATOR = /(;|\|\||&&)/;
+
+/**
+ * Rewrites the leading bare `kilo` of every command segment into the resolved
+ * install, so both commands of the login modal's `kilo account logout; kilo
+ * account login` run from it. A `kilo` that is not a segment's command word —
+ * an argument, or text inside quotes — is left alone.
+ */
+function rewriteKiloCommandWords(command: string, kilo: string): string {
+  return command
+    .split(SHELL_COMMAND_SEPARATOR)
+    .map((part, index) => (index % 2 === 1 ? part : part.replace(/^(\s*)kilo(?=\s|$)/, (_match, whitespace) => `${whitespace}${kilo}`)))
+    .join('');
+}
+
+/** Whether a command line runs a bare `kilo` as one of its segments' command words. */
+function runsKiloCommandWord(command: string): boolean {
+  return command
+    .split(SHELL_COMMAND_SEPARATOR)
+    .some((part, index) => index % 2 === 0 && /^\s*kilo(?=\s|$)/.test(part));
+}
+
+/**
  * Resolves provider command line for plain shell and agent-backed shell modes.
  */
 function buildShellCommand(
@@ -231,6 +260,22 @@ function buildShellCommand(
   const otherProgram = (command: string): ShellLaunch => ({ command, claudeFollowsAppTheme: false });
 
   if (isPlainShell) {
+    // The login modal sends `kilo account logout; kilo account login` as a
+    // plain-shell command (the frontend reports every plain shell as provider
+    // `plain-shell`), and a user typing `kilo …` in a plain shell tab hits
+    // the same problem: a fresh non-interactive shell does not have
+    // ~/.kilo/bin on its PATH, so a segment whose command word is a bare
+    // `kilo` points at the resolved install instead.
+    if (runsKiloCommandWord(initialCommand)) {
+      const commandLine = (dependencies.resolveKiloCommandLine ?? resolveKiloCommandLine)();
+      if (commandLine) {
+        let kilo = commandLine.map(quoteShellArgument).join(' ');
+        if (os.platform() === 'win32') {
+          kilo = `& ${kilo}`;
+        }
+        return otherProgram(rewriteKiloCommandWords(initialCommand, kilo));
+      }
+    }
     return otherProgram(initialCommand);
   }
 
@@ -258,6 +303,27 @@ function buildShellCommand(
       return otherProgram(`${codex} resume "${resumeSessionId}" || ${codex}`);
     }
     return otherProgram(codex);
+  }
+
+  if (provider === 'kilo') {
+    // The install chats resolve, by path: Kilo's installer puts the binary in
+    // ~/.kilo/bin, which a fresh non-interactive shell does not have on its
+    // PATH even when the user's .bashrc adds it there.
+    const commandLine = (dependencies.resolveKiloCommandLine ?? resolveKiloCommandLine)();
+    let kilo = commandLine ? commandLine.map(quoteShellArgument).join(' ') : 'kilo';
+    if (os.platform() === 'win32' && commandLine) {
+      // PowerShell runs a quoted program only through the call operator.
+      kilo = `& ${kilo}`;
+    }
+    if (resumeSessionId) {
+      return otherProgram(`${kilo} --session "${resumeSessionId}"`);
+    }
+    if (initialCommand && /^\s*kilo(?=\s|$)/.test(initialCommand)) {
+      // The login modal sends `kilo auth login` as the initial command: point
+      // its leading bare `kilo` at the resolved install.
+      return otherProgram(initialCommand.replace(/^(\s*)kilo(?=\s|$)/, (_match, whitespace) => `${whitespace}${kilo}`));
+    }
+    return otherProgram(initialCommand || kilo);
   }
 
   if (provider === 'opencode') {
@@ -847,9 +913,11 @@ export function handleShellConnection(
               ? 'Cursor'
               : provider === 'codex'
                 ? 'Codex'
-                : provider === 'opencode'
-                    ? 'OpenCode'
-                  : 'Claude';
+                : provider === 'kilo'
+                    ? 'Kilo'
+                  : provider === 'opencode'
+                      ? 'OpenCode'
+                    : 'Claude';
           welcomeMsg = hasSession && resumeSessionId
             ? `\x1b[36mResuming ${providerName} session ${resumeSessionId} in: ${projectPath}\x1b[0m\r\n`
             : `\x1b[36mStarting new ${providerName} session in: ${projectPath}\x1b[0m\r\n`;

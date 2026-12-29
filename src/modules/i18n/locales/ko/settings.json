@@ -470,6 +470,9 @@
       },
       "opencode": {
         "description": "OpenCode CLI 어시스턴트"
+      },
+      "kilo": {
+        "description": "Kilo CLI 어시스턴트"
       }
     },
     "connectionStatus": "연결 상태",
@@ -627,7 +630,8 @@
       "claude": "Model Context Protocol 서버는 Claude에 추가 도구와 데이터 소스를 제공합니다",
       "cursor": "Model Context Protocol 서버는 Cursor에 추가 도구와 데이터 소스를 제공합니다",
       "codex": "Model Context Protocol 서버는 Codex에 추가 도구와 데이터 소스를 제공합니다",
-      "opencode": "Model Context Protocol 서버는 OpenCode에 추가 도구와 데이터 소스를 제공합니다"
+      "opencode": "Model Context Protocol 서버는 OpenCode에 추가 도구와 데이터 소스를 제공합니다",
+      "kilo": "Model Context Protocol 서버는 Kilo에 추가 도구와 데이터 소스를 제공합니다"
     },
     "addButton": "MCP 서버 추가",
     "empty": "설정된 MCP 서버 없음",
@@ -915,9 +919,9 @@
     "menuLabel": "MCP 서버 추가",
     "globalButtonLabel": "공통 MCP 서버 추가",
     "providerButtonLabel": "{{provider}} MCP 서버 추가",
-    "globalAddDescription": "공통 MCP 서버를 추가하면 같은 stdio 또는 HTTP 서버가 Claude, Cursor, Codex, OpenCode에 등록됩니다.",
+    "globalAddDescription": "공통 MCP 서버를 추가하면 같은 stdio 또는 HTTP 서버가 Claude, Cursor, Codex, OpenCode, Kilo에 등록됩니다.",
     "providerAddDescription": "{{button}}은 {{provider}}에만 적용됩니다.",
-    "globalModalDescription": "이 MCP 서버를 Claude, Cursor, Codex, OpenCode에 추가합니다. 같은 설정을 모든 제공자에서 사용하므로 전송 방식은 stdio와 HTTP만 지원합니다.",
+    "globalModalDescription": "이 MCP 서버를 Claude, Cursor, Codex, OpenCode, Kilo에 추가합니다. 같은 설정을 모든 제공자에서 사용하므로 전송 방식은 stdio와 HTTP만 지원합니다.",
     "refreshingScopes": "프로젝트 범위 새로고침 중…",
     "loadingServers": "MCP 서버 불러오는 중…",
     "configCwd": "작업 디렉터리",

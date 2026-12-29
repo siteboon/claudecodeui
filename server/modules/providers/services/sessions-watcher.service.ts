@@ -24,6 +24,10 @@ const PROVIDER_WATCH_PATHS: Array<{ provider: LLMProvider; rootPath: string }> =
     rootPath: path.join(os.homedir(), '.codex', 'sessions'),
   },
   {
+    provider: 'kilo',
+    rootPath: path.join(os.homedir(), '.local', 'share', 'kilo'),
+  },
+  {
     provider: 'opencode',
     rootPath: path.join(os.homedir(), '.local', 'share', 'opencode'),
   },
@@ -106,6 +110,10 @@ let watcherRescheduleAfterRefresh = false;
  * Filters watcher events to provider-specific session artifact file types.
  */
 function isWatcherTargetFile(provider: LLMProvider, filePath: string): boolean {
+  if (provider === 'kilo') {
+    return path.basename(filePath) === 'kilo.db';
+  }
+
   if (provider === 'opencode') {
     return path.basename(filePath) === 'opencode.db';
   }
