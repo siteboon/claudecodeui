@@ -20,7 +20,16 @@ export function verifyWebSocketClient(
   dependencies: WebSocketAuthDependencies
 ): boolean {
   const request = info.req as AuthenticatedWebSocketRequest;
-  const upgradeUrl = new URL(request.url ?? '/', 'http://localhost');
+  // The target comes from an unauthenticated client. An exception here would
+  // leave the HTTP server's `upgrade` event uncaught and end the process.
+  let upgradeUrl: URL;
+  try {
+    upgradeUrl = new URL(request.url ?? '/', 'http://localhost');
+  } catch {
+    console.log('[WARN] WebSocket upgrade rejected: invalid request target');
+    return false;
+  }
+
   const loggedUrl = new URL(upgradeUrl);
   if (loggedUrl.searchParams.has('token')) {
     loggedUrl.searchParams.set('token', 'REDACTED');
