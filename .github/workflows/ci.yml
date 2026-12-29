@@ -33,7 +33,9 @@ jobs:
       matrix:
         include:
           - name: Lint and type check
-            run: npm run lint && npm run typecheck
+            # --quiet: lint errors fail the check. The warnings already in the
+            # code are not repeated as annotations on every pull request.
+            run: npm run lint -- --quiet && npm run typecheck
           - name: Backend tests
             run: npm test
           - name: Frontend tests
