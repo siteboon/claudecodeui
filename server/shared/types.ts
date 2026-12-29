@@ -79,6 +79,12 @@ export type ProviderModelOption = {
   recordId?: number;
   /** True for user-created rows; false for immutable CloudCLI defaults. */
   isCustom?: boolean;
+  /**
+   * True for a row an adapter added because the provider's CLI reported it.
+   * The Providers service lets a custom model with the same id win over it, and
+   * leaves this out of merged catalogs.
+   */
+  fromCli?: boolean;
   effort?: {
     default?: string;
     values: {
