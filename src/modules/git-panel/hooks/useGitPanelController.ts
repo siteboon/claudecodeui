@@ -516,9 +516,11 @@ export function useGitPanelController({
           return;
         }
 
-        console.error('Discard failed:', data.error);
+        setOperationError(data.error ?? 'Discard failed');
+        // The usual cause is a file that changed after it was listed.
+        void fetchGitStatus();
       } catch (error) {
-        console.error('Error discarding changes:', error);
+        setOperationError(error instanceof Error ? error.message : 'Discard failed');
       }
     },
     [fetchGitStatus, selectedProject],
@@ -539,9 +541,11 @@ export function useGitPanelController({
           return;
         }
 
-        console.error('Delete failed:', data.error);
+        setOperationError(data.error ?? 'Delete failed');
+        // The usual cause is a file that changed after it was listed.
+        void fetchGitStatus();
       } catch (error) {
-        console.error('Error deleting untracked file:', error);
+        setOperationError(error instanceof Error ? error.message : 'Delete failed');
       }
     },
     [fetchGitStatus, selectedProject],

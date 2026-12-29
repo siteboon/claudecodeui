@@ -20,6 +20,9 @@ let diffVersion = 1;
 let holdDiffs = false;
 const heldDiffs: ((payload: GitFileDiffResponse) => void)[] = [];
 
+// What the server answers to a discard or a delete.
+let removalResponse: { success?: boolean; error?: string } = {};
+
 vi.mock('@/shared/hooks/useSelectedProvider', () => ({ useSelectedProvider: () => 'claude' }));
 
 vi.mock('@/shared/api', () => ({
@@ -28,6 +31,8 @@ vi.mock('@/shared/api', () => ({
       status: async () => ({ json: async () => statusResponse }),
       branches: async () => ({ json: async () => ({ branches: ['main'] }) }),
       remoteStatus: async () => ({ json: async () => ({ hasRemote: false }) }),
+      discard: async () => ({ json: async () => removalResponse }),
+      deleteUntracked: async () => ({ json: async () => removalResponse }),
       diff: async (projectId: string, filePath: string) => {
         diffCalls.push({ projectId, filePath });
         if (holdDiffs) {
@@ -160,3 +165,16 @@ test('a failed refresh replaces the diff with the error, and a retry clears the 
   assert.deepEqual(result.current.gitDiff, { 'scripts/a.mjs': '+recovered' });
   assert.deepEqual(result.current.gitDiffErrors, {});
 });
+
+for (const action of ['discardChanges', 'deleteUntrackedFile'] as const) {
+  test(`${action} shows why the server refused, and reloads the outdated list`, async () => {
+    const { result } = await renderController(project('one'));
+    removalResponse = { error: '"scripts/a.mjs" is not listed' };
+    statusResponse = { branch: 'main', hasCommits: true, untracked: ['scripts/b.mjs'] };
+
+    await act(() => result.current[action]('scripts/a.mjs'));
+
+    assert.equal(result.current.operationError, '"scripts/a.mjs" is not listed');
+    await waitFor(() => assert.deepEqual(result.current.gitStatus?.untracked, ['scripts/b.mjs']));
+  });
+}
