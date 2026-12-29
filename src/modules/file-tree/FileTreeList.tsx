@@ -1,4 +1,4 @@
-import type { DragEvent, ReactNode, RefObject } from 'react';
+import type { DragEvent, FocusEvent, ReactNode, RefObject } from 'react';
 
 import type { FileTreeNode as FileTreeNodeType, FileTreeViewMode } from '@/shared/types';
 import FileTreeNode from '@/modules/file-tree/FileTreeNode';
@@ -27,7 +27,7 @@ type FileTreeListProps = {
   renameValue?: string;
   setRenameValue?: (value: string) => void;
   handleConfirmRename?: () => void;
-  handleRenameInputBlur?: () => void;
+  handleRenameInputBlur?: (event: FocusEvent<HTMLInputElement>) => void;
   handleCancelRename?: () => void;
   renameInputRef?: RefObject<HTMLInputElement>;
   operationLoading?: boolean;

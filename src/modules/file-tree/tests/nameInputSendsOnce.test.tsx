@@ -217,3 +217,72 @@ test('a refused new name is not sent again when the input loses focus', async ()
   assert.deepEqual(renameRequests, [{ oldPath: `${ROOT}/README.md`, newName: 'GUIDE.md' }]);
   assert.ok(screen.getByText('A file or directory with this name already exists'));
 });
+
+// The wait after a blur passes and the name is sent, but no answer has come yet.
+const blurDelayPasses = () => act(() => {
+  vi.advanceTimersByTime(100);
+});
+
+test('a new name typed for a file is sent when New File is clicked, and no file is created', async () => {
+  const renameInput = await openRenameInput('README.md', 'GUIDE.md');
+
+  // A click on the button: the input loses focus when the mouse goes down, the click follows.
+  fireEvent.blur(renameInput);
+  fireEvent.click(screen.getByRole('button', { name: 'New File (Cmd+N)' }));
+  const createInput = screen.getByDisplayValue<HTMLInputElement>('untitled.txt');
+  blurDelayPasses();
+  // The rename is on its way, which disables the new input as well.
+  blurAsTheBrowserDoes(createInput);
+  await everythingSettles();
+
+  assert.deepEqual(renameRequests, [{ oldPath: `${ROOT}/README.md`, newName: 'GUIDE.md' }]);
+  assert.deepEqual(createRequests, [], 'the default name was not confirmed by anyone');
+  assert.ok(screen.getByDisplayValue('untitled.txt'), 'the new file still waits for its name');
+});
+
+test('a name typed for a new file is sent when another file is renamed, and that file keeps its name', async () => {
+  const createInput = await openNewFileInput('notes.md');
+
+  // The focus leaves the input, and before the wait is over another name input opens.
+  fireEvent.blur(createInput);
+  fireEvent.contextMenu(screen.getByText('README.md'));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+  const renameInput = screen.getByDisplayValue<HTMLInputElement>('README.md');
+  blurDelayPasses();
+  blurAsTheBrowserDoes(renameInput);
+  await everythingSettles();
+
+  assert.deepEqual(createRequests, [{ path: '', type: 'file', name: 'notes.md' }]);
+  assert.deepEqual(renameRequests, []);
+});
+
+test('a new file name typed after a refused one was sent is sent by the next blur', async () => {
+  const input = await openNewFileInput('README.md');
+
+  // Away from the input and back into it to type on, before the wait after the blur is over.
+  fireEvent.blur(input);
+  fireEvent.change(input, { target: { value: 'CHANGELOG.md' } });
+  await everythingSettles();
+  assert.deepEqual(createRequests.map((request) => request.name), ['README.md']);
+  assert.ok(screen.getByText('File already exists'));
+
+  fireEvent.blur(input);
+  await everythingSettles();
+
+  assert.deepEqual(createRequests.map((request) => request.name), ['README.md', 'CHANGELOG.md']);
+});
+
+test('a new name for a file typed after a refused one was sent is sent by the next blur', async () => {
+  fileNames = ['README.md', 'GUIDE.md'];
+  const input = await openRenameInput('README.md', 'GUIDE.md');
+
+  fireEvent.blur(input);
+  fireEvent.change(input, { target: { value: 'MANUAL.md' } });
+  await everythingSettles();
+  assert.deepEqual(renameRequests.map((request) => request.newName), ['GUIDE.md']);
+
+  fireEvent.blur(input);
+  await everythingSettles();
+
+  assert.deepEqual(renameRequests.map((request) => request.newName), ['GUIDE.md', 'MANUAL.md']);
+});

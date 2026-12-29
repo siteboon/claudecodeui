@@ -1,4 +1,4 @@
-import type { DragEvent, ReactNode, RefObject } from 'react';
+import type { DragEvent, FocusEvent, ReactNode, RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, Folder, FolderOpen, Upload } from 'lucide-react';
 
@@ -32,7 +32,7 @@ type FileTreeNodeProps = {
   renameValue?: string;
   setRenameValue?: (value: string) => void;
   handleConfirmRename?: () => void;
-  handleRenameInputBlur?: () => void;
+  handleRenameInputBlur?: (event: FocusEvent<HTMLInputElement>) => void;
   handleCancelRename?: () => void;
   renameInputRef?: RefObject<HTMLInputElement>;
   operationLoading?: boolean;

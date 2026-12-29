@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import type { FocusEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import JSZip from 'jszip';
 
@@ -19,11 +20,17 @@ type NameInputStage = 'closed' | 'editing' | 'sending' | 'refused';
 // The wait between a name input losing focus and its name being confirmed.
 const NAME_INPUT_BLUR_DELAY_MS = 100;
 
-// Losing focus confirms a name, but only one that has not been sent yet. The input is
-// disabled while its request runs and a browser takes focus off a disabled input, so
-// without this check Enter would send the name and the blur would send it again.
-const confirmAfterBlur = (stageRef: { current: NameInputStage }, confirm: () => void) => {
-  if (stageRef.current !== 'editing') return;
+// Losing focus confirms a name, but only one that has not been sent yet, and only when
+// it was the user who moved the focus. The inputs are disabled while a request runs and
+// a browser takes focus off a disabled input, so without these checks Enter would send
+// the name and the blur would send it again, and a request for one input would confirm
+// whatever the other one holds.
+const confirmAfterBlur = (
+  input: HTMLInputElement,
+  stageRef: { current: NameInputStage },
+  confirm: () => void,
+) => {
+  if (input.disabled || stageRef.current !== 'editing') return;
 
   setTimeout(() => {
     if (stageRef.current === 'editing') confirm();
@@ -53,7 +60,7 @@ export type UseFileTreeOperationsResult = {
   handleStartRename: (item: FileTreeNode) => void;
   handleCancelRename: () => void;
   handleConfirmRename: () => Promise<void>;
-  handleRenameInputBlur: () => void;
+  handleRenameInputBlur: (event: FocusEvent<HTMLInputElement>) => void;
   setRenameValue: (value: string) => void;
 
   // Delete operations
@@ -70,7 +77,7 @@ export type UseFileTreeOperationsResult = {
   handleStartCreate: (parentPath: string, type: 'file' | 'directory') => void;
   handleCancelCreate: () => void;
   handleConfirmCreate: () => Promise<void>;
-  handleCreateInputBlur: () => void;
+  handleCreateInputBlur: (event: FocusEvent<HTMLInputElement>) => void;
   setNewItemName: (name: string) => void;
 
   // Other operations
@@ -108,6 +115,10 @@ export function useFileTreeOperations({
   // to see the stage as it is at that moment.
   const renameStageRef = useRef<NameInputStage>('closed');
   const createStageRef = useRef<NameInputStage>('closed');
+  // What each input shows now. A name is confirmed by the render that was current when
+  // its input lost focus, so the name it sends can be older than the one on screen.
+  const renameValueRef = useRef('');
+  const newItemNameRef = useRef('');
 
   // Validation
   const validateFilename = useCallback((name: string): string | null => {
@@ -128,8 +139,10 @@ export function useFileTreeOperations({
 
   // Rename operations
   const handleStartRename = useCallback((item: FileTreeNode) => {
+    // The stage of the new-item input is left alone: opening this input closes that one,
+    // and a name it lost focus with a moment ago is still confirmed.
     renameStageRef.current = 'editing';
-    createStageRef.current = 'closed';
+    renameValueRef.current = item.name;
     setRenamingItem(item);
     setRenameValue(item.name);
     setIsCreating(false);
@@ -144,6 +157,7 @@ export function useFileTreeOperations({
   const changeRenameValue = useCallback((value: string) => {
     // A refused name that is changed is a name the server has not seen.
     if (renameStageRef.current === 'refused') renameStageRef.current = 'editing';
+    renameValueRef.current = value;
     setRenameValue(value);
   }, []);
 
@@ -180,15 +194,18 @@ export function useFileTreeOperations({
       onRefresh();
       handleCancelRename();
     } catch (err) {
-      if (renameStageRef.current === 'sending') renameStageRef.current = 'refused';
+      // Refused is the name that was sent. The input may show a newer one by now.
+      if (renameStageRef.current === 'sending') {
+        renameStageRef.current = renameValueRef.current === renameValue ? 'refused' : 'editing';
+      }
       showToast((err as Error).message, 'error');
     } finally {
       setOperationLoading(false);
     }
   }, [renamingItem, renameValue, selectedProject, validateFilename, showToast, t, onRefresh, handleCancelRename]);
 
-  const handleRenameInputBlur = useCallback(() => {
-    confirmAfterBlur(renameStageRef, handleConfirmRename);
+  const handleRenameInputBlur = useCallback((event: FocusEvent<HTMLInputElement>) => {
+    confirmAfterBlur(event.currentTarget, renameStageRef, handleConfirmRename);
   }, [handleConfirmRename]);
 
   // Delete operations
@@ -233,11 +250,13 @@ export function useFileTreeOperations({
 
   // Create operations
   const handleStartCreate = useCallback((parentPath: string, type: 'file' | 'directory') => {
+    const defaultName = type === 'file' ? 'untitled.txt' : 'new-folder';
+    // The stage of the rename input is left alone, as in handleStartRename.
     createStageRef.current = 'editing';
-    renameStageRef.current = 'closed';
+    newItemNameRef.current = defaultName;
     setNewItemParent(parentPath || '');
     setNewItemType(type);
-    setNewItemName(type === 'file' ? 'untitled.txt' : 'new-folder');
+    setNewItemName(defaultName);
     setIsCreating(true);
     setRenamingItem(null);
   }, []);
@@ -252,6 +271,7 @@ export function useFileTreeOperations({
   const changeNewItemName = useCallback((name: string) => {
     // A refused name that is changed is a name the server has not seen.
     if (createStageRef.current === 'refused') createStageRef.current = 'editing';
+    newItemNameRef.current = name;
     setNewItemName(name);
   }, []);
 
@@ -289,15 +309,18 @@ export function useFileTreeOperations({
       onRefresh();
       handleCancelCreate();
     } catch (err) {
-      if (createStageRef.current === 'sending') createStageRef.current = 'refused';
+      // Refused is the name that was sent. The input may show a newer one by now.
+      if (createStageRef.current === 'sending') {
+        createStageRef.current = newItemNameRef.current === newItemName ? 'refused' : 'editing';
+      }
       showToast((err as Error).message, 'error');
     } finally {
       setOperationLoading(false);
     }
   }, [selectedProject, newItemParent, newItemType, newItemName, validateFilename, showToast, t, onRefresh, handleCancelCreate]);
 
-  const handleCreateInputBlur = useCallback(() => {
-    confirmAfterBlur(createStageRef, handleConfirmCreate);
+  const handleCreateInputBlur = useCallback((event: FocusEvent<HTMLInputElement>) => {
+    confirmAfterBlur(event.currentTarget, createStageRef, handleConfirmCreate);
   }, [handleConfirmCreate]);
 
   // Copy path to clipboard. The shared helper falls back to `execCommand('copy')` when the
