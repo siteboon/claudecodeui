@@ -5,7 +5,7 @@
 // the real CLI.
 
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -272,6 +272,89 @@ test('a turn that is waiting for permission can be stopped', withTimeout, async 
   const turn = await turnPromise;
 
   assert.equal(turn.result.terminal_reason, 'interrupted');
+});
+
+/**
+ * Starts the fake without the SDK in between, to send it lines at the very same moment.
+ * The SDK could do that too, but only by chance. `next(matches)` resolves with the next
+ * line the fake wrote that `matches`.
+ */
+function talkWithoutTheSdk() {
+  const child = spawn(
+    process.execPath,
+    [fakeClaude, '--input-format', 'stream-json', '--output-format', 'stream-json', '--include-partial-messages'],
+    {
+      cwd: projectDirectory,
+      env: { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: configDirectory, FAKE_CLAUDE_LOG: logFile },
+      stdio: ['pipe', 'pipe', 'inherit'],
+    },
+  );
+  endings.push(() => child.kill());
+
+  const written = [];
+  const waiting = [];
+  let unfinished = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (text) => {
+    const lines = (unfinished + text).split('\n');
+    unfinished = lines.pop();
+    written.push(...lines.filter(Boolean).map((line) => JSON.parse(line)));
+    for (const check of [...waiting]) {
+      check();
+    }
+  });
+
+  return {
+    /** One write, so that the fake reads all of these lines in one go. */
+    sendAtOnce: (...lines) => child.stdin.write(lines.map((line) => `${JSON.stringify(line)}\n`).join('')),
+    next: (matches) =>
+      new Promise((resolve) => {
+        const check = () => {
+          const at = written.findIndex(matches);
+          if (at !== -1) {
+            waiting.splice(waiting.indexOf(check), 1);
+            resolve(written.splice(0, at + 1).at(-1));
+          }
+        };
+        waiting.push(check);
+        check();
+      }),
+    end: () => child.stdin.end(),
+  };
+}
+
+const userLine = (prompt) => ({ type: 'user', message: { role: 'user', content: prompt }, parent_tool_use_id: null });
+const stopLine = { type: 'control_request', request_id: 'stop-1', request: { subtype: 'interrupt' } };
+
+test('a stop that arrives right behind its prompt still stops the turn', withTimeout, async () => {
+  const fake = talkWithoutTheSdk();
+
+  fake.sendAtOnce(userLine(conversations.greeting.prompt), stopLine);
+  const result = await fake.next((line) => line.type === 'result');
+  fake.end();
+
+  assert.equal(result.terminal_reason, 'interrupted');
+});
+
+test('a stop that arrives right behind the permission for a tool still stops the turn, and the tool does not run', withTimeout, async () => {
+  const fileFromTheTool = path.join(projectDirectory, conversations.createFile.tool.input.file_path);
+  fs.rmSync(fileFromTheTool, { force: true });
+  const fake = talkWithoutTheSdk();
+
+  fake.sendAtOnce(userLine(conversations.createFile.prompt));
+  const question = await fake.next((line) => line.type === 'control_request' && line.request.subtype === 'can_use_tool');
+  fake.sendAtOnce(
+    {
+      type: 'control_response',
+      response: { subtype: 'success', request_id: question.request_id, response: { behavior: 'allow', updatedInput: question.request.input } },
+    },
+    stopLine,
+  );
+  const result = await fake.next((line) => line.type === 'result');
+  fake.end();
+
+  assert.equal(result.terminal_reason, 'interrupted');
+  assert.equal(fs.existsSync(fileFromTheTool), false);
 });
 
 test('a prompt sent while a reply is being written is answered after it, not mixed into it', withTimeout, async () => {
