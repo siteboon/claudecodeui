@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, getConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
@@ -71,6 +71,37 @@ test('a prompt that arrives again under its id is confirmed again and runs once'
     const refused = connect(1, prompts);
     await send(refused, { clientRequestId: 'request-3', sessionId: 'gone' });
     assert.deepEqual(kinds(refused), ['chat_send_received', 'protocol_error']);
+
+    // Neither reached the browser. Asked again, both are said again.
+    const refusedAgain = connect(1, prompts);
+    await send(refusedAgain, { clientRequestId: 'request-3', sessionId: 'gone' });
+    assert.deepEqual(kinds(refusedAgain), ['chat_send_received', 'protocol_error']);
+    assert.equal(refusedAgain.frames[1].code, 'SESSION_NOT_FOUND');
+    assert.equal(refusedAgain.frames[1].sessionId, 'gone');
+
+    // Refused because the session was busy: it does not run later on its own.
+    chatRunRegistry.clearAll();
+    const busyRun = chatRunRegistry.startRun({ appSessionId: 'session-1', provider: 'claude', providerSessionId: null, connection: null, userId: 1 });
+    assert.ok(busyRun);
+    await send(connect(1, prompts), { clientRequestId: 'request-4' });
+    chatRunRegistry.clearAll();
+    const afterBusy = connect(1, prompts);
+    await send(afterBusy, { clientRequestId: 'request-4' });
+    assert.equal(afterBusy.frames[1].code, 'RUN_IN_PROGRESS');
+    assert.equal(prompts.length, 4);
+
+    // The server restarted between the turn and the second delivery.
+    closeConnection();
+    await initializeDatabase();
+    const afterRestart = connect(1, prompts);
+    await send(afterRestart, { clientRequestId: 'request-1' });
+    assert.deepEqual(kinds(afterRestart), ['chat_send_received']);
+    assert.equal(prompts.length, 4);
+
+    // Ids are forgotten after a month, when the next prompt arrives.
+    getConnection().prepare(`UPDATE received_prompts SET received_at = datetime('now', '-31 days')`).run();
+    await send(afterRestart, { clientRequestId: 'request-5' });
+    assert.deepEqual(getConnection().prepare('SELECT request_id FROM received_prompts').all(), [{ request_id: 'request-5' }]);
   } finally {
     connectedClients.clear();
     chatRunRegistry.clearAll();

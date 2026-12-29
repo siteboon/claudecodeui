@@ -46,6 +46,13 @@ type WebSocketContextType = {
    */
   sendMessage: (message: unknown) => void;
   /**
+   * Settles once no prompt sent to a session is waiting for its receipt: true
+   * when the server has them all, false when one was given up on. Used by the
+   * chat composer, so a follow-up stored over HTTP cannot start before the
+   * prompt it follows.
+   */
+  waitForPromptReceipts: (sessionId: string) => Promise<boolean>;
+  /**
    * Subscribes to every websocket frame. Returns an unsubscribe function.
    *
    * This is the primary consumption API: events are dispatched synchronously
@@ -104,10 +111,18 @@ const useWebSocketProviderState = (): WebSocketContextType => {
   // Prompts not confirmed yet, by request id, in the order they were sent. A
   // ref, since only the socket callbacks read it and nothing renders from it.
   const pendingPromptsRef = useRef(new Map<string, PendingPrompt>());
+  // Callers of `waitForPromptReceipts` still waiting. A ref for the same reason.
+  const receiptWaitersRef = useRef<Array<{ sessionId: string; settle: (received: boolean) => void }>>([]);
   // Replaces the current socket at once. Set by `connect`, whose closure knows
   // how, and called by the receipt timer, which outlives single sockets.
   const replaceSocketRef = useRef<() => void>(() => {});
   const { isLoading: isAuthLoading, token, user } = useAuth();
+  const userId = user?.id ?? null;
+  // The account signed in now, for a send that began under an earlier one.
+  const userIdRef = useRef(userId);
+  useEffect(() => {
+    userIdRef.current = userId;
+  }, [userId]);
 
   const dispatch = useCallback((event: ServerEvent) => {
     for (const listener of listenersRef.current) {
@@ -119,11 +134,32 @@ const useWebSocketProviderState = (): WebSocketContextType => {
     }
   }, []);
 
-  const settlePrompt = useCallback((requestId: string) => {
-    const receiptTimer = pendingPromptsRef.current.get(requestId)?.receiptTimer;
-    if (receiptTimer) clearTimeout(receiptTimer);
+  const settlePrompt = useCallback((requestId: string, received: boolean) => {
+    const pending = pendingPromptsRef.current.get(requestId);
+    if (!pending) return;
+    if (pending.receiptTimer) clearTimeout(pending.receiptTimer);
     pendingPromptsRef.current.delete(requestId);
+
+    const { sessionId } = pending.frame;
+    const isLast = ![...pendingPromptsRef.current.values()].some(({ frame }) => frame.sessionId === sessionId);
+    if (received && !isLast) return;
+    const settled = receiptWaitersRef.current.filter((waiter) => waiter.sessionId === sessionId);
+    receiptWaitersRef.current = receiptWaitersRef.current.filter((waiter) => waiter.sessionId !== sessionId);
+    for (const waiter of settled) waiter.settle(received);
   }, []);
+
+  const giveUpOnPrompt = useCallback((requestId: string) => {
+    const pending = pendingPromptsRef.current.get(requestId);
+    if (!pending) return;
+    settlePrompt(requestId, false);
+    // Shown in the chat like any other prompt the server did not take.
+    dispatch({
+      kind: 'protocol_error',
+      code: 'SEND_NOT_CONFIRMED',
+      error: 'The server did not confirm this message. Check your connection and send it again.',
+      sessionId: String(pending.frame.sessionId ?? ''),
+    });
+  }, [dispatch, settlePrompt]);
 
   const deliverPrompt = useCallback((socket: WebSocket, requestId: string) => {
     const pending = pendingPromptsRef.current.get(requestId);
@@ -131,14 +167,7 @@ const useWebSocketProviderState = (): WebSocketContextType => {
     if (pending.receiptTimer) clearTimeout(pending.receiptTimer);
 
     if (pending.deliveries >= MAX_PROMPT_DELIVERIES) {
-      settlePrompt(requestId);
-      // Shown in the chat like any other prompt the server did not take.
-      dispatch({
-        kind: 'protocol_error',
-        code: 'SEND_NOT_CONFIRMED',
-        error: 'The server did not confirm this message. Check your connection and send it again.',
-        sessionId: String(pending.frame.sessionId ?? ''),
-      });
+      giveUpOnPrompt(requestId);
       return;
     }
 
@@ -146,11 +175,13 @@ const useWebSocketProviderState = (): WebSocketContextType => {
     socket.send(JSON.stringify(pending.frame));
     pending.receiptTimer = setTimeout(() => {
       pending.receiptTimer = null;
+      // Said now and not when the next socket opens, which may never happen.
+      if (pending.deliveries >= MAX_PROMPT_DELIVERIES) giveUpOnPrompt(requestId);
       // Still the socket it was written to: that one is dead. If it has been
       // replaced meanwhile, the new one delivers the prompt when it opens.
       if (wsRef.current === socket) replaceSocketRef.current();
     }, PROMPT_RECEIPT_TIMEOUT_MS);
-  }, [dispatch, settlePrompt]);
+  }, [giveUpOnPrompt]);
 
   // Named function expression so the reconnect timer below can call itself
   // without reading the `connect` binding while it is still initializing.
@@ -200,7 +231,7 @@ const useWebSocketProviderState = (): WebSocketContextType => {
         try {
           const data = JSON.parse(event.data) as ServerEvent;
           if (data.kind === 'chat_send_received') {
-            settlePrompt(String(data.clientRequestId ?? ''));
+            settlePrompt(String(data.clientRequestId ?? ''), true);
             return;
           }
           dispatch(data);
@@ -248,7 +279,7 @@ const useWebSocketProviderState = (): WebSocketContextType => {
       if (!isAuthLoading) {
         // Signed out: what was still on its way must not go out under the
         // next account.
-        for (const requestId of [...pendingPromptsRef.current.keys()]) settlePrompt(requestId);
+        for (const requestId of [...pendingPromptsRef.current.keys()]) settlePrompt(requestId, false);
       }
       return undefined;
     }
@@ -283,6 +314,12 @@ const useWebSocketProviderState = (): WebSocketContextType => {
     const isOpen = socket?.readyState === WebSocket.OPEN;
     const frame = message as Record<string, unknown> | null;
     if (typeof frame?.type === 'string' && PROMPT_FRAME_TYPES.has(frame.type)) {
+      // A send can outlast its account: it began before a sign-out and its
+      // upload ended after it. `userId` is the account it began under.
+      if (!IS_PLATFORM && userId !== userIdRef.current) {
+        console.warn('Not sending a prompt written under another account');
+        return;
+      }
       const requestId = createUuid();
       pendingPromptsRef.current.set(requestId, {
         frame: { ...frame, clientRequestId: requestId },
@@ -298,7 +335,16 @@ const useWebSocketProviderState = (): WebSocketContextType => {
     } else {
       console.warn('WebSocket not connected');
     }
-  }, [deliverPrompt]);
+  }, [deliverPrompt, userId]);
+
+  const waitForPromptReceipts = useCallback((sessionId: string) => {
+    if (![...pendingPromptsRef.current.values()].some(({ frame }) => frame.sessionId === sessionId)) {
+      return Promise.resolve(true);
+    }
+    return new Promise<boolean>((settle) => {
+      receiptWaitersRef.current.push({ sessionId, settle });
+    });
+  }, []);
 
   const subscribe = useCallback((listener: ServerEventListener) => {
     listenersRef.current.add(listener);
@@ -311,10 +357,11 @@ const useWebSocketProviderState = (): WebSocketContextType => {
   ({
     ws: wsRef.current,
     sendMessage,
+    waitForPromptReceipts,
     subscribe,
     isConnected: connectionStatus === 'connected',
     connectionStatus,
-  }), [sendMessage, subscribe, connectionStatus]);
+  }), [sendMessage, waitForPromptReceipts, subscribe, connectionStatus]);
 
   return value;
 };

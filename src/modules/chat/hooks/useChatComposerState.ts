@@ -61,6 +61,8 @@ type UseChatComposerStateArgs = {
   canAbortSession: boolean;
   tokenBudget: Record<string, unknown> | null;
   sendMessage: (message: unknown) => void;
+  /** The WebSocket provider's: whether the server has every prompt sent to a session, once that is known. */
+  waitForPromptReceipts?: (sessionId: string) => Promise<boolean>;
   /** Whether the chat socket is currently open; a side-question ask while it is not would send nothing and leave the optimistic entry pending forever. */
   isConnected?: boolean;
   sendByCtrlEnter?: boolean;
@@ -233,6 +235,7 @@ export function useChatComposerState({
   canAbortSession,
   tokenBudget,
   sendMessage,
+  waitForPromptReceipts,
   isConnected = true,
   supportsSideQuestions = false,
   sendByCtrlEnter,
@@ -1256,6 +1259,14 @@ export function useChatComposerState({
           return;
         }
 
+        // The turn may only be running here so far: its prompt can still be on
+        // its way over a broken connection. The queue is stored over HTTP and
+        // would get there first. The message stays in the composer meanwhile,
+        // and for good when the prompt was given up on, which the chat says.
+        if (sessionKey && waitForPromptReceipts && !(await waitForPromptReceipts(sessionKey))) {
+          return;
+        }
+
         // Steering sends the message into the running turn instead of after
         // it, when the send menu asked for that and the provider can take it.
         // A slash command is a turn of its own, so it always waits in the queue.
@@ -1552,6 +1563,7 @@ export function useChatComposerState({
       slashCommands,
       steerIntoRunningTurn,
       supportsSteering,
+      waitForPromptReceipts,
       refuseUnresolvedRouteSession,
       t,
     ],

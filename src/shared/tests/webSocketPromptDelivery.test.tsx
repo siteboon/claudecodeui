@@ -52,14 +52,16 @@ class FakeWebSocket {
 const { WebSocketProvider, useWebSocket } = await import('@/shared/context/WebSocketContext');
 
 let send: (message: unknown) => void = () => {};
+let waitForReceipts: (sessionId: string) => Promise<boolean> = async () => true;
 let events: ServerEvent[] = [];
 
 function Client() {
-  const { sendMessage, subscribe } = useWebSocket();
+  const { sendMessage, subscribe, waitForPromptReceipts } = useWebSocket();
   useEffect(() => {
     send = sendMessage;
+    waitForReceipts = waitForPromptReceipts;
     return subscribe((event) => { events.push(event); });
-  }, [sendMessage, subscribe]);
+  }, [sendMessage, subscribe, waitForPromptReceipts]);
   return null;
 }
 
@@ -138,6 +140,69 @@ test('a prompt nobody ever confirms is reported in its chat instead of tried for
   const failure = events.find((event) => event.kind === 'protocol_error');
   assert.equal(failure?.code, 'SEND_NOT_CONFIRMED');
   assert.equal(failure?.sessionId, 'session-1');
+});
+
+test('the last unanswered delivery is reported without waiting for another connection', () => {
+  render(tree());
+  run(() => latest().opens());
+  run(() => send(prompt('hello')));
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    wait(10_000);
+    run(() => latest().opens());
+  }
+  assert.ok(!events.some((event) => event.kind === 'protocol_error'));
+
+  // Nothing opens after this one.
+  wait(10_000);
+  assert.equal(latest().readyState, FakeWebSocket.CONNECTING);
+  assert.equal(events.filter((event) => event.code === 'SEND_NOT_CONFIRMED').length, 1);
+});
+
+test('a prompt whose upload ended after a sign-out is not sent under the next account', () => {
+  const view = render(tree());
+  run(() => latest().opens());
+  // What a submit still waiting for its upload holds on to.
+  const sendOfFirstAccount = send;
+  AUTH.current = { user: null, token: null, isLoading: false };
+  view.rerender(tree());
+  run(() => sendOfFirstAccount(prompt('ended while signed out')));
+
+  AUTH.current = { user: { id: 2 }, token: 'token-2', isLoading: false };
+  view.rerender(tree());
+  run(() => latest().opens());
+  run(() => sendOfFirstAccount(prompt('ended under the next account')));
+  assert.deepEqual(latest().sent, []);
+
+  run(() => send(prompt('their own')));
+  assert.deepEqual(latest().sent.map((frame) => frame.content), ['their own']);
+});
+
+test('waiting for receipts ends when the last prompt of the session is confirmed or given up on', async () => {
+  const outcomes: string[] = [];
+  const watch = (name: string, sessionId = 'session-1') => { void waitForReceipts(sessionId).then((received) => outcomes.push(`${name} ${received}`)); };
+  const flush = () => act(async () => {});
+  render(tree());
+  run(() => latest().opens());
+  watch('nothing sent');
+  run(() => { send(prompt('first')); send(prompt('second')); });
+  watch('two sent');
+  watch('other session', 'session-2');
+  run(() => latest().confirms(latest().sent[0]));
+  await flush();
+  assert.deepEqual(outcomes, ['nothing sent true', 'other session true']);
+
+  run(() => latest().confirms(latest().sent[1]));
+  await flush();
+  assert.equal(outcomes.at(-1), 'two sent true');
+
+  run(() => send(prompt('third')));
+  watch('never confirmed');
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    wait(10_000);
+    run(() => latest().opens());
+  }
+  await flush();
+  assert.equal(outcomes.at(-1), 'never confirmed false');
 });
 
 test('an unsent prompt does not go out under the next account', () => {

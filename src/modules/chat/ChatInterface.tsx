@@ -84,7 +84,7 @@ function ChatInterface({
   onShowAllTasks,
 }: ChatInterfaceProps) {
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
-  const { subscribe, isConnected } = useWebSocket();
+  const { subscribe, isConnected, waitForPromptReceipts } = useWebSocket();
   useChatFontFamily();
   const { t } = useTranslation('chat');
   const processingSessions = useProcessingSessions();
@@ -331,6 +331,7 @@ function ChatInterface({
     canAbortSession,
     tokenBudget,
     sendMessage,
+    waitForPromptReceipts,
     isConnected,
     sendByCtrlEnter,
     supportsSteering,
