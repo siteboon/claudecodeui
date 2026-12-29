@@ -25,13 +25,30 @@ const projectDirectory = path.join(scratchDirectory, 'project');
 const logFile = path.join(scratchDirectory, 'fake-claude.log');
 fs.mkdirSync(projectDirectory);
 
-after(() => fs.rmSync(scratchDirectory, { recursive: true, force: true }));
+// A test that runs out of time is abandoned where it waits: what follows the wait never
+// runs, and a process the test started would keep `npm run test:e2e` from ending. So
+// whatever a test starts is also listed here, to be ended when the tests of this file
+// are over. Ending something that has ended already does nothing.
+const endings = [];
 
-const sdkOptions = {
-  pathToClaudeCodeExecutable: fakeClaude,
-  cwd: projectDirectory,
-  env: { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: configDirectory, FAKE_CLAUDE_LOG: logFile },
-};
+after(() => {
+  for (const end of endings) {
+    end();
+  }
+  fs.rmSync(scratchDirectory, { recursive: true, force: true });
+});
+
+/** The options every query starts from. Aborting ends the fake's process, see `endings`. */
+function sdkOptions() {
+  const abortController = new AbortController();
+  endings.push(() => abortController.abort());
+  return {
+    pathToClaudeCodeExecutable: fakeClaude,
+    cwd: projectDirectory,
+    env: { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: configDirectory, FAKE_CLAUDE_LOG: logFile },
+    abortController,
+  };
+}
 const withTimeout = { timeout: 20_000 };
 
 /** How many turns the fake has recorded as stopped, in the log the journeys read. */
@@ -66,7 +83,7 @@ async function runTurn(prompt, { resume, stopAfterWords, canUseTool, onQuery } =
   const turn = query({
     prompt: input,
     options: {
-      ...sdkOptions,
+      ...sdkOptions(),
       includePartialMessages: true,
       extraArgs: { 'replay-user-messages': null },
       ...(resume ? { resume } : {}),
@@ -126,7 +143,7 @@ test('it lists its models when asked the way the model picker asks', withTimeout
   const { input, close } = openInput();
   const lookup = query({
     prompt: input,
-    options: { ...sdkOptions, persistSession: false, settingSources: [], strictMcpConfig: true },
+    options: { ...sdkOptions(), persistSession: false, settingSources: [], strictMcpConfig: true },
   });
 
   const models = await lookup.supportedModels();
@@ -262,7 +279,7 @@ test('a prompt sent while a reply is being written is answered after it, not mix
     { type: 'user', message: { role: 'user', content: conversations.greeting.prompt }, parent_tool_use_id: null },
     { type: 'user', message: { role: 'user', content: 'And one more thing' }, parent_tool_use_id: null },
   ]);
-  const turns = query({ prompt: input, options: { ...sdkOptions, includePartialMessages: true } });
+  const turns = query({ prompt: input, options: { ...sdkOptions(), includePartialMessages: true } });
 
   const results = [];
   let streamedSoFar = '';
@@ -297,12 +314,21 @@ function openTerminal(launchArguments = []) {
     cwd: projectDirectory,
     env: { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: configDirectory },
   });
-  const state = { screen: '' };
+  const state = { screen: '', hasExited: false };
   terminal.onData((printed) => {
     state.screen += printed;
   });
   const exited = new Promise((resolve) => {
-    terminal.onExit(({ exitCode }) => resolve(exitCode));
+    terminal.onExit(({ exitCode }) => {
+      state.hasExited = true;
+      resolve(exitCode);
+    });
+  });
+  // A terminal that has exited cannot be ended again: its process id may be another's by now.
+  endings.push(() => {
+    if (!state.hasExited) {
+      terminal.kill();
+    }
   });
 
   return {
