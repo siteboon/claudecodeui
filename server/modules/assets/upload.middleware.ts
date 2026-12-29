@@ -10,7 +10,8 @@ type UploadOptions = {
 };
 
 const REQUEST_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const INVALID_IMAGE_TYPE = 'Invalid file type. Only JPEG, PNG, GIF, WebP, and SVG are allowed.';
+/** Rejection text for a non-image upload, shared with the assets routes' multer filter. */
+export const INVALID_IMAGE_TYPE = 'Invalid file type. Only JPEG, PNG, GIF, WebP, SVG, HEIC and AVIF are allowed.';
 
 /** Used by the assets routes to correlate uploads and report safe, actionable failures. */
 export function createAssetUploadMiddleware(

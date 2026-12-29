@@ -8,7 +8,7 @@ import express from 'express';
 import type { RequestHandler } from 'express';
 import multer from 'multer';
 
-import { createAssetUploadMiddleware } from '@/modules/assets/upload.middleware.js';
+import { createAssetUploadMiddleware, INVALID_IMAGE_TYPE } from '@/modules/assets/upload.middleware.js';
 
 const REQUEST_ID = '12345678-1234-4234-8234-123456789abc';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -138,7 +138,7 @@ test('the legacy images endpoint retains its invalid MIME type feedback', async 
     const response = await fetch(url, { method: 'POST' });
     assert.equal(response.status, 400);
     assert.equal((await readUploadError(response)).code, 'UPLOAD_INVALID_TYPE');
-  }, (_request, _response, next) => next(new Error('Invalid file type. Only JPEG, PNG, GIF, WebP, and SVG are allowed.')), 'images');
+  }, (_request, _response, next) => next(new Error(INVALID_IMAGE_TYPE)), 'images');
 });
 
 test('an aborted client logs one terminal event without a false success status', { timeout: 5000 }, async () => {
