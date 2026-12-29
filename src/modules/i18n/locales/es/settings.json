@@ -615,7 +615,6 @@
     }
   },
   "mcpServers": {
-    "antigravityReadOnly": "Consulta aquí los servidores MCP de Antigravity. Usa /mcp en Antigravity para modificarlos.",
     "title": "Servidores MCP",
     "description": {
       "claude": "Los servidores del Model Context Protocol proporcionan herramientas y fuentes de datos adicionales a Claude",
@@ -911,9 +910,9 @@
     "menuLabel": "Añadir servidor MCP",
     "globalButtonLabel": "Añadir servidor MCP global",
     "providerButtonLabel": "Añadir servidor MCP de {{provider}}",
-    "globalAddDescription": "Añadir servidor MCP global escribe un servidor stdio o HTTP común en Claude, Cursor, Codex y OpenCode.",
+    "globalAddDescription": "Añadir servidor MCP global escribe un servidor stdio o HTTP común en Claude, Cursor, Codex, OpenCode y Antigravity.",
     "providerAddDescription": "{{button}} solo cambia {{provider}}.",
-    "globalModalDescription": "Añade este servidor MCP a todos los proveedores: Claude, Cursor, Codex y OpenCode. Solo se admiten los transportes stdio y HTTP, porque la misma configuración debe funcionar en todos los proveedores.",
+    "globalModalDescription": "Añade este servidor MCP a todos los proveedores: Claude, Cursor, Codex, OpenCode y Antigravity. Solo se admiten los transportes stdio y HTTP, porque la misma configuración debe funcionar en todos los proveedores.",
     "refreshingScopes": "Actualizando los ámbitos del proyecto...",
     "loadingServers": "Cargando servidores MCP...",
     "configCwd": "Directorio",

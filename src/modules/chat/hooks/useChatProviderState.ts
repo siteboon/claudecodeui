@@ -22,7 +22,7 @@ const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly stri
   // Superset used only before the model catalog loads. Per-model metadata
   // narrows this once available; including the GPT-5.6 tiers here prevents a
   // valid Max/Ultra selection from being reset during catalog hydration.
-  codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
   opencode: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
   antigravity: ['low', 'medium', 'high', 'xhigh', 'max'],
 };
@@ -31,24 +31,13 @@ const toProviderEffortOptions = (
   values: readonly string[],
 ): NonNullable<ProviderModelOption['effort']>['values'] => values.map((value) => ({ value }));
 
-/** Saved selections may still contain the native ID of a level in a reasoning family. */
-const findModelOption = (catalog: ProviderModelsDefinition, model: string): ProviderModelOption | null => (
-  catalog.OPTIONS.find((option) => option.value === model)
-  ?? catalog.OPTIONS.find((option) => option.effort?.values.some((level) => level.modelId === model))
-  ?? null
-);
-
-const storedVariantEffort = (option: ProviderModelOption | null, model: string): string | undefined => (
-  option?.value !== model ? option?.effort?.values.find((level) => level.modelId === model)?.value : undefined
-);
-
 const FALLBACK_DEFAULT_MODEL: Record<LLMProvider, string> = {
   claude: 'default',
   cursor: 'gpt-5.3-codex',
-  // The server catalog's DEFAULT. A new browser keeps this model for as long
-  // as the catalog lists it, so it must be one the bundled Codex CLI knows;
-  // any other model runs on the CLI's fallback metadata.
-  codex: 'gpt-5.6-sol',
+  // The DEFAULT of the server's fallback catalog. It only shows until the
+  // server's catalog arrives: a model that catalog does not list is replaced by
+  // the catalog's own DEFAULT, which follows the account signed in to Codex.
+  codex: 'gpt-6.3-astra',
   opencode: 'anthropic/claude-sonnet-4-5',
   antigravity: 'gemini-3.8-flash',
 };
@@ -234,7 +223,7 @@ export function useChatProviderState({
   });
   const [providerEfforts, setProviderEfforts] = useState<Partial<Record<LLMProvider, string>>>(() => {
     return PROVIDERS.reduce<Partial<Record<LLMProvider, string>>>((acc, targetProvider) => {
-      acc[targetProvider] = localStorage.getItem(`${targetProvider}-effort`) || undefined;
+      acc[targetProvider] = localStorage.getItem(`${targetProvider}-effort`) || DEFAULT_EFFORT_VALUE;
       return acc;
     }, {});
   });
@@ -390,10 +379,10 @@ export function useChatProviderState({
     def: ProviderModelsDefinition,
   ): string => {
     const stored = localStorage.getItem(storageKey);
-    if (stored && findModelOption(def, stored)) {
+    if (stored && def.OPTIONS.some((o) => o.value === stored)) {
       return stored;
     }
-    if (current && findModelOption(def, current)) {
+    if (current && def.OPTIONS.some((o) => o.value === current)) {
       return current;
     }
     return def.DEFAULT;
@@ -408,7 +397,7 @@ export function useChatProviderState({
       return null;
     }
 
-    return findModelOption(definition, model);
+    return definition.OPTIONS.find((option) => option.value === model) ?? null;
   }, [providerModelCatalog]);
 
   const getEffortOptionsForModel = useCallback((
@@ -686,7 +675,7 @@ export function useChatProviderState({
   // never recorded on a new session. The effort belongs to that model, so it
   // goes when the model does (not listed, or replaced by the user's pick).
   const projectModel = activeProjectSelection?.model
-    && getModelOption(provider, activeProjectSelection.model)
+    && providerModelCatalog[provider]?.OPTIONS.some((option) => option.value === activeProjectSelection.model)
     ? activeProjectSelection.model
     : null;
   const projectEffort = projectModel ? activeProjectSelection?.effort ?? null : null;
@@ -1118,22 +1107,10 @@ export function useChatProviderState({
   // The open session's model wins over the per-provider default, so switching
   // sessions shows (and sends) what each session actually runs with. What it
   // has not recorded comes from the project's latest session.
-  const storedModel = sessionModel ?? projectModel ?? providerModels[provider];
-  const modelOption = getModelOption(provider, storedModel);
-  const currentProviderModel = modelOption?.value ?? storedModel;
-  const variantEffort = storedVariantEffort(modelOption, storedModel);
-  const sessionVariantEffort = sessionModel ? variantEffort : undefined;
-  const inheritedEffort = !sessionModel && projectModel && variantEffort
-    ? variantEffort
-    : providerEfforts[provider] ?? variantEffort;
-  const displayedProviderModels = useMemo(() => {
-    const antigravityModel = getModelOption('antigravity', providerModels.antigravity)?.value ?? providerModels.antigravity;
-    return {
-      ...providerModels,
-      antigravity: antigravityModel,
-      ...(projectModel ? { [provider]: getModelOption(provider, projectModel)?.value ?? projectModel } : {}),
-    };
-  }, [getModelOption, projectModel, provider, providerModels]);
+  const currentProviderModel = sessionModel ?? projectModel ?? providerModels[provider];
+  const displayedProviderModels = useMemo(() => (
+    projectModel ? { ...providerModels, [provider]: projectModel } : providerModels
+  ), [projectModel, provider, providerModels]);
   const currentProviderEffortOptions = useMemo(() => {
     return getEffortOptionsForModel(provider, currentProviderModel);
   }, [currentProviderModel, getEffortOptionsForModel, provider]);
@@ -1142,18 +1119,16 @@ export function useChatProviderState({
       provider,
       currentProviderModel,
       activeSessionSelection?.effort
-        ?? sessionVariantEffort
         ?? projectEffort
-        ?? inheritedEffort
+        ?? providerEfforts[provider]
         ?? DEFAULT_EFFORT_VALUE,
     );
   }, [
-    activeSessionSelection?.effort,
-    sessionVariantEffort,
     projectEffort,
-    inheritedEffort,
+    activeSessionSelection?.effort,
     currentProviderModel,
     provider,
+    providerEfforts,
     reconcileStoredEffort,
   ]);
 

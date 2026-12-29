@@ -5,13 +5,8 @@ import path from 'node:path';
 import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
-import { resolveCodexCommandLine } from '@/modules/providers/index.js';
-import {
-  buildProviderCliEnv,
-  parseIncomingJsonObject,
-  resolveConfiguredCliExecutable,
-  stripAnsiSequences,
-} from '@/shared/index.js';
+import { resolveAntigravityExecutable, resolveCodexCommandLine } from '@/modules/providers/index.js';
+import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
 
 type ShellIncomingMessage = {
   type?: string;
@@ -214,8 +209,14 @@ type ShellLaunch = {
    * scheme, so a later theme toggle can be applied by restarting it.
    */
   claudeFollowsAppTheme: boolean;
-  useAntigravityEnv?: boolean;
 };
+
+/** A program found by path, with its arguments, as the shell reads it. */
+function quoteCommandLine(commandLine: string[]): string {
+  const quoted = commandLine.map(quoteShellArgument).join(' ');
+  // PowerShell runs a quoted program only through the call operator.
+  return os.platform() === 'win32' ? `& ${quoted}` : quoted;
+}
 
 /**
  * Resolves provider command line for plain shell and agent-backed shell modes.
@@ -252,11 +253,7 @@ function buildShellCommand(
     // node_modules/.bin first on the PATH this shell inherits, where a bare
     // `codex` is the bundled CLI even when the user's own is newer.
     const commandLine = (dependencies.resolveCodexCommandLine ?? resolveCodexCommandLine)();
-    let codex = commandLine ? commandLine.map(quoteShellArgument).join(' ') : 'codex';
-    if (os.platform() === 'win32' && commandLine) {
-      // PowerShell runs a quoted program only through the call operator.
-      codex = `& ${codex}`;
-    }
+    const codex = commandLine ? quoteCommandLine(commandLine) : 'codex';
     if (resumeSessionId) {
       if (os.platform() === 'win32') {
         return otherProgram(`${codex} resume "${resumeSessionId}"; if ($LASTEXITCODE -ne 0) { ${codex} }`);
@@ -274,12 +271,11 @@ function buildShellCommand(
   }
 
   if (provider === 'antigravity') {
-    const executable = resolveConfiguredCliExecutable(process.env.AGY_CLI_PATH, 'agy');
-    const shellExecutable = `${os.platform() === 'win32' ? '& ' : ''}${quoteShellArgument(executable)}`;
+    const agy = quoteCommandLine([resolveAntigravityExecutable()]);
     if (resumeSessionId) {
-      return { ...otherProgram(`${shellExecutable} --conversation "${resumeSessionId}"`), useAntigravityEnv: true };
+      return otherProgram(`${agy} --conversation "${resumeSessionId}"`);
     }
-    return { ...otherProgram(initialCommand || shellExecutable), useAntigravityEnv: !initialCommand };
+    return otherProgram(initialCommand || agy);
   }
 
   // Launching with the flag is what unlocks "bypass permissions" in the CLI's
@@ -703,7 +699,7 @@ export function handleShellConnection(
           return;
         }
 
-        const { command: shellCommand, claudeFollowsAppTheme, useAntigravityEnv } = buildShellCommand(
+        const { command: shellCommand, claudeFollowsAppTheme } = buildShellCommand(
           data,
           dependencies,
           resolvedProjectPath,
@@ -715,18 +711,16 @@ export function handleShellConnection(
           os.platform() === 'win32' ? ['-Command', shellCommand] : ['-c', shellCommand];
         const termCols = readNumber(data.cols, 80);
         const termRows = readNumber(data.rows, 24);
-
         const prioritizedPath = prioritizeUserNpmGlobalBin(process.env);
-        const shellEnv = useAntigravityEnv ? buildProviderCliEnv() : {
-          ...process.env, [prioritizedPath.key]: prioritizedPath.value,
-        };
+
         shellProcess = (dependencies.spawnPty ?? pty.spawn)(shell, shellArgs, {
           name: 'xterm-256color',
           cols: termCols,
           rows: termRows,
           cwd: resolvedProjectPath,
           env: {
-            ...shellEnv,
+            ...process.env,
+            [prioritizedPath.key]: prioritizedPath.value,
             TERM: 'xterm-256color',
             COLORTERM: 'truecolor',
             FORCE_COLOR: '3',

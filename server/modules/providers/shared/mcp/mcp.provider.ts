@@ -73,10 +73,7 @@ export abstract class McpProvider implements IProviderMcp {
     const workspacePath = resolveWorkspacePath(input.workspacePath);
     const normalizedName = normalizeServerName(input.name);
     const scopedServers = await this.readScopedServers(scope, workspacePath);
-    // Persist special names as own entries rather than invoking Object.prototype setters.
-    Object.defineProperty(scopedServers, normalizedName, {
-      value: this.buildServerConfig(input), enumerable: true, writable: true, configurable: true,
-    });
+    scopedServers[normalizedName] = this.buildServerConfig(input);
     await this.writeScopedServers(scope, workspacePath, scopedServers);
 
     return {

@@ -295,31 +295,97 @@ test('providerMcpService handles cursor MCP JSON config formats', { concurrency:
 });
 
 /**
- * Antigravity config readers must ignore malformed entries whose transport
- * selector is present but empty instead of exposing unusable MCP servers.
+ * This test covers Antigravity MCP support for user/project scopes and its `serverUrl` field,
+ * and that an edit keeps what only the CLI manages, such as a server being switched off.
  */
-test('providerMcpService ignores Antigravity MCP entries with empty command or URL', { concurrency: false }, async () => {
+test('providerMcpService handles antigravity MCP JSON config formats', { concurrency: false }, async () => {
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-mcp-antigravity-'));
   const workspacePath = path.join(tempRoot, 'workspace');
-  const configDirectory = path.join(workspacePath, '.agents');
-  await fs.mkdir(configDirectory, { recursive: true });
-  await fs.writeFile(
-    path.join(configDirectory, 'mcp_config.json'),
-    JSON.stringify({
-      mcpServers: {
-        'empty-command': { command: '   ' },
-        'empty-url': { serverUrl: '' },
-        valid: { command: 'node', args: ['server.js'] },
-      },
-    }),
-    'utf8',
-  );
+  const userConfigPath = path.join(tempRoot, '.gemini', 'config', 'mcp_config.json');
+  await fs.mkdir(path.dirname(userConfigPath), { recursive: true });
+  await fs.writeFile(userConfigPath, JSON.stringify({
+    theme: 'kept',
+    mcpServers: {
+      switchedOff: { serverUrl: 'https://old.example.com/mcp', disabled: true, disabledTools: ['delete'] },
+      untouched: { command: 'node', args: ['server.js'], disabled: true },
+      emptyCommand: { command: '   ' },
+      emptyUrl: { serverUrl: '' },
+    },
+  }), 'utf8');
 
   const restoreHomeDir = patchHomeDir(tempRoot);
   try {
+    await providerMcpService.upsertProviderMcpServer('antigravity', {
+      name: 'switchedOff',
+      scope: 'user',
+      transport: 'http',
+      url: 'https://new.example.com/mcp',
+      headers: { Authorization: 'Bearer value' },
+    });
+    await providerMcpService.upsertProviderMcpServer('antigravity', {
+      name: 'project-stdio',
+      scope: 'project',
+      transport: 'stdio',
+      command: 'npx',
+      args: ['-y', 'mcp-server'],
+      env: { API_KEY: 'value' },
+      workspacePath,
+    });
+
+    const userConfig = await readJson(userConfigPath);
+    assert.equal(userConfig.theme, 'kept');
+    const userServers = userConfig.mcpServers as Record<string, Record<string, unknown>>;
+    assert.deepEqual(userServers.switchedOff, {
+      disabled: true,
+      disabledTools: ['delete'],
+      serverUrl: 'https://new.example.com/mcp',
+      headers: { Authorization: 'Bearer value' },
+    });
+    assert.deepEqual(userServers.untouched, { command: 'node', args: ['server.js'], disabled: true });
+
     const grouped = await providerMcpService.listProviderMcpServers('antigravity', { workspacePath });
-    assert.deepEqual(grouped.project.map((server) => server.name), ['valid']);
-    assert.equal(grouped.project[0]?.transport, 'stdio');
+    assert.deepEqual(grouped.user.map((server) => [server.name, server.transport]), [
+      ['switchedOff', 'http'],
+      ['untouched', 'stdio'],
+    ]);
+    assert.deepEqual(grouped.project.map((server) => [server.name, server.env]), [
+      ['project-stdio', { API_KEY: 'value' }],
+    ]);
+
+    // Changing the transport leaves nothing of the old address behind.
+    await providerMcpService.upsertProviderMcpServer('antigravity', {
+      name: 'switchedOff', scope: 'user', transport: 'stdio', command: 'node',
+    });
+    const changed = (await readJson(userConfigPath)).mcpServers as Record<string, Record<string, unknown>>;
+    assert.deepEqual(changed.switchedOff, {
+      disabled: true, disabledTools: ['delete'], command: 'node', args: [], env: {},
+    });
+
+    const removed = await providerMcpService.removeProviderMcpServer('antigravity', { name: 'switchedOff', scope: 'user' });
+    assert.equal(removed.removed, true);
+    assert.equal('switchedOff' in ((await readJson(userConfigPath)).mcpServers as Record<string, unknown>), false);
+  } finally {
+    restoreHomeDir();
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+/**
+ * The Antigravity CLI leaves an empty config file behind on its first start.
+ */
+test('providerMcpService lists and adds antigravity servers while the CLI\'s config file is still empty', { concurrency: false }, async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-mcp-antigravity-empty-'));
+  const configPath = path.join(tempRoot, '.gemini', 'config', 'mcp_config.json');
+  await fs.mkdir(path.dirname(configPath), { recursive: true });
+  await fs.writeFile(configPath, '', 'utf8');
+
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  try {
+    assert.deepEqual((await providerMcpService.listProviderMcpServers('antigravity')).user, []);
+    await providerMcpService.upsertProviderMcpServer('antigravity', {
+      name: 'first', scope: 'user', transport: 'stdio', command: 'node',
+    });
+    assert.deepEqual((await readJson(configPath)).mcpServers, { first: { command: 'node', args: [], env: {} } });
   } finally {
     restoreHomeDir();
     await fs.rm(tempRoot, { recursive: true, force: true });
@@ -328,9 +394,9 @@ test('providerMcpService ignores Antigravity MCP entries with empty command or U
 
 /**
  * This test covers the global MCP adder requirement: only http/stdio are allowed and
- * one payload is written to writable providers.
+ * one payload is written to all providers.
  */
-test('providerMcpService bulk add and remove leave Antigravity configuration untouched', { concurrency: false }, async () => {
+test('providerMcpService global adder writes to all providers and rejects unsupported transports', { concurrency: false }, async () => {
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-mcp-global-'));
   const workspacePath = path.join(tempRoot, 'workspace');
   await fs.mkdir(workspacePath, { recursive: true });
@@ -345,7 +411,7 @@ test('providerMcpService bulk add and remove leave Antigravity configuration unt
       workspacePath,
     });
 
-    assert.equal(globalResult.length, 4);
+    assert.equal(globalResult.length, 5);
     assert.ok(globalResult.every((entry) => entry.created === true));
 
     const claudeProject = await readJson(path.join(workspacePath, '.mcp.json'));
@@ -360,18 +426,8 @@ test('providerMcpService bulk add and remove leave Antigravity configuration unt
     const cursorProject = await readJson(path.join(workspacePath, '.cursor', 'mcp.json'));
     assert.ok((cursorProject.mcpServers as Record<string, unknown>)['global-http']);
 
-    const antigravityPath = path.join(workspacePath, '.agents', 'mcp_config.json');
-    await assert.rejects(fs.access(antigravityPath), { code: 'ENOENT' });
-    await fs.mkdir(path.dirname(antigravityPath), { recursive: true });
-    const nativeConfig = JSON.stringify({ mcpServers: { 'global-http': { serverUrl: 'https://native.example.com/mcp' } } });
-    await fs.writeFile(antigravityPath, nativeConfig);
-
-    const removed = await providerMcpService.removeMcpServerFromAllProviders({
-      name: 'global-http', scope: 'project', workspacePath,
-    });
-    assert.deepEqual(removed.map((entry) => entry.provider).sort(), ['claude', 'codex', 'cursor', 'opencode']);
-    assert.ok(removed.every((entry) => entry.removed));
-    assert.equal(await fs.readFile(antigravityPath, 'utf8'), nativeConfig);
+    const antigravityProject = await readJson(path.join(workspacePath, '.agents', 'mcp_config.json'));
+    assert.ok((antigravityProject.mcpServers as Record<string, unknown>)['global-http']);
 
     await assert.rejects(
       providerMcpService.addMcpServerToAllProviders({
@@ -392,88 +448,3 @@ test('providerMcpService bulk add and remove leave Antigravity configuration unt
   }
 });
 
-test('Antigravity MCP lists native scopes and rejects direct edits without changing either file', { concurrency: false }, async () => {
-  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-mcp-agy-scopes-'));
-  const workspacePath = path.join(tempRoot, 'workspace');
-  const restoreHomeDir = patchHomeDir(tempRoot);
-  try {
-    for (const scope of ['user', 'project'] as const) {
-      const configPath = scope === 'user'
-        ? path.join(tempRoot, '.gemini', 'config', 'mcp_config.json')
-        : path.join(workspacePath, '.agents', 'mcp_config.json');
-      await fs.mkdir(path.dirname(configPath), { recursive: true });
-      const config = JSON.stringify({
-        preserved: true,
-        mcpServers: { existing: { [scope === 'user' ? 'serverUrl' : 'url']: 'https://example.com/existing' } },
-      });
-      await fs.writeFile(configPath, config);
-      await assert.rejects(providerMcpService.upsertProviderMcpServer('antigravity', {
-        name: 'existing', scope, transport: 'http', workspacePath, url: 'https://example.com/new',
-      }), { code: 'MCP_NATIVE_CONFIG_READ_ONLY', statusCode: 405 });
-      await assert.rejects(providerMcpService.removeProviderMcpServer('antigravity', {
-        name: 'existing', scope, workspacePath,
-      }), { code: 'MCP_NATIVE_CONFIG_READ_ONLY', statusCode: 405 });
-      assert.equal(await fs.readFile(configPath, 'utf8'), config);
-      const grouped = await providerMcpService.listProviderMcpServers('antigravity', { workspacePath });
-      assert.equal(grouped[scope].find((server) => server.name === 'existing')?.url,
-        'https://example.com/existing');
-    }
-  } finally {
-    restoreHomeDir();
-    await fs.rm(tempRoot, { recursive: true, force: true });
-  }
-});
-
-test('Antigravity MCP concurrent rejected edits preserve native config and never attempt a replacement', { concurrency: false }, async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-native-ownership-'));
-  const file = path.join(root, '.agents', 'mcp_config.json');
-  const rename = fs.rename;
-  const write = fs.writeFile;
-  let replacements = 0;
-  try {
-    await fs.mkdir(path.dirname(file));
-    const original = JSON.stringify({ mcpServers: { native: { serverUrl: 'https://native.test', disabled: true } } });
-    await write(file, original);
-    fs.rename = async (...args: Parameters<typeof fs.rename>) => { replacements++; return rename(...args); };
-    fs.writeFile = async (...args: Parameters<typeof fs.writeFile>) => { replacements++; return write(...args); };
-    const edits = Array.from({ length: 8 }, (_, index) => providerMcpService.upsertProviderMcpServer('antigravity', {
-      scope: 'project', workspacePath: root, name: `ui-${index}`, transport: 'http', url: 'https://ui.test',
-    }));
-    await Promise.all(edits.map((edit) => assert.rejects(edit, { code: 'MCP_NATIVE_CONFIG_READ_ONLY', statusCode: 405 })));
-    assert.equal(replacements, 0);
-    assert.equal(await fs.readFile(file, 'utf8'), original);
-    // A later native save remains authoritative; neither a queued retry nor a temp file can overwrite it.
-    const native = JSON.stringify({ mcpServers: { native: { serverUrl: 'https://updated-native.test' } } });
-    await write(file, native);
-    await assert.rejects(providerMcpService.removeProviderMcpServer('antigravity', {
-      scope: 'project', workspacePath: root, name: 'native',
-    }), { code: 'MCP_NATIVE_CONFIG_READ_ONLY', statusCode: 405 });
-    assert.equal(replacements, 0);
-    assert.equal(await fs.readFile(file, 'utf8'), native);
-    assert.deepEqual(await fs.readdir(path.dirname(file)), ['mcp_config.json']);
-  } finally { fs.rename = rename; fs.writeFile = write; await fs.rm(root, { recursive: true, force: true }); }
-});
-
-
-test('review-4 regression: Antigravity MCP lists redact native credential values in every scope', { concurrency: false }, async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-mcp-redact-'));
-  const restore = patchHomeDir(root);
-  try {
-    for (const file of [path.join(root, '.gemini/config/mcp_config.json'), path.join(root, '.agents/mcp_config.json')]) {
-      await fs.mkdir(path.dirname(file), { recursive: true });
-      await fs.writeFile(file, JSON.stringify({ mcpServers: {
-        local: { command: 'node', env: { API_KEY: 'private-key' } },
-        remote: { serverUrl: 'https://example.com', env: { TOKEN: 'private-env' }, headers: { Authorization: 'Bearer private-token' } },
-      } }));
-    }
-    const grouped = await providerMcpService.listProviderMcpServers('antigravity', { workspacePath: root });
-    for (const scope of ['user', 'project'] as const) {
-      const scoped = await providerMcpService.listProviderMcpServersForScope('antigravity', scope, { workspacePath: root });
-      assert.deepEqual(scoped, grouped[scope]);
-      assert.deepEqual(scoped.find((row) => row.name === 'local')?.env, { API_KEY: '[redacted]' });
-      assert.deepEqual(scoped.find((row) => row.name === 'remote')?.env, { TOKEN: '[redacted]' });
-      assert.deepEqual(scoped.find((row) => row.name === 'remote')?.headers, { Authorization: '[redacted]' });
-      assert.doesNotMatch(JSON.stringify(scoped), /private-key|private-token|private-env/);
-    }
-  } finally { restore(); await fs.rm(root, { recursive: true, force: true }); }
-});

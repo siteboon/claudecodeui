@@ -705,9 +705,6 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     resolveProjectSelection,
     resolveSessionModel,
     resolveResumeModel,
-    // The runtime dispatcher uses this without probing a provider catalog.
-    readRecordedEffort: (sessionId: string | undefined) =>
-      sessionId ? readRecordedSessionSelection(sessionId)?.effort ?? undefined : undefined,
   };
 };
 

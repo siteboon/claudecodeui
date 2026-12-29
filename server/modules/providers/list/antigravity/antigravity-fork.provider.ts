@@ -6,7 +6,16 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 
 import type { IProviderFork } from '@/shared/index.js';
-import { AppError, readProtobufFields } from '@/shared/index.js';
+import {
+  AppError,
+  getAntigravityDataDir,
+  getAntigravityTranscriptPath,
+  readPackedProtobufVarints,
+  readProtobufFields,
+} from '@/shared/index.js';
+
+/** A fork request, and for a side question the signal that dismisses it while the copy is still being made. */
+type AntigravityForkInput = Parameters<IProviderFork['forkSession']>[0] & { signal?: AbortSignal };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NATIVE_TABLES = ['steps', 'gen_metadata', 'executor_metadata', 'parent_references', 'battle_mode_infos'];
@@ -15,30 +24,23 @@ function invalidSource(message: string): AppError {
   return new AppError(message, { code: 'FORK_SOURCE_INVALID', statusCode: 409 });
 }
 
-/** Packed protobuf uint32 lists are used for generator step references. */
+/** Runs a protobuf reader; a record it cannot read means this storage cannot be forked, not that CloudCLI failed. */
+function readNative<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    throw error instanceof AppError ? error : invalidSource('Unsupported Antigravity storage format.');
+  }
+}
+
+/** The steps a cached generation belongs to: field 2, one integer or a packed list. */
 function referencedSteps(payload: Buffer): number[] {
   const values = readProtobufFields(payload, (field, wire) => {
     if (field === 2 && wire !== 0 && wire !== 2) throw invalidSource('Invalid Antigravity generation reference wire type.');
   }).get(2) ?? [];
-  const indices: number[] = [];
-  for (const value of values) {
-    if (typeof value === 'bigint') indices.push(Number(value));
-    else {
-      let number = 0;
-      let shift = 0;
-      for (const byte of value) {
-        number += (byte & 127) * 2 ** shift;
-        if (shift > 28 || number > 0xffffffff) throw invalidSource('Invalid Antigravity generation reference.');
-        if (byte & 128) shift += 7;
-        else { indices.push(number); number = 0; shift = 0; }
-      }
-      if (shift) throw invalidSource('Incomplete Antigravity generation reference.');
-    }
-  }
-  if (indices.some((index) => !Number.isSafeInteger(index) || index < 0)) {
-    throw invalidSource('Unsupported Antigravity generation references.');
-  }
-  return indices;
+  return values
+    .flatMap((value) => typeof value === 'bigint' ? [value] : readPackedProtobufVarints(value))
+    .map(Number);
 }
 
 /** Cache ordinals are independent of step ordinals: filter by their payload references. */
@@ -54,11 +56,12 @@ function truncateNativeSnapshot(db: Database.Database, lastStep: number): void {
   for (const table of ['gen_metadata', 'executor_metadata']) {
     for (const row of db.prepare(`SELECT idx, data FROM ${table}`).all() as { idx: number; data: unknown }[]) {
       if (!Buffer.isBuffer(row.data)) throw invalidSource('Unsupported Antigravity cache format.');
-      const executorReference = table === 'executor_metadata' ? readProtobufFields(row.data).get(3)?.[0] : undefined;
+      const data = row.data;
+      const executorReference = table === 'executor_metadata' ? readNative(() => readProtobufFields(data)).get(3)?.[0] : undefined;
       if (executorReference !== undefined && typeof executorReference !== 'bigint') {
         throw invalidSource('Invalid Antigravity executor reference type.');
       }
-      const steps = table === 'gen_metadata' ? referencedSteps(row.data) : [Number(executorReference ?? 0n)];
+      const steps = table === 'gen_metadata' ? readNative(() => referencedSteps(data)) : [Number(executorReference ?? 0n)];
       if (steps.some((index) => !Number.isSafeInteger(index) || index < 0)) throw invalidSource('Invalid Antigravity cache reference.');
       if (steps.some((index) => !nativeSteps.has(index))) throw invalidSource('Antigravity cache references a missing step.');
       // Failed or abandoned generations can have no output step references.
@@ -73,50 +76,19 @@ function truncateNativeSnapshot(db: Database.Database, lastStep: number): void {
 /** Rewrites only CortexTrajectoryMetadata.root_conversation_id (field 6); other opaque fields retain their exact bytes. */
 function reidentifyMetadata(payload: Buffer, sourceId: string, forkId: string): Buffer {
   const result = Buffer.from(payload);
-  let offset = 0;
-  let replaced = false;
-  const varint = (opaque = false): number => {
-    let value = 0n;
-    for (let shift = 0n; shift < 70n && offset < payload.length; shift += 7n) {
-      const byte = payload[offset++];
-      value |= BigInt(byte & 127) << shift;
-      if (!(byte & 128)) {
-        if (value > 0xffffffffffffffffn) throw invalidSource('Unsupported Antigravity metadata.');
-        if (opaque) return 0; // Valid uint64 payloads retain their original bytes.
-        if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw invalidSource('Unsupported Antigravity metadata.');
-        return Number(value);
-      }
-    }
-    throw invalidSource('Incomplete Antigravity metadata.');
-  };
-  while (offset < payload.length) {
-    const key = varint();
-    const wire = key % 8;
-    if (key < 8) throw invalidSource('Unsupported Antigravity metadata.');
-    if (wire === 0) varint(true);
-    else if (wire === 1 || wire === 5) offset += wire === 1 ? 8 : 4;
-    else if (wire === 2) {
-      const length = varint();
-      if (length > payload.length - offset) throw invalidSource('Incomplete Antigravity metadata.');
-      if (Math.floor(key / 8) === 6) {
-        if (replaced || payload.subarray(offset, offset + length).toString() !== sourceId) {
-          throw invalidSource('Antigravity metadata does not match the source conversation.');
-        }
-        result.write(forkId, offset, length, 'utf8');
-        replaced = true;
-      }
-      offset += length;
-    } else throw invalidSource('Unsupported Antigravity metadata.');
-    if (offset > payload.length) throw invalidSource('Incomplete Antigravity metadata.');
+  const [conversationId, ...repeated] = readNative(() => readProtobufFields(result)).get(6) ?? [];
+  if (repeated.length > 0 || !Buffer.isBuffer(conversationId) || conversationId.toString() !== sourceId) {
+    throw invalidSource('Antigravity metadata does not match the source conversation.');
   }
-  if (!replaced) throw invalidSource('Antigravity metadata has no conversation identity.');
+  // A view into `result`; both ids are UUIDs, so the length stays the same.
+  conversationId.write(forkId);
   return result;
 }
 
 /** Providers uses native SQLite snapshots because AGY exposes fork only in its interactive TUI. */
 export class AntigravityForkProvider implements IProviderFork {
   /** AGY side questions use an online snapshot even while the source is busy. */
-  async forkSideQuestion(input: Parameters<IProviderFork['forkSession']>[0]): Promise<{
+  async forkSideQuestion(input: AntigravityForkInput): Promise<{
     providerSessionId: string; jsonlPath: string; workingDirectory: string; agentName: string; dispose(): Promise<void>;
   }> {
     input.signal?.throwIfAborted();
@@ -155,18 +127,18 @@ export class AntigravityForkProvider implements IProviderFork {
     }
   }
 
-  async forkSession(input: Parameters<IProviderFork['forkSession']>[0]): Promise<{
+  async forkSession(input: AntigravityForkInput): Promise<{
     providerSessionId: string; jsonlPath: string; dispose(): Promise<void>;
   }> {
     return this.snapshot(input, false);
   }
 
-  private async snapshot(input: Parameters<IProviderFork['forkSession']>[0], ephemeral: boolean) {
+  private async snapshot(input: AntigravityForkInput, ephemeral: boolean) {
     input.signal?.throwIfAborted();
     if (!UUID.test(input.providerSessionId)) throw invalidSource('Invalid Antigravity conversation id.');
-    const root = path.join(os.homedir(), '.gemini', 'antigravity-cli');
+    const root = getAntigravityDataDir();
     const sourceBrain = path.join(root, 'brain', input.providerSessionId);
-    const sourceTranscript = path.join(sourceBrain, '.system_generated', 'logs', 'transcript.jsonl');
+    const sourceTranscript = getAntigravityTranscriptPath(input.providerSessionId);
     if (await realpath(input.jsonlPath) !== await realpath(sourceTranscript)) {
       throw invalidSource('Antigravity transcript does not belong to the source conversation.');
     }
@@ -208,7 +180,7 @@ export class AntigravityForkProvider implements IProviderFork {
     const forkId = randomUUID();
     const forkDbPath = path.join(root, 'conversations', `${forkId}.db`);
     const forkBrain = path.join(root, 'brain', forkId);
-    const jsonlPath = path.join(forkBrain, '.system_generated', 'logs', 'transcript.jsonl');
+    const jsonlPath = getAntigravityTranscriptPath(forkId);
     let ownsDatabase = false;
     let ownsBrain = false;
     const dispose = async () => {

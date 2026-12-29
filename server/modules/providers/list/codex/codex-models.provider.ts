@@ -9,7 +9,6 @@ import { CodexProviderAuth } from '@/modules/providers/list/codex/codex-auth.pro
 import { createCodexProcessEnv, resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import { bedrockModelsService } from '@/modules/providers/services/bedrock-models.service.js';
 import {
-  addListedModelOptions,
   CliModelListing,
   isListedModelId,
   type CliModelListingStore,
@@ -28,152 +27,48 @@ import {
   readOptionalString,
 } from '@/shared/utils.js';
 
-/** Curated Codex catalog shipped as immutable CloudCLI defaults. */
+/** One row of the fallback catalog below, with the effort levels given weakest first. */
+const codexFallbackModel = (
+  value: string,
+  label: string,
+  description: string,
+  defaultEffort: string,
+  effortLevels: string[],
+): ProviderModelOption => ({
+  value,
+  label,
+  description,
+  effort: { default: defaultEffort, values: effortLevels.map((level) => ({ value: level })) },
+});
+
+/**
+ * The Codex catalog served only while the Codex CLI cannot list its models
+ * (see CodexProviderModels.readCatalog). Whenever it can, the picker shows the
+ * CLI's own list instead: the models this install's account is offered, with
+ * the CLI's names, descriptions and effort levels.
+ *
+ * It is a copy of the list the bundled `@openai/codex` CLI ships
+ * (`codex debug models --bundled`, the models it shows in its picker), in the
+ * CLI's picker order, taken at 0.180.0. Update it with the bundled CLI:
+ * codex-models.test.ts fails when the two differ.
+ */
 export const CODEX_PREDEFINED_MODELS: ProviderModelsDefinition = {
-  // Chats run the bundled `@openai/codex` CLI (or the user's own Codex when it
-  // is newer), which takes model metadata from its own bundled catalog
-  // (`codex debug models --bundled`), from a slug-prefix match against that
-  // catalog, or (signed in to ChatGPT) from OpenAI's remote catalog; anything
-  // else runs on fallback metadata. So every entry must be one of the bundled
-  // catalog's exact slugs, which codex-models.test.ts checks.
   OPTIONS: [
-    {
-      value: 'gpt-6-astra',
-      label: 'GPT-6 Astra',
-      description: 'Our most capable model for complex, demanding work.',
-      effort: {
-        default: 'low',
-        values: [
-          { value: 'low' },
-          { value: 'medium' },
-          { value: 'high' },
-          { value: 'xhigh' },
-          { value: 'max' },
-          { value: 'ultra' },
-        ],
-      },
-    },
-    {
-      value: 'gpt-6.1-sol',
-      label: 'GPT-6.1 Sol',
-      description: 'Latest workhorse model for coding and everyday work.',
-      effort: {
-        default: 'low',
-        values: [
-          { value: 'low' },
-          { value: 'medium' },
-          { value: 'high' },
-          { value: 'xhigh' },
-          { value: 'max' },
-          { value: 'ultra' },
-        ],
-      },
-    },
-    {
-      value: 'gpt-6.1-terra',
-      label: 'GPT-6.1 Terra',
-      description: 'Balanced agentic coding model for everyday work.',
-      effort: {
-        default: 'low',
-        values: [
-          { value: 'low' },
-          { value: 'medium' },
-          { value: 'high' },
-          { value: 'xhigh' },
-          { value: 'max' },
-          { value: 'ultra' },
-        ],
-      },
-    },
-    {
-      value: 'gpt-6-sol',
-      label: 'GPT-6 Sol',
-      description: 'Workhorse model for coding and everyday work.',
-      effort: {
-        default: 'medium',
-        values: [
-          { value: 'low' },
-          { value: 'medium' },
-          { value: 'high' },
-          { value: 'xhigh' },
-          { value: 'max' },
-          { value: 'ultra' },
-        ],
-      },
-    },
-    {
-      value: 'gpt-6-luna',
-      label: 'GPT-6 Luna',
-      description: 'Fast and affordable model for easier tasks.',
-      effort: {
-        default: 'medium',
-        values: [
-          { value: 'low' },
-          { value: 'medium' },
-          { value: 'high' },
-          { value: 'xhigh' },
-          { value: 'max' },
-        ],
-      },
-    },
-    {
-      value: 'gpt-5.6-sol',
-      label: 'GPT-5.6 Sol',
-      description: 'Latest frontier agentic coding model.',
-      effort: {
-        default: 'low',
-        values: [
-          { value: 'low' },
-          { value: 'medium' },
-          { value: 'high' },
-          { value: 'xhigh' },
-          { value: 'max' },
-          { value: 'ultra' },
-        ],
-      },
-    },
-    {
-      value: 'gpt-5.6-terra',
-      label: 'GPT-5.6 Terra',
-      description: 'Balanced agentic coding model for everyday work.',
-      effort: {
-        default: 'medium',
-        values: [
-          { value: 'low' },
-          { value: 'medium' },
-          { value: 'high' },
-          { value: 'xhigh' },
-          { value: 'max' },
-          { value: 'ultra' },
-        ],
-      },
-    },
-    {
-      value: 'gpt-5.6-luna',
-      label: 'GPT-5.6 Luna',
-      description: 'Fast and affordable agentic coding model.',
-      effort: {
-        default: 'medium',
-        values: [
-          { value: 'low' },
-          { value: 'medium' },
-          { value: 'high' },
-          { value: 'xhigh' },
-          { value: 'max' },
-        ],
-      },
-    },
-    {
-      value: 'gpt-5.5',
-      label: 'GPT-5.5',
-      description: 'Frontier model for complex coding, research, and real-world work.',
-      effort: {
-        default: 'medium',
-        values: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }],
-      },
-    },
+    codexFallbackModel('gpt-6.3-astra', 'GPT-6.3 Astra', 'Our most capable and intuitive model.', 'low', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']),
+    codexFallbackModel('gpt-6.2-sol', 'GPT-6.2 Sol', 'Fast, go-to model for coding and everyday work.', 'low', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']),
+    codexFallbackModel('gpt-6.2-astra', 'GPT-6.2 Astra', 'Previous generation model for complex coding and professional work.', 'low', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']),
+    codexFallbackModel('gpt-6.1-terra', 'GPT-6.1 Terra', 'Efficient model that excels at visual understanding and computer use.', 'low', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']),
+    codexFallbackModel('gpt-6.1-sol', 'GPT-6.1 Sol', 'Previous generation model for coding and everyday work.', 'low', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']),
+    codexFallbackModel('gpt-6-astra', 'GPT-6 Astra', 'Previous generation model for complex coding and professional work.', 'low', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']),
+    codexFallbackModel('gpt-6-sol', 'GPT-6 Sol', 'Legacy model for coding and everyday work.', 'medium', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']),
+    codexFallbackModel('gpt-6-luna', 'GPT-6 Luna', 'Fast and affordable model for easier tasks.', 'medium', ['low', 'medium', 'high', 'xhigh', 'max']),
+    codexFallbackModel('gpt-5.6-sol', 'GPT-5.6 Sol', 'Legacy model for coding and everyday work.', 'low', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']),
+    codexFallbackModel('gpt-5.6-terra', 'GPT-5.6 Terra', 'Legacy balanced model for agentic coding.', 'medium', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']),
+    codexFallbackModel('gpt-5.6-luna', 'GPT-5.6 Luna', 'Legacy fast model for simpler tasks.', 'medium', ['low', 'medium', 'high', 'xhigh', 'max']),
+    codexFallbackModel('gpt-5.5', 'GPT-5.5', 'Legacy coding model.', 'medium', ['low', 'medium', 'high', 'xhigh']),
   ],
-  DEFAULT: 'gpt-5.6-sol',
+  // The first model, as in a listed catalog: the one Codex itself starts on.
+  DEFAULT: 'gpt-6.3-astra',
 };
 
 const CODEX_CONFIG_PATH = path.join(os.homedir(), '.codex', 'config.toml');
@@ -241,13 +136,19 @@ const readCodexEffort = (model: Record<string, unknown> | null): ProviderModelOp
 };
 
 /**
+ * `GPT-6.3-Astra` as the picker writes it: `GPT-6.3 Astra`. The CLI's
+ * display names join the version and the name with a hyphen, except where they
+ * do not (`GPT-6.1 Terra`).
+ */
+const formatCodexDisplayName = (name: string): string => name.replace(/^(GPT-\d+(?:\.\d+)*)-(?=[A-Za-z])/, '$1 ');
+
+/**
  * Maps the Codex CLI's catalog to model options, keeping the models Bedrock
  * reports as available. `availableIds` is null when Bedrock could not be
  * asked, and every model the CLI lists is then kept.
  *
- * Label and description come from the built-in catalog's row of the same
- * model, where it has one. The label of an inference profile names its
- * geography. The effort levels are the CLI's own.
+ * Label, description and effort levels are the CLI's own. The label of an
+ * inference profile names its geography.
  */
 const buildCodexBedrockModelOptions = (
   cliCatalog: unknown,
@@ -262,13 +163,10 @@ const buildCodexBedrockModelOptions = (
       continue;
     }
 
-    // `openai.gpt-6-sol` and `us.openai.gpt-6-sol` are both the built-in `gpt-6-sol`.
-    const vendorIndex = id.indexOf('openai.');
-    const builtInId = vendorIndex === -1 ? id : id.slice(vendorIndex + 'openai.'.length);
-    const builtIn = CODEX_PREDEFINED_MODELS.OPTIONS.find((option) => option.value === builtInId);
-    const label = builtIn?.label ?? readOptionalString(model?.display_name) ?? id;
+    const displayName = readOptionalString(model?.display_name);
+    const label = displayName ? formatCodexDisplayName(displayName) : id;
     const geography = formatBedrockGeography(id, 'openai');
-    const description = builtIn?.description ?? readOptionalString(model?.description);
+    const description = readOptionalString(model?.description);
     const effort = readCodexEffort(model);
     options.push({
       value: id,
@@ -281,57 +179,70 @@ const buildCodexBedrockModelOptions = (
 };
 
 /**
- * `GPT-6.3-Astra` as the built-in rows write it: `GPT-6.3 Astra`. The CLI's
- * display names join the version and the name with a hyphen, except where they
- * do not (`GPT-6.1 Terra`).
- */
-const formatCodexDisplayName = (name: string): string => name.replace(/^(GPT-\d+(?:\.\d+)*)-(?=[A-Za-z])/, '$1 ');
-
-/**
- * The models the Codex CLI lists for its picker (`visibility: list`), in its
- * own order, as rows. Labels, descriptions and effort levels, with the effort
- * default, are the CLI's. Throws on a catalog without a model list, so it counts
- * as a failed listing and does not replace the last good one.
+ * The models the Codex CLI lists for its picker (`visibility: list`) as rows,
+ * in the order its picker shows them: by `priority`, lowest first. Labels,
+ * descriptions and effort levels, with the effort default, are the CLI's.
+ * Throws on a catalog without a model list, so it counts as a failed listing
+ * and does not replace the last good one.
  */
 const buildCodexListedModelOptions = (cliCatalog: unknown): ProviderModelOption[] => {
   const models: unknown = readObjectRecord(cliCatalog)?.models;
   if (!Array.isArray(models)) {
     throw new Error('The Codex CLI printed a catalog without a model list.');
   }
-  const options: ProviderModelOption[] = [];
+  const rows: Array<{ option: ProviderModelOption; priority: number }> = [];
+  const seen = new Set<string>();
   for (const entry of models) {
     const model = readObjectRecord(entry);
     const id = readOptionalString(model?.slug);
-    if (!isListedModelId(id) || model?.visibility !== 'list') {
+    if (!isListedModelId(id) || model?.visibility !== 'list' || seen.has(id)) {
       continue;
     }
+    seen.add(id);
 
     const displayName = readOptionalString(model?.display_name);
     const description = readOptionalString(model?.description);
     const effort = readCodexEffort(model);
-    options.push({
-      value: id,
-      fromCli: true,
-      label: displayName ? formatCodexDisplayName(displayName) : id,
-      ...(description ? { description } : {}),
-      ...(effort ? { effort } : {}),
+    rows.push({
+      option: {
+        value: id,
+        fromCli: true,
+        label: displayName ? formatCodexDisplayName(displayName) : id,
+        ...(description ? { description } : {}),
+        ...(effort ? { effort } : {}),
+      },
+      // A model without a priority keeps its place after the ones that have one.
+      priority: typeof model?.priority === 'number' ? model.priority : Number.POSITIVE_INFINITY,
     });
   }
-  return options;
+  // Stable, so models of one priority stay in the order the CLI printed them.
+  return rows
+    .sort((left, right) => (left.priority === right.priority ? 0 : left.priority - right.priority))
+    .map((row) => row.option);
 };
 
 /**
- * The built-in catalog plus the models the CLI lists that it lacks, each placed
- * where the CLI lists it: in front of the next built-in model that follows it
- * there. With nothing to add it is the built-in catalog itself.
+ * The catalog for a CLI listing. The listed models are the catalog: the
+ * built-in rows are not mixed in, because the list follows the account, and a
+ * built-in model the account lacks fails on its first message.
+ *
+ * The default is the `model` of ~/.codex/config.toml when the CLI lists it,
+ * else the first listed model. Both are what the Codex CLI itself starts on.
+ *
+ * Without a listing, or with one that names no model, the built-in catalog
+ * stands in.
  */
-const withCodexListedModels = (listed: ProviderModelOption[] | null): ProviderModelsDefinition => {
-  const options = listed
-    ? addListedModelOptions(CODEX_PREDEFINED_MODELS.OPTIONS, listed)
-    : CODEX_PREDEFINED_MODELS.OPTIONS;
-  return options === CODEX_PREDEFINED_MODELS.OPTIONS
-    ? CODEX_PREDEFINED_MODELS
-    : { ...CODEX_PREDEFINED_MODELS, OPTIONS: options };
+const buildCodexListedCatalog = (
+  listed: ProviderModelOption[] | null,
+  configuredModel: string | undefined,
+): ProviderModelsDefinition => {
+  if (!listed || listed.length === 0) {
+    return CODEX_PREDEFINED_MODELS;
+  }
+  return {
+    OPTIONS: listed,
+    DEFAULT: listed.find((option) => option.value === configuredModel)?.value ?? listed[0].value,
+  };
 };
 
 /** The neighbours this adapter reads its models through, replaceable in tests. */
@@ -354,7 +265,7 @@ const readCodexConfiguredModel = async (): Promise<string | undefined> => {
   }
 };
 
-/** Provider registry model adapter for Codex predefined models and active config. */
+/** Provider registry model adapter for the Codex CLI's listed models and active config. */
 export class CodexProviderModels implements IProviderModels {
   private readonly readBedrockTarget: () => Promise<BedrockTarget | null>;
   private readonly loadBedrockCatalog: typeof bedrockModelsService.loadCatalog;
@@ -384,18 +295,17 @@ export class CodexProviderModels implements IProviderModels {
   }
 
   /**
-   * The built-in catalog plus the models the CLI lists that it lacks, or while
-   * config.toml selects a Bedrock model provider the models the CLI lists for
-   * that provider and Bedrock reports as available. The built-in ids are
-   * OpenAI's own and Bedrock takes none of them. They stand in only when the
-   * CLI cannot list its models at all.
+   * The models the CLI lists for this install's account, or while config.toml
+   * selects a Bedrock model provider the models the CLI lists for that provider
+   * and Bedrock reports as available. The built-in catalog stands in only until
+   * a listing has succeeded. Its ids are OpenAI's own and Bedrock takes none of
+   * them.
    */
   private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
     const target = await this.readBedrockTarget();
     if (!target) {
-      return withCodexListedModels(
-        await (refresh ? this.cliModels.refresh() : this.cliModels.read()),
-      );
+      const listed = await (refresh ? this.cliModels.refresh() : this.cliModels.read());
+      return buildCodexListedCatalog(listed, listed ? await this.readConfiguredModel() : undefined);
     }
 
     const { options, source } = await this.loadBedrockCatalog({

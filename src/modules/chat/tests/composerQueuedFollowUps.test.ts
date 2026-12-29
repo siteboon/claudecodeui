@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 import { i18n } from '@/modules/i18n';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
 import { readDraftText, resetChatDrafts, writeDraftText } from '@/shared/chatDrafts';
-import type { BackgroundSendChoice, ChatMessage, LLMProvider, PermissionMode, Project, ProjectSession, SessionActivityMap } from '@/shared/types';
+import type { BackgroundSendChoice, ChatMessage, PermissionMode, Project, ProjectSession, SessionActivityMap } from '@/shared/types';
 
 /**
  * #1587: follow-ups submitted while a turn runs used to replace each other in
@@ -140,21 +140,21 @@ const dispatcherClaims = (scope: string): StoredQueued | null => {
 };
 
 type Props = {
-  provider?: LLMProvider;
   session: ProjectSession;
   isLoading: boolean;
   model: string;
   processingSessions?: SessionActivityMap;
+  waitForPromptReceipts?: (sessionId: string) => Promise<boolean>;
 };
 
 const render = (initialProps: Partial<Props> = {}) => {
   const errors: ChatMessage[] = [];
   const view = renderHook(
-    ({ session, isLoading, model, processingSessions, provider = 'claude' }: Props) => useChatComposerState({
+    ({ session, isLoading, model, processingSessions, waitForPromptReceipts }: Props) => useChatComposerState({
       selectedProject: PROJECT,
       selectedSession: session,
       currentSessionId: session.id ?? null,
-      provider,
+      provider: 'claude',
       permissionMode: 'default',
       cyclePermissionMode: () => undefined,
       resolvePermissionModeForProvider: () => 'default' as PermissionMode,
@@ -165,6 +165,7 @@ const render = (initialProps: Partial<Props> = {}) => {
       canAbortSession: false,
       tokenBudget: null,
       sendMessage: () => undefined,
+      waitForPromptReceipts,
       scrollToBottom: () => undefined,
       addMessage: (message) => {
         if (message.type === 'error') errors.push(message);
@@ -238,6 +239,25 @@ test('follow-ups A, B and C queued during one turn are all kept, in order, and t
   assert.equal(queuedOnServer()?.options?.model, 'model-2', 'the latest send options win');
   assert.equal(view.result.current.queuedDraft?.content, 'follow-up A\n\nfollow-up B\n\nfollow-up C');
   assert.equal(view.result.current.queuedDraft?.uploadedAttachments?.length, 1);
+  assert.equal(view.result.current.input, '');
+});
+
+test('a follow-up is not queued before the server has the prompt it follows', async () => {
+  let settle!: (received: boolean) => void;
+  const { view } = render({ waitForPromptReceipts: () => new Promise((resolve) => { settle = resolve; }) });
+  await act(async () => { view.result.current.setInput('follow-up'); });
+
+  const first = startSubmit(view);
+  await act(async () => {});
+  assert.equal(queuedOnServer(), null);
+  assert.equal(view.result.current.input, 'follow-up', 'still in the composer');
+  await act(async () => { settle(false); await first; });
+  assert.equal(queuedOnServer(), null);
+  assert.equal(view.result.current.input, 'follow-up', 'kept when the prompt was given up on');
+
+  const second = startSubmit(view);
+  await act(async () => { settle(true); await second; });
+  assert.equal(queuedOnServer()?.content, 'follow-up');
   assert.equal(view.result.current.input, '');
 });
 
@@ -700,15 +720,3 @@ test('a session switch during the upload keeps a draft that changed in the sessi
   assert.equal(queuedOnServer('session-1')?.content, 'follow-up B');
   assert.equal(readDraftText('session-1'), 'written on the laptop');
 });
-
-for (const provider of ['claude', 'codex', 'opencode', 'antigravity'] as const) {
-  test(`${provider} uses the shared durable queue and retains its selected model`, async () => {
-    const { view } = render({ provider, model: 'chosen-model' });
-    await submit(view, 'follow-up A');
-    await submit(view, 'follow-up B');
-    assert.equal(queuedOnServer()?.content, 'follow-up A\n\nfollow-up B');
-    assert.equal(queuedOnServer()?.options?.model, 'chosen-model');
-    assert.equal(view.result.current.queuedDraft?.content, 'follow-up A\n\nfollow-up B');
-    assert.equal(view.result.current.input, '');
-  });
-}

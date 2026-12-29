@@ -209,26 +209,29 @@ const rejectsWithAppError = async (promise: Promise<unknown>, code: string, stat
 
 // ----------------- installed version in the auth status ------------
 
-test('Antigravity reports its configured CLI version without claiming it is bundled or running an updater', async (context) => {
-  context.mock.method(spawn, 'sync', () => { throw new Error('status must not block the server event loop'); });
+test('Antigravity reports and updates the CLI that chats run, through its own updater', async () => {
   await withIsolatedCliEnv(async (binDir) => {
     const agy = await createFakeCli(binDir, 'agy');
     await agy.set('version', '1.2.3\n');
-    const before = process.env.AGY_CLI_PATH;
+    await agy.set('update-new-version', '1.3.0\n');
+    const previousCliPath = process.env.AGY_CLI_PATH;
+    process.env.AGY_CLI_PATH = path.join(binDir, process.platform === 'win32' ? 'agy.cmd' : 'agy');
     try {
-      process.env.AGY_CLI_PATH = path.join(binDir, process.platform === 'win32' ? 'agy.cmd' : 'agy');
       const service = createService({
         resolveProvider: () => ({ id: 'antigravity', auth: new AntigravityProviderAuth() }) as never,
       });
       const status = await service.getCliStatus('antigravity');
       assert.equal(status.installedVersion, '1.2.3');
-      assert.equal(status.updateUnavailableReason, 'manual');
-      assert.equal(status.updateCommand, null);
-      await rejectsWithAppError(service.updateCli('antigravity'), 'PROVIDER_CLI_UPDATE_UNAVAILABLE', 400);
-      assert.equal(await agy.read('update-count'), null);
+      assert.equal(status.latestVersion, null);
+      assert.equal(status.updateUnavailableReason, null);
+
+      const result = await service.updateCli('antigravity');
+      assert.equal(result.previousVersion, '1.2.3');
+      assert.equal(result.installedVersion, '1.3.0');
+      assert.equal(await agy.read('update-count'), '1');
     } finally {
-      if (before === undefined) delete process.env.AGY_CLI_PATH;
-      else process.env.AGY_CLI_PATH = before;
+      if (previousCliPath === undefined) delete process.env.AGY_CLI_PATH;
+      else process.env.AGY_CLI_PATH = previousCliPath;
     }
   });
 });

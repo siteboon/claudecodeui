@@ -37,7 +37,7 @@ const readContextPatterns = (context: unknown, key: 'always' | 'patterns'): stri
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : null;
 };
 
-/** A provider can offer one-time decisions without creating a Claude rule. */
+/** Antigravity asks about one call at a time: its answer is one of the offered options, without a rule to remember or a reason. */
 const isOnceOnly = (context: unknown): boolean => (
   context !== null && typeof context === 'object' && (context as Record<string, unknown>).onceOnly === true
 );
@@ -75,24 +75,23 @@ function ToolPermissionRequest({
   const lastCompositionEndAtRef = useRef(0);
 
   const rawInput = formatToolInputForDisplay(request.input);
-  const onceOnly = isOnceOnly(request.context);
-  const alwaysPatterns = onceOnly ? null : readContextPatterns(request.context, 'always');
+  const alwaysPatterns = readContextPatterns(request.context, 'always');
   const requestedPatterns = readContextPatterns(request.context, 'patterns') ?? [];
+  const onceOnly = isOnceOnly(request.context);
   const permissionEntry = onceOnly || alwaysPatterns ? null : buildClaudeToolPermissionEntry(request.toolName, rawInput);
-  const alreadyAllowed = permissionEntry ? getClaudeSettings().allowedTools.includes(permissionEntry) : false;
+  const settings = getClaudeSettings();
+  const alreadyAllowed = permissionEntry ? settings.allowedTools.includes(permissionEntry) : false;
   const rememberLabel = alreadyAllowed ? 'Allow (saved)' : 'Allow & remember';
   const matchingRequestIds = permissionEntry
     ? pendingPermissionRequests
         .filter(
           (item) =>
-            !isOnceOnly(item.context)
-            && buildClaudeToolPermissionEntry(item.toolName, formatToolInputForDisplay(item.input)) === permissionEntry,
+            buildClaudeToolPermissionEntry(item.toolName, formatToolInputForDisplay(item.input)) === permissionEntry,
         )
         .map((item) => item.requestId)
     : [request.requestId];
   // Only Claude reads a denial's message. OpenCode's requests (the ones that
-  // list `always` patterns) are rejected without one, which ends its turn, and
-  // a once-only request (Antigravity) returns just the chosen option.
+  // list `always` patterns) are rejected without one, which ends its turn.
   const canGiveDenyReason = !onceOnly && !alwaysPatterns;
   const denyReasonLabel = t('chat:agentPrompts.denyReason', {
     agent: providerLabel || t('chat:agentPrompts.theAgent', { defaultValue: 'the agent' }),
@@ -236,7 +235,7 @@ export default function PermissionRequestsBanner({
 }: PermissionRequestsBannerProps) {
   // Filter out plan tool requests — they are handled inline by PlanDisplay
   const filteredRequests = pendingPermissionRequests.filter(
-    (r) => isOnceOnly(r.context) || (r.toolName !== 'ExitPlanMode' && r.toolName !== 'exit_plan_mode')
+    (r) => r.toolName !== 'ExitPlanMode' && r.toolName !== 'exit_plan_mode'
   );
 
   if (!filteredRequests.length) {
@@ -246,7 +245,7 @@ export default function PermissionRequestsBanner({
   return (
     <div className="mb-3 space-y-2">
       {filteredRequests.map((request) => {
-        const CustomPanel = isOnceOnly(request.context) ? null : getPermissionPanel(request.toolName);
+        const CustomPanel = getPermissionPanel(request.toolName);
         if (CustomPanel) {
           return (
             <CustomPanel

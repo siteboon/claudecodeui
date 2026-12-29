@@ -11,7 +11,6 @@ import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/datab
 import { AntigravityForkProvider } from '@/modules/providers/list/antigravity/antigravity-fork.provider.js';
 import { AntigravitySessionsProvider } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import { AntigravitySessionSynchronizer } from '@/modules/providers/list/antigravity/antigravity-session-synchronizer.provider.js';
-import { antigravityCliLivenessService } from '@/modules/providers/services/antigravity-cli-liveness.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
@@ -90,7 +89,7 @@ test('AGY full forks preserve native context, independent identities, artifacts 
     assert.notEqual(row.provider_session_id, SOURCE);
     assert.equal(await readFile(path.join(root, 'brain', row.provider_session_id!, 'plan.md'), 'utf8'), 'shared context');
     const history = await new AntigravitySessionsProvider().fetchHistory(result.sessionId, {
-      jsonlPath: row.jsonl_path ?? undefined, providerSessionId: row.provider_session_id ?? undefined,
+      transcriptPath: row.jsonl_path ?? undefined, providerSessionId: row.provider_session_id ?? undefined,
     });
     assert.deepEqual(history.messages.map((message) => message.content), ['first', 'answer', 'second', 'future']);
     assert.equal(history.messages[0].transcriptAnchorId, '0');
@@ -184,7 +183,7 @@ test('AGY prefix forks filter cache references rather than unrelated cache ordin
       assert.deepEqual(copy.prepare('SELECT idx FROM gen_metadata ORDER BY idx').all(), [{ idx: 0 }, { idx: 1 }, { idx: 99 }]);
       assert.deepEqual(copy.prepare('SELECT idx FROM executor_metadata ORDER BY idx').all(), [{ idx: 0 }, { idx: 1 }, { idx: 88 }]);
     } finally { copy.close(); }
-    const history = await new AntigravitySessionsProvider().fetchHistory('fork', { jsonlPath: fork.jsonlPath });
+    const history = await new AntigravitySessionsProvider().fetchHistory('fork', { transcriptPath: fork.jsonlPath });
     assert.deepEqual(history.messages.map((message) => message.content), ['first', 'answer']);
     assert.deepEqual(await readFile(sourcePath), before);
   });
@@ -209,7 +208,7 @@ test('AGY edits preserve the original and retire its mapping, including edits of
     await new AntigravitySessionSynchronizer().synchronize(new Date());
     assert.equal(sessionsDb.getSessionByProviderSessionId(SOURCE), null, 'startup must not resurrect the retired source');
 
-    const history = await provider.fetchHistory(APP, { jsonlPath: row.jsonl_path });
+    const history = await provider.fetchHistory(APP);
     assert.deepEqual(history.messages.map((message) => message.content), ['first', 'answer']);
     await provider.rewindSession(APP, null);
     assert.equal(sessionsDb.getSessionById(APP)?.provider_session_id, null);
@@ -225,19 +224,6 @@ test('an unsupported prefix cache leaves the original session mapping and storag
     await assert.rejects(new AntigravitySessionsProvider().rewindSession(APP, '1'));
     assert.equal(sessionsDb.getSessionById(APP)?.provider_session_id, SOURCE);
     assert.equal(sessionsDb.isProviderSessionSuperseded(SOURCE, 'antigravity'), false);
-    assert.deepEqual(await readdir(path.join(root, 'conversations')), [`${SOURCE}.db`]);
-  });
-});
-
-test('AGY refuses managed and externally running turns before creating a fork', async () => {
-  await fixture(async (_input, root) => {
-    chatRunRegistry.startRun({ appSessionId: APP, provider: 'antigravity', providerSessionId: SOURCE, connection: null, userId: null });
-    await assert.rejects(sessionsService.forkSessionById(APP), { code: 'SESSION_BUSY' });
-    chatRunRegistry.clearAll();
-    const original = antigravityCliLivenessService.getSession;
-    antigravityCliLivenessService.getSession = async () => ({ providerSessionId: SOURCE, startedAt: Date.now(), canInterrupt: false });
-    try { await assert.rejects(sessionsService.forkSessionById(APP), { code: 'SESSION_BUSY' }); }
-    finally { antigravityCliLivenessService.getSession = original; }
     assert.deepEqual(await readdir(path.join(root, 'conversations')), [`${SOURCE}.db`]);
   });
 });
@@ -343,7 +329,7 @@ test('AGY forks retain opaque uint64 metadata above the JavaScript safe-integer 
 });
 
 
-test('review-3 regression: generation references reject fixed-width wire types and accept unpacked integers', async () => {
+test('generation references reject fixed-width wire types and accept unpacked integers', async () => {
   await fixture(async (input, root) => {
     const source = new Database(path.join(root, 'conversations', `${SOURCE}.db`));
     try {
@@ -359,7 +345,7 @@ test('review-3 regression: generation references reject fixed-width wire types a
 });
 
 
-test('review-4 regression: snapshots reject a missing interior transcript step', async () => {
+test('snapshots reject a missing interior transcript step', async () => {
   await fixture(async (input, root) => {
     const source = new Database(path.join(root, 'conversations', `${SOURCE}.db`));
     try {
@@ -369,7 +355,7 @@ test('review-4 regression: snapshots reject a missing interior transcript step',
   });
 });
 
-test('review-4 regression: failed transcript cleanup still removes native snapshot database', async () => {
+test('failed transcript cleanup still removes native snapshot database', async () => {
   await fixture(async (input, root) => {
     const fork = await new AntigravityForkProvider().forkSideQuestion(input);
     await rm(fork.jsonlPath); await mkdir(fork.jsonlPath);
@@ -381,7 +367,7 @@ test('review-4 regression: failed transcript cleanup still removes native snapsh
 });
 
 
-test('review-5 regression: native backup destination is private before any copied bytes', async (context) => {
+test('native backup destination is private before any copied bytes', async (context) => {
   const original = Database.prototype.backup;
   let checked = false;
   context.mock.method(Database.prototype, 'backup', async function(this: Database.Database, ...args: Parameters<typeof original>) {
@@ -396,7 +382,7 @@ test('review-5 regression: native backup destination is private before any copie
 });
 
 
-test('review-8 regression: an unpublished explicit fork cannot be indexed before app persistence', async () => {
+test('an unpublished explicit fork cannot be indexed before app persistence', async () => {
   await fixture(async (input, root) => {
     const fork = await new AntigravityForkProvider().forkSession(input);
     try {

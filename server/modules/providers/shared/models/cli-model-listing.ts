@@ -1,5 +1,5 @@
 import { appConfigDb } from '@/modules/database/index.js';
-import type { LLMProvider, ProviderModelOption } from '@/shared/types.js';
+import type { LLMProvider } from '@/shared/types.js';
 
 /** How long a successful listing is served before it is refreshed in the background. */
 const DEFAULT_TTL_MS = 30 * 60_000;
@@ -21,8 +21,9 @@ export type CliModelListingStore<T> = {
 /**
  * Used by the Claude, Codex and OpenCode providers to keep their CLI's last good
  * listing in `app_config`. Without it, a restart followed by a slow or failed
- * listing would serve a catalog without the models only the CLI knows, and the
- * browser would take a saved one for removed and reset it to the default.
+ * listing would serve the built-in catalog in place of the CLI's, and the
+ * browser would take a saved model the built-in catalog lacks for removed and
+ * reset it to the default.
  *
  * Stored rows that `isUsableRow` refuses are dropped. By default a row must have
  * a usable model id as its `value`.
@@ -51,9 +52,8 @@ type CliModelListingOptions<T> = {
 
 /**
  * Used by the Claude, Codex and OpenCode model adapters to cache the models
- * their CLI reports for this install, so a model the CLI learns about (a CLI
- * update, or a provider catalog the CLI fetches) reaches the picker without a
- * CloudCLI release.
+ * their CLI reports for this install. That list is what the picker shows, so it
+ * follows the account signed in and the CLI version without a CloudCLI release.
  *
  * Listing starts a CLI process and takes seconds, while every picker load and
  * every chat turn reads the catalog. So reads wait only for the first listing
@@ -167,61 +167,3 @@ const LISTED_MODEL_ID_PATTERN = /^[a-z0-9][a-z0-9._:@/[\]-]{0,199}$/i;
 export const isListedModelId = (value: unknown): value is string => (
   typeof value === 'string' && LISTED_MODEL_ID_PATTERN.test(value)
 );
-
-/**
- * Used by the Claude and Codex model adapters to add the models their CLI
- * listed that the built-in catalog lacks. Built-in rows
- * keep their place, label, effort levels and ultracode option, and none is
- * ever removed: a saved choice, and the effort validation every chat turn does
- * against the catalog, keep working whatever the CLI reports.
- *
- * `listed` is in the CLI's own order. Each new row goes in front of the
- * earliest built-in row (in the built-in order) that the CLI lists after it,
- * so models the CLI puts first stay first. When the CLI lists no built-in row
- * after it, the row goes at `fallbackIndex`, the end by default.
- */
-export const addListedModelOptions = (
-  builtIn: ProviderModelOption[],
-  listed: ProviderModelOption[],
-  fallbackIndex: number = builtIn.length,
-): ProviderModelOption[] => {
-  const builtInIndex = new Map(builtIn.map((option, index) => [option.value, index]));
-  const insertAt = new Map<number, ProviderModelOption[]>();
-  const seen = new Set<string>();
-  const placed: Array<{ option: ProviderModelOption; index: number }> = [];
-
-  // Walk the CLI's order backwards, keeping the earliest built-in row seen so far.
-  let earliestLater = Number.POSITIVE_INFINITY;
-  for (let position = listed.length - 1; position >= 0; position -= 1) {
-    const option = listed[position];
-    const index = builtInIndex.get(option.value);
-    if (index !== undefined) {
-      earliestLater = Math.min(earliestLater, index);
-      continue;
-    }
-    placed.push({
-      option,
-      index: Number.isFinite(earliestLater) ? earliestLater : Math.min(fallbackIndex, builtIn.length),
-    });
-  }
-
-  // Back in the CLI's order; the first listing of an id wins.
-  for (const { option, index } of placed.reverse()) {
-    if (seen.has(option.value)) {
-      continue;
-    }
-    seen.add(option.value);
-    insertAt.set(index, [...(insertAt.get(index) ?? []), option]);
-  }
-
-  if (insertAt.size === 0) {
-    return builtIn;
-  }
-
-  const result: ProviderModelOption[] = [];
-  builtIn.forEach((option, index) => {
-    result.push(...(insertAt.get(index) ?? []), option);
-  });
-  result.push(...(insertAt.get(builtIn.length) ?? []));
-  return result;
-};

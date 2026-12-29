@@ -84,7 +84,7 @@ function ChatInterface({
   onShowAllTasks,
 }: ChatInterfaceProps) {
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
-  const { subscribe, isConnected } = useWebSocket();
+  const { subscribe, isConnected, waitForPromptReceipts } = useWebSocket();
   useChatFontFamily();
   const { t } = useTranslation('chat');
   const processingSessions = useProcessingSessions();
@@ -96,6 +96,10 @@ function ChatInterface({
   } = useSessionProtectionActions();
 
   const sessionStore = useSessionStore();
+  // Streamed text and its pending flush, keyed by session id: several
+  // sessions can be streaming at once and each writes its own transcript row.
+  const streamTimersRef = useRef(new Map<string, number>());
+  const accumulatedStreamsRef = useRef(new Map<string, string>());
   // When each session's `chat.subscribe` was last sent; idle acks older than
   // a later local request are discarded as stale.
   const statusCheckSentAtRef = useRef(new Map<string, number>());
@@ -103,6 +107,14 @@ function ChatInterface({
   // on every sequenced frame, read whenever a `chat.subscribe` is sent so the
   // server replays only the events this client actually missed.
   const lastSeqRef = useRef(new Map<string, number>());
+
+  const resetStreamingState = useCallback(() => {
+    for (const pendingFlush of streamTimersRef.current.values()) {
+      clearTimeout(pendingFlush);
+    }
+    streamTimersRef.current.clear();
+    accumulatedStreamsRef.current.clear();
+  }, []);
 
   const {
     chatMessages,
@@ -147,6 +159,7 @@ function ChatInterface({
     newSessionTrigger,
     processingSessions,
     onSessionIdle,
+    resetStreamingState,
     statusCheckSentAtRef,
     lastSeqRef,
     sessionStore,
@@ -318,6 +331,7 @@ function ChatInterface({
     canAbortSession,
     tokenBudget,
     sendMessage,
+    waitForPromptReceipts,
     isConnected,
     sendByCtrlEnter,
     supportsSteering,
@@ -361,6 +375,8 @@ function ChatInterface({
     setTokenBudget,
     pendingPermissionRequests,
     setPendingPermissionRequests,
+    streamTimersRef,
+    accumulatedStreamsRef,
     lastSeqRef,
     statusCheckSentAtRef,
     onSessionProcessing,
@@ -487,6 +503,12 @@ function ChatInterface({
     onAbortSession: handleAbortSession,
     composerRef: textareaRef,
   });
+
+  useEffect(() => {
+    return () => {
+      resetStreamingState();
+    };
+  }, [resetStreamingState]);
 
   /**
    * Branches the conversation into a new session that ends at this message,

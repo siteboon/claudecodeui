@@ -75,6 +75,8 @@ const renderHandlers = () => {
     setTokenBudget: () => {},
     pendingPermissionRequests: [],
     setPendingPermissionRequests: () => {},
+    streamTimersRef: { current: new Map() },
+    accumulatedStreamsRef: { current: new Map() },
     lastSeqRef: { current: new Map() },
     statusCheckSentAtRef: { current: new Map() },
     onSessionIdle: () => {},

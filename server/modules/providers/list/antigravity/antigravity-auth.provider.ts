@@ -1,67 +1,52 @@
+import { resolveAntigravityExecutable } from '@/modules/providers/list/antigravity/antigravity-cli.js';
+import {
+  parseAntigravityModelRows,
+  runAntigravityModelsCommand,
+} from '@/modules/providers/list/antigravity/antigravity-models.provider.js';
 import type { CliVersionProbe, IProviderAuth, ProviderAuthStatus } from '@/shared/index.js';
-import { parseCliVersion, resolveConfiguredCliExecutable, runProviderCliCommand } from '@/shared/index.js';
+import { probeCliVersion } from '@/shared/index.js';
 
-import { parseAntigravityModelRows } from './antigravity-models.provider.js';
+const INELIGIBLE_ACCOUNT_PATTERN = /account ineligible|not eligible for antigravity|eligibility check failed/i;
 
-const antigravityExecutable = () =>
-  resolveConfiguredCliExecutable(process.env.AGY_CLI_PATH, 'agy');
-
-/** Used by AntigravityProvider to report installation and usable account status. */
+/** Used by AntigravityProvider to report whether the CLI is installed and its account usable. */
 export class AntigravityProviderAuth implements IProviderAuth {
-  /** Used by Providers' auth and CLI-version services to probe the configured AGY binary. */
-  async checkInstalled(): Promise<CliVersionProbe> {
-    const result = await runProviderCliCommand(antigravityExecutable(), ['--version'], { timeoutMs: 5000 });
-    return {
-      installed: !result.error || (result.error as NodeJS.ErrnoException).code === 'ETIMEDOUT',
-      exitCode: result.exitCode,
-      version: result.exitCode === 0 ? parseCliVersion(result.stdout) : null,
-    };
+  /** Used by the auth status below and the CLI update service to read the installed version. */
+  checkInstalled(): CliVersionProbe {
+    return probeCliVersion(resolveAntigravityExecutable());
   }
 
-  /** Reports installation and login state through lightweight AGY probes. */
+  /**
+   * Returns Antigravity CLI installation and login status. The CLI has no
+   * status command, so the check is whether `agy models` lists models, which it
+   * only does for a signed-in, eligible account. It does not name the account.
+   */
   async getStatus(): Promise<ProviderAuthStatus> {
-    const versionResult = await runProviderCliCommand(antigravityExecutable(), ['--version'], { timeoutMs: 5000 });
-    const installed = !versionResult.error || (versionResult.error as NodeJS.ErrnoException).code === 'ETIMEDOUT';
-    const installedVersion = versionResult.exitCode === 0 ? parseCliVersion(versionResult.stdout) : null;
-    if (!installed) {
-      return {
-        installed: false,
-        provider: 'antigravity',
-        installedVersion,
-        authenticated: false,
-        email: null,
-        method: null,
-        error: (versionResult.error as NodeJS.ErrnoException)?.code === 'EACCES'
-          ? 'Cannot execute Antigravity CLI. Check AGY_CLI_PATH and the executable permissions.'
-          : 'Antigravity CLI is not installed',
-      };
-    }
-
-    const modelsResult = await runProviderCliCommand(antigravityExecutable(), ['models'], {
-      timeoutMs: 20_000,
-    });
-    const eligibilityFailure = /account ineligible|not eligible for antigravity|eligibility check failed/i.test(
-      `${modelsResult.stdout ?? ''}\n${modelsResult.stderr ?? ''}`,
-    );
-    const authenticated = !modelsResult.error
-      && modelsResult.exitCode === 0
-      && parseAntigravityModelRows(modelsResult.stdout ?? '').length > 0
-      && !eligibilityFailure;
-
+    const { installed, version: installedVersion } = this.checkInstalled();
+    const error = installed ? await this.readLoginProblem() : 'Antigravity CLI is not installed';
     return {
       installed,
       provider: 'antigravity',
       installedVersion,
-      authenticated,
+      authenticated: !error,
       email: null,
-      method: authenticated ? 'agy' : null,
-      error: authenticated
-        ? undefined
-        : eligibilityFailure
-          ? 'Antigravity account is not eligible. Verify the account in Antigravity and retry.'
-          : modelsResult.error
-            ? `Antigravity model probe failed: ${(modelsResult.error as NodeJS.ErrnoException).code === 'ETIMEDOUT' ? 'timed out; retry the status check' : modelsResult.error.message}`
-            : 'Antigravity CLI is not authenticated',
+      method: error ? null : 'agy',
+      error: error ?? undefined,
     };
+  }
+
+  /** Why the account cannot be used, or null when it can. */
+  private async readLoginProblem(): Promise<string | null> {
+    const { exitCode, stdout, stderr, error } = await runAntigravityModelsCommand();
+    if (INELIGIBLE_ACCOUNT_PATTERN.test(`${stdout}\n${stderr}`)) {
+      return 'Antigravity account is not eligible. Verify the account in Antigravity and retry.';
+    }
+    if (error) {
+      return error.code === 'ETIMEDOUT'
+        ? 'Antigravity did not answer in time. Retry the status check.'
+        : `Antigravity CLI could not be started: ${error.message}`;
+    }
+    return exitCode === 0 && parseAntigravityModelRows(stdout).length > 0
+      ? null
+      : 'Antigravity CLI is not authenticated';
   }
 }

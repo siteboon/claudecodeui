@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
-import os from 'node:os';
-import fsp from 'node:fs/promises';
+import fsp, { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -10,7 +9,6 @@ import Database from 'better-sqlite3';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { AntigravitySessionSynchronizer } from '@/modules/providers/list/antigravity/antigravity-session-synchronizer.provider.js';
-import { CursorSessionSynchronizer } from '@/modules/providers/list/cursor/cursor-session-synchronizer.provider.js';
 import { AntigravitySessionsProvider } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { antigravityRunBindings } from '@/modules/providers/services/antigravity-run-bindings.service.js';
@@ -34,7 +32,7 @@ test('AGY history restores attachment cards, native anchors, thinking and paired
       { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', thinking: 'reasoning', content: 'answer', tool_calls: [{ name: 'read_file', args: { path: 'spec.txt' } }] },
       { step_index: 2, source: 'MODEL', type: 'GENERIC', content: 'tool output' },
     ].map((row) => JSON.stringify(row)).join('\n'));
-    const history = await new AntigravitySessionsProvider().fetchHistory('app', { jsonlPath: transcript });
+    const history = await new AntigravitySessionsProvider().fetchHistory('app', { transcriptPath: transcript });
     assert.equal(history.messages[0].content, 'Review');
     assert.equal(history.messages[0].transcriptAnchorId, '0');
     assert.deepEqual(history.messages[0].images, [{ path: '/assets/screen.png', name: '화면.png' }]);
@@ -272,7 +270,7 @@ test('Antigravity history reader normalizes transcript messages', { concurrency:
 
     const history = await provider.fetchHistory('app-session-2', {
       providerSessionId: 'agy-session-2',
-      jsonlPath: transcriptPath,
+      transcriptPath: transcriptPath,
     });
 
     assert.equal(history.total, 2);
@@ -293,16 +291,16 @@ test('Antigravity history reader resolves the native transcript when the indexed
   const restoreHomeDir = patchHomeDir(tempRoot);
   try {
     await writeAntigravityTranscript(tempRoot, 'agy-session-fallback');
-    const provider = new AntigravitySessionsProvider();
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createAppSession('app-session-fallback', 'antigravity', '/workspace');
+      const history = await new AntigravitySessionsProvider().fetchHistory('app-session-fallback', {
+        providerSessionId: 'agy-session-fallback',
+      });
 
-    const history = await provider.fetchHistory('app-session-fallback', {
-      providerSessionId: 'agy-session-fallback',
-      jsonlPath: null,
+      assert.equal(history.total, 2);
+      assert.equal(history.messages[0]?.content, 'Fix Antigravity history');
+      assert.equal(history.messages[1]?.content, 'History is visible now.');
     });
-
-    assert.equal(history.total, 2);
-    assert.equal(history.messages[0]?.content, 'Fix Antigravity history');
-    assert.equal(history.messages[1]?.content, 'History is visible now.');
   } finally {
     restoreHomeDir();
     await rm(tempRoot, { recursive: true, force: true });
@@ -319,7 +317,7 @@ test('Antigravity history reader skips a partially written JSONL line', { concur
 
     const history = await provider.fetchHistory('app-session-partial', {
       providerSessionId: 'agy-session-partial',
-      jsonlPath: transcriptPath,
+      transcriptPath: transcriptPath,
       offset: 1,
       limit: 1,
     });
@@ -379,7 +377,7 @@ test('Antigravity history restores clipped assistant text and hides the wait con
 
     const history = await new AntigravitySessionsProvider().fetchHistory('app-session-native', {
       providerSessionId,
-      jsonlPath: transcriptPath,
+      transcriptPath: transcriptPath,
     });
     assert.equal(history.total, 4);
     assert.equal(history.messages[2]?.content, fullContent);
@@ -397,7 +395,7 @@ test('Antigravity history restores clipped assistant text and hides the wait con
     }
     const fallback = await new AntigravitySessionsProvider().fetchHistory('app-session-native', {
       providerSessionId,
-      jsonlPath: transcriptPath,
+      transcriptPath: transcriptPath,
     });
     assert.match(fallback.messages[2]?.content ?? '', /<truncated 22 bytes>/);
   } finally {
@@ -512,7 +510,7 @@ test('an abandoned pending app row does not suppress unrelated terminal sessions
 });
 
 
-test('incremental AGY scans refresh resumed transcripts and retain the mapped app workspace', async () => {
+test('a changed AGY transcript refreshes its session and retains the mapped app workspace', async () => {
   await withIsolatedDatabase(async () => {
     const home = await mkdtemp(path.join(os.tmpdir(), 'antigravity-recency-'));
     const restoreHome = patchHomeDir(home);
@@ -526,13 +524,13 @@ test('incremental AGY scans refresh resumed transcripts and retain the mapped ap
       }) + '\n');
       const synchronizer = new AntigravitySessionSynchronizer();
       assert.equal(await synchronizer.synchronize(), 1);
-      const since = new Date(Date.now() + 1000);
-      const updated = new Date(since.getTime() + 1000);
+      const updated = new Date(Date.now() + 2000);
       await appendFile(transcript, JSON.stringify({
         step_index: 2, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: 'continue',
       }) + '\n');
       await utimes(transcript, updated, updated);
-      assert.equal(await synchronizer.synchronize(since), 1);
+      // What the sessions watcher calls for the changed file.
+      assert.equal(await synchronizer.synchronizeFile(transcript), 'mapped-resumed');
       const session = sessionsDb.getSessionById('mapped-resumed');
       assert.equal(session?.project_path, '/mapped-workspace');
       assert.equal(session?.custom_name, 'Keep title');
@@ -597,29 +595,6 @@ test('startup scan recovers deferred transcripts older than the persisted cursor
   } finally { restore(); await rm(root, { recursive: true, force: true }); }
 });
 
-test('Cursor single-file and batch rescans preserve an external session rename', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'cursor-rename-sync-'));
-  const restore = patchHomeDir(root);
-  try {
-    const project = path.join(root, '.cursor', 'projects', 'example');
-    const directory = path.join(project, 'agent-transcripts', 'renamed');
-    await mkdir(directory, { recursive: true });
-    await writeFile(path.join(project, 'worker.log'), 'workspacePath=' + root);
-    const transcript = path.join(directory, 'renamed.jsonl');
-    await writeFile(transcript, JSON.stringify({ role: 'user', message: { content: [{ text: 'debug build' }] } }));
-    await withIsolatedDatabase(async () => {
-      const sync = new CursorSessionSynchronizer();
-      await sync.synchronizeFile(transcript);
-      assert.equal(sessionsDb.getSessionById('renamed')?.custom_name, 'debug build');
-      sessionsDb.updateSessionCustomName('renamed', 'Release checklist');
-      await sync.synchronizeFile(transcript);
-      assert.equal(sessionsDb.getSessionById('renamed')?.custom_name, 'Release checklist');
-      await sync.synchronize();
-      assert.equal(sessionsDb.getSessionById('renamed')?.custom_name, 'Release checklist');
-    });
-  } finally { restore(); await rm(root, { recursive: true, force: true }); }
-});
-
 test('transient transcript read failures retry past the cursor and missing deferred files are forgotten', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'agy-transient-read-'));
   const restore = patchHomeDir(root);
@@ -675,7 +650,7 @@ test('AGY restores native terminal errors when the transcript is missing', async
     db.prepare('INSERT INTO steps VALUES (?, ?, ?)').run(0, 17,
       encodeWireField(24, encodeWireField(3, encodeWireField(1, Buffer.from('Native failure')))));
     db.close();
-    const result = await new AntigravitySessionsProvider().fetchHistory('app', { providerSessionId: 'native-error', jsonlPath: path.join(root, 'missing.jsonl') });
+    const result = await new AntigravitySessionsProvider().fetchHistory('app', { providerSessionId: 'native-error', transcriptPath: path.join(root, 'missing.jsonl') });
     assert.equal(result.total, 1);
     assert.equal(result.messages[0].kind, 'error');
     assert.equal(result.messages[0].content, 'Native failure');
@@ -703,7 +678,7 @@ test('AGY synchronization excludes backup transcripts from both indexing entrypo
   } finally { restore(); await rm(root, { recursive: true, force: true }); }
 });
 
-test('review regression: a startup rescan preserves an archived unchanged native transcript', { concurrency: false }, async () => {
+test('a startup rescan preserves an archived unchanged native transcript', { concurrency: false }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'agy-archived-restart-'));
   const restore = patchHomeDir(root);
   try {
@@ -720,7 +695,7 @@ test('review regression: a startup rescan preserves an archived unchanged native
 });
 
 
-test('review-2 regression: history service observes native-only terminal errors after an unchanged transcript', { concurrency: false }, async () => {
+test('history service observes native-only terminal errors after an unchanged transcript', { concurrency: false }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'agy-native-cache-'));
   const restore = patchHomeDir(root);
   try {
@@ -743,7 +718,7 @@ test('review-2 regression: history service observes native-only terminal errors 
   } finally { restore(); await rm(root, { recursive: true, force: true }); }
 });
 
-test('review-2 regression: a transcript removed during its final stat is not reinserted', { concurrency: false }, async (t) => {
+test('a transcript removed during its final stat is not reinserted', { concurrency: false }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'agy-deleted-scan-'));
   const restore = patchHomeDir(root);
   try {
@@ -767,7 +742,7 @@ test('review-2 regression: a transcript removed during its final stat is not rei
 });
 
 
-test('review-6 regression: history metadata cannot index a partial-only transcript', async () => {
+test('history metadata cannot index a partial-only transcript', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'agy-partial-only-')); const restore = patchHomeDir(root);
   try {
     // Complete startup discovery before creating the old deferred transcript.

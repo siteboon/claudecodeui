@@ -1,16 +1,13 @@
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 
 import Database from 'better-sqlite3';
 
-import { getLinuxFileLockIdentity, parseLinuxExclusiveFileLocks } from '@/shared/index.js';
+import { getAntigravityDataDir } from '@/shared/index.js';
 
 type AntigravityCliSession = {
   providerSessionId: string;
   startedAt: number;
-  canInterrupt: false;
-  unavailable?: true;
 };
 
 type LivenessOptions = {
@@ -25,13 +22,39 @@ type NativeSummary = {
 
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Providers and its regression tests inspect AGY's native activity and live presence owner. */
+/**
+ * How the kernel names a file in `/proc/locks`: the device's major and minor
+ * number in hex, and the inode. Used below to look a presence file up, and by
+ * this service's tests to write such a line.
+ */
+export function getLinuxFileLockIdentity(device: bigint, inode: bigint): string {
+  const major = ((device >> 8n) & 0xfffn) | ((device >> 32n) & 0xfffff000n);
+  const minor = (device & 0xffn) | ((device >> 12n) & 0xffffff00n);
+  return `${major.toString(16)}:${minor.toString(16)}:${inode}`;
+}
+
+/**
+ * The process holding each exclusive whole-file `flock`, by file identity. Only
+ * a granted lock proves an owner: waiting requests, shared locks and SQLite's
+ * POSIX locks are left out.
+ */
+function parseLinuxExclusiveFileLocks(contents: string): Map<string, number> {
+  const holders = new Map<string, number>();
+  for (const line of contents.split('\n')) {
+    const match = /^\d+:\s+FLOCK\s+ADVISORY\s+WRITE\s+(\d+)\s+([\da-f]+):([\da-f]+):(\d+)\s+0\s+EOF\s*$/i.exec(line);
+    if (!match || Number(match[1]) <= 0) continue;
+    const key = `${BigInt(`0x${match[2]}`).toString(16)}:${BigInt(`0x${match[3]}`).toString(16)}:${match[4]}`;
+    holders.set(key, Number(match[1]));
+  }
+  return holders;
+}
+
+/** Finds the conversations a running Antigravity CLI is working on. Tests pass their own folders. */
 export function createAntigravityCliLivenessService(options: LivenessOptions = {}) {
   const procRoot = options.procRoot ?? '/proc';
-  const getDataDirectory = options.getDataDirectory
-    ?? (() => path.join(os.homedir(), '.gemini', 'antigravity-cli'));
+  const getDataDirectory = options.getDataDirectory ?? getAntigravityDataDir;
 
-  async function listSessions(strict = false, providerSessionId?: string): Promise<AntigravityCliSession[]> {
+  async function listSessions(): Promise<AntigravityCliSession[]> {
     if (process.platform !== 'linux') return [];
     const directory = getDataDirectory();
     const databasePath = path.join(directory, 'conversation_summaries.db');
@@ -48,8 +71,8 @@ export function createAntigravityCliLivenessService(options: LivenessOptions = {
           WHERE killed = 0 AND (
             status IN ('CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_BUSY', 'CASCADE_RUN_STATUS_CANCELING')
             OR not_fully_idle = 1
-          ) AND (? IS NULL OR conversation_id = ?)
-        `).all(providerSessionId ?? null, providerSessionId ?? null) as NativeSummary[];
+          )
+        `).all() as NativeSummary[];
       } finally {
         database.close();
       }
@@ -58,15 +81,6 @@ export function createAntigravityCliLivenessService(options: LivenessOptions = {
       // no activity evidence. Other I/O failures remain visible to callers.
       if (['ENOENT', 'ENOTDIR', 'EACCES', 'SQLITE_ERROR', 'SQLITE_BUSY', 'SQLITE_CANTOPEN']
         .includes((error as NodeJS.ErrnoException).code ?? '')) {
-        if (strict) {
-          // A missing installation is idle; an existing but unreadable store
-          // cannot prove that a native owner has stopped.
-          try { await fsp.access(directory); }
-          catch (missing) {
-            if (['ENOENT', 'ENOTDIR'].includes((missing as NodeJS.ErrnoException).code ?? '')) return [];
-          }
-          throw error;
-        }
         return [];
       }
       throw error;
@@ -78,10 +92,7 @@ export function createAntigravityCliLivenessService(options: LivenessOptions = {
       try {
         const presence = await fsp.stat(path.join(directory, 'presence', `${summary.conversation_id}.lock`), { bigint: true });
         // Read after presence inspection so a newly acquired native lock is included.
-        const locks = await fsp.readFile(path.join(procRoot, 'locks'), 'utf8').catch((error) => {
-          // Missing lock-table evidence cannot be treated as a missing presence file.
-          throw new Error('Cannot read native Antigravity lock ownership.', { cause: error });
-        });
+        const locks = await fsp.readFile(path.join(procRoot, 'locks'), 'utf8');
         const holders = parseLinuxExclusiveFileLocks(locks);
         const pid = holders.get(getLinuxFileLockIdentity(presence.dev, presence.ino));
         if (!pid) continue;
@@ -99,31 +110,17 @@ export function createAntigravityCliLivenessService(options: LivenessOptions = {
           providerSessionId: summary.conversation_id,
           // A just-created summary can still contain Go's year-one zero time.
           startedAt: Number.isFinite(startedAt) && startedAt > 0 ? startedAt : Number(presence.mtimeMs),
-          // Interactive AGY processes can own multiple conversations. Reporting
-          // activity must never turn Stop into a signal that kills the CLI.
-          canInterrupt: false,
         });
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code ?? '';
-        if (['ENOENT', 'ESRCH'].includes(code) || (code === 'EACCES' && !strict)) continue;
+        if (['ENOENT', 'ESRCH', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) continue;
         throw error;
       }
     }
     return sessions;
   }
 
-  return {
-    listSessions: () => listSessions(),
-    async getSession(providerSessionId: string): Promise<AntigravityCliSession | null> {
-      if (!CONVERSATION_ID.test(providerSessionId)) return null;
-      try {
-        return (await listSessions(true, providerSessionId)).find((session) => session.providerSessionId === providerSessionId) ?? null;
-      } catch {
-        return { providerSessionId, startedAt: 0, canInterrupt: false, unavailable: true };
-      }
-    },
-  };
+  return { listSessions };
 }
 
-/** Sessions uses this reader to show and protect turns driven by an external Antigravity CLI. */
+/** Used by the sessions service to show a session as busy while an Antigravity CLI outside CloudCLI works on it. */
 export const antigravityCliLivenessService = createAntigravityCliLivenessService();

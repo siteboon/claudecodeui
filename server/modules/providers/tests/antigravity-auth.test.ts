@@ -1,4 +1,3 @@
-import { runProviderCliCommand } from '@/shared/index.js';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -6,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { AntigravityProviderAuth } from '@/modules/providers/list/antigravity/antigravity-auth.provider.js';
+import { resolveAntigravityExecutable, runAntigravityCommand } from '@/modules/providers/list/antigravity/antigravity-cli.js';
 
 const findEnvKey = (name: string) =>
   Object.keys(process.env).find((key) => key.toLowerCase() === name.toLowerCase()) || name;
@@ -65,9 +65,7 @@ test('Antigravity auth uses AGY_CLI_PATH for installation and model probes', { c
     }
 
     const adapter = new AntigravityProviderAuth();
-    const probe = adapter.checkInstalled();
-    assert.equal(typeof probe.then, 'function');
-    assert.deepEqual(await probe, { installed: true, exitCode: 0, version: '1.2.3' });
+    assert.deepEqual(adapter.checkInstalled(), { installed: true, exitCode: 0, version: '1.2.3' });
     const status = await adapter.getStatus();
 
     assert.equal(status.installed, true);
@@ -143,27 +141,53 @@ test('Antigravity auth recovers from eligibility failures and rejects an empty m
   }
 });
 
+/** Runs with the named CLI configured and an empty home folder, and restores both. */
+async function withConfiguredCli(cliPath: string | undefined, run: (homeDir: string) => Promise<void>): Promise<void> {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), 'antigravity-home-'));
+  const previousPath = process.env.AGY_CLI_PATH;
+  const originalHomeDir = os.homedir;
+  try {
+    if (cliPath === undefined) delete process.env.AGY_CLI_PATH;
+    else process.env.AGY_CLI_PATH = cliPath;
+    os.homedir = () => homeDir;
+    await run(homeDir);
+  } finally {
+    os.homedir = originalHomeDir;
+    if (previousPath === undefined) delete process.env.AGY_CLI_PATH;
+    else process.env.AGY_CLI_PATH = previousPath;
+    await rm(homeDir, { recursive: true, force: true });
+  }
+}
 
-test('CLI probe bounds SIGTERM-resistant children and auth does not invoke sync installation', async () => {
-  const started = Date.now();
-  const result = await runProviderCliCommand(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { timeoutMs: 500 });
-  assert.equal((result.error as NodeJS.ErrnoException)?.code, 'ETIMEDOUT');
-  assert.ok(Date.now() - started < 5000);
-  const previous = process.env.AGY_CLI_PATH;
-  process.env.AGY_CLI_PATH = '/missing/agy';
-  const auth = new AntigravityProviderAuth();
-  auth.checkInstalled = () => { throw new Error('sync probe must not run'); };
-  try { assert.equal((await auth.getStatus()).installed, false); }
-  finally { if (previous === undefined) delete process.env.AGY_CLI_PATH; else process.env.AGY_CLI_PATH = previous; }
+test('a command that ignores a polite stop still ends at its timeout', { concurrency: false }, async () => {
+  await withConfiguredCli(process.execPath, async () => {
+    const started = Date.now();
+    const result = await runAntigravityCommand(
+      ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"],
+      { timeoutMs: 500 },
+    );
+    assert.equal(result.error?.code, 'ETIMEDOUT');
+    assert.ok(Date.now() - started < 5000);
+  });
 });
 
-
-test('review-7 regression: an inaccessible CLI reports execute permissions rather than installation', { skip: process.platform === 'win32' }, async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'agy-not-executable-')); const previous = process.env.AGY_CLI_PATH;
-  try {
-    const binary = path.join(root, 'agy'); await writeFile(binary, '#!/bin/sh\nexit 0\n', { mode: 0o644 });
-    process.env.AGY_CLI_PATH = binary;
+test('a missing Antigravity CLI is reported as not installed, without asking it for models', { concurrency: false }, async () => {
+  await withConfiguredCli('/missing/agy', async () => {
     const status = await new AntigravityProviderAuth().getStatus();
-    assert.equal(status.installed, false); assert.match(status.error ?? '', /AGY_CLI_PATH.*permissions/);
-  } finally { if (previous === undefined) delete process.env.AGY_CLI_PATH; else process.env.AGY_CLI_PATH = previous; await rm(root, { recursive: true, force: true }); }
+    assert.equal(status.installed, false);
+    assert.equal(status.authenticated, false);
+    assert.equal(status.error, 'Antigravity CLI is not installed');
+  });
+});
+
+test('the official installer\'s location is used when no path is configured', { concurrency: false }, async () => {
+  await withConfiguredCli(undefined, async (homeDir) => {
+    assert.equal(resolveAntigravityExecutable(), 'agy');
+    const installerPath = path.join(homeDir, '.local', 'bin', 'agy');
+    await mkdir(path.dirname(installerPath), { recursive: true });
+    await writeFile(installerPath, '');
+    assert.equal(resolveAntigravityExecutable(), installerPath);
+    process.env.AGY_CLI_PATH = '"/opt/my tools/agy"';
+    assert.equal(resolveAntigravityExecutable(), '/opt/my tools/agy');
+  });
 });

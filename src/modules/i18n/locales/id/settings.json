@@ -601,7 +601,6 @@
     }
   },
   "mcpServers": {
-    "antigravityReadOnly": "Lihat server MCP Antigravity di sini. Gunakan /mcp di Antigravity untuk mengubahnya.",
     "title": "Server MCP",
     "description": {
       "claude": "Server Model Context Protocol menyediakan tool dan sumber data tambahan untuk Claude",
@@ -882,9 +881,9 @@
     "menuLabel": "Tambah Server MCP",
     "globalButtonLabel": "Tambah Server MCP Global",
     "providerButtonLabel": "Tambah Server MCP {{provider}}",
-    "globalAddDescription": "Tambah Server MCP Global menulis satu server stdio atau HTTP yang sama ke Claude, Cursor, Codex, dan OpenCode.",
+    "globalAddDescription": "Tambah Server MCP Global menulis satu server stdio atau HTTP yang sama ke Claude, Cursor, Codex, OpenCode, dan Antigravity.",
     "providerAddDescription": "{{button}} hanya mengubah {{provider}}.",
-    "globalModalDescription": "Menambahkan server MCP ini ke setiap provider: Claude, Cursor, Codex, dan OpenCode. Hanya transport stdio dan HTTP yang didukung karena konfigurasi yang sama harus berfungsi pada semua provider.",
+    "globalModalDescription": "Menambahkan server MCP ini ke setiap provider: Claude, Cursor, Codex, OpenCode, dan Antigravity. Hanya transport stdio dan HTTP yang didukung karena konfigurasi yang sama harus berfungsi pada semua provider.",
     "refreshingScopes": "Menyegarkan cakupan proyek...",
     "loadingServers": "Memuat server MCP...",
     "configCwd": "Cwd",

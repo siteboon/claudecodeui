@@ -5,13 +5,12 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { closeConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
-import { antigravityCliLivenessService } from '@/modules/providers/services/antigravity-cli-liveness.service.js';
-
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { antigravityCliLivenessService } from '@/modules/providers/services/antigravity-cli-liveness.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
-import type { IProvider } from '@/shared/index.js';
-import type { BackgroundTaskSummary } from '@/shared/index.js';
+import type { IProvider } from '@/shared/interfaces.js';
+import type { BackgroundTaskSummary } from '@/shared/types.js';
 
 async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
@@ -512,47 +511,63 @@ test('an unreadable registry never fails the running-sessions poll', { concurren
   });
 });
 
+test('a session working under the Antigravity CLI is listed until CloudCLI runs it itself', { concurrency: false }, async (context) => {
+  const live = { providerSessionId: 'external-native-agy', startedAt: 789 };
+  const list = context.mock.method(antigravityCliLivenessService, 'listSessions', async () => [live]);
+  const listEntries = async () => (await sessionsService.listRunningSessions())
+    .filter((entry) => entry.sessionId === 'external-agy');
 
-test('external AGY activity maps native IDs and yields to managed runs', async () => {
-  const originalList = antigravityCliLivenessService.listSessions;
-  const originalGet = antigravityCliLivenessService.getSession;
-  const live = { providerSessionId: 'external-native-agy', startedAt: 789, canInterrupt: false as const };
-  antigravityCliLivenessService.listSessions = async () => [live];
-  antigravityCliLivenessService.getSession = async () => live;
-  try {
-    await withIsolatedDatabase(async () => {
-      sessionsDb.createAppSession('external-agy', 'antigravity', '/workspace');
-      sessionsDb.assignProviderSessionId('external-agy', live.providerSessionId);
-      const entries = await sessionsService.listRunningSessions();
-      assert.deepEqual(entries.find((entry) => entry.sessionId === 'external-agy'), {
-        sessionId: 'external-agy', provider: 'antigravity', startedAt: 789,
-        lastSeq: 0, canInterrupt: false, external: true, statusText: 'Running in the Antigravity CLI',
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession('external-agy', 'antigravity', '/workspace');
+    sessionsDb.assignProviderSessionId('external-agy', live.providerSessionId);
+    try {
+      assert.deepEqual(await listEntries(), [{
+        sessionId: 'external-agy',
+        provider: 'antigravity',
+        startedAt: 789,
+        lastSeq: 0,
+        canInterrupt: false,
+        statusText: 'Running in the Antigravity CLI',
+      }]);
+
+      chatRunRegistry.startRun({
+        appSessionId: 'external-agy',
+        provider: 'antigravity',
+        providerSessionId: live.providerSessionId,
+        connection: null,
+        userId: null,
       });
-      chatRunRegistry.startRun({ appSessionId: 'external-agy', provider: 'antigravity',
-        providerSessionId: live.providerSessionId, connection: null, userId: null });
-      const managed = (await sessionsService.listRunningSessions()).filter((entry) => entry.sessionId === 'external-agy');
+      const managed = await listEntries();
       assert.equal(managed.length, 1);
-      assert.equal(managed[0].external, undefined);
+      assert.equal(managed[0].statusText, undefined);
+
       chatRunRegistry.clearAll();
-      antigravityCliLivenessService.listSessions = async () => [];
-      antigravityCliLivenessService.getSession = async () => null;
-      assert.equal(await sessionsService.getExternalSessionActivity('external-agy'), null);
-      assert.equal((await sessionsService.listRunningSessions()).some((entry) => entry.sessionId === 'external-agy'), false);
-    });
-  } finally {
-    antigravityCliLivenessService.listSessions = originalList;
-    antigravityCliLivenessService.getSession = originalGet;
-    chatRunRegistry.clearAll();
-  }
+      list.mock.mockImplementation(async () => []);
+      assert.deepEqual(await listEntries(), []);
+    } finally {
+      chatRunRegistry.clearAll();
+    }
+  });
 });
 
-
-test('review-5 regression: optional native inspection failure preserves managed running sessions', async (context) => {
-  context.mock.method(antigravityCliLivenessService, 'listSessions', async () => { throw new Error('cannot read proc locks'); });
+test('a failed look at the Antigravity CLI never hides the sessions CloudCLI runs', { concurrency: false }, async (context) => {
+  context.mock.method(antigravityCliLivenessService, 'listSessions', async () => {
+    throw new Error('cannot read proc locks');
+  });
   await withIsolatedDatabase(async () => {
     sessionsDb.createAppSession('managed-safe', 'claude', '/workspace');
-    chatRunRegistry.startRun({ appSessionId: 'managed-safe', provider: 'claude', providerSessionId: 'native-safe', connection: null, userId: null });
-    try { assert.ok((await sessionsService.listRunningSessions()).some((entry) => entry.sessionId === 'managed-safe')); }
-    finally { chatRunRegistry.clearAll(); }
+    chatRunRegistry.startRun({
+      appSessionId: 'managed-safe',
+      provider: 'claude',
+      providerSessionId: 'native-safe',
+      connection: null,
+      userId: null,
+    });
+    try {
+      const entries = await sessionsService.listRunningSessions();
+      assert.ok(entries.some((entry) => entry.sessionId === 'managed-safe'));
+    } finally {
+      chatRunRegistry.clearAll();
+    }
   });
 });

@@ -548,7 +548,6 @@ test('Agent route enforces an explicitly requested Claude mode and leaves the im
   assert.equal(implicit.enforcePermissionMode, false);
 });
 
-
 test('Agent route admits Antigravity with the supported headless permission mode', async () => {
   const modes: (string | undefined)[] = [];
   const dependencies = createDependencies({

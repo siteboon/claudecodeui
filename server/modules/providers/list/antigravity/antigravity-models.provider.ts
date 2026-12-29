@@ -1,15 +1,11 @@
+import { runAntigravityCommand } from '@/modules/providers/list/antigravity/antigravity-cli.js';
 import type {
   IProviderModels,
   ProviderCurrentActiveModel,
   ProviderModelsDefinition,
   ProviderModelOption,
 } from '@/shared/index.js';
-import {
-  buildDefaultProviderCurrentActiveModel,
-  resolveConfiguredCliExecutable,
-  parseAntigravityModelVariant,
-  runProviderCliCommand,
-} from '@/shared/index.js';
+import { buildDefaultProviderCurrentActiveModel, parseAntigravityModelVariant } from '@/shared/index.js';
 
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -59,28 +55,21 @@ function withReasoningEffort(options: ProviderModelOption[]): ProviderModelOptio
   return [...visible.values()];
 }
 
-/** Used by the Antigravity runtime and its tests to translate a selection to CLI flags. */
+/**
+ * Used by the Antigravity runtime to turn the picked model and thinking level
+ * into CLI flags. A level the model does not offer is left out, as the other
+ * providers do, so the model runs at its own default.
+ */
 export function resolveAntigravityModelArgs(
   catalog: ProviderModelsDefinition,
   model: string | undefined,
   effort: string,
-  allowUnavailableEffort = false,
 ): string[] {
-  const option = catalog.OPTIONS.find((candidate) => candidate.value === model)
-    ?? catalog.OPTIONS.find((candidate) => model && candidate.effort?.values.some((level) => level.modelId === model));
-  if (effort === 'default') {
-    const family = option?.value ?? model;
-    return family ? ['--model', family] : [];
-  }
-
-  const selectedLevel = option?.effort?.values.find((level) => level.value === effort);
-  if (selectedLevel?.modelId) return ['--model', selectedLevel.modelId];
-  if (selectedLevel && model) return ['--model', model, '--effort', effort];
-
-  if ((!option || option.effort) && !allowUnavailableEffort) {
-    throw new Error(`Unsupported Antigravity effort: ${effort}`);
-  }
-  return model ? ['--model', model] : [];
+  if (!model) return [];
+  const level = catalog.OPTIONS.find((option) => option.value === model)
+    ?.effort?.values.find((candidate) => candidate.value === effort);
+  if (level?.modelId) return ['--model', level.modelId];
+  return level ? ['--model', model, '--effort', effort] : ['--model', model];
 }
 
 /** Used by AntigravityProviderModels and its tests when live discovery is unavailable; not an entitlement check. */
@@ -162,6 +151,9 @@ export const ANTIGRAVITY_FALLBACK_MODELS: ProviderModelsDefinition = {
 
 const MODELS_TIMEOUT_MS = 20_000;
 
+/** Used by the auth check and the model catalog: `agy models` answers whether the account works and what it may use. */
+export const runAntigravityModelsCommand = () => runAntigravityCommand(['models'], { timeoutMs: MODELS_TIMEOUT_MS });
+
 /** Auth and model adapters share discovered rows without applying a fallback. */
 export const parseAntigravityModelRows = (stdout: string): ProviderModelOption[] => stdout
     .split(/\r?\n/)
@@ -197,19 +189,8 @@ export const parseAntigravityModelsStdout = (stdout: string): ProviderModelsDefi
 export class AntigravityProviderModels implements IProviderModels {
   /** Queries `agy models`, falling back to a stable catalog on probe failures. */
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
-    const result = await runProviderCliCommand(
-      resolveConfiguredCliExecutable(process.env.AGY_CLI_PATH, 'agy'),
-      ['models'],
-      {
-        timeoutMs: MODELS_TIMEOUT_MS,
-      },
-    );
-
-    if (result.error || result.exitCode !== 0) {
-      return ANTIGRAVITY_FALLBACK_MODELS;
-    }
-
-    return parseAntigravityModelsStdout(result.stdout || '');
+    const { exitCode, stdout } = await runAntigravityModelsCommand();
+    return exitCode === 0 ? parseAntigravityModelsStdout(stdout) : ANTIGRAVITY_FALLBACK_MODELS;
   }
 
   /** Resolves the default active model from the current AGY catalog. */

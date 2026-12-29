@@ -21,6 +21,7 @@ function createSessionRow(overrides: Record<string, unknown> = {}) {
     jsonl_path: null,
     custom_name: null,
     name_is_provisional: 0,
+    cli_title: null,
     model: null,
     effort: null,
     permission_mode: null,

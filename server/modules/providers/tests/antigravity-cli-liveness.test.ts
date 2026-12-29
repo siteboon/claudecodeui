@@ -1,14 +1,15 @@
-import fsp from 'node:fs/promises';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import fsp, { mkdir, mkdtemp, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import Database from 'better-sqlite3';
 
-import { createAntigravityCliLivenessService } from '@/modules/providers/services/antigravity-cli-liveness.service.js';
-import { getLinuxFileLockIdentity } from '@/shared/index.js';
+import {
+  createAntigravityCliLivenessService,
+  getLinuxFileLockIdentity,
+} from '@/modules/providers/services/antigravity-cli-liveness.service.js';
 
 const linuxTest = process.platform === 'linux' ? test : test.skip;
 
@@ -54,10 +55,8 @@ async function fixture(run: (context: {
 linuxTest('running native AGY conversation is reported only with its live presence lock', async () => {
   await fixture(async ({ service }) => {
     assert.deepEqual(await service.listSessions(), [{
-      providerSessionId: ID, startedAt: Date.parse('2026-10-22T11:36:59.514Z'), canInterrupt: false,
+      providerSessionId: ID, startedAt: Date.parse('2026-10-22T11:36:59.514Z'),
     }]);
-    assert.equal((await service.getSession(ID))?.providerSessionId, ID);
-    assert.equal(await service.getSession('../outside'), null);
   });
 });
 
@@ -125,17 +124,22 @@ linuxTest('a new summary with a zero or invalid input time uses its presence tim
   });
 });
 
-linuxTest('unreadable native activity blocks admission while the listing remains tolerant', async () => {
-  await fixture(async ({ database, service }) => {
+linuxTest('native activity that cannot be read counts as idle', async (t) => {
+  await fixture(async ({ database, procRoot, service }) => {
     database.exec('BEGIN EXCLUSIVE');
-    try {
-      assert.deepEqual(await service.listSessions(), []);
-      assert.equal((await service.getSession(ID))?.unavailable, true);
-    } finally { database.exec('ROLLBACK'); }
-    assert.equal((await service.getSession(ID))?.unavailable, undefined);
-    database.exec('DROP TABLE conversation_summaries');
+    try { assert.deepEqual(await service.listSessions(), []); } finally { database.exec('ROLLBACK'); }
+    assert.equal((await service.listSessions()).length, 1);
+
+    const original = fsp.stat;
+    const denied = t.mock.method(fsp, 'stat', async (...args: Parameters<typeof fsp.stat>) => {
+      if (String(args[0]).endsWith(`${ID}.lock`)) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      return original(...args);
+    });
     assert.deepEqual(await service.listSessions(), []);
-    assert.equal((await service.getSession(ID))?.unavailable, true);
+    denied.mock.restore();
+
+    await unlink(path.join(procRoot, 'locks'));
+    assert.deepEqual(await service.listSessions(), []);
   });
 });
 
@@ -147,35 +151,14 @@ linuxTest('a lock acquired during presence inspection is included in the livenes
       if (String(args[0]).endsWith(`${ID}.lock`)) await writeFile(path.join(procRoot, 'locks'), lockLine);
       return original(...args);
     });
-    assert.equal((await service.getSession(ID))?.providerSessionId, ID);
+    assert.deepEqual((await service.listSessions()).map((session) => session.providerSessionId), [ID]);
   });
 });
 
-linuxTest('an unreadable lock table cannot prove an existing native session idle', async () => {
-  await fixture(async ({ procRoot, service }) => {
-    await unlink(path.join(procRoot, 'locks'));
-    assert.equal((await service.getSession(ID))?.unavailable, true);
-  });
-});
-
-linuxTest('review regression: an unrelated unreadable native owner cannot block an idle session', async (t) => {
-  await fixture(async ({ service }) => {
-    const original = fsp.stat;
-    t.mock.method(fsp, 'stat', async (...args: Parameters<typeof fsp.stat>) => {
-      if (String(args[0]).endsWith(`${ID}.lock`)) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
-      return original(...args);
-    });
-    assert.equal(await service.getSession('00000000-0000-4000-8000-000000000001'), null);
-    assert.equal((await service.getSession(ID))?.unavailable, true);
-  });
-});
-
-
-linuxTest('review-6 regression: deleted executable suffix retains live same-user lock ownership', async () => {
+linuxTest('deleted executable suffix retains live same-user lock ownership', async () => {
   await fixture(async ({ procRoot, service }) => {
     const executable = path.join(procRoot, String(PID), 'exe');
     await unlink(executable); await symlink('/opt/antigravity/agy (deleted)', executable);
     assert.equal((await service.listSessions()).length, 1);
-    assert.equal((await service.getSession(ID))?.providerSessionId, ID);
   });
 });

@@ -46,15 +46,38 @@
 
 ## Funktionen
 
-- **Responsives Design** – Funktioniert nahtlos auf Desktop, Tablet und Mobilgerät, sodass du Agents auch vom Smartphone aus nutzen kannst
-- **Interaktives Chat-Interface** – Eingebaute Chat-Oberfläche für die reibungslose Kommunikation mit den Agents
-- **Integriertes Shell-Terminal** – Direkter Zugriff auf die Agents CLI über die eingebaute Shell-Funktionalität
-- **Datei-Explorer** – Interaktiver Dateibaum mit Syntaxhervorhebung und Live-Bearbeitung
-- **Git-Explorer** – Änderungen anzeigen, stagen und committen. Branches wechseln ebenfalls möglich
-- **Sitzungsverwaltung** – Gespräche fortsetzen, mehrere Sitzungen verwalten und Verlauf nachverfolgen
+**Agents und Chat**
+
+- **Vier Agents, eine Oberfläche** – Claude Code, Cursor CLI, Codex und OpenCode, jeweils mit deinem eigenen Konto angemeldet. Sitzungen, die du in ihren CLIs gestartet hast, werden automatisch erkannt
+- **Interaktives Chat-Interface** – Antworten erscheinen, während sie geschrieben werden; Tool-Aufrufe, Diffs und Subagents werden direkt im Verlauf angezeigt. Modell und Berechtigungsmodus wählst du im Eingabefeld. Claude Code und OpenCode bitten im Chat um die Freigabe von Tools
+- **Weiterschreiben, während ein Agent arbeitet** – Stelle deine nächste Nachricht in die Warteschlange oder plane sie für später. Bei Agents, die es unterstützen, kannst du die laufende Antwort steuern oder eine Nebenfrage stellen, die nicht in die Sitzung einfließt
+- **Sitzungsverwaltung** – Unterhaltungen fortsetzen, umbenennen, anheften und archivieren, alle im Volltext durchsuchen und einzelne als HTML, Markdown oder JSON exportieren. Sitzungen von Claude Code und Codex lassen sich ab jeder Nachricht verzweigen
+- **Modell-Kompatibilität** – Die Modellauswahl zeigt, was die CLIs von Claude Code, Codex und OpenCode melden, dazu die Modelle von Amazon Bedrock, wenn Claude Code oder Codex über Bedrock läuft, und deine eigenen Modelle – mit einer Einstellung für den Reasoning-Aufwand, wo das Modell sie bietet (vollständige Liste unterstützter Modelle zur Laufzeit über `GET /api/providers/:provider/models`)
+- **Spracheingabe und -ausgabe** *(Optional)* – Nachrichten diktieren und Antworten vorlesen lassen, über ein OpenAI-kompatibles Audio-Backend wie OpenAI, Groq oder einen lokalen Server
+
+**Arbeitsbereich**
+
+- **Integriertes Shell-Terminal** – Direkter Zugriff auf die CLIs der Agents über ein eingebautes Terminal, mit einem Tastenkürzel-Panel für das Smartphone
+- **Datei-Explorer** – Interaktiver Dateibaum mit Suche und Uploads sowie ein Editor mit Syntaxhervorhebung, Live-Bearbeitung und Vorschau für Markdown, Bilder, PDFs, Video und Audio
+- **Git-Explorer** – Änderungen anzeigen, stagen und committen, Fetch, Pull und Push ausführen, Branches wechseln und vergleichen, Commits durchsehen und Sitzungen parallel in Git-Worktrees laufen lassen
+- **Browser-Nutzung** – Agents öffnen Browser-Sitzungen für Web-Recherche und Tests. Im Tab „Browser“ siehst du ihnen zu und kannst selbst klicken oder tippen. Standardmäßig aus; aktiviere sie unter Einstellungen → Browser
+- **Befehlspalette** – Mit `Strg+K` / `⌘K` springst du zu Aktionen, Dateien, Sitzungen, Commits und Branches
+
+**Erweitern und automatisieren**
+
+- **MCP-Server und Skills** – Verwalte die MCP-Server und Skills jedes Agents in den Einstellungen. Sie werden aus der eigenen Konfiguration des Agents gelesen und dorthin geschrieben
 - **Plugin-System** – CloudCLI mit eigenen Plugins erweitern – neue Tabs, Backend-Dienste und Integrationen hinzufügen. [Eigenes Plugin erstellen →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)
+- **REST API** – Starte Agent-Läufe und setze bestehende Sitzungen fort – aus deinen eigenen Tools, mit einem API-Schlüssel (`/api/agent`)
+- **Benachrichtigungen** – Browser-Push, Benachrichtigungen der Desktop-App, ein Ton oder ein Webhook an deinen eigenen Endpunkt, wenn ein Lauf endet, fehlschlägt oder deine Aufmerksamkeit braucht
 - **TaskMaster AI Integration** *(Optional)* – Erweitertes Projektmanagement mit KI-gestützter Aufgabenplanung, PRD-Parsing und Workflow-Automatisierung
-- **Modell-Kompatibilität** – Funktioniert mit den Claude- und GPT-Modellfamilien (vollständige Liste unterstützter Modelle zur Laufzeit über `GET /api/providers/:provider/models`)
+
+**Zugriff von überall**
+
+- **Responsives Design** – Funktioniert nahtlos auf Desktop, Tablet und Mobilgerät, sodass du Agents auch vom Smartphone aus nutzen kannst. Lässt sich als PWA auf dem Startbildschirm installieren
+- **Desktop-App** – Optionale Begleit-App für Menüleiste und Tray unter macOS, Windows und Linux, die lokale, Remote- und Cloud-Arbeitsbereiche öffnet
+- **15 Sprachen** – Übersetzte Oberfläche; in Chat-Nachrichten wird Text mit Schreibrichtung von rechts nach links erkannt
+
+All das gehört zur Open-Source-UI – egal, ob du sie selbst hostest oder CloudCLI Cloud nutzt.
 
 
 ## Schnellstart
@@ -62,6 +85,15 @@
 ### CloudCLI Cloud (Empfohlen)
 
 Der schnellste Einstieg – keine lokale Einrichtung erforderlich. Erhalte eine vollständig verwaltete, [containerisierte Entwicklungsumgebung](https://cloudcli.ai/cloud-environments), die über [Web, Mobile App, API oder deine bevorzugte IDE](https://cloudcli.ai/cross-device) erreichbar ist.
+
+Darin läuft dieselbe Open-Source-UI – ergänzt um das, was ein selbst gehosteter Server allein nicht bieten kann:
+
+- **Immer aktive Umgebungen** – Ein persistenter, isolierter Container pro Projekt, in dem Claude Code, Cursor CLI, Codex und OpenCode vorinstalliert sind. Agents arbeiten weiter, nachdem du den Laptop zugeklappt hast
+- **Jedes Gerät und jede IDE** – Der Browser, die [Android-App](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile), VS Code und Cursor direkt aus dem Dashboard – oder per SSH aus jedem Terminal und jeder IDE wie JetBrains Gateway
+- **Cloud-REST-API** – Umgebungen erstellen, starten und stoppen, darin einen Agent ausführen und dessen Sitzung aus Skripten und CI verfolgen oder fortsetzen. [API-Dokumentation →](https://developer.cloudcli.ai/)
+- **Gehosteter MCP-Server** – Lass Claude oder einen anderen MCP-Client [deine Umgebungen verwalten und Coding-Agents darin ausführen](https://cloudcli.ai/docs/mcp-servers/connect-cloudcli-to-ai-clients)
+- **n8n-Node** – Ein [verifizierter n8n-Node](https://cloudcli.ai/integrations) mit Vorlagen, die einen Agent aus einem Jira-, Linear- oder GitHub-Issue starten
+- **Teams** – [Umgebungen mit Teammitgliedern teilen](https://cloudcli.ai/teams), MCP-Server und Skills einmal für die ganze Organisation einrichten und Mitglieder mit Rollen und einer gemeinsamen Rechnung verwalten
 
 **[Mit CloudCLI Cloud starten](https://cloudcli.ai)**
 
@@ -106,7 +138,7 @@ CloudCLI UI ist die [Open-Source-UI-Schicht](https://cloudcli.ai/open-source), d
 | | CloudCLI UI (Self-hosted) | CloudCLI Cloud |
 |---|---|---|
 | **Am besten für** | Entwickler:innen, die eine vollständige UI für lokale Agent-Sitzungen auf ihrem eigenen Rechner möchten | [Teams](https://cloudcli.ai/teams) und Entwickler:innen, die Agents in der Cloud betreiben möchten, überall erreichbar |
-| **Zugriff** | Browser via `[deineIP]:port` | Browser, jede IDE, [REST API, n8n](https://cloudcli.ai/integrations) |
+| **Zugriff** | Browser via `[deineIP]:port` | Browser, jede IDE, [REST API, n8n](https://cloudcli.ai/integrations), MCP-Clients |
 | **Einrichtung** | `npx @cloudcli-ai/cloudcli` | Keine Einrichtung erforderlich |
 | **Rechner muss laufen** | Ja | Nein |
 | **Mobiler Zugriff** | Jeder Browser im Netzwerk | Jedes Gerät, dazu die Android-App |
@@ -115,7 +147,7 @@ CloudCLI UI ist die [Open-Source-UI-Schicht](https://cloudcli.ai/open-source), d
 | **Datei-Explorer und Git** | Ja, direkt in der UI | Ja, direkt in der UI |
 | **MCP-Konfiguration** | Über UI verwaltet, synchronisiert mit lokalem `~/.claude` | Über UI verwaltet |
 | **IDE-Zugriff** | Deine lokale IDE | Jede IDE, die mit deiner Cloud-Umgebung verbunden ist |
-| **REST API** | Ja | Ja |
+| **REST API** | Ja, führt Agents aus | Ja, führt Agents aus und verwaltet Umgebungen |
 | **n8n-Node** | Nein | Ja |
 | **Team-Sharing** | Nein | Ja |
 | **Plattformkosten** | Kostenlos, Open Source | [Ab €7/Monat](https://cloudcli.ai/pricing) |

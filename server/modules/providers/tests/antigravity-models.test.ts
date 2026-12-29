@@ -69,12 +69,13 @@ test('a grouped model selects a native level and a custom model still uses the s
   const catalog = parseAntigravityModelsStdout('gemini-pro-high\tPro (High)\ngemini-pro-low\tPro (Low)\nfixed\tFixed\n');
   catalog.OPTIONS.push({ value: 'custom', label: 'Custom', isCustom: true, effort: { values: [{ value: 'low' }] } });
   assert.deepEqual(resolveAntigravityModelArgs(catalog, 'gemini-pro', 'low'), ['--model', 'gemini-pro-low']);
-  assert.deepEqual(resolveAntigravityModelArgs(catalog, 'gemini-pro-high', 'low'), ['--model', 'gemini-pro-low']);
+  // An id that already names its level is passed on as it is: the CLI refuses a second, different level.
+  assert.deepEqual(resolveAntigravityModelArgs(catalog, 'gemini-pro-high', 'low'), ['--model', 'gemini-pro-high']);
   assert.deepEqual(resolveAntigravityModelArgs(catalog, 'fixed', 'high'), ['--model', 'fixed']);
   assert.deepEqual(resolveAntigravityModelArgs(catalog, 'custom', 'low'), ['--model', 'custom', '--effort', 'low']);
-  assert.throws(() => resolveAntigravityModelArgs(catalog, 'unknown', 'high'), /Unsupported Antigravity effort/);
-  assert.throws(() => resolveAntigravityModelArgs(catalog, 'gemini-pro', 'xhigh'), /Unsupported Antigravity effort/);
-  assert.deepEqual(resolveAntigravityModelArgs(catalog, 'gemini-pro', 'xhigh', true), ['--model', 'gemini-pro']);
+  // A level the model does not offer is left out, as the other providers do.
+  assert.deepEqual(resolveAntigravityModelArgs(catalog, 'unknown', 'high'), ['--model', 'unknown']);
+  assert.deepEqual(resolveAntigravityModelArgs(catalog, 'gemini-pro', 'xhigh'), ['--model', 'gemini-pro']);
 });
 
 test('all supported effort levels use the corresponding published CLI ID', () => {
@@ -178,7 +179,7 @@ test('space-aligned and tab-delimited native model rows preserve slug values', (
 });
 
 
-test('review-5 regression: stdout notices cannot become catalog defaults', () => {
+test('stdout notices cannot become catalog defaults', () => {
   const catalog = parseAntigravityModelsStdout('Account ineligible: Verify your account.\nWARNING: login notice\n[notice] probe completed\nnative-model\tNative model\n');
   assert.equal(catalog.DEFAULT, 'native-model');
   assert.deepEqual(catalog.OPTIONS.map((model) => model.value), ['native-model']);
@@ -186,7 +187,7 @@ test('review-5 regression: stdout notices cannot become catalog defaults', () =>
 });
 
 
-test('review-6 regression: lowercase warning-only stdout falls back and cannot precede a valid default', () => {
+test('lowercase warning-only stdout falls back and cannot precede a valid default', () => {
   const warning = 'warning: account verification required';
   assert.deepEqual(parseAntigravityModelsStdout(warning), ANTIGRAVITY_FALLBACK_MODELS);
   assert.equal(parseAntigravityModelsStdout(`${warning}\nnative-model\tNative Model`).DEFAULT, 'native-model');

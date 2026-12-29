@@ -7,6 +7,7 @@ import chokidar, { type FSWatcher } from 'chokidar';
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
 import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
 import type { LLMProvider } from '@/shared/types.js';
+import { getAntigravityDataDir } from '@/shared/utils.js';
 
 type WatcherEventType = 'add' | 'change';
 
@@ -29,7 +30,7 @@ const PROVIDER_WATCH_PATHS: Array<{ provider: LLMProvider; rootPath: string }> =
   },
   {
     provider: 'antigravity',
-    rootPath: path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain'),
+    rootPath: path.join(getAntigravityDataDir(), 'brain'),
   },
 ];
 
@@ -112,9 +113,6 @@ let watcherRescheduleAfterRefresh = false;
 function isWatcherTargetFile(provider: LLMProvider, filePath: string): boolean {
   if (provider === 'opencode') {
     return path.basename(filePath) === 'opencode.db';
-  }
-  if (provider === 'antigravity') {
-    return path.basename(filePath) === 'transcript.jsonl';
   }
 
   return filePath.endsWith('.jsonl');

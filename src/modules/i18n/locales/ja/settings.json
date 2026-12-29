@@ -626,7 +626,6 @@
     }
   },
   "mcpServers": {
-    "antigravityReadOnly": "ここでは Antigravity の MCP サーバーを確認できます。変更するには Antigravity で /mcp を使用してください。",
     "title": "MCPサーバー",
     "description": {
       "claude": "Model Context Protocolサーバーは、Claudeに追加のツールやデータソースを提供します",
@@ -927,9 +926,9 @@
     "menuLabel": "MCP サーバーを追加",
     "globalButtonLabel": "グローバル MCP サーバーを追加",
     "providerButtonLabel": "{{provider}} の MCP サーバーを追加",
-    "globalAddDescription": "グローバル MCP サーバーを追加すると、共通の stdio または HTTP サーバーが Claude、Cursor、Codex、OpenCode に書き込まれます。",
+    "globalAddDescription": "グローバル MCP サーバーを追加すると、共通の stdio または HTTP サーバーが Claude、Cursor、Codex、OpenCode、Antigravity に書き込まれます。",
     "providerAddDescription": "{{button}} は {{provider}} だけを変更します。",
-    "globalModalDescription": "この MCP サーバーを、Claude、Cursor、Codex、OpenCode のすべてのプロバイダーに追加します。同じ設定がすべてのプロバイダーで動作する必要があるため、stdio と HTTP のトランスポートのみに対応しています。",
+    "globalModalDescription": "この MCP サーバーを、Claude、Cursor、Codex、OpenCode、Antigravity のすべてのプロバイダーに追加します。同じ設定がすべてのプロバイダーで動作する必要があるため、stdio と HTTP のトランスポートのみに対応しています。",
     "refreshingScopes": "プロジェクトのスコープを更新しています...",
     "loadingServers": "MCP サーバーを読み込んでいます...",
     "configCwd": "Cwd",

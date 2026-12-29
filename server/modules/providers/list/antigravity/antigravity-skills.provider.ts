@@ -1,62 +1,69 @@
 import os from 'node:os';
 import path from 'node:path';
 
+import { runAntigravityCommand } from '@/modules/providers/list/antigravity/antigravity-cli.js';
 import { SkillsProvider } from '@/modules/providers/shared/skills/skills.provider.js';
 import type { ProviderSkillSource } from '@/shared/index.js';
-import { readObjectRecord, readOptionalString, resolveConfiguredCliExecutable, runProviderCliCommand } from '@/shared/index.js';
+import { getAntigravityDataDir, readObjectRecord, readOptionalString } from '@/shared/index.js';
 
-/** Antigravity skill filesystem adapter used by shared skill routes. */
+const PLUGIN_LIST_TIMEOUT_MS = 5000;
+
+/** Used by AntigravityProvider to tell the shared skill service where Antigravity looks for skills. */
 export class AntigravitySkillsProvider extends SkillsProvider {
-  /** Initializes the shared skill adapter with the Antigravity provider id. */
   constructor() {
     super('antigravity');
   }
 
-  /** Returns workspace and user AGY skill discovery roots. */
+  /** Returns the skill folders of enabled plugins, the workspace and the user. */
   protected async getSkillSources(workspacePath: string): Promise<ProviderSkillSource[]> {
-    const pluginSources: ProviderSkillSource[] = [];
-    // Native discovery owns enabled state and install paths; never infer it
-    // from leftover plugin folders. Unsupported older CLIs keep standalone skills.
-    const result = await runProviderCliCommand(
-      resolveConfiguredCliExecutable(process.env.AGY_CLI_PATH, 'agy'),
-      ['plugin', 'list', '--json'], { timeoutMs: 5000, cwd: workspacePath },
-    );
-    if (result.exitCode === 0 && !result.error) {
-      try {
-        const plugins: unknown = JSON.parse(result.stdout);
-        if (Array.isArray(plugins)) for (const entry of plugins) {
-          const plugin = readObjectRecord(entry);
-          const root = readOptionalString(plugin?.path);
-          const name = readOptionalString(plugin?.name);
-          if (plugin?.enabled !== true || !root || !path.isAbsolute(root) || !name) continue;
-          pluginSources.push({ scope: 'plugin', rootDir: path.join(root, 'skills'),
-            commandPrefix: '/', recursive: true, pluginName: name, pluginId: name });
-        }
-      } catch { /* Malformed discovery cannot hide standalone skills. */ }
-    }
+    const userSkillDirs = [
+      path.join(os.homedir(), '.gemini', 'config', 'skills'),
+      path.join(os.homedir(), '.gemini', 'skills'),
+      path.join(getAntigravityDataDir(), 'skills'),
+    ];
     return [
-      ...pluginSources,
-      {
-        scope: 'project',
-        rootDir: path.join(workspacePath, '.agents', 'skills'),
-        commandPrefix: '/',
-      },
-      { scope: 'user', rootDir: path.join(os.homedir(), '.gemini', 'config', 'skills'), commandPrefix: '/' },
-      { scope: 'user', rootDir: path.join(os.homedir(), '.gemini', 'skills'), commandPrefix: '/' },
-      {
-        scope: 'user',
-        rootDir: path.join(os.homedir(), '.gemini', 'antigravity-cli', 'skills'),
-        commandPrefix: '/',
-      },
+      ...await this.listPluginSources(workspacePath),
+      { scope: 'project', rootDir: path.join(workspacePath, '.agents', 'skills'), commandPrefix: '/' },
+      ...userSkillDirs.map((rootDir) => ({ scope: 'user' as const, rootDir, commandPrefix: '/' as const })),
     ];
   }
 
   /** Returns the user-level root used by global skill installation. */
   protected async getGlobalSkillSource(): Promise<ProviderSkillSource> {
-    return {
-      scope: 'user',
-      rootDir: path.join(os.homedir(), '.gemini', 'antigravity-cli', 'skills'),
-      commandPrefix: '/',
-    };
+    return { scope: 'user', rootDir: path.join(getAntigravityDataDir(), 'skills'), commandPrefix: '/' };
+  }
+
+  /**
+   * Asks the CLI which plugins are enabled: a plugin's folder stays behind when
+   * it is switched off. A CLI that does not know the command, or answers with
+   * something else, simply adds no plugin skills.
+   */
+  private async listPluginSources(workspacePath: string): Promise<ProviderSkillSource[]> {
+    const { exitCode, stdout } = await runAntigravityCommand(['plugin', 'list', '--json'], {
+      timeoutMs: PLUGIN_LIST_TIMEOUT_MS,
+      cwd: workspacePath,
+    });
+    let plugins: unknown;
+    try {
+      plugins = exitCode === 0 ? JSON.parse(stdout) : [];
+    } catch {
+      return [];
+    }
+    return (Array.isArray(plugins) ? plugins : []).flatMap((entry): ProviderSkillSource[] => {
+      const plugin = readObjectRecord(entry);
+      const pluginDir = readOptionalString(plugin?.path);
+      const name = readOptionalString(plugin?.name);
+      if (plugin?.enabled !== true || !name || !pluginDir || !path.isAbsolute(pluginDir)) {
+        return [];
+      }
+      return [{
+        scope: 'plugin',
+        rootDir: path.join(pluginDir, 'skills'),
+        commandPrefix: '/',
+        recursive: true,
+        pluginName: name,
+        pluginId: name,
+      }];
+    });
   }
 }

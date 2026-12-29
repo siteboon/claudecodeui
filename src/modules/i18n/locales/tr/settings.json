@@ -620,7 +620,6 @@
     }
   },
   "mcpServers": {
-    "antigravityReadOnly": "Antigravity MCP sunucularını burada görüntüleyebilirsiniz. Değiştirmek için Antigravity içinde /mcp kullanın.",
     "title": "MCP Sunucuları",
     "description": {
       "claude": "Model Context Protocol sunucuları Claude'a ek araçlar ve veri kaynakları sağlar",
@@ -920,9 +919,9 @@
     "menuLabel": "MCP Sunucusu Ekle",
     "globalButtonLabel": "Genel MCP Sunucusu Ekle",
     "providerButtonLabel": "{{provider}} MCP Sunucusu Ekle",
-    "globalAddDescription": "Genel MCP Sunucusu Ekle; Claude, Cursor, Codex ve OpenCode'a ortak bir stdio veya HTTP sunucusu yazar.",
+    "globalAddDescription": "Genel MCP Sunucusu Ekle; Claude, Cursor, Codex, OpenCode ve Antigravity'ye ortak bir stdio veya HTTP sunucusu yazar.",
     "providerAddDescription": "{{button}} yalnızca {{provider}} ayarını değiştirir.",
-    "globalModalDescription": "Bu MCP sunucusunu tüm sağlayıcılara ekler: Claude, Cursor, Codex ve OpenCode. Aynı ayarın tüm sağlayıcılarda çalışması gerektiğinden yalnızca stdio ve HTTP desteklenir.",
+    "globalModalDescription": "Bu MCP sunucusunu tüm sağlayıcılara ekler: Claude, Cursor, Codex, OpenCode ve Antigravity. Aynı ayarın tüm sağlayıcılarda çalışması gerektiğinden yalnızca stdio ve HTTP desteklenir.",
     "refreshingScopes": "Proje kapsamları yenileniyor...",
     "loadingServers": "MCP sunucuları yükleniyor...",
     "configCwd": "Çalışma dizini",

@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import type { WebSocket } from 'ws';
 
-import { sessionsDb } from '@/modules/database/index.js';
+import { receivedPromptsDb, sessionsDb } from '@/modules/database/index.js';
 import { notifyRunFailed } from '@/modules/notifications/index.js';
 import {
   MAX_CONCURRENT_SIDE_QUESTIONS_PER_SESSION,
@@ -20,10 +20,9 @@ import {
   isImageAttachmentDescriptor,
   normalizeAttachmentDescriptors,
   type ChatAttachmentDescriptor,
-} from '@/shared/index.js';
+} from '@/shared/image-attachments.js';
 import type {
   AnyRecord,
-  ChatTurnDispatchResult,
   AuthenticatedWebSocketRequest,
   LLMProvider,
   ProviderPermissionDecision,
@@ -31,8 +30,8 @@ import type {
   SideQuestion,
   SideQuestionEvent,
   SideQuestionRuntime,
-} from '@/shared/index.js';
-import { createNormalizedMessage, parseIncomingJsonObject, SIDE_QUESTION_ID_PATTERN } from '@/shared/index.js';
+} from '@/shared/types.js';
+import { createNormalizedMessage, parseIncomingJsonObject, SIDE_QUESTION_ID_PATTERN } from '@/shared/utils.js';
 
 /**
  * Trust boundary for client-supplied image attachments: chat.send options come
@@ -158,6 +157,33 @@ function readRequiredSessionId(data: AnyRecord): string | null {
   return sessionId.length > 0 ? sessionId : null;
 }
 
+/** The id a client gave a prompt to tell its deliveries apart, or null when it gave none that is usable. */
+function readClientRequestId({ clientRequestId }: AnyRecord): string | null {
+  return typeof clientRequestId === 'string' && clientRequestId && clientRequestId.length <= 128
+    ? clientRequestId
+    : null;
+}
+
+/**
+ * Answers a prompt that will not run, and remembers the answer: when neither
+ * the receipt nor this reached the browser, the prompt comes again and is
+ * answered with it (see `confirmSendReceived`).
+ */
+function refusePrompt(
+  ws: WebSocket,
+  userId: string | number | null,
+  data: AnyRecord,
+  code: string,
+  error: string,
+  sessionId?: string,
+): void {
+  const requestId = readClientRequestId(data);
+  if (requestId) {
+    receivedPromptsDb.recordRefusal(String(userId ?? ''), requestId, { code, error, sessionId: sessionId ?? null });
+  }
+  sendProtocolError(ws, code, error, sessionId);
+}
+
 /**
  * Handles `chat.send`: resolves the session row (provider, project path, and
  * provider-native id all come from the database — never from the client),
@@ -169,7 +195,7 @@ async function handleChatSend(
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies
 ): Promise<void> {
-  const resolved = resolveSendTarget(ws, data, dependencies, 'chat.send');
+  const resolved = resolveSendTarget(refusePrompt.bind(null, ws, userId, data), data, dependencies, 'chat.send');
   if (!resolved) {
     return;
   }
@@ -185,24 +211,24 @@ type ResolvedSendTarget = {
 
 /**
  * Shared front half of `chat.send` and `chat.edit-send`: the session row and
- * provider come from the database, never from the client.
+ * provider come from the database, never from the client. `refuse` tells the
+ * client why there is no target.
  */
 function resolveSendTarget(
-  ws: WebSocket,
+  refuse: (code: string, error: string, sessionId?: string) => void,
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies,
   frameName: string,
 ): ResolvedSendTarget | null {
   const sessionId = readRequiredSessionId(data);
   if (!sessionId) {
-    sendProtocolError(ws, 'SESSION_ID_REQUIRED', `${frameName} requires a sessionId.`);
+    refuse('SESSION_ID_REQUIRED', `${frameName} requires a sessionId.`);
     return null;
   }
 
   const session = sessionsDb.getSessionById(sessionId);
   if (!session) {
-    sendProtocolError(
-      ws,
+    refuse(
       'SESSION_NOT_FOUND',
       `Session "${sessionId}" was not found. Create it via POST /api/providers/sessions first.`,
       sessionId
@@ -212,7 +238,7 @@ function resolveSendTarget(
 
   const provider = session.provider as LLMProvider;
   if (!dependencies.runtime.hasRuntime(provider)) {
-    sendProtocolError(ws, 'UNSUPPORTED_PROVIDER', `Provider "${provider}" is not available.`, sessionId);
+    refuse('UNSUPPORTED_PROVIDER', `Provider "${provider}" is not available.`, sessionId);
     return null;
   }
 
@@ -293,7 +319,7 @@ async function dispatchRun(
   dependencies: ChatWebSocketDependencies,
   extraRuntimeOptions: AnyRecord = {},
   beforeRun?: (run: NonNullable<ReturnType<typeof chatRunRegistry.startRun>>) => void | Promise<void>,
-): Promise<ChatTurnDispatchResult> {
+): Promise<{ started: boolean; error: string | null }> {
   const provider = session.provider as LLMProvider;
 
   const run = chatRunRegistry.startRun({
@@ -306,48 +332,18 @@ async function dispatchRun(
 
   if (!run) {
     if (ws) {
-      sendProtocolError(
+      refusePrompt(
         ws,
+        userId,
+        data,
         'RUN_IN_PROGRESS',
         `Session "${sessionId}" already has a run in progress.`,
         sessionId
       );
     }
-    return { started: false, error: 'A run is already in progress for this session.', retryable: true };
+    return { started: false, error: 'A run is already in progress for this session.' };
   }
 
-  let externalActivity;
-  try { externalActivity = await sessionsService.getExternalSessionActivity(sessionId); }
-  catch (error) {
-    const retryable = run.startupCancellation !== 'explicit';
-    chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
-    const message = error instanceof Error ? error.message : String(error);
-    if (ws && !run.startupCancellation) sendProtocolError(ws, 'ACTIVITY_LOOKUP_FAILED', message, sessionId);
-    return { started: false, error: message, retryable };
-  }
-  const replacedDuringStartup = chatRunRegistry.getRun(sessionId) !== run;
-  if (run.startupCancellation || replacedDuringStartup || run.status !== 'running') {
-    // Preserve an unsent claim when another turn wins. An explicit Stop on
-    // this same reservation stays cancelled rather than requeuing itself.
-    return { started: false, error: 'The run was cancelled during startup.', retryable: run.startupCancellation === 'preempted' };
-  }
-  if (externalActivity) {
-    const error = externalActivity.unavailable
-      ? 'Antigravity activity is unavailable. Retry when its native store can be read.'
-      : 'This session is running in the Antigravity CLI.';
-    chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
-    if (ws) {
-      // Releasing the local reservation emits complete; restore the external
-      // owner's busy state before reporting the refused send to the client.
-      sendJson(ws, {
-        kind: 'chat_subscribed', sessionId, isProcessing: true, external: true, canInterrupt: false,
-        statusText: externalActivity.unavailable ? 'Antigravity activity unavailable' : 'Running in the Antigravity CLI',
-        lastSeq: 0, pendingPermissions: [], timestamp: new Date().toISOString(),
-      });
-      sendProtocolError(ws, 'RUN_IN_PROGRESS', error, sessionId);
-    }
-    return { started: false, error, retryable: true };
-  }
   const clientOptions = (data.options ?? {}) as AnyRecord;
   const command = typeof data.content === 'string' ? data.content : '';
 
@@ -370,6 +366,9 @@ async function dispatchRun(
     sessionId,
     cwd: clientOptions.cwd ?? session.project_path ?? undefined,
     projectPath: session.project_path ?? clientOptions.projectPath,
+    // A chat shows a reply while it is written. The runtime's other callers
+    // (/api/agent, commit messages) read finished messages and do not ask.
+    streamsText: true,
   };
 
   let failure: string | null = null;
@@ -478,7 +477,7 @@ function handleChatSideQuestion(
   const idLooksValid = SIDE_QUESTION_ID_PATTERN.test(sideQuestionId);
   const rawSessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
 
-  const resolved = resolveSendTarget(ws, data, dependencies, 'chat.side_question');
+  const resolved = resolveSendTarget(sendProtocolError.bind(null, ws), data, dependencies, 'chat.side_question');
   if (!resolved) {
     // resolveSendTarget already sent its own protocol_error; a valid-looking
     // id additionally gets the side-question-shaped refusal the client reads
@@ -593,7 +592,8 @@ async function handleChatEditSend(
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies
 ): Promise<void> {
-  const resolved = resolveSendTarget(ws, data, dependencies, 'chat.edit-send');
+  const refuse = refusePrompt.bind(null, ws, userId, data);
+  const resolved = resolveSendTarget(refuse, data, dependencies, 'chat.edit-send');
   if (!resolved) {
     return;
   }
@@ -601,7 +601,7 @@ async function handleChatEditSend(
   const { sessionId, session, provider } = resolved;
   const anchorId = typeof data.anchorId === 'string' ? data.anchorId.trim() : '';
   if (!anchorId) {
-    sendProtocolError(ws, 'ANCHOR_REQUIRED', 'chat.edit-send requires the anchorId of the message being replaced.', sessionId);
+    refuse('ANCHOR_REQUIRED', 'chat.edit-send requires the anchorId of the message being replaced.', sessionId);
     return;
   }
 
@@ -609,8 +609,7 @@ async function handleChatEditSend(
   try {
     const anchor = await sessionsService.resolveEditAnchor(sessionId, anchorId);
     if (!anchor) {
-      sendProtocolError(
-        ws,
+      refuse(
         'EDIT_NOT_SUPPORTED',
         `Provider "${provider}" cannot replace an already-sent message.`,
         sessionId
@@ -618,13 +617,13 @@ async function handleChatEditSend(
       return;
     }
     if (!anchor.found) {
-      sendProtocolError(ws, 'ANCHOR_NOT_FOUND', 'That message is no longer in the transcript.', sessionId);
+      refuse('ANCHOR_NOT_FOUND', 'That message is no longer in the transcript.', sessionId);
       return;
     }
     resumeThroughId = anchor.resumeThroughId;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    sendProtocolError(ws, 'ANCHOR_LOOKUP_FAILED', `Could not read the transcript: ${message}`, sessionId);
+    refuse('ANCHOR_LOOKUP_FAILED', `Could not read the transcript: ${message}`, sessionId);
     return;
   }
 
@@ -677,7 +676,7 @@ async function handleChatEditSend(
           await sessionsService.rewindSessionForEdit(sessionId, resumeThroughId);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          sendProtocolError(ws, 'EDIT_REWIND_FAILED', `Could not rewind the conversation: ${message}`, sessionId);
+          refuse('EDIT_REWIND_FAILED', `Could not rewind the conversation: ${message}`, sessionId);
           // Ends the run before the provider is asked to continue a
           // conversation that was not rewound after all.
           throw error;
@@ -708,7 +707,7 @@ async function handleChatSteer(
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies
 ): Promise<void> {
-  const resolved = resolveSendTarget(ws, data, dependencies, 'chat.steer');
+  const resolved = resolveSendTarget(sendProtocolError.bind(null, ws), data, dependencies, 'chat.steer');
   if (!resolved) {
     return;
   }
@@ -777,7 +776,6 @@ async function handleChatAbort(
     return;
   }
 
-  run.startupCancellation = 'explicit';
   const success = await dependencies.runtime.abort(run.provider, sessionId);
 
   // Scoped to the run that was stopped: a stop can take a round trip, and a
@@ -852,11 +850,11 @@ async function handleChatStopTask(
  * This single message replaces the old `check-session-status`,
  * `get-pending-permissions`, and Claude-only writer reconnect flows.
  */
-async function handleChatSubscribe(
+function handleChatSubscribe(
   ws: WebSocket,
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies
-): Promise<void> {
+): void {
   const targets = Array.isArray(data.sessions) ? data.sessions : [];
 
   for (const target of targets) {
@@ -876,16 +874,6 @@ async function handleChatSubscribe(
       ? Math.max(0, Math.floor(lastSeqRaw))
       : 0;
 
-    let external: Awaited<ReturnType<typeof sessionsService.getExternalSessionActivity>> = null;
-    try {
-      if (!chatRunRegistry.isProcessing(sessionId)) external = await sessionsService.getExternalSessionActivity(sessionId);
-    } catch {
-      // One unavailable native store must not block other subscription targets.
-      external = { providerSessionId: '', startedAt: 0, canInterrupt: false, unavailable: true };
-    }
-    // Disconnect cleanup may already have run while the lookup awaited I/O.
-    if (ws.readyState !== WS_OPEN_STATE) return;
-    // A run may start while the native activity lookup awaits filesystem I/O.
     const run = chatRunRegistry.getRun(sessionId);
     const isProcessing = chatRunRegistry.isProcessing(sessionId);
 
@@ -906,9 +894,7 @@ async function handleChatSubscribe(
     sendJson(ws, {
       kind: 'chat_subscribed',
       sessionId,
-      isProcessing: isProcessing || Boolean(external),
-      ...(!isProcessing && external ? { external: true, canInterrupt: false, statusText: external.unavailable
-        ? 'Antigravity activity unavailable' : 'Running in the Antigravity CLI' } : {}),
+      isProcessing,
       lastSeq: run?.lastSeq ?? 0,
       pendingPermissions,
       timestamp: new Date().toISOString(),
@@ -988,7 +974,7 @@ export async function runDetachedChatTurn(
     interruptActiveRun?: boolean;
   },
   dependencies: ChatWebSocketDependencies,
-): Promise<ChatTurnDispatchResult> {
+): Promise<{ started: boolean; error: string | null }> {
   const session = sessionsDb.getSessionById(input.sessionId);
   if (!session) {
     return { started: false, error: 'The session no longer exists.' };
@@ -1002,14 +988,13 @@ export async function runDetachedChatTurn(
   const activeRun = chatRunRegistry.getRun(input.sessionId);
   if (activeRun && activeRun.status === 'running') {
     if (!input.interruptActiveRun) {
-      return { started: false, error: 'A run was already in progress for this session.', retryable: true };
+      return { started: false, error: 'A run was already in progress for this session.' };
     }
     // Same shape as `chat.abort`: cancel the provider run and emit the
     // terminal `complete` on its behalf, so every watching client sees the
     // interrupted run end before this turn's stream begins. The interrupted
     // run's own dispatch settles later through completeRunIfCurrent, which is
     // scoped to that run and cannot touch the one started here.
-    activeRun.startupCancellation ??= 'preempted';
     const aborted = await dependencies.runtime.abort(activeRun.provider, input.sessionId);
     chatRunRegistry.completeRunIfCurrent(activeRun, {
       exitCode: aborted ? 0 : 1,
@@ -1025,6 +1010,39 @@ export async function runDetachedChatTurn(
     { sessionId: input.sessionId, content: input.content, options: input.options ?? {} },
     dependencies,
   );
+}
+
+/**
+ * Confirms that a `chat.send` or `chat.edit-send` arrived. Returns false when
+ * it had arrived before, and must then not start its turn a second time.
+ *
+ * A browser cannot tell that a frame was lost: writing to a socket whose
+ * connection is gone succeeds. So it keeps each prompt until this receipt and
+ * sends it again after a reconnect, under the same `clientRequestId`. The
+ * receipt only says "arrived"; a prompt that is then refused is answered with
+ * a `protocol_error` like before, also when it comes again. A frame without an
+ * id is not confirmed.
+ */
+function confirmSendReceived(ws: WebSocket, userId: string | number | null, data: AnyRecord): boolean {
+  const clientRequestId = readClientRequestId(data);
+  if (!clientRequestId) {
+    return true;
+  }
+
+  const sender = String(userId ?? '');
+  const isNew = receivedPromptsDb.record(sender, clientRequestId);
+  sendJson(ws, {
+    kind: 'chat_send_received',
+    clientRequestId,
+    sessionId: readRequiredSessionId(data),
+    timestamp: new Date().toISOString(),
+  });
+  // shortcut: an edit still being checked when it comes again has no refusal yet, and one that follows goes to the first socket only.
+  const refusal = isNew ? null : receivedPromptsDb.getRefusal(sender, clientRequestId);
+  if (refusal) {
+    sendProtocolError(ws, refusal.code, refusal.error, refusal.sessionId ?? undefined);
+  }
+  return isNew;
 }
 
 export function handleChatConnection(
@@ -1049,10 +1067,14 @@ export function handleChatConnection(
 
       switch (messageType) {
         case 'chat.edit-send':
-          await handleChatEditSend(ws, userId, data, dependencies);
+          if (confirmSendReceived(ws, userId, data)) {
+            await handleChatEditSend(ws, userId, data, dependencies);
+          }
           return;
         case 'chat.send':
-          await handleChatSend(ws, userId, data, dependencies);
+          if (confirmSendReceived(ws, userId, data)) {
+            await handleChatSend(ws, userId, data, dependencies);
+          }
           return;
         case 'chat.side_question':
           handleChatSideQuestion(ws, data, dependencies);
@@ -1067,7 +1089,7 @@ export function handleChatConnection(
           await handleChatStopTask(ws, data, dependencies);
           return;
         case 'chat.subscribe':
-          await handleChatSubscribe(ws, data, dependencies);
+          handleChatSubscribe(ws, data, dependencies);
           return;
         case 'chat.permission-response':
           handlePermissionResponse(data, dependencies);

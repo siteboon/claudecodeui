@@ -7,8 +7,13 @@ import Database from 'better-sqlite3';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import type { AnyRecord } from '@/shared/types.js';
-import { AppError, getOpenCodeDatabasePath } from '@/shared/utils.js';
-import { normalizeAntigravityTokenUsage, readObjectRecord } from '@/shared/index.js';
+import {
+  AppError,
+  getAntigravityTranscriptPath,
+  getOpenCodeDatabasePath,
+  normalizeAntigravityTokenUsage,
+  readObjectRecord,
+} from '@/shared/utils.js';
 
 type SessionRow = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 
@@ -470,8 +475,8 @@ export function createProviderTokenUsageService(
       }
 
       if (session.provider === 'antigravity') {
-        const transcriptPath = session.jsonl_path ?? path.join(dependencies.getHomeDirectory(),
-          '.gemini', 'antigravity-cli', 'brain', providerSessionId, '.system_generated', 'logs', 'transcript.jsonl');
+        const transcriptPath = session.jsonl_path
+          ?? getAntigravityTranscriptPath(providerSessionId, dependencies.getHomeDirectory());
         // Transcript usage is per step, so sum complete rows once. A partial
         // trailing append is ignored and included by the next history refresh.
         const totals = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0 };
