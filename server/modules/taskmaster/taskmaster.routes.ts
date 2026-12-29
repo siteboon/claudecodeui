@@ -14,10 +14,14 @@ import path from 'path';
 import express from 'express';
 
 import { WS_OPEN_STATE, connectedClients } from '@/modules/websocket/index.js';
+import { readRegularFile } from '@/shared/utils.js';
 
 import type { createTaskmasterService } from './taskmaster.service.js';
 // cross-spawn: drop-in spawn with Windows .cmd/PATHEXT resolution — required
 // here since task-master/npx are .cmd shims on Windows.
+
+// Tasks and PRD documents belong to the repository; real ones are well below this.
+const MAXIMUM_TASKS_FILE_BYTES = 10 * 1024 * 1024;
 
 type TaskmasterRouterDependencies = {
     fileSystem: typeof import('node:fs');
@@ -270,7 +274,7 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
 
             // Read and parse tasks file
             try {
-                const tasksContent = await fsPromises.readFile(tasksFilePath, 'utf8');
+                const tasksContent = (await readRegularFile(tasksFilePath, MAXIMUM_TASKS_FILE_BYTES)).toString('utf8');
                 const tasksData = JSON.parse(tasksContent);
 
                 let tasks = [];
@@ -537,7 +541,7 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
 
             // Read file content
             try {
-                const content = await fsPromises.readFile(filePath, 'utf8');
+                const content = (await readRegularFile(filePath, MAXIMUM_TASKS_FILE_BYTES)).toString('utf8');
                 const stats = await fsPromises.stat(filePath);
 
                 res.json({
