@@ -1,7 +1,7 @@
 <div align="center">
  <img src="../public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>Cloud CLI（又名 Claude Code UI）</h1>
- <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>、<a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>、<a href="https://developers.openai.com/codex">Codex</a>、<a href="https://opencode.ai">OpenCode</a> 的桌面和移动端 UI。可在本地或远程使用，从任何地方查看激活的项目与会话。</p>
+ <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>、<a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>、<a href="https://developers.openai.com/codex">Codex</a>、<a href="https://opencode.ai">OpenCode</a>、<a href="https://antigravity.google">Antigravity</a> 的桌面和移动端 UI。可在本地或远程使用，从任何地方查看激活的项目与会话。</p>
 </div>
 
 <p align="center">
@@ -46,11 +46,11 @@
 
 **Agent 与聊天**
 
-- **四个 Agent，一个界面** - 支持 Claude Code、Cursor CLI、Codex 和 OpenCode，各自使用你自己的账号登录。在它们的 CLI 中开始的会话会被自动发现
-- **交互聊天界面** - 回复边生成边显示，工具调用、差异和子 Agent 直接在对话中呈现。可在输入框中选择模型和权限模式。Claude Code 和 OpenCode 会在聊天中请求你批准工具调用
+- **五个 Agent，一个界面** - 支持 Claude Code、Cursor CLI、Codex、OpenCode 和 Antigravity，各自使用你自己的账号登录。在它们的 CLI 中开始的会话会被自动发现
+- **交互聊天界面** - 回复边生成边显示，工具调用、差异和子 Agent 直接在对话中呈现。可在输入框中选择模型和权限模式。Claude Code、OpenCode 和 Antigravity 会在聊天中请求你批准工具调用
 - **Agent 工作时继续输入** - 可以让下一条消息排队发送，或定时发送。对于支持该功能的 Agent，还可以向正在进行的这一轮追加指令，或发起不计入会话的临时提问
 - **会话管理** - 恢复、重命名、置顶和归档对话，全文搜索所有对话，并可将对话导出为 HTML、Markdown 或 JSON。Claude Code 和 Codex 的会话可以从任意一条消息派生
-- **模型兼容性** - 模型选择器会显示 Claude Code、Codex 和 OpenCode CLI 列出的模型，在 Bedrock 上运行 Claude Code 或 Codex 时的 Amazon Bedrock 模型，以及你自己的自定义模型；模型支持时还可调整推理强度（完整支持列表可通过 `GET /api/providers/:provider/models` 接口获取）
+- **模型兼容性** - 模型选择器会显示 Claude Code、Codex、OpenCode 和 Antigravity CLI 列出的模型，在 Bedrock 上运行 Claude Code 或 Codex 时的 Amazon Bedrock 模型，以及你自己的自定义模型；模型支持时还可调整推理强度（完整支持列表可通过 `GET /api/providers/:provider/models` 接口获取）
 - **语音** *(可选)* - 通过 OpenAI、Groq 或本地服务器等兼容 OpenAI 的音频后端，用语音输入消息并朗读回复
 
 **工作区**
@@ -85,7 +85,7 @@
 
 它运行同一套开源 UI，并补上了自托管服务器自身无法提供的能力：
 
-- **始终在线的环境** - 每个项目一个持久、隔离的容器，预装 Claude Code、Cursor CLI、Codex 和 OpenCode。合上笔记本电脑后，Agent 仍会继续工作
+- **始终在线的环境** - 每个项目一个持久、隔离的容器，预装 Claude Code、Cursor CLI、Codex、OpenCode 和 Antigravity。合上笔记本电脑后，Agent 仍会继续工作
 - **任意设备与 IDE** - 浏览器、[Android 应用](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile)、从控制台直接打开的 VS Code 和 Cursor，或通过任意终端及 JetBrains Gateway 等 IDE 进行 SSH 连接
 - **云端 REST API** - 通过脚本和 CI 创建、启动和停止环境，在其中运行 Agent，并查看或继续其会话。[API 文档 →](https://developer.cloudcli.ai/)
 - **托管 MCP 服务器** - 让 Claude 或其他 MCP 客户端[管理你的环境并在其中运行编码 Agent](https://cloudcli.ai/docs/mcp-servers/connect-cloudcli-to-ai-clients)
@@ -139,7 +139,7 @@ CloudCLI UI 是 CloudCLI Cloud 的[开源 UI 层](https://cloudcli.ai/open-sourc
 | **机器需保持开机吗** | 是 | 否 |
 | **移动端访问** | 网络内任意浏览器 | 任意设备（另有 Android 应用） |
 | **可用会话** | 自动发现 `~/.claude` 中的所有会话 | 云端环境内的会话 |
-| **支持的 Agents** | Claude Code、Cursor CLI、Codex、OpenCode | [Claude Code、Cursor CLI、Codex、OpenCode](https://cloudcli.ai/ai-coding-agents) |
+| **支持的 Agents** | Claude Code、Cursor CLI、Codex、OpenCode、Antigravity | [Claude Code、Cursor CLI、Codex、OpenCode、Antigravity](https://cloudcli.ai/ai-coding-agents) |
 | **文件浏览与 Git** | 内置于 UI | 内置于 UI |
 | **MCP 配置** | UI 管理，与本地 `~/.claude` 配置同步 | UI 管理 |
 | **IDE 访问** | 本地 IDE | 任何连接到云环境的 IDE |
@@ -202,7 +202,7 @@ CloudCLI UI 与 CloudCLI Cloud 是对 Claude Code 的扩展，而非旁观 — M
 
 - **覆盖全部会话** — CloudCLI UI 会自动扫描 `~/.claude` 文件夹中的每个会话。Remote Control 只暴露当前活动的会话。
 - **设置统一** — 在 CloudCLI UI 中修改的 MCP、工具权限等设置会立即写入 Claude Code。
-- **支持更多 Agents** — Claude Code、Cursor CLI、Codex、OpenCode。
+- **支持更多 Agents** — Claude Code、Cursor CLI、Codex、OpenCode、Antigravity。
 - **完整 UI** — 除了聊天界面，还包括文件浏览器、Git 集成、MCP 管理和 Shell 终端。
 - **CloudCLI Cloud 保持运行于云端** — 关闭本地设备也不会中断代理运行，无需监控终端。
 
@@ -211,7 +211,7 @@ CloudCLI UI 与 CloudCLI Cloud 是对 Claude Code 的扩展，而非旁观 — M
 <details>
 <summary>需要额外购买 AI 订阅吗？</summary>
 
-需要。CloudCLI 只提供环境。你仍需自行获取 Claude、Cursor 或 Codex 订阅。CloudCLI Cloud 从 €7/月起提供托管环境。
+需要。CloudCLI 只提供环境。你仍需自行获取 Claude、Cursor、Codex 或 Antigravity 订阅。CloudCLI Cloud 从 €7/月起提供托管环境。
 
 </details>
 
@@ -251,6 +251,7 @@ GNU Affero 通用公共许可证 v3.0 或更高版本 (AGPL-3.0-or-later) - 详�
 - **[Cursor CLI](https://docs.cursor.com/en/cli/overview)** - Cursor 官方 CLI
 - **[Codex](https://developers.openai.com/codex)** - OpenAI Codex
 - **[OpenCode](https://opencode.ai)** - 开源编程智能体
+- **[Antigravity](https://antigravity.google)** - Google 的编程智能体
 - **[React](https://react.dev/)** - 用户界面库
 - **[Vite](https://vitejs.dev/)** - 快速构建工具与开发服务器
 - **[Tailwind CSS](https://tailwindcss.com/)** - 实用先行 CSS 框架

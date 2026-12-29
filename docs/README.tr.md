@@ -1,7 +1,7 @@
 <div align="center">
  <img src="../public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>Cloud CLI (Claude Code UI olarak da bilinir)</h1>
- <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a>, <a href="https://opencode.ai">OpenCode</a> için masaüstü ve mobil arayüz.<br>Yerel ya da uzaktan kullanarak aktif projelerine ve oturumlarına her yerden erişebilirsin.</p>
+ <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a>, <a href="https://opencode.ai">OpenCode</a>, <a href="https://antigravity.google">Antigravity</a> için masaüstü ve mobil arayüz.<br>Yerel ya da uzaktan kullanarak aktif projelerine ve oturumlarına her yerden erişebilirsin.</p>
 </div>
 
 <p align="center">
@@ -48,11 +48,11 @@
 
 **Ajanlar ve sohbet**
 
-- **Dört Ajan, Tek Arayüz** — Claude Code, Cursor CLI, Codex ve OpenCode; her birine kendi hesabınla giriş yaparsın. CLI'larında başlattığın oturumlar otomatik olarak algılanır
-- **Etkileşimli Sohbet Arayüzü** — Yanıtlar yazılırken görünür; araç çağrıları, diff'ler ve alt ajanlar akışın içinde gösterilir. Modeli ve izin modunu mesaj giriş alanından seçersin. Claude Code ve OpenCode araç onayını sohbette ister
+- **Beş Ajan, Tek Arayüz** — Claude Code, Cursor CLI, Codex, OpenCode ve Antigravity; her birine kendi hesabınla giriş yaparsın. CLI'larında başlattığın oturumlar otomatik olarak algılanır
+- **Etkileşimli Sohbet Arayüzü** — Yanıtlar yazılırken görünür; araç çağrıları, diff'ler ve alt ajanlar akışın içinde gösterilir. Modeli ve izin modunu mesaj giriş alanından seçersin. Claude Code, OpenCode ve Antigravity araç onayını sohbette ister
 - **Ajan Çalışırken Yazmaya Devam Et** — Sonraki mesajını sıraya al veya daha sonrası için zamanla. Destekleyen ajanlarda devam eden turu yönlendirebilir ya da oturuma dahil olmayan bir ara soru sorabilirsin
 - **Oturum Yönetimi** — Konuşmaları sürdür, yeniden adlandır, sabitle ve arşivle; hepsinin tam metninde ara ve istediğini HTML, Markdown veya JSON olarak dışa aktar. Claude Code ve Codex oturumları herhangi bir mesajdan çatallanabilir
-- **Model Uyumluluğu** — Model seçiciler Claude Code, Codex ve OpenCode CLI'larının bildirdiği modelleri, Claude Code veya Codex Bedrock üzerinde çalışırken Amazon Bedrock modellerini ve kendi özel modellerini gösterir; model destekliyorsa akıl yürütme düzeyi ayarı da bulunur (desteklenen modellerin tam listesi çalışma zamanında `GET /api/providers/:provider/models` üzerinden alınabilir)
+- **Model Uyumluluğu** — Model seçiciler Claude Code, Codex, OpenCode ve Antigravity CLI'larının bildirdiği modelleri, Claude Code veya Codex Bedrock üzerinde çalışırken Amazon Bedrock modellerini ve kendi özel modellerini gösterir; model destekliyorsa akıl yürütme düzeyi ayarı da bulunur (desteklenen modellerin tam listesi çalışma zamanında `GET /api/providers/:provider/models` üzerinden alınabilir)
 - **Ses** *(İsteğe Bağlı)* — OpenAI, Groq veya yerel bir sunucu gibi OpenAI uyumlu bir ses arka ucu üzerinden mesajlarını dikte et ve yanıtları sesli okut
 
 **Çalışma alanı**
@@ -88,7 +88,7 @@ Başlamanın en hızlı yolu — yerel kurulum yok. [Web, mobil uygulama, API ve
 
 CloudCLI Cloud aynı açık kaynak arayüzü çalıştırır ve kendin barındırdığın bir sunucunun tek başına sağlayamayacaklarını ekler:
 
-- **Her Zaman Açık Ortamlar** — Her proje için Claude Code, Cursor CLI, Codex ve OpenCode önceden kurulu, kalıcı ve izole bir konteyner. Dizüstü bilgisayarını kapattıktan sonra da ajanlar çalışmaya devam eder
+- **Her Zaman Açık Ortamlar** — Her proje için Claude Code, Cursor CLI, Codex, OpenCode ve Antigravity önceden kurulu, kalıcı ve izole bir konteyner. Dizüstü bilgisayarını kapattıktan sonra da ajanlar çalışmaya devam eder
 - **Her Cihaz ve IDE** — Tarayıcı, [Android uygulaması](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile), doğrudan kontrol panelinden VS Code ve Cursor ya da herhangi bir terminalden veya JetBrains Gateway gibi bir IDE'den SSH
 - **Bulut REST API'si** — Ortam oluştur, başlat ve durdur; içinde bir ajan çalıştır ve oturumunu betiklerden ve CI'dan izle veya sürdür. [API dokümantasyonu →](https://developer.cloudcli.ai/)
 - **Barındırılan MCP Sunucusu** — Claude'un veya başka bir MCP istemcisinin [ortamlarını yönetmesini ve içlerinde kodlama ajanları çalıştırmasını](https://cloudcli.ai/docs/mcp-servers/connect-cloudcli-to-ai-clients) sağla
@@ -144,7 +144,7 @@ CloudCLI UI, CloudCLI Cloud'u güçlendiren [açık kaynak](https://cloudcli.ai/
 | **İzolasyon** | Kendi host'unda çalışır | Hipervizör seviyesi sandbox (microVM) | Tam bulut izolasyonu |
 | **Makinenin açık kalması gerek** | Evet | Evet | Hayır |
 | **Mobil erişim** | Ağındaki herhangi bir tarayıcı | Ağındaki herhangi bir tarayıcı | Herhangi bir cihaz, ayrıca Android uygulaması |
-| **Desteklenen ajanlar** | Claude Code, Cursor CLI, Codex, OpenCode | Claude Code, Codex | [Claude Code, Cursor CLI, Codex, OpenCode](https://cloudcli.ai/ai-coding-agents) |
+| **Desteklenen ajanlar** | Claude Code, Cursor CLI, Codex, OpenCode, Antigravity | Claude Code, Codex | [Claude Code, Cursor CLI, Codex, OpenCode, Antigravity](https://cloudcli.ai/ai-coding-agents) |
 | **Dosya gezgini ve Git** | Evet | Evet | Evet |
 | **MCP yapılandırması** | `~/.claude` ile senkron | UI üzerinden yönetilir | UI üzerinden yönetilir |
 | **REST API** | Evet, ajan çalıştırır | Evet, ajan çalıştırır | Evet, ajan çalıştırır ve ortamları yönetir |
@@ -206,7 +206,7 @@ Pratikte bu ne demek:
 
 - **Tek oturum değil, tüm oturumların** — CloudCLI UI, `~/.claude` klasöründeki her oturumu otomatik keşfeder. Remote Control yalnızca tek aktif oturumu Claude mobil uygulamasına açar.
 - **Ayarların sana ait** — UI'da değiştirdiğin MCP sunucuları, araç izinleri ve proje yapılandırması doğrudan Claude Code yapılandırmana yazılır ve anında etkili olur; tersi de geçerli.
-- **Daha fazla ajanla çalışır** — Sadece Claude Code değil; Cursor CLI, Codex ve OpenCode da.
+- **Daha fazla ajanla çalışır** — Sadece Claude Code değil; Cursor CLI, Codex, OpenCode ve Antigravity de.
 - **Sadece sohbet penceresi değil, tam UI** — dosya gezgini, Git entegrasyonu, MCP yönetimi ve shell terminali hepsi yerleşik.
 - **CloudCLI Cloud bulutta çalışır** — laptop'unu kapat, ajan çalışmaya devam eder. Beklemen gereken terminal yok, uyanık tutman gereken makine yok.
 
@@ -215,7 +215,7 @@ Pratikte bu ne demek:
 <details>
 <summary>AI aboneliği için ayrıca ödeme yapmam gerekiyor mu?</summary>
 
-Evet. CloudCLI AI'yi değil, ortamı sağlar. Kendi Claude, Cursor veya Codex aboneliğini getirirsin. CloudCLI Cloud, barındırılan ortam için aylık 7 €'dan başlar — bunun üzerine eklenir.
+Evet. CloudCLI AI'yi değil, ortamı sağlar. Kendi Claude, Cursor, Codex veya Antigravity aboneliğini getirirsin. CloudCLI Cloud, barındırılan ortam için aylık 7 €'dan başlar — bunun üzerine eklenir.
 
 </details>
 
@@ -257,6 +257,7 @@ CloudCLI UI — (https://cloudcli.ai).
 - **[Cursor CLI](https://docs.cursor.com/en/cli/overview)** — Cursor'un resmi CLI'ı
 - **[Codex](https://developers.openai.com/codex)** — OpenAI Codex
 - **[OpenCode](https://opencode.ai)** — Açık kaynaklı kodlama ajanı
+- **[Antigravity](https://antigravity.google)** — Google'ın kodlama ajanı
 - **[React](https://react.dev/)** — Kullanıcı arayüzü kütüphanesi
 - **[Vite](https://vitejs.dev/)** — Hızlı derleme aracı ve geliştirme sunucusu
 - **[Tailwind CSS](https://tailwindcss.com/)** — Utility-first CSS framework
