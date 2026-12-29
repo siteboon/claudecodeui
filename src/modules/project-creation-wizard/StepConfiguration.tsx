@@ -1,14 +1,15 @@
 import { useTranslation } from 'react-i18next';
 
 import { Input } from '@/shared/ui';
-import { shouldShowGithubAuthentication } from '@/modules/project-creation-wizard/utils/pathUtils';
-import type { GithubTokenCredential, TokenMode } from '@/shared/types';
-import GithubAuthenticationCard from '@/modules/project-creation-wizard/GithubAuthenticationCard';
+import { detectGitPlatform, shouldShowGithubAuthentication } from '@/modules/project-creation-wizard/utils/pathUtils';
+import type { GitPlatformId, GithubTokenCredential, TokenMode } from '@/shared/types';
+import GitAuthenticationCard from '@/modules/project-creation-wizard/GitAuthenticationCard';
 import WorkspacePathField from '@/modules/project-creation-wizard/WorkspacePathField';
 
 type StepConfigurationProps = {
   workspacePath: string;
   githubUrl: string;
+  platform: GitPlatformId;
   tokenMode: TokenMode;
   selectedGithubToken: string;
   newGithubToken: string;
@@ -28,6 +29,7 @@ type StepConfigurationProps = {
 export default function StepConfiguration({
   workspacePath,
   githubUrl,
+  platform,
   tokenMode,
   selectedGithubToken,
   newGithubToken,
@@ -44,6 +46,7 @@ export default function StepConfiguration({
 }: StepConfigurationProps) {
   const { t } = useTranslation();
   const showGithubAuth = shouldShowGithubAuthentication(githubUrl);
+  const isGitlab = platform === 'gitlab';
 
   return (
     <div className="space-y-4">
@@ -66,23 +69,24 @@ export default function StepConfiguration({
 
       <div>
         <label className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
-          {t('projectWizard.step2.githubUrl')}
+          {isGitlab ? t('projectWizard.step2.gitlabUrl') : t('projectWizard.step2.githubUrl')}
         </label>
         <Input
           type="text"
           value={githubUrl}
           onChange={(event) => onGithubUrlChange(event.target.value)}
-          placeholder="https://github.com/username/repository"
+          placeholder={isGitlab ? 'https://gitlab.com/group/project' : 'https://github.com/username/repository'}
           className="w-full"
           disabled={isCreating}
         />
         <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-          {t('projectWizard.step2.githubHelp')}
+          {isGitlab ? t('projectWizard.step2.gitlabHelp') : t('projectWizard.step2.githubHelp')}
         </p>
       </div>
 
       {showGithubAuth && (
-        <GithubAuthenticationCard
+        <GitAuthenticationCard
+          platform={platform}
           tokenMode={tokenMode}
           selectedGithubToken={selectedGithubToken}
           newGithubToken={newGithubToken}

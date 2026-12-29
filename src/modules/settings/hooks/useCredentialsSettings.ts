@@ -17,9 +17,13 @@ type GithubCredentialsResponse = {
   error?: string;
 };
 
+/** The credential namespaces the settings tab manages; GitHub and GitLab tokens live apart. */
+type GitCredentialType = 'github_token' | 'gitlab_token';
+
 type UseCredentialsSettingsArgs = {
   confirmDeleteApiKeyText: string;
   confirmDeleteGithubCredentialText: string;
+  confirmDeleteGitlabCredentialText: string;
 };
 
 const getApiError = (payload: { error?: string } | undefined, fallback: string) => (
@@ -29,9 +33,11 @@ const getApiError = (payload: { error?: string } | undefined, fallback: string) 
 export function useCredentialsSettings({
   confirmDeleteApiKeyText,
   confirmDeleteGithubCredentialText,
+  confirmDeleteGitlabCredentialText,
 }: UseCredentialsSettingsArgs) {
   const [apiKeys, setApiKeys] = useState<ApiKeyItem[]>([]);
   const [githubCredentials, setGithubCredentials] = useState<GithubCredentialItem[]>([]);
+  const [gitlabCredentials, setGitlabCredentials] = useState<GithubCredentialItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [showNewKeyForm, setShowNewKeyForm] = useState(false);
@@ -42,6 +48,11 @@ export function useCredentialsSettings({
   const [newGithubToken, setNewGithubToken] = useState('');
   const [newGithubDescription, setNewGithubDescription] = useState('');
 
+  const [showNewGitlabForm, setShowNewGitlabForm] = useState(false);
+  const [newGitlabName, setNewGitlabName] = useState('');
+  const [newGitlabToken, setNewGitlabToken] = useState('');
+  const [newGitlabDescription, setNewGitlabDescription] = useState('');
+
   const [showToken, setShowToken] = useState<Record<string, boolean>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [newlyCreatedKey, setNewlyCreatedKey] = useState<CreatedApiKey | null>(null);
@@ -50,24 +61,67 @@ export function useCredentialsSettings({
     try {
       setLoading(true);
 
-      const [apiKeysResponse, credentialsResponse] = await Promise.all([
+      const [apiKeysResponse, githubResponse, gitlabResponse] = await Promise.all([
         api.settings.apiKeys(),
         api.settings.credentials('github_token'),
+        api.settings.credentials('gitlab_token'),
       ]);
 
-      const [apiKeysPayload, credentialsPayload] = await Promise.all([
+      const [apiKeysPayload, githubPayload, gitlabPayload] = await Promise.all([
         apiKeysResponse.json() as Promise<ApiKeysResponse>,
-        credentialsResponse.json() as Promise<GithubCredentialsResponse>,
+        githubResponse.json() as Promise<GithubCredentialsResponse>,
+        gitlabResponse.json() as Promise<GithubCredentialsResponse>,
       ]);
 
       setApiKeys(apiKeysPayload.apiKeys || []);
-      setGithubCredentials(credentialsPayload.credentials || []);
+      setGithubCredentials(githubPayload.credentials || []);
+      setGitlabCredentials(gitlabPayload.credentials || []);
     } catch (error) {
       console.error('Error fetching settings:', error);
     } finally {
       setLoading(false);
     }
   }, []);
+
+  /**
+   * Shared create/delete/toggle flow for stored git credentials: run the
+   * request, log any API error and refresh the lists. Delete additionally
+   * asks for confirmation with a per-platform text.
+   */
+  const mutateCredential = useCallback(async ({
+    request,
+    confirmText,
+    errorContext,
+    fallbackError,
+    requireSuccess = false,
+  }: {
+    request: () => Promise<Response>;
+    confirmText?: string;
+    errorContext: string;
+    fallbackError: string;
+    requireSuccess?: boolean;
+  }): Promise<boolean> => {
+    if (confirmText && !window.confirm(confirmText)) {
+      return false;
+    }
+
+    try {
+      const response = await request();
+      const payload = await response.json() as GithubCredentialsResponse;
+
+      const failed = requireSuccess ? (!response.ok || !payload.success) : !response.ok;
+      if (failed) {
+        console.error(`${errorContext}:`, getApiError(payload, fallbackError));
+        return false;
+      }
+
+      await fetchData();
+      return true;
+    } catch (error) {
+      console.error(`${errorContext}:`, error);
+      return false;
+    }
+  }, [fetchData]);
 
   const createApiKey = useCallback(async () => {
     if (!newKeyName.trim()) {
@@ -130,71 +184,89 @@ export function useCredentialsSettings({
     }
   }, [fetchData]);
 
+  const createGitCredential = useCallback(async (credentialType: GitCredentialType, form: {
+    name: string;
+    token: string;
+    description: string;
+  }): Promise<boolean> => {
+    if (!form.name.trim() || !form.token.trim()) {
+      return false;
+    }
+
+    return mutateCredential({
+      request: () => api.settings.createCredential({
+        credentialName: form.name.trim(),
+        credentialType,
+        credentialValue: form.token,
+        description: form.description.trim(),
+      }),
+      errorContext: `Error creating ${credentialType} credential`,
+      fallbackError: 'Failed to create credential',
+      requireSuccess: true,
+    });
+  }, [mutateCredential]);
+
   const createGithubCredential = useCallback(async () => {
-    if (!newGithubName.trim() || !newGithubToken.trim()) {
+    const created = await createGitCredential('github_token', {
+      name: newGithubName,
+      token: newGithubToken,
+      description: newGithubDescription,
+    });
+    if (!created) {
       return;
     }
 
-    try {
-      const response = await api.settings.createCredential({
-        credentialName: newGithubName.trim(),
-        credentialType: 'github_token',
-        credentialValue: newGithubToken,
-        description: newGithubDescription.trim(),
-      });
+    setNewGithubName('');
+    setNewGithubToken('');
+    setNewGithubDescription('');
+    setShowNewGithubForm(false);
+    setShowToken((prev) => ({ ...prev, new: false }));
+  }, [createGitCredential, newGithubDescription, newGithubName, newGithubToken]);
 
-      const payload = await response.json() as GithubCredentialsResponse;
-      if (!response.ok || !payload.success) {
-        console.error('Error creating GitHub credential:', getApiError(payload, 'Failed to create GitHub credential'));
-        return;
-      }
-
-      setNewGithubName('');
-      setNewGithubToken('');
-      setNewGithubDescription('');
-      setShowNewGithubForm(false);
-      setShowToken((prev) => ({ ...prev, new: false }));
-      await fetchData();
-    } catch (error) {
-      console.error('Error creating GitHub credential:', error);
-    }
-  }, [fetchData, newGithubDescription, newGithubName, newGithubToken]);
-
-  const deleteGithubCredential = useCallback(async (credentialId: string) => {
-    if (!window.confirm(confirmDeleteGithubCredentialText)) {
+  const createGitlabCredential = useCallback(async () => {
+    const created = await createGitCredential('gitlab_token', {
+      name: newGitlabName,
+      token: newGitlabToken,
+      description: newGitlabDescription,
+    });
+    if (!created) {
       return;
     }
 
-    try {
-      const response = await api.settings.deleteCredential(credentialId);
+    setNewGitlabName('');
+    setNewGitlabToken('');
+    setNewGitlabDescription('');
+    setShowNewGitlabForm(false);
+    setShowToken((prev) => ({ ...prev, newGitlab: false }));
+  }, [createGitCredential, newGitlabDescription, newGitlabName, newGitlabToken]);
 
-      if (!response.ok) {
-        const payload = await response.json() as GithubCredentialsResponse;
-        console.error('Error deleting GitHub credential:', getApiError(payload, 'Failed to delete GitHub credential'));
-        return;
-      }
+  const deleteCredential = useCallback((credentialId: string, confirmText: string) =>
+    mutateCredential({
+      request: () => api.settings.deleteCredential(credentialId),
+      confirmText,
+      errorContext: 'Error deleting credential',
+      fallbackError: 'Failed to delete credential',
+    }), [mutateCredential]);
 
-      await fetchData();
-    } catch (error) {
-      console.error('Error deleting GitHub credential:', error);
-    }
-  }, [confirmDeleteGithubCredentialText, fetchData]);
+  const deleteGithubCredential = useCallback(
+    (credentialId: string) => deleteCredential(credentialId, confirmDeleteGithubCredentialText),
+    [confirmDeleteGithubCredentialText, deleteCredential],
+  );
 
-  const toggleGithubCredential = useCallback(async (credentialId: string, isActive: boolean) => {
-    try {
-      const response = await api.settings.toggleCredential(credentialId, !isActive);
+  const deleteGitlabCredential = useCallback(
+    (credentialId: string) => deleteCredential(credentialId, confirmDeleteGitlabCredentialText),
+    [confirmDeleteGitlabCredentialText, deleteCredential],
+  );
 
-      if (!response.ok) {
-        const payload = await response.json() as GithubCredentialsResponse;
-        console.error('Error toggling GitHub credential:', getApiError(payload, 'Failed to toggle GitHub credential'));
-        return;
-      }
+  const toggleCredential = useCallback((credentialId: string, isActive: boolean) =>
+    mutateCredential({
+      request: () => api.settings.toggleCredential(credentialId, !isActive),
+      errorContext: 'Error toggling credential',
+      fallbackError: 'Failed to toggle credential',
+    }), [mutateCredential]);
 
-      await fetchData();
-    } catch (error) {
-      console.error('Error toggling GitHub credential:', error);
-    }
-  }, [fetchData]);
+  const toggleGithubCredential = toggleCredential;
+  const toggleGitlabCredential = toggleCredential;
 
   const copyToClipboard = useCallback(async (text: string, id: string) => {
     try {
@@ -223,8 +295,20 @@ export function useCredentialsSettings({
     setShowToken((prev) => ({ ...prev, new: false }));
   }, []);
 
+  const cancelNewGitlabForm = useCallback(() => {
+    setShowNewGitlabForm(false);
+    setNewGitlabName('');
+    setNewGitlabToken('');
+    setNewGitlabDescription('');
+    setShowToken((prev) => ({ ...prev, newGitlab: false }));
+  }, []);
+
   const toggleNewGithubTokenVisibility = useCallback(() => {
     setShowToken((prev) => ({ ...prev, new: !prev.new }));
+  }, []);
+
+  const toggleNewGitlabTokenVisibility = useCallback(() => {
+    setShowToken((prev) => ({ ...prev, newGitlab: !prev.newGitlab }));
   }, []);
 
   useEffect(() => {
@@ -234,6 +318,7 @@ export function useCredentialsSettings({
   return {
     apiKeys,
     githubCredentials,
+    gitlabCredentials,
     loading,
     showNewKeyForm,
     setShowNewKeyForm,
@@ -247,6 +332,14 @@ export function useCredentialsSettings({
     setNewGithubToken,
     newGithubDescription,
     setNewGithubDescription,
+    showNewGitlabForm,
+    setShowNewGitlabForm,
+    newGitlabName,
+    setNewGitlabName,
+    newGitlabToken,
+    setNewGitlabToken,
+    newGitlabDescription,
+    setNewGitlabDescription,
     showToken,
     copiedKey,
     newlyCreatedKey,
@@ -256,10 +349,15 @@ export function useCredentialsSettings({
     createGithubCredential,
     deleteGithubCredential,
     toggleGithubCredential,
+    createGitlabCredential,
+    deleteGitlabCredential,
+    toggleGitlabCredential,
     copyToClipboard,
     dismissNewlyCreatedKey,
     cancelNewApiKeyForm,
     cancelNewGithubForm,
+    cancelNewGitlabForm,
     toggleNewGithubTokenVisibility,
+    toggleNewGitlabTokenVisibility,
   };
 }

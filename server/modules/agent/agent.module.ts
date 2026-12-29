@@ -8,6 +8,7 @@ import spawn from 'cross-spawn';
 import {
   apiKeysDb,
   githubTokensDb,
+  gitlabTokensDb,
   projectsDb,
   sessionsDb,
   userDb,
@@ -43,6 +44,9 @@ export function createAgentModule(externalDependencies: AgentExternalDependencie
     },
     githubTokens: {
       getActiveGithubToken: (userId) => githubTokensDb.getActiveGithubToken(userId),
+    },
+    gitlabTokens: {
+      getActiveGitlabToken: (userId) => gitlabTokensDb.getActiveGitlabToken(userId),
     },
     projects: {
       createProjectPath: (projectPath, customName) =>

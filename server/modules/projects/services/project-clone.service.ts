@@ -4,16 +4,22 @@ import path from 'node:path';
 // cross-spawn: drop-in spawn with Windows .cmd/PATHEXT resolution.
 import spawn from 'cross-spawn';
 
-import { githubTokensDb } from '@/modules/database/index.js';
+import { githubTokensDb, gitlabTokensDb } from '@/modules/database/index.js';
+import { createGitPlatform, detectGitPlatform } from '@/modules/git/index.js';
+import type { GitPlatformId } from '@/modules/git/index.js';
 import { createProject } from '@/modules/projects/services/project-management.service.js';
 import type { WorkspacePathValidationResult } from '@/shared/types.js';
 import { AppError, validateWorkspacePath } from '@/shared/utils.js';
 
 type CloneProjectInput = {
   workspacePath: string;
+  // Historically a GitHub URL; any git repository URL is accepted now. The
+  // field name stays because clients and persisted requests carry it.
   githubUrl: string;
   githubTokenId?: number | null;
   newGithubToken?: string | null;
+  /** Overrides platform detection; a self-hosted host without "gitlab" in it needs this. */
+  platform?: GitPlatformId | null;
   userId: number | string;
 };
 
@@ -44,6 +50,10 @@ type CloneProjectDependencies = {
     tokenId: number,
     userId: number,
   ) => Promise<{ github_token: string } | null>;
+  getGitlabTokenById: (
+    tokenId: number,
+    userId: number,
+  ) => Promise<{ gitlab_token: string } | null>;
   spawnGitClone: (
     cloneUrl: string,
     clonePath: string,
@@ -72,38 +82,15 @@ async function defaultPathExists(targetPath: string): Promise<boolean> {
 }
 
 /**
- * The only origin the credential helper answers for. The token is a GitHub
- * token; a helper that answered every challenge would hand it to whatever
- * host the clone URL names — and over plain http, in the clear.
+ * Builds the environment the clone runs in, per the detected platform. The
+ * token never goes into the clone URL: git echoes that URL on stderr (which is
+ * the SSE progress stream), it sits in the process argv (readable through
+ * /proc) and it is written to the cloned repo's `.git/config` as the remote.
+ * Instead env-only config points git at a credential helper that reads the
+ * token from its own environment, scoped to the platform's host over https.
  */
-const GITHUB_TOKEN_CREDENTIAL_SCOPE = 'credential.https://github.com.helper';
-
-/**
- * Builds the environment the clone runs in. The token never goes into the
- * clone URL: git echoes that URL on stderr (which is the SSE progress stream),
- * it sits in the process argv (readable through /proc) and it is written to the
- * cloned repo's `.git/config` as the remote. Instead env-only config points git
- * at a credential helper that reads the token from its own environment, so no
- * channel git exposes carries it. The empty first helper entry clears any
- * helper configured on the machine so a credential stored there cannot shadow
- * the one the user selected; the helper itself is scoped to github.com over
- * https, so a clone from any other host gets no credential at all.
- */
-function buildGitCloneEnvironment(githubToken: string | null): NodeJS.ProcessEnv {
-  if (!githubToken) {
-    return { ...process.env, GIT_TERMINAL_PROMPT: '0' };
-  }
-
-  return {
-    ...process.env,
-    GIT_CONFIG_COUNT: '2',
-    GIT_CONFIG_KEY_0: 'credential.helper',
-    GIT_CONFIG_VALUE_0: '',
-    GIT_CONFIG_KEY_1: GITHUB_TOKEN_CREDENTIAL_SCOPE,
-    GIT_CONFIG_VALUE_1: '!f() { echo username=x-access-token; echo "password=$CLOUDCLI_GITHUB_TOKEN"; }; f',
-    CLOUDCLI_GITHUB_TOKEN: githubToken,
-    GIT_TERMINAL_PROMPT: '0',
-  };
+function buildCloneEnvironment(platformId: GitPlatformId, token: string | null, repoUrl: string): NodeJS.ProcessEnv {
+  return createGitPlatform(platformId).buildCloneEnvironment(token, repoUrl);
 }
 
 function resolveCloneFailureMessage(lastError: string): string {
@@ -149,6 +136,15 @@ const defaultDependencies: CloneProjectDependencies = {
   ): Promise<{ github_token: string } | null> => {
     const tokenRow = githubTokensDb.getGithubTokenById(userId, tokenId) as
       | { github_token: string }
+      | null;
+    return tokenRow;
+  },
+  getGitlabTokenById: async (
+    tokenId: number,
+    userId: number,
+  ): Promise<{ gitlab_token: string } | null> => {
+    const tokenRow = gitlabTokensDb.getGitlabTokenById(userId, tokenId) as
+      | { gitlab_token: string }
       | null;
     return tokenRow;
   },
@@ -202,6 +198,19 @@ function isParsableUrl(url: string): boolean {
   }
 }
 
+/**
+ * The platform a clone runs against: an explicit request field wins (a
+ * self-hosted host without "gitlab" in its name cannot be detected), and
+ * otherwise the URL's host decides — unknown hosts keep the historic
+ * all-URLs-are-GitHub behaviour.
+ */
+function resolvePlatformId(
+  explicitPlatform: GitPlatformId | null | undefined,
+  repoUrl: string,
+): GitPlatformId {
+  return explicitPlatform ?? detectGitPlatform(repoUrl);
+}
+
 export async function startCloneProject(
   input: CloneProjectInput,
   handlers: CloneProjectEventHandlers,
@@ -251,6 +260,8 @@ export async function startCloneProject(
     });
   }
 
+  const platformId = resolvePlatformId(input.platform, normalizedGithubUrl);
+
   const pathValidation = await dependencies.validatePath(normalizedWorkspacePath);
   if (!pathValidation.valid || !pathValidation.resolvedPath) {
     throw new AppError(pathValidation.error || 'Invalid workspace path', {
@@ -273,15 +284,21 @@ export async function startCloneProject(
       });
     }
 
-    const token = await dependencies.getGithubTokenById(input.githubTokenId, numericUserId);
-    if (!token) {
+    // The platform decides which credential namespace the id names: a
+    // GitLab token id must never answer with a GitHub token or vice versa.
+    if (platformId === 'gitlab') {
+      githubToken =
+        (await dependencies.getGitlabTokenById(input.githubTokenId, numericUserId))?.gitlab_token ?? null;
+    } else {
+      githubToken =
+        (await dependencies.getGithubTokenById(input.githubTokenId, numericUserId))?.github_token ?? null;
+    }
+    if (!githubToken) {
       throw new AppError('GitHub token not found', {
         code: 'GITHUB_TOKEN_NOT_FOUND',
         statusCode: 404,
       });
     }
-
-    githubToken = token.github_token;
   } else if (input.newGithubToken && input.newGithubToken.trim().length > 0) {
     githubToken = input.newGithubToken.trim();
   }
@@ -304,7 +321,7 @@ export async function startCloneProject(
   const gitProcess = dependencies.spawnGitClone(
     normalizedGithubUrl,
     clonePath,
-    buildGitCloneEnvironment(githubToken),
+    buildCloneEnvironment(platformId, githubToken, normalizedGithubUrl),
   );
   let lastError = '';
 

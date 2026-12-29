@@ -150,6 +150,7 @@ test('GET /clone-progress streams the clone the id names, then retires the id', 
       githubUrl: 'https://github.com/example/repo.git',
       githubTokenId: 12,
       newGithubToken: null,
+      platform: null,
       userId: 7,
     }]);
 
@@ -167,6 +168,28 @@ test('GET /clone-progress hands the posted token to the clone without it touchin
     assert.equal(stream.status, 200);
     assert.equal(inputs[0]?.newGithubToken, cloneBody.newGithubToken);
     assert.ok(!(body.cloneId ?? '').includes(cloneBody.newGithubToken));
+  });
+});
+
+test('POST /clone forwards an explicit platform and drops unknown values', async () => {
+  const inputs: CloneInput[] = [];
+  await withProjectsServer({ startCloneProject: createFakeCloneRunner(inputs) }, async (baseUrl) => {
+    const explicit = await postClone(baseUrl, 1, {
+      ...cloneBody,
+      platform: 'gitlab',
+      newGithubToken: null,
+    });
+    const stream = await openProgress(baseUrl, 1, explicit.body.cloneId ?? '');
+    assert.equal(stream.status, 200);
+    assert.equal(inputs[0]?.platform, 'gitlab');
+
+    const unknown = await postClone(baseUrl, 1, { ...cloneBody, platform: 'sourcehut' });
+    await openProgress(baseUrl, 1, unknown.body.cloneId ?? '');
+    assert.equal(inputs[1]?.platform, null, 'an unknown platform value means "detect from the URL"');
+
+    const absent = await postClone(baseUrl, 1, cloneBody);
+    await openProgress(baseUrl, 1, absent.body.cloneId ?? '');
+    assert.equal(inputs[2]?.platform, null);
   });
 });
 

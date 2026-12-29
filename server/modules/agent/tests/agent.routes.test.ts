@@ -109,9 +109,28 @@ test('Agent route validates API keys through the injected repository', async () 
   assert.deepEqual(receivedKeys, ['invalid-key']);
 });
 
-test('Agent route rejects GitHub lookalike hosts before cloning', async () => {
-  await withAgentServer(createDependencies(), async (baseUrl) => {
-    const response = await fetch(`${baseUrl}/api/agent`, {
+test('Agent route scopes the credential helper to github.com so a lookalike host can never claim the token', async () => {
+  let cloneEnvironment: NodeJS.ProcessEnv | undefined;
+  const child = new EventEmitter() as EventEmitter & {
+    stdout: PassThrough;
+    stderr: PassThrough;
+  };
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+
+  await withAgentServer(createDependencies({
+    fileSystem: {
+      access: async () => { throw new Error('missing'); },
+      mkdir: async () => undefined,
+    } as unknown as AgentDependencies['fileSystem'],
+    githubTokens: { getActiveGithubToken: () => 'secret-token' },
+    spawnProcess: ((_command: string, args: readonly string[], options: { env?: NodeJS.ProcessEnv }) => {
+      cloneEnvironment = options.env;
+      process.nextTick(() => child.emit('error', new Error('expected test failure')));
+      return child;
+    }) as unknown as AgentDependencies['spawnProcess'],
+  }), async (baseUrl) => {
+    await fetch(`${baseUrl}/api/agent`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -120,11 +139,12 @@ test('Agent route rejects GitHub lookalike hosts before cloning', async () => {
         stream: false,
       }),
     });
-    const body = await response.json() as { error: string };
-
-    assert.equal(response.status, 500);
-    assert.equal(body.error, 'Invalid GitHub URL');
   });
+
+  // The helper answers github.com challenges only; whatever the clone URL
+  // names, the token is available to no other host.
+  assert.equal(cloneEnvironment?.CLOUDCLI_GITHUB_TOKEN, 'secret-token');
+  assert.equal(cloneEnvironment?.GIT_CONFIG_KEY_1, 'credential.https://github.com.helper');
 });
 
 test('GitHub cloning keeps credentials out of arguments and remote URL', async () => {
@@ -172,6 +192,185 @@ test('GitHub cloning keeps credentials out of arguments and remote URL', async (
   assert.equal(cloneEnvironment?.GIT_CONFIG_KEY_0, 'credential.helper');
   assert.equal(cloneEnvironment?.GIT_CONFIG_VALUE_0, '');
   assert.equal(cloneEnvironment?.GIT_CONFIG_KEY_1, 'credential.https://github.com.helper');
+});
+
+test('GitLab cloning pulls the GitLab token from its own namespace and scopes the helper to the host', async () => {
+  let cloneArgs: readonly string[] = [];
+  let cloneEnvironment: NodeJS.ProcessEnv | undefined;
+  let githubTokenReads = 0;
+  const child = new EventEmitter() as EventEmitter & {
+    stdout: PassThrough;
+    stderr: PassThrough;
+  };
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+
+  await withAgentServer(createDependencies({
+    fileSystem: {
+      access: async () => { throw new Error('missing'); },
+      mkdir: async () => undefined,
+    } as unknown as AgentDependencies['fileSystem'],
+    githubTokens: { getActiveGithubToken: () => { githubTokenReads += 1; return 'ghp_github-token'; } },
+    gitlabTokens: { getActiveGitlabToken: () => 'glpat_gitlab-token' },
+    spawnProcess: ((_command: string, args: readonly string[], options: { env?: NodeJS.ProcessEnv }) => {
+      cloneArgs = args;
+      cloneEnvironment = options.env;
+      process.nextTick(() => child.emit('error', new Error('expected test failure')));
+      return child;
+    }) as unknown as AgentDependencies['spawnProcess'],
+  }), async (baseUrl) => {
+    await fetch(`${baseUrl}/api/agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        githubUrl: 'https://gitlab.com/group/project.git',
+        message: 'Run',
+        stream: false,
+      }),
+    });
+  });
+
+  assert.equal(githubTokenReads, 0, 'the GitHub token namespace must not be consulted for a GitLab clone');
+  assert.deepEqual(cloneArgs.slice(0, 5), [
+    'clone', '--depth', '1', '--', 'https://gitlab.com/group/project.git',
+  ]);
+  assert.equal(cloneEnvironment?.CLOUDCLI_GITLAB_TOKEN, 'glpat_gitlab-token');
+  assert.equal(cloneEnvironment?.CLOUDCLI_GITHUB_TOKEN, undefined);
+  assert.equal(cloneEnvironment?.GIT_CONFIG_KEY_1, 'credential.https://gitlab.com.helper');
+  assert.match(cloneEnvironment?.GIT_CONFIG_VALUE_1 ?? '', /username=oauth2/);
+});
+
+test('An explicit gitlab platform routes a self-hosted clone without gitlab in the host name', async () => {
+  let cloneEnvironment: NodeJS.ProcessEnv | undefined;
+  const child = new EventEmitter() as EventEmitter & {
+    stdout: PassThrough;
+    stderr: PassThrough;
+  };
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+
+  await withAgentServer(createDependencies({
+    fileSystem: {
+      access: async () => { throw new Error('missing'); },
+      mkdir: async () => undefined,
+    } as unknown as AgentDependencies['fileSystem'],
+    gitlabTokens: { getActiveGitlabToken: () => 'glpat_selfhosted-token' },
+    spawnProcess: ((_command: string, args: readonly string[], options: { env?: NodeJS.ProcessEnv }) => {
+      cloneEnvironment = options.env;
+      process.nextTick(() => child.emit('error', new Error('expected test failure')));
+      return child;
+    }) as unknown as AgentDependencies['spawnProcess'],
+  }), async (baseUrl) => {
+    await fetch(`${baseUrl}/api/agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        githubUrl: 'https://git.internal.company.com/team/app.git',
+        platform: 'gitlab',
+        message: 'Run',
+        stream: false,
+      }),
+    });
+  });
+
+  assert.equal(cloneEnvironment?.CLOUDCLI_GITLAB_TOKEN, 'glpat_selfhosted-token');
+  assert.equal(cloneEnvironment?.GIT_CONFIG_KEY_1, 'credential.https://git.internal.company.com.helper');
+});
+
+/**
+ * Spawns git children that succeed, recording the argv of each call. The
+ * `git log` call answers with two commit messages, feeding the PR body.
+ */
+function createGitSuccessSpawn(): { spawnProcess: AgentDependencies['spawnProcess']; calls: string[][] } {
+  const calls: string[][] = [];
+  const spawnProcess = ((_command: string, args: readonly string[]) => {
+    calls.push([...args]);
+    const child = new EventEmitter() as EventEmitter & {
+      stdout: PassThrough;
+      stderr: PassThrough;
+    };
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    process.nextTick(() => {
+      if (args[0] === 'log') {
+        child.stdout.end('feat: add widget\nfix: widget crash\n');
+      }
+      child.stdout.end();
+      child.stderr.end();
+      child.emit('close', 0);
+    });
+    return child;
+  }) as unknown as AgentDependencies['spawnProcess'];
+  return { spawnProcess, calls };
+}
+
+test('A GitLab run creates a merge request through the GitLab API and reports it under the github-pr event name', async () => {
+  const { spawnProcess, calls } = createGitSuccessSpawn();
+  const fetchCalls: { url: string; init: RequestInit }[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown, init: RequestInit) => {
+    // Only the GitLab API call is intercepted; the test's own HTTP requests
+    // to the local agent server go through untouched.
+    if (!String(url).includes('/api/v4/')) {
+      return originalFetch(url as never, init);
+    }
+    fetchCalls.push({ url: String(url), init });
+    return new Response(
+      JSON.stringify({ iid: 12, web_url: 'https://gitlab.example.com/team/app/-/merge_requests/12' }),
+      { status: 201 },
+    );
+  }) as typeof fetch;
+
+  try {
+    await withAgentServer(createDependencies({
+      fileSystem: {
+        access: async () => { throw new Error('missing'); },
+        mkdir: async () => undefined,
+      } as unknown as AgentDependencies['fileSystem'],
+      gitlabTokens: { getActiveGitlabToken: () => 'glpat_mr-token' },
+      spawnProcess,
+      models: {
+        getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'default-model' }),
+      } as unknown as AgentDependencies['models'],
+      queryClaude: (async () => undefined) as AgentDependencies['queryClaude'],
+    }), async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/agent`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          githubUrl: 'https://gitlab.example.com/team/app.git',
+          message: 'Add widget',
+          branchName: 'add-widget',
+          createBranch: true,
+          createPR: true,
+          stream: false,
+          cleanup: false,
+        }),
+      });
+      assert.equal(response.status, 200);
+      const body = await response.json() as {
+        branch?: { name: string; url: string };
+        pullRequest?: { number: number; url: string };
+      };
+
+      assert.match(body.branch?.url ?? '', /\/team\/app\/-\/tree\/add-widget$/);
+      assert.deepEqual(body.pullRequest, {
+        number: 12,
+        url: 'https://gitlab.example.com/team/app/-/merge_requests/12',
+      });
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].url, 'https://gitlab.example.com/api/v4/projects/team%2Fapp/merge_requests');
+  const headers = fetchCalls[0].init.headers as Record<string, string>;
+  assert.equal(headers['PRIVATE-TOKEN'], 'glpat_mr-token');
+  const payload = JSON.parse(String(fetchCalls[0].init.body)) as Record<string, string>;
+  assert.equal(payload.source_branch, 'add-widget');
+  assert.equal(payload.target_branch, 'main');
+  assert.ok(calls.some((args) => args[0] === 'push'));
 });
 
 test('Agent route reuses a matching checkout without cloning or deleting it', async () => {

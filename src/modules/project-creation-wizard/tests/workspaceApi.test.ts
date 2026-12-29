@@ -48,6 +48,7 @@ const cloneParams = {
   tokenMode: 'new' as const,
   selectedGithubToken: '',
   newGithubToken: 'ghp_supersecrettoken1234567890abcd',
+  platform: 'github' as const,
 };
 
 beforeEach(() => {
@@ -82,6 +83,7 @@ test('cloneWorkspaceWithProgress posts the token in a body and opens the stream 
     githubUrl: 'https://github.com/example/repo.git',
     githubTokenId: null,
     newGithubToken: 'ghp_supersecrettoken1234567890abcd',
+    platform: 'github',
   });
 
   const stream = FakeEventSource.opened[0]!;
@@ -121,4 +123,35 @@ test('cloneWorkspaceWithProgress rejects with the server error and never opens a
     { message: 'Invalid githubUrl' },
   );
   assert.equal(FakeEventSource.opened.length, 0);
+});
+
+test('cloneWorkspaceWithProgress forwards an explicit platform and passes null when the caller leaves detection to the server', async () => {
+  respondToStart(200, { cloneId: 'clone-123' });
+
+  const pending = cloneWorkspaceWithProgress(
+    { ...cloneParams, githubUrl: 'https://git.selfhosted.example/team/app.git', platform: 'gitlab' },
+    { onProgress: () => undefined },
+  );
+  await vi.waitFor(() => assert.equal(FakeEventSource.opened.length, 1));
+
+  const body = JSON.parse(String(requests[0]?.init?.body)) as Record<string, unknown>;
+  assert.equal(body.platform, 'gitlab');
+
+  FakeEventSource.opened[0]!.emit({ type: 'complete', project: {} });
+  await pending;
+
+  requests.length = 0;
+  respondToStart(200, { cloneId: 'clone-456' });
+
+  const undetected = cloneWorkspaceWithProgress(
+    { ...cloneParams, platform: null },
+    { onProgress: () => undefined },
+  );
+  await vi.waitFor(() => assert.equal(FakeEventSource.opened.length, 2));
+
+  const undetectedBody = JSON.parse(String(requests[0]?.init?.body)) as Record<string, unknown>;
+  assert.equal(undetectedBody.platform, null);
+
+  FakeEventSource.opened[1]!.emit({ type: 'complete', project: {} });
+  await undetected;
 });

@@ -2,9 +2,10 @@ import { Key, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { Input } from '@/shared/ui';
-import type { GithubTokenCredential, TokenMode } from '@/shared/types';
+import type { GitPlatformId, GithubTokenCredential, TokenMode } from '@/shared/types';
 
-type GithubAuthenticationCardProps = {
+type GitAuthenticationCardProps = {
+  platform: GitPlatformId;
   tokenMode: TokenMode;
   selectedGithubToken: string;
   newGithubToken: string;
@@ -25,8 +26,9 @@ const getModeClassName = (mode: TokenMode, selectedMode: TokenMode) =>
       : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
   }`;
 
-/** Rendered by StepConfiguration to choose the GitHub token used when cloning a repository. */
-export default function GithubAuthenticationCard({
+/** Rendered by StepConfiguration to choose the token used when cloning a repository from GitHub or GitLab. */
+export default function GitAuthenticationCard({
+  platform,
   tokenMode,
   selectedGithubToken,
   newGithubToken,
@@ -36,8 +38,22 @@ export default function GithubAuthenticationCard({
   onTokenModeChange,
   onSelectedGithubTokenChange,
   onNewGithubTokenChange,
-}: GithubAuthenticationCardProps) {
+}: GitAuthenticationCardProps) {
   const { t } = useTranslation();
+  const isGitlab = platform === 'gitlab';
+
+  const copy = {
+    auth: isGitlab ? t('projectWizard.step2.gitlabAuth') : t('projectWizard.step2.githubAuth'),
+    authHelp: isGitlab ? t('projectWizard.step2.gitlabAuthHelp') : t('projectWizard.step2.githubAuthHelp'),
+    tokenHelp: isGitlab ? t('projectWizard.step2.gitlabTokenHelp') : t('projectWizard.step2.tokenHelp'),
+    optionalTokenPublic: isGitlab
+      ? t('projectWizard.step2.gitlabOptionalTokenPublic')
+      : t('projectWizard.step2.optionalTokenPublic'),
+    tokenPublicPlaceholder: isGitlab
+      ? t('projectWizard.step2.gitlabTokenPublicPlaceholder')
+      : t('projectWizard.step2.tokenPublicPlaceholder'),
+  };
+  const tokenPlaceholder = isGitlab ? 'glpat-xxxxxxxxxxxxxxxxxxxx' : 'ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
 
   return (
     <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-900/50">
@@ -45,10 +61,10 @@ export default function GithubAuthenticationCard({
         <Key className="mt-0.5 h-5 w-5 flex-shrink-0 text-gray-600 dark:text-gray-400" />
         <div className="flex-1">
           <h5 className="mb-1 font-medium text-gray-900 dark:text-white">
-            {t('projectWizard.step2.githubAuth')}
+            {copy.auth}
           </h5>
           <p className="text-sm text-gray-600 dark:text-gray-400">
-            {t('projectWizard.step2.githubAuthHelp')}
+            {copy.authHelp}
           </p>
         </div>
       </div>
@@ -118,11 +134,11 @@ export default function GithubAuthenticationCard({
                 type="password"
                 value={newGithubToken}
                 onChange={(event) => onNewGithubTokenChange(event.target.value)}
-                placeholder="ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                placeholder={tokenPlaceholder}
                 className="w-full"
               />
               <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                {t('projectWizard.step2.tokenHelp')}
+                {copy.tokenHelp}
               </p>
             </div>
           ) : null}
@@ -139,7 +155,7 @@ export default function GithubAuthenticationCard({
 
           <div>
             <label className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
-              {t('projectWizard.step2.optionalTokenPublic')}
+              {copy.optionalTokenPublic}
             </label>
             <Input
               type="password"
@@ -149,7 +165,7 @@ export default function GithubAuthenticationCard({
                 onNewGithubTokenChange(tokenValue);
                 onTokenModeChange(tokenValue.trim() ? 'new' : 'none');
               }}
-              placeholder={t('projectWizard.step2.tokenPublicPlaceholder')}
+              placeholder={copy.tokenPublicPlaceholder}
               className="w-full"
             />
             <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
