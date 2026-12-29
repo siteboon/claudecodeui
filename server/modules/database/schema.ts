@@ -135,6 +135,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- first words of the first message. The provider's own title replaces a
     -- placeholder once; a name the user typed is never replaced.
     name_is_provisional BOOLEAN DEFAULT 0,
+    -- The title set with the provider CLI's own /rename, as last read from the
+    -- transcript: '' when it held none, NULL until it has been read. The CLI
+    -- repeats this title in the transcript as a session goes on, so only a
+    -- title that differs from this one is a rename.
+    cli_title TEXT,
     project_path TEXT,
     jsonl_path TEXT,
     -- Model and reasoning effort this session runs with. Written when the user
