@@ -217,6 +217,24 @@ test('requests bypass the HTTP cache', async () => {
   assert.equal(lastInit?.cache, 'no-store');
 });
 
+// A tab still showing the workspace after the user logged out in another tab
+// sends its requests without a token. Their 401s must still end the session so
+// that tab goes back to the login screen instead of sitting on a broken page.
+test('an auth error on a request sent without a token still ends the session', async () => {
+  let expiries = 0;
+  const onExpired = () => {
+    expiries += 1;
+  };
+  window.addEventListener(AUTH_SESSION_EXPIRED_EVENT, onExpired);
+  respondWith({ 'X-Auth-Error': 'invalid-token' }, 401);
+
+  await (await loadFetch(false))('/api/plugins');
+
+  window.removeEventListener(AUTH_SESSION_EXPIRED_EVENT, onExpired);
+  assert.equal(sentHeaders().Authorization, undefined);
+  assert.equal(expiries, 1);
+});
+
 test('an ordinary response leaves the stored token alone', async () => {
   const token = liveToken();
   localStorage.setItem('auth-token', token);
