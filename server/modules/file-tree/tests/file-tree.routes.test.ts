@@ -18,6 +18,7 @@ function createFakeServices(overrides: Partial<FileTreeServices> = {}): FileTree
     createWorkspaceFolder: unexpectedOperation,
     readTextFile: unexpectedOperation,
     openFile: unexpectedOperation,
+    revealFile: unexpectedOperation,
     saveTextFile: unexpectedOperation,
     listProjectFiles: unexpectedOperation,
     createEntry: unexpectedOperation,
@@ -93,6 +94,55 @@ test('project files route requests gitignore filtering when explicitly enabled',
   });
 
   assert.deepEqual(inputs, [['project-1', { respectGitignore: true }]]);
+});
+
+test('reveal route forwards the project id and file path to the service', async () => {
+  const inputs: Parameters<FileTreeServices['revealFile']>[] = [];
+  const services = createFakeServices({
+    revealFile: async (...input) => {
+      inputs.push(input);
+      return { success: true, path: '/workspace/project/报告.docx', confirmed: true };
+    },
+  });
+
+  await withFileTreeServer(services, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/file-tree/projects/project-1/files/reveal`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: '报告.docx' }),
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      success: true,
+      path: '/workspace/project/报告.docx',
+      confirmed: true,
+    });
+  });
+
+  assert.deepEqual(inputs, [['project-1', '报告.docx']]);
+});
+
+test('reveal route rejects a missing path without calling the service', async () => {
+  let revealCalled = false;
+  const services = createFakeServices({
+    revealFile: async () => {
+      revealCalled = true;
+      throw new Error('revealFile should not run without a path');
+    },
+  });
+
+  await withFileTreeServer(services, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/file-tree/projects/project-1/files/reveal`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+
+    assert.equal(response.status, 400);
+  });
+
+  assert.equal(revealCalled, false);
 });
 
 test('create route parses the transport payload before invoking the service', async () => {

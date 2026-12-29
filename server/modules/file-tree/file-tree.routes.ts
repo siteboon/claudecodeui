@@ -130,6 +130,14 @@ export function createFileTreeRouter(
     response.json(await services.readTextFile(readProjectId(request), filePath));
   }, logger));
 
+  // Shows the file in the host file manager, selected but not opened. Used by
+  // the binary-file viewer, which has nothing to render for the file itself.
+  router.post('/projects/:projectId/files/reveal', createRouteHandler(async (request, response) => {
+    const body = readBody(request);
+    const filePath = readRequiredString(body.path, 'path', 'Path is required');
+    response.json(await services.revealFile(readProjectId(request), filePath));
+  }, logger));
+
   router.get('/projects/:projectId/files/content', createRouteHandler(async (request, response) => {
     const filePath = readRequiredString(request.query.path, 'path', 'Invalid file path');
     const file = await services.openFile(readProjectId(request), filePath);

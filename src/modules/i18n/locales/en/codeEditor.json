@@ -35,6 +35,10 @@
   "binaryFile": {
     "title": "Binary File",
     "message": "The file \"{{fileName}}\" cannot be displayed in the text editor because it is a binary file.",
+    "reveal": "Show in file explorer",
+    "revealing": "Opening file location…",
+    "revealFailed": "Could not open the file manager. This works when CloudCLI runs on the same computer as your browser.",
+    "revealUnconfirmed": "The file manager did not report back. It may have opened — check your taskbar, or download the file instead.",
     "download": "Download original file",
     "downloading": "Downloading…",
     "downloadFailed": "Could not download the file. Please try again."

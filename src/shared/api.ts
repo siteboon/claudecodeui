@@ -318,6 +318,10 @@ export const api = {
     get(fileContentPath(projectId, filePath), options),
   saveFile: (projectId: string, filePath: string, content: string) =>
     put(`/api/file-tree/projects/${projectId}/file`, { filePath, content }),
+  // Asks the server host's file manager to select the file. Only visible when
+  // the browser and the CloudCLI server run on the same computer.
+  revealFile: (projectId: string, filePath: string) =>
+    post(`/api/file-tree/projects/${projectId}/files/reveal`, { path: filePath }),
   getFiles: (projectId: string, options: ApiRequestOptions = {}) =>
     get(`/api/file-tree/projects/${projectId}/files${query({ respectGitignore: true })}`, options),
 
