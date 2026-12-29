@@ -7,6 +7,7 @@ import { ClaudeMcpProvider } from '@/modules/providers/list/claude/claude-mcp.pr
 import { ClaudeSessionSynchronizer } from '@/modules/providers/list/claude/claude-session-synchronizer.provider.js';
 import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-sessions.provider.js';
 import { ClaudeSkillsProvider } from '@/modules/providers/list/claude/claude-skills.provider.js';
+import { createCliModelListingStore } from '@/modules/providers/shared/models/cli-model-listing.js';
 import type {
   IProviderAuth,
   IProviderFork,
@@ -19,7 +20,9 @@ import type {
 
 export class ClaudeProvider extends AbstractProvider {
   readonly runtime: IProviderRuntime = claudeRuntime;
-  readonly models: IProviderModels = new ClaudeProviderModels();
+  readonly models: IProviderModels = new ClaudeProviderModels({
+    listingStore: createCliModelListingStore('claude'),
+  });
   readonly mcp = new ClaudeMcpProvider();
   readonly auth: IProviderAuth = new ClaudeProviderAuth();
   readonly skills: IProviderSkills = new ClaudeSkillsProvider();

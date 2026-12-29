@@ -119,7 +119,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsPermissionRequests: false,
     supportsTokenUsage: true,
     supportsEffort: true,
-    effortLevels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+    effortLevels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
     // Not from the Codex SDK, which only starts and resumes threads: both ride
     // the same CLI's `app-server` protocol, whose `thread/fork` copies a
     // thread up to a chosen turn. Editing is that fork plus a new prompt,

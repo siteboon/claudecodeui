@@ -11,6 +11,8 @@ export { providerModelsDb } from '@/modules/database/repositories/provider-model
 // projectsDb: used by Projects, Worktrees, Git, WebSocket, and notification modules to persist and resolve project records.
 export { projectsDb } from '@/modules/database/repositories/projects.db.js';
 export { pushSubscriptionsDb } from '@/modules/database/repositories/push-subscriptions.js';
+// receivedPromptsDb: used by WebSocket to run a prompt once when the browser sends it again.
+export { receivedPromptsDb } from '@/modules/database/repositories/received-prompts.db.js';
 export { scanStateDb } from '@/modules/database/repositories/scan-state.db.js';
 // sessionDraftsDb: used by User for drafts and Scheduled Messages for server-owned queued turns.
 export { sessionDraftsDb } from '@/modules/database/repositories/session-drafts.db.js';

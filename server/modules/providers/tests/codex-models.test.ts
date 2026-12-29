@@ -6,12 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { CODEX_PREDEFINED_MODELS } from '@/modules/providers/list/codex/codex-models.provider.js';
-
-const require = createRequire(import.meta.url);
-
-const findCodexModel = (value: string) =>
-  CODEX_PREDEFINED_MODELS.OPTIONS.find((option) => option.value === value);
+import {
+  CODEX_PREDEFINED_MODELS,
+  CodexProviderModels,
+} from '@/modules/providers/list/codex/codex-models.provider.js';
 
 /**
  * Runs the Codex CLI that chats spawn, with a throwaway CODEX_HOME so no user
@@ -38,81 +36,31 @@ const runChatCodexCli = async (args: string[]): Promise<string> => {
   }
 };
 
-test('lists GPT-6 Sol and GPT-6 Luna with the effort levels the Codex CLI accepts', () => {
-  const sol = findCodexModel('gpt-6-sol');
-  assert.equal(sol?.label, 'GPT-6 Sol');
-  assert.equal(sol?.effort?.default, 'medium');
-  assert.deepEqual(
-    sol?.effort?.values.map((effort) => effort.value),
-    ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-  );
+test('the fallback catalog is the list the bundled Codex CLI ships', async () => {
+  // The picker shows the CLI's own list. The built-in catalog stands in only
+  // while the CLI cannot list, and is a copy of what the bundled CLI lists when
+  // it knows nothing about the account. It must stay that copy: any other model
+  // runs on fallback metadata (the CLI warns "Model metadata ... not found",
+  // sends no default effort and leaves tools such as apply_patch out), and the
+  // names, descriptions and effort levels would drift from the CLI's again.
+  // So when this fails after a Codex upgrade, copy the new list over.
+  const bundled: unknown = JSON.parse(await runChatCodexCli(['debug', 'models', '--bundled']));
+  const listed = await new CodexProviderModels({
+    readBedrockTarget: async () => null,
+    readCliCatalog: async () => bundled,
+    readConfiguredModel: async () => undefined,
+  }).getSupportedModels();
 
-  const luna = findCodexModel('gpt-6-luna');
-  assert.equal(luna?.label, 'GPT-6 Luna');
-  assert.equal(luna?.effort?.default, 'medium');
   assert.deepEqual(
-    luna?.effort?.values.map((effort) => effort.value),
-    ['low', 'medium', 'high', 'xhigh', 'max'],
+    listed.OPTIONS.map(({ fromCli: _fromCli, ...option }) => option),
+    CODEX_PREDEFINED_MODELS.OPTIONS,
   );
+  assert.equal(listed.DEFAULT, CODEX_PREDEFINED_MODELS.DEFAULT);
 });
 
-test('lists GPT-6.1 Sol and GPT-6.1 Terra with the effort levels the Codex CLI accepts', () => {
-  const sol = findCodexModel('gpt-6.1-sol');
-  assert.equal(sol?.label, 'GPT-6.1 Sol');
-  assert.equal(sol?.effort?.default, 'low');
-  assert.deepEqual(
-    sol?.effort?.values.map((effort) => effort.value),
-    ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-  );
-
-  const terra = findCodexModel('gpt-6.1-terra');
-  assert.equal(terra?.label, 'GPT-6.1 Terra');
-  assert.equal(terra?.effort?.default, 'low');
-  assert.deepEqual(
-    terra?.effort?.values.map((effort) => effort.value),
-    ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-  );
-});
-
-test('lists only models the bundled Codex CLI has metadata for', async () => {
-  // Any other model still runs, but on fallback metadata: the CLI warns "Model
-  // metadata ... not found" (the chat never shows it), sends no default effort
-  // and leaves tools such as apply_patch out. Codex 0.158.0 dropped gpt-5.4
-  // from its bundled catalog. The CLI also matches a model by slug prefix,
-  // which hands it another model's metadata, so each entry must be a slug.
-  const { models } = JSON.parse(await runChatCodexCli(['debug', 'models', '--bundled'])) as {
-    models: Array<{ slug: string }>;
-  };
-  const bundledSlugs = new Set(models.map((model) => model.slug));
-  assert.deepEqual(
-    CODEX_PREDEFINED_MODELS.OPTIONS
-      .map((option) => option.value)
-      .filter((value) => !bundledSlugs.has(value)),
-    [],
-  );
-});
-
-test('defaults Codex chats to a model the picker lists', () => {
+test('defaults Codex chats to a model the fallback catalog lists', () => {
   assert.ok(
     CODEX_PREDEFINED_MODELS.OPTIONS.some((option) => option.value === CODEX_PREDEFINED_MODELS.DEFAULT),
     `DEFAULT ${CODEX_PREDEFINED_MODELS.DEFAULT} is not a listed Codex model`,
   );
-});
-
-test('bundles a Codex CLI new enough to know the GPT-6.1 Sol and Terra models', () => {
-  // The GPT-6.1 models entered the CLI's bundled catalog in 0.160.0. An older
-  // CLI still sends the request, but on fallback metadata: it warns
-  // "Model metadata ... not found" and quietly drops `ultra` to a lower tier.
-  const { version } = require('@openai/codex/package.json') as { version: string };
-  const [major, minor] = version.split('.').map(Number);
-  assert.ok(major > 0 || minor >= 160, `bundled @openai/codex ${version} predates 0.160.0`);
-});
-
-test('bundles a Codex CLI new enough to know the GPT-6 Sol and Luna models', () => {
-  // Codex only ships metadata for gpt-6-sol / gpt-6-luna from 0.155.0 on. An
-  // older CLI still sends the request, but on fallback metadata: it warns
-  // "Model metadata ... not found" and quietly drops `ultra` to `medium`.
-  const { version } = require('@openai/codex/package.json') as { version: string };
-  const [major, minor] = version.split('.').map(Number);
-  assert.ok(major > 0 || minor >= 155, `bundled @openai/codex ${version} predates 0.155.0`);
 });

@@ -1,6 +1,9 @@
 name: Docker
 
 on:
+  # Rebuild the sandbox images for every published release.
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       extra_tag:
@@ -10,6 +13,7 @@ on:
 
 jobs:
   build:
+    if: github.event_name != 'release' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -34,6 +38,31 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      - name: Resolve CloudCLI version
+        id: cloudcli
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [ -n "$RELEASE_TAG" ]; then
+            VERSION="${RELEASE_TAG#v}"
+          else
+            VERSION="$(npm view @cloudcli-ai/cloudcli version)"
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Cannot build images for CloudCLI version '$VERSION'." >&2
+            exit 1
+          fi
+          for attempt in $(seq 1 20); do
+            if npm view "@cloudcli-ai/cloudcli@$VERSION" version >/dev/null 2>&1; then
+              echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "CloudCLI $VERSION is not on npm yet (attempt $attempt of 20)."
+            sleep 15
+          done
+          echo "CloudCLI $VERSION never appeared on npm." >&2
+          exit 1
+
       - name: Compute tags
         id: tags
         run: |
@@ -51,5 +80,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            CLOUDCLI_VERSION=${{ steps.cloudcli.outputs.version }}
           cache-from: type=gha,scope=${{ matrix.template }}
           cache-to: type=gha,mode=max,scope=${{ matrix.template }}
