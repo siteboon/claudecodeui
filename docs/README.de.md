@@ -1,7 +1,7 @@
 <div align="center">
  <img src="../public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>Cloud CLI (auch bekannt als Claude Code UI)</h1>
- <p>Eine Desktop- und Mobile-Oberfläche für <a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a> und <a href="https://developers.openai.com/codex">Codex</a>.<br>Lokal oder remote nutzbar – verwalte deine aktiven Projekte und Sitzungen von überall.</p>
+ <p>Eine Desktop- und Mobile-Oberfläche für <a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a> und <a href="https://opencode.ai">OpenCode</a>.<br>Lokal oder remote nutzbar – verwalte deine aktiven Projekte und Sitzungen von überall.</p>
 </div>
 
 <p align="center">
@@ -38,14 +38,6 @@
 <em>Responsives mobiles Design mit Touch-Navigation</em>
 </td>
 </tr>
-<tr>
-<td align="center" colspan="2">
-<h3>CLI-Auswahl</h3>
-<img src="../public/screenshots/cli-selection.png" alt="CLI-Auswahl" width="400">
-<br>
-<em>Wähle zwischen Claude Code, Cursor CLI und Codex</em>
-</td>
-</tr>
 </table>
 
 
@@ -69,7 +61,7 @@
 
 ### CloudCLI Cloud (Empfohlen)
 
-Der schnellste Einstieg – keine lokale Einrichtung erforderlich. Erhalte eine vollständig verwaltete, containerisierte Entwicklungsumgebung, die über Web, Mobile App, API oder deine bevorzugte IDE erreichbar ist.
+Der schnellste Einstieg – keine lokale Einrichtung erforderlich. Erhalte eine vollständig verwaltete, [containerisierte Entwicklungsumgebung](https://cloudcli.ai/cloud-environments), die über [Web, Mobile App, API oder deine bevorzugte IDE](https://cloudcli.ai/cross-device) erreichbar ist.
 
 **[Mit CloudCLI Cloud starten](https://cloudcli.ai)**
 
@@ -109,24 +101,24 @@ Unterstützt Claude Code und Codex. Weitere Details in der [Sandbox-Dokumentatio
 
 ## Welche Option passt zu dir?
 
-CloudCLI UI ist die Open-Source-UI-Schicht, die CloudCLI Cloud antreibt. Du kannst es auf deinem eigenen Rechner selbst hosten oder CloudCLI Cloud nutzen, das darauf aufbaut und eine vollständig verwaltete Cloud-Umgebung, Team-Funktionen und tiefere Integrationen bietet.
+CloudCLI UI ist die [Open-Source-UI-Schicht](https://cloudcli.ai/open-source), die CloudCLI Cloud antreibt. Du kannst es auf deinem eigenen Rechner selbst hosten oder CloudCLI Cloud nutzen, das darauf aufbaut und eine vollständig verwaltete Cloud-Umgebung, Team-Funktionen und tiefere Integrationen bietet.
 
 | | CloudCLI UI (Self-hosted) | CloudCLI Cloud |
 |---|---|---|
-| **Am besten für** | Entwickler:innen, die eine vollständige UI für lokale Agent-Sitzungen auf ihrem eigenen Rechner möchten | Teams und Entwickler:innen, die Agents in der Cloud betreiben möchten, überall erreichbar |
-| **Zugriff** | Browser via `[deineIP]:port` | Browser, jede IDE, REST API, n8n |
+| **Am besten für** | Entwickler:innen, die eine vollständige UI für lokale Agent-Sitzungen auf ihrem eigenen Rechner möchten | [Teams](https://cloudcli.ai/teams) und Entwickler:innen, die Agents in der Cloud betreiben möchten, überall erreichbar |
+| **Zugriff** | Browser via `[deineIP]:port` | Browser, jede IDE, [REST API, n8n](https://cloudcli.ai/integrations) |
 | **Einrichtung** | `npx @cloudcli-ai/cloudcli` | Keine Einrichtung erforderlich |
 | **Rechner muss laufen** | Ja | Nein |
-| **Mobiler Zugriff** | Jeder Browser im Netzwerk | Jedes Gerät, native App in Entwicklung |
+| **Mobiler Zugriff** | Jeder Browser im Netzwerk | Jedes Gerät, dazu die Android-App |
 | **Verfügbare Sitzungen** | Alle Sitzungen automatisch aus `~/.claude` erkannt | Alle Sitzungen in deiner Cloud-Umgebung |
-| **Unterstützte Agents** | Claude Code, Cursor CLI, Codex | Claude Code, Cursor CLI, Codex |
+| **Unterstützte Agents** | Claude Code, Cursor CLI, Codex, OpenCode | [Claude Code, Cursor CLI, Codex, OpenCode](https://cloudcli.ai/ai-coding-agents) |
 | **Datei-Explorer und Git** | Ja, direkt in der UI | Ja, direkt in der UI |
 | **MCP-Konfiguration** | Über UI verwaltet, synchronisiert mit lokalem `~/.claude` | Über UI verwaltet |
 | **IDE-Zugriff** | Deine lokale IDE | Jede IDE, die mit deiner Cloud-Umgebung verbunden ist |
 | **REST API** | Ja | Ja |
 | **n8n-Node** | Nein | Ja |
 | **Team-Sharing** | Nein | Ja |
-| **Plattformkosten** | Kostenlos, Open Source | Ab €7/Monat |
+| **Plattformkosten** | Kostenlos, Open Source | [Ab €7/Monat](https://cloudcli.ai/pricing) |
 
 > Beide Optionen verwenden deine eigenen KI-Abonnements (Claude, Cursor usw.) – CloudCLI stellt die Umgebung bereit, nicht die KI.
 
@@ -134,24 +126,12 @@ CloudCLI UI ist die Open-Source-UI-Schicht, die CloudCLI Cloud antreibt. Du kann
 
 ## Sicherheit & Tool-Konfiguration
 
-**🔒 Wichtiger Hinweis**: Alle Claude Code Tools sind **standardmäßig deaktiviert**. Dies verhindert, dass potenziell schädliche Operationen automatisch ausgeführt werden.
+Kein Werkzeug ist vorab erlaubt. Bevor ein Agent ein Werkzeug benutzt, fragt er im Chat, und du kannst es einmal erlauben oder **Immer erlauben** wählen.
 
-### Tools aktivieren
-
-Um den vollen Funktionsumfang von Claude Code zu nutzen, müssen Tools manuell aktiviert werden:
-
-1. **Tool-Einstellungen öffnen** – Klicke auf das Zahnrad-Symbol in der Seitenleiste
-2. **Selektiv aktivieren** – Nur die benötigten Tools einschalten
-3. **Einstellungen übernehmen** – Deine Einstellungen werden lokal gespeichert
-
-<div align="center">
-
-![Tool-Einstellungen Modal](../public/screenshots/tools-modal.png)
-*Tool-Einstellungen – nur aktivieren, was benötigt wird*
-
-</div>
-
-**Empfohlene Vorgehensweise**: Mit grundlegenden Tools starten und bei Bedarf weitere hinzufügen. Die Einstellungen können jederzeit angepasst werden.
+- **Berechtigungsmodus**: Das Menü im Eingabefeld legt fest, wie Aktionen bestätigt werden: **Standardmodus** (fragt vorher), **Bearbeitungen akzeptieren**, **Berechtigungen umgehen** oder **Planungsmodus**. Mit der Tab-Taste im Eingabefeld wechselst du den Modus. Welche Modi verfügbar sind, hängt vom Agenten ab.
+- **Erlaubte und gesperrte Werkzeuge**: Unter Einstellungen → Agenten → Berechtigungen gibt es die Listen **Erlaubte Werkzeuge** (laufen ohne Nachfrage) und **Gesperrte Werkzeuge**, mit Einträgen wie `Bash(git log:*)` oder `Bash(rm:*)`. **Immer erlauben** im Chat fügt das Werkzeug zu **Erlaubte Werkzeuge** hinzu.
+- **Berechtigungsaufforderungen überspringen**: Auf derselben Seite gibt es einen Schalter, der jedes Werkzeug ohne Nachfrage ausführt. Mit Vorsicht verwenden.
+- **Über die API gestartete Läufe** (`/api/agent`) warten nicht auf eine Bestätigung: Sie verwenden `bypassPermissions`, solange die Anfrage keinen anderen `permissionMode` angibt.
 
 ---
 
@@ -179,7 +159,7 @@ CloudCLI verfügt über ein Plugin-System, mit dem benutzerdefinierte Tabs mit e
 
 **[Plugin-Starter-Vorlage →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)** – Forke dieses Repository, um ein eigenes Plugin zu erstellen. Es enthält ein funktionierendes Beispiel mit Frontend-Rendering, Live-Kontext-Updates und RPC-Kommunikation zu einem Backend-Server.
 
-**[Plugin-Dokumentation →](https://cloudcli.ai/docs/plugin-overview)** – Vollständige Anleitung zur Plugin-API, zum Manifest-Format, zum Sicherheitsmodell und mehr.
+**[Plugin-Dokumentation →](https://cloudcli.ai/docs/plugins/plugin-overview)** – Vollständige Anleitung zur Plugin-API, zum Manifest-Format, zum Sicherheitsmodell und mehr.
 
 ---
 ## FAQ
@@ -195,7 +175,7 @@ Das bedeutet in der Praxis:
 
 - **Alle Sitzungen, nicht nur eine** – CloudCLI UI erkennt automatisch jede Sitzung aus dem `~/.claude`-Ordner. Remote Control stellt nur die einzelne aktive Sitzung bereit, um sie in der Claude Mobile App verfügbar zu machen.
 - **Deine Einstellungen sind deine Einstellungen** – MCP-Server, Tool-Berechtigungen und Projektkonfiguration, die in CloudCLI UI geändert werden, werden direkt in die Claude Code-Konfiguration geschrieben und treten sofort in Kraft – und umgekehrt.
-- **Funktioniert mit mehr Agents** – Claude Code, Cursor CLI und Codex, nicht nur Claude Code.
+- **Funktioniert mit mehr Agents** – Claude Code, Cursor CLI, Codex und OpenCode, nicht nur Claude Code.
 - **Vollständige UI, nicht nur ein Chat-Fenster** – Datei-Explorer, Git-Integration, MCP-Verwaltung und ein Shell-Terminal sind alle eingebaut.
 - **CloudCLI Cloud läuft in der Cloud** – Laptop zuklappen, der Agent läuft weiter. Kein Terminal zu überwachen, kein Rechner, der laufen muss.
 
@@ -211,7 +191,7 @@ Ja. CloudCLI stellt die Umgebung bereit, nicht die KI. Du bringst dein eigenes C
 <details>
 <summary>Kann ich CloudCLI UI auf meinem Smartphone nutzen?</summary>
 
-Ja. Bei Self-Hosted: Server auf dem eigenen Rechner starten und `[deineIP]:port` in einem beliebigen Browser im Netzwerk öffnen. Bei CloudCLI Cloud: Von jedem Gerät aus öffnen – kein VPN, keine Portweiterleitung, keine Einrichtung. Eine native App ist ebenfalls in Entwicklung.
+Ja. Bei Self-Hosted: Server auf dem eigenen Rechner starten und `[deineIP]:port` in einem beliebigen Browser im Netzwerk öffnen. Bei CloudCLI Cloud: Von jedem Gerät aus öffnen – kein VPN, keine Portweiterleitung, keine Einrichtung. Oder mit der [Android-App](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile), die ein CloudCLI-Konto braucht. Mit Self-Hosted-Servern verbindet sie sich nicht.
 
 </details>
 
@@ -243,6 +223,7 @@ Dieses Projekt ist Open Source und kann unter der GPL v3-Lizenz kostenlos genutz
 - **[Claude Code](https://docs.anthropic.com/en/docs/claude-code)** - Anthropics offizielle CLI
 - **[Cursor CLI](https://docs.cursor.com/en/cli/overview)** - Cursors offizielle CLI
 - **[Codex](https://developers.openai.com/codex)** - OpenAI Codex
+- **[OpenCode](https://opencode.ai)** - Open-Source-Coding-Agent
 - **[React](https://react.dev/)** - UI-Bibliothek
 - **[Vite](https://vitejs.dev/)** - Schnelles Build-Tool und Dev-Server
 - **[Tailwind CSS](https://tailwindcss.com/)** - Utility-first CSS-Framework
