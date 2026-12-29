@@ -36,7 +36,18 @@ process.env.OPENCODE_SERVER_USERNAME = 'opencode';
 process.env.OPENCODE_SERVER_PASSWORD = 'a-password-for-this-test';
 process.env.FAKE_OPENCODE_LOG = logFile;
 
-after(() => fs.rmSync(scratchDirectory, { recursive: true, force: true }));
+// A test that runs out of time is abandoned where it waits: what follows the wait never
+// runs, and a process the test started would keep `npm run test:e2e` from ending. So
+// whatever a test starts is also listed here, to be ended when the tests of this file
+// are over. Ending something that has ended already does nothing.
+const endings = [];
+
+after(() => {
+  for (const end of endings) {
+    end();
+  }
+  fs.rmSync(scratchDirectory, { recursive: true, force: true });
+});
 
 const withTimeout = { timeout: 30_000 };
 const model = { providerID: 'fake', modelID: 'fake-opencode-1' };
@@ -61,6 +72,7 @@ function freePort() {
 /** Starts a server as CloudCLI does and returns a client that sends its password and the project folder. */
 async function startServer({ password = process.env.OPENCODE_SERVER_PASSWORD } = {}) {
   const server = await createOpencodeServer({ hostname: '127.0.0.1', port: await freePort(), timeout: 10_000 });
+  endings.push(() => server.close());
   const client = createOpencodeClient({
     baseUrl: server.url,
     directory: projectDirectory,
@@ -79,6 +91,7 @@ async function runTurn(prompt, { sessionId, stopAfterParts } = {}) {
   const { server, client } = await startServer();
   const seen = { health: null, firstEvent: null, sessionId: sessionId ?? null, userMessageIds: [], texts: [], types: [], errors: [] };
   const streamEnd = new AbortController();
+  endings.push(() => streamEnd.abort());
   try {
     seen.health = (await client.global.health()).data;
     const { stream } = await client.event.subscribe({}, { signal: streamEnd.signal, sseMaxRetryAttempts: 1 });

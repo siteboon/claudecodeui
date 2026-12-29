@@ -24,7 +24,18 @@ const logFile = path.join(scratchDirectory, 'fake-codex.log');
 fs.mkdirSync(homeDirectory);
 fs.mkdirSync(projectDirectory);
 
-after(() => fs.rmSync(scratchDirectory, { recursive: true, force: true }));
+// A test that runs out of time is abandoned where it waits: what follows the wait never
+// runs, and a process the test started would keep `npm run test:e2e` from ending. So
+// whatever a test starts is also listed here, to be ended when the tests of this file
+// are over. Ending something that has ended already does nothing.
+const endings = [];
+
+after(() => {
+  for (const end of endings) {
+    end();
+  }
+  fs.rmSync(scratchDirectory, { recursive: true, force: true });
+});
 
 const environment = { PATH: process.env.PATH, HOME: homeDirectory, FAKE_CODEX_LOG: logFile };
 const codex = new Codex({ codexPathOverride: fakeCodex, env: environment });
@@ -52,6 +63,7 @@ async function runTurn(prompt, { threadId, stopAfterMessages, options = {} } = {
     ? codex.resumeThread(threadId, { ...threadOptions, ...options })
     : codex.startThread({ ...threadOptions, ...options });
   const stop = new AbortController();
+  endings.push(() => stop.abort());
   const seen = { types: [], threadId: null, messages: [], usage: null, error: null };
   try {
     const { events } = await thread.runStreamed(prompt, { signal: stop.signal });

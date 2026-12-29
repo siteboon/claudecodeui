@@ -24,7 +24,18 @@ const logFile = path.join(scratchDirectory, 'fake-cursor.log');
 fs.mkdirSync(homeDirectory);
 fs.mkdirSync(projectDirectory);
 
-after(() => fs.rmSync(scratchDirectory, { recursive: true, force: true }));
+// A test that runs out of time is abandoned where it waits: what follows the wait never
+// runs, and a process the test started would keep `npm run test:e2e` from ending. So
+// whatever a test starts is also listed here, to be ended when the tests of this file
+// are over. Ending something that has ended already does nothing.
+const endings = [];
+
+after(() => {
+  for (const end of endings) {
+    end();
+  }
+  fs.rmSync(scratchDirectory, { recursive: true, force: true });
+});
 
 const environment = { PATH: process.env.PATH, HOME: homeDirectory, FAKE_CURSOR_LOG: logFile };
 const withTimeout = { timeout: 20_000 };
@@ -50,6 +61,7 @@ function runTurn(prompt, { resume, stopAfterReplyLines } = {}) {
     '--output-format', 'stream-json',
   ];
   const child = spawn(fakeCursor, turnArguments, { cwd: projectDirectory, env: environment, stdio: ['pipe', 'pipe', 'pipe'] });
+  endings.push(() => child.kill());
   // CloudCLI closes the input at once.
   child.stdin.end();
 
@@ -110,6 +122,7 @@ test('it prints a version CloudCLI can read', () => {
 test('it reports who is signed in, without waiting for its input to close', withTimeout, async () => {
   // CloudCLI leaves the input of `cursor-agent status` open.
   const child = spawn(fakeCursor, ['status'], { env: environment, stdio: ['pipe', 'pipe', 'pipe'] });
+  endings.push(() => child.kill());
   let output = '';
   child.stdout.setEncoding('utf8').on('data', (chunk) => {
     output += chunk;
