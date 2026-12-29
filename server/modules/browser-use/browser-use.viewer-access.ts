@@ -11,9 +11,9 @@ type ViewerAccessEntry = {
   grants: Map<string, number>;
 };
 
-// Secrets are stored and looked up by digest, so a lookup reveals nothing about a stored value.
-function digest(secret: string): string {
-  return createHash('sha256').update(secret).digest('hex');
+// Tickets and grants are kept only as digests, so a lookup reveals nothing about a stored one.
+function digest(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
 }
 
 function pruneExpired(expiries: Map<string, number>, now: number): void {
@@ -38,9 +38,9 @@ export function createViewerAccess({ ticketTtlMs, grantTtlMs, now = Date.now }: 
     const entry = entries.get(sessionId) ?? { tickets: new Map(), grants: new Map() };
     entries.set(sessionId, entry);
     pruneExpired(entry[kind], now());
-    const secret = randomUUID();
-    entry[kind].set(digest(secret), now() + ttlMs);
-    return secret;
+    const value = randomUUID();
+    entry[kind].set(digest(value), now() + ttlMs);
+    return value;
   }
 
   return {

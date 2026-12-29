@@ -58,6 +58,7 @@ export function handleViewerWebSocket(
     return;
   }
 
+  viewer.openViews += 1;
   const upstream = new WebSocket(`ws://127.0.0.1:${viewer.websockifyPort}`, {
     origin: viewer.websockifyOrigin,
   });
@@ -89,6 +90,8 @@ export function handleViewerWebSocket(
     }
   });
   clientWs.on('close', () => {
+    viewer.openViews -= 1;
+    viewer.lastViewClosedAt = Date.now();
     upstream.close();
   });
 }

@@ -45,6 +45,10 @@ export type RuntimeHandle = {
     websockifyOrigin: string;
     /** Private folder of the socket between websockify and x11vnc. */
     socketDir: string;
+    /** Live views open right now. A session does not expire while someone is looking at it. */
+    openViews: number;
+    /** When the last live view closed, which counts as activity. */
+    lastViewClosedAt: number;
   };
 };
 

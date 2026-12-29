@@ -24,12 +24,15 @@ test('the viewer page address carries no credential', () => {
 test('ending a session while its viewer is open closes the viewer instead of throwing', async () => {
   const websockify = await listen();
   const gateway = await listen();
+  const viewer = {
+    websockifyPort: websockify.port,
+    websockifyOrigin: 'http://secret.invalid',
+    socketDir: '/unused',
+    openViews: 0,
+    lastViewClosedAt: 0,
+  };
   gateway.server.on('connection', (socket) => {
-    handleViewerWebSocket(socket, VIEWER_SOCKET_PATH, () => ({
-      websockifyPort: websockify.port,
-      websockifyOrigin: 'http://secret.invalid',
-      socketDir: '/unused',
-    }));
+    handleViewerWebSocket(socket, VIEWER_SOCKET_PATH, () => viewer);
   });
 
   try {
@@ -41,11 +44,15 @@ test('ending a session while its viewer is open closes the viewer instead of thr
       await once(client, 'open');
     }
 
+    assert.equal(viewer.openViews, 1);
+
     // A killed websockify drops the connection without a close frame, which reports code 1006.
     const closed = once(client, 'close');
     upstream.terminate();
     const [code] = await closed;
     assert.equal(code, 1011);
+    assert.equal(viewer.openViews, 0);
+    assert.ok(viewer.lastViewClosedAt > 0);
   } finally {
     websockify.server.close();
     gateway.server.close();

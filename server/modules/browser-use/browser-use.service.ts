@@ -498,7 +498,10 @@ async function startVisibleRuntime(): Promise<{
       display,
       '-forever',
       '-shared',
+      // Both are needed: without the second, x11vnc opens IPv6 port 5900 whenever it is free.
       '-rfbport',
+      '0',
+      '-rfbportv6',
       '0',
       '-unixsock',
       vncSocket,
@@ -517,8 +520,6 @@ async function startVisibleRuntime(): Promise<{
       throw new Error('websockify is missing.');
     }
     processes.push(spawnRuntimeProcess(websockifyBin, [
-      '--web',
-      NOVNC_ROOT,
       '--auth-plugin',
       'ExpectOrigin',
       '--auth-source',
@@ -531,7 +532,7 @@ async function startVisibleRuntime(): Promise<{
 
     return {
       display,
-      viewer: { websockifyPort, websockifyOrigin, socketDir },
+      viewer: { websockifyPort, websockifyOrigin, socketDir, openViews: 0, lastViewClosedAt: 0 },
       processes,
     };
   } catch (error) {
@@ -790,14 +791,6 @@ function getSessionViewer(sessionId: string): RuntimeHandle['viewer'] | null {
   return handles.get(sessionId)?.viewer || null;
 }
 
-function requireSessionViewer(sessionId: string): NonNullable<RuntimeHandle['viewer']> {
-  const viewer = getSessionViewer(sessionId);
-  if (!viewer) {
-    throw new Error('Browser viewer is not available for this session.');
-  }
-  return viewer;
-}
-
 function ownerSessions(ownerId: string): BrowserUseSession[] {
   return [...sessions.values()].filter((session) => session.ownerId === ownerId);
 }
@@ -818,8 +811,10 @@ async function expireStaleSessions(now = Date.now()): Promise<void> {
       return;
     }
 
-    const updatedAt = Date.parse(session.updatedAt);
-    if (!Number.isFinite(updatedAt) || now - updatedAt <= SESSION_TTL_MS) {
+    // Work in the live view reaches the browser directly, so `updatedAt` does not show it.
+    const viewer = handles.get(session.id)?.viewer;
+    const lastActiveAt = Math.max(Date.parse(session.updatedAt), viewer?.lastViewClosedAt ?? 0);
+    if (viewer?.openViews || !Number.isFinite(lastActiveAt) || now - lastActiveAt <= SESSION_TTL_MS) {
       return;
     }
 
@@ -1399,13 +1394,11 @@ export const browserUseService = {
     return { deleted: true, sessionId };
   },
 
-  getViewerPort(sessionId: string): number {
-    return requireSessionViewer(sessionId).websockifyPort;
-  },
-
   /** The one-time link behind Take control. */
   createViewerLink(sessionId: string): string {
-    requireSessionViewer(sessionId);
+    if (!getSessionViewer(sessionId)) {
+      throw new Error('Browser viewer is not available for this session.');
+    }
     return getViewerOpenUrl(sessionId, viewerAccess.issueTicket(sessionId));
   },
 

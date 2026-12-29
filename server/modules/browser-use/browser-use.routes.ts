@@ -1,6 +1,7 @@
 import express from 'express';
 import type { Response } from 'express';
 
+import { NOVNC_ROOT } from '@/modules/browser-use/browser-use.cobrowse-runtime.js';
 import { browserUseService } from '@/modules/browser-use/browser-use.service.js';
 import {
   getViewerBasePath,
@@ -50,26 +51,6 @@ function sendError(
 
 function readParam(value: string | string[] | undefined): string {
   return Array.isArray(value) ? value[0] || '' : value || '';
-}
-
-const SAFE_VIEWER_ROOT_FILES = new Set(['vnc.html', 'favicon.ico', 'manifest.json']);
-const SAFE_VIEWER_ROOT_DIRS = new Set(['app', 'core', 'vendor', 'assets', 'images', 'utils']);
-
-function isSafeViewerPath(viewerPath: string): boolean {
-  if (!viewerPath || viewerPath.startsWith('/') || viewerPath.includes('..') || viewerPath.includes('\\')) {
-    return false;
-  }
-
-  if (!/^[A-Za-z0-9][A-Za-z0-9._~/-]*$/.test(viewerPath)) {
-    return false;
-  }
-
-  if (SAFE_VIEWER_ROOT_FILES.has(viewerPath)) {
-    return true;
-  }
-
-  const [rootDir] = viewerPath.split('/');
-  return Boolean(rootDir && SAFE_VIEWER_ROOT_DIRS.has(rootDir));
 }
 
 function isSecureRequest(req: express.Request): boolean {
@@ -202,41 +183,16 @@ router.get('/sessions/:sessionId/viewer/open', (req, res) => {
   res.redirect(303, getViewerPageUrl(sessionId));
 });
 
-router.get('/sessions/:sessionId/viewer/*', async (req, res) => {
-  try {
-    const sessionId = readParam(req.params.sessionId);
-    const originalPath = req.originalUrl.split('?')[0] || '';
-    const viewerMarker = `/sessions/${sessionId}/viewer/`;
-    const markerIndex = originalPath.indexOf(viewerMarker);
-    const rawViewerPath = markerIndex >= 0 ? originalPath.slice(markerIndex + viewerMarker.length) : 'vnc.html';
-    const viewerPath = decodeURIComponent(rawViewerPath).replace(/^\/+/, '') || 'vnc.html';
-    if (!isSafeViewerPath(viewerPath)) {
-      res.status(400).json({ success: false, error: 'Invalid Browser viewer path.' });
-      return;
-    }
-
-    const port = browserUseService.getViewerPort(sessionId);
-    const upstream = await fetch(`http://127.0.0.1:${port}/${viewerPath}`, {
-      headers: {
-        accept: String(req.headers.accept || '*/*'),
-      },
-    });
-    const contentType = upstream.headers.get('content-type');
-    if (contentType) {
-      res.setHeader('content-type', contentType);
-    }
-    const cacheControl = viewerPath === 'vnc.html' ? 'no-store' : 'public, max-age=3600';
-    res.setHeader('cache-control', cacheControl);
-    res.status(upstream.status);
-    const body = Buffer.from(await upstream.arrayBuffer());
-    res.send(body);
-  } catch (error) {
-    res.status(404).json({
-      success: false,
-      error: error instanceof Error ? error.message : 'Browser viewer is not available.',
-    });
-  }
-});
+// The noVNC files. The authentication in front of this router has checked the viewer cookie.
+router.use('/sessions/:sessionId/viewer', express.static(NOVNC_ROOT, {
+  index: false,
+  dotfiles: 'ignore',
+  redirect: false,
+  fallthrough: false,
+  setHeaders: (res, filePath) => {
+    res.setHeader('cache-control', filePath.endsWith('vnc.html') ? 'no-store' : 'private, max-age=3600');
+  },
+}));
 
 router.post('/sessions/:sessionId/stop', async (req, res) => {
   try {
