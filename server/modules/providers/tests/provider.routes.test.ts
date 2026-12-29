@@ -11,15 +11,28 @@ import test from 'node:test';
 import express, { type NextFunction, type Request, type Response } from 'express';
 
 import { closeConnection, getConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { ClaudeProviderModels } from '@/modules/providers/list/claude/claude-models.provider.js';
+import { CodexProviderModels } from '@/modules/providers/list/codex/codex-models.provider.js';
 import providerRouter from '@/modules/providers/provider.routes.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
 import { retryPendingTranscriptErasures } from '@/modules/providers/services/transcript-erasure.service.js';
 import type { createApiSuccessResponse } from '@/shared/index.js';
-import type { IProvider } from '@/shared/interfaces.js';
+import type { IProvider, IProviderModels } from '@/shared/interfaces.js';
 import type { BackgroundTaskSummary, WorkflowAgentActivity } from '@/shared/types.js';
 import { AppError, IS_PLATFORM } from '@/shared/utils.js';
+
+// These tests read the built-in Claude and Codex catalogs. The real CLIs are
+// not asked which models they offer: that would start them on every run.
+(providerRegistry.resolveProvider('claude') as { models: IProviderModels }).models = new ClaudeProviderModels({
+  readBedrockTarget: async () => null,
+  listCliModels: async () => [],
+});
+(providerRegistry.resolveProvider('codex') as { models: IProviderModels }).models = new CodexProviderModels({
+  readBedrockTarget: async () => null,
+  readCliCatalog: async () => ({ models: [] }),
+});
 
 async function withProviderServer(
   run: (baseUrl: string, workspacePath: string) => Promise<void>,
@@ -1007,7 +1020,8 @@ test('zero-byte Codex history retains the direct source but not its ancestors', 
     const meta = (payload: unknown) => JSON.stringify({ type: 'session_meta', payload }) + '\n';
     for (const [id, payload] of [
       ['a', { id: 'a' }],
-      ['b', { id: 'b', history_base: { thread_id: 'a', end_byte_offset: 1 } }],
+      // A Unicode line separator inside metadata must not hide the source from the removal scan.
+      ['b', { id: 'b', cwd: '/project\u2028name', history_base: { thread_id: 'a', end_byte_offset: 1 } }],
       ['c', { id: 'c', history_base: { thread_id: 'b', end_byte_offset: 0 } }],
     ] as const) {
       const file = path.join(workspacePath, `${id}.jsonl`);

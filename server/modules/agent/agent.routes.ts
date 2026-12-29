@@ -669,7 +669,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                        without that setting leaves the choice to its CLI.
    *
    *                        Claude models: 'default', 'sonnet', 'opus', 'haiku', 'sonnet[1m]', 'opus[1m]', 'fable',
-   *                                       or a pinned version such as 'claude-opus-5-5', 'claude-sonnet-5-5',
+   *                                       or a pinned version such as 'claude-opus-5-6', 'claude-sonnet-5-6',
    *                                       'claude-fable-5-2', 'claude-haiku-5-5' (full list in the catalog)
    *                        Cursor models: 'gpt-5' (default), 'gpt-5.2', 'gpt-5.2-high', 'sonnet-4.5', 'opus-4.5',
    *                                       'composer-1', 'auto', 'gpt-5.1', 'gpt-5.1-high',

@@ -1,8 +1,21 @@
 import { readFile } from 'node:fs/promises';
+import os from 'node:os';
+
+import { query } from '@anthropic-ai/claude-agent-sdk';
+import type { ModelInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { ClaudeProviderAuth } from '@/modules/providers/list/claude/claude-auth.provider.js';
 import { bedrockModelsService } from '@/modules/providers/services/bedrock-models.service.js';
+import { claudeModelRestrictionsService } from '@/modules/providers/services/claude-model-restrictions.service.js';
+import type { ClaudeModelRestrictions } from '@/modules/providers/services/claude-model-restrictions.service.js';
+import {
+  addListedModelOptions,
+  CliModelListing,
+  isListedModelId,
+  type CliModelListingStore,
+} from '@/modules/providers/shared/models/cli-model-listing.js';
+import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
   BedrockFoundationModel,
@@ -80,9 +93,15 @@ const CLAUDE_PINNED_MODEL_OPTIONS: ProviderModelOption[] = [
     effort: buildPinnedModelEffort('high', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
   },
   {
+    value: 'claude-opus-5-6',
+    label: 'Opus 5.6',
+    description: 'Pinned to Opus 5.6, the current Opus release.',
+    effort: buildPinnedModelEffort('medium', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
+  },
+  {
     value: 'claude-opus-5-5',
     label: 'Opus 5.5',
-    description: 'Pinned to Opus 5.5, the current Opus release.',
+    description: 'Pinned to Opus 5.5.',
     effort: buildPinnedModelEffort('medium', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
   },
   {
@@ -110,9 +129,15 @@ const CLAUDE_PINNED_MODEL_OPTIONS: ProviderModelOption[] = [
     effort: buildPinnedModelEffort('high', EFFORT_LEVELS_WITHOUT_XHIGH, { ultracode: false }),
   },
   {
+    value: 'claude-sonnet-5-6',
+    label: 'Sonnet 5.6',
+    description: 'Pinned to Sonnet 5.6, the current Sonnet release.',
+    effort: buildPinnedModelEffort('medium', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
+  },
+  {
     value: 'claude-sonnet-5-5',
     label: 'Sonnet 5.5',
-    description: 'Pinned to Sonnet 5.5, the current Sonnet release.',
+    description: 'Pinned to Sonnet 5.5.',
     effort: buildPinnedModelEffort('medium', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
   },
   {
@@ -147,7 +172,7 @@ export const CLAUDE_PREDEFINED_MODELS: ProviderModelsDefinition = {
     {
       value: 'default',
       label: 'Default (recommended)',
-      description: 'Use the recommended model for your Claude account and deployment.',
+      description: 'Use the model set in your Claude settings, or the recommended one for your account.',
       effort: {
         default: 'high',
         values: [
@@ -476,51 +501,215 @@ const buildClaudeBedrockModelOptions = (
   });
 };
 
-/** The neighbours this adapter reads Amazon Bedrock through, replaceable in tests. */
+/** What this catalog reads of one model the Claude Code CLI reports. */
+export type ClaudeListedModel = Pick<
+  ModelInfo,
+  'value' | 'resolvedModel' | 'displayName' | 'supportedEffortLevels'
+>;
+
+/** How long the CLI may take to report its models before the attempt counts as failed. */
+const CLAUDE_MODELS_TIMEOUT_MS = 30_000;
+
+/**
+ * Asks the Claude Code CLI which models it offers this install: the list its
+ * own `/model` picker shows, which follows the account and the CLI version, so
+ * it names a new release as soon as the CLI knows it.
+ *
+ * The prompt stream never yields, so no turn runs and nothing is sent to the
+ * model. `persistSession: false` keeps the CLI from writing a transcript, which
+ * the session list would otherwise show as a stray chat (the reason this lookup
+ * was switched off before). No settings files are read and no MCP servers are
+ * started: hooks and servers must not run on a catalog refresh. The CLI still
+ * sees the server's environment, so model overrides set there apply.
+ */
+const readClaudeCliModels = async (startQuery: typeof query): Promise<ClaudeListedModel[]> => {
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  // Ends without a message once released, which also closes the CLI's stdin.
+  const prompt: AsyncIterable<SDKUserMessage> = {
+    [Symbol.asyncIterator]: () => ({
+      next: () => held.then((): IteratorResult<SDKUserMessage> => ({ done: true, value: undefined })),
+    }),
+  };
+  const abortController = new AbortController();
+  const executablePath = resolveClaudeCodeExecutablePath(process.env.CLAUDE_CLI_PATH);
+  const queryInstance = startQuery({
+    prompt,
+    options: {
+      abortController,
+      cwd: os.homedir(),
+      persistSession: false,
+      settingSources: [],
+      strictMcpConfig: true,
+      ...(executablePath ? { pathToClaudeCodeExecutable: executablePath } : {}),
+    },
+  });
+
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error('The Claude Code CLI did not list its models in time.')),
+      CLAUDE_MODELS_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([queryInstance.supportedModels(), timedOut]);
+  } finally {
+    clearTimeout(timer);
+    release();
+    abortController.abort();
+    queryInstance.close();
+  }
+};
+
+/**
+ * Model ids the built-in catalog offers. An alias Claude Code reports counts as
+ * known when its own id is; the release it resolves to is checked separately.
+ */
+const CLAUDE_BUILT_IN_IDS = new Set(CLAUDE_PREDEFINED_MODELS.OPTIONS.map((option) => option.value));
+
+/**
+ * Turns the CLI's list into rows the built-in catalog lacks: in practice a
+ * release newer than this CloudCLI version, which Claude Code reports either
+ * under its exact id or as what an alias such as `opus` resolves to. Each is
+ * offered pinned, like the built-in versions. `default` is skipped: its label
+ * names the choice, not the release, and the release always has a row of its own.
+ *
+ * Effort levels are the CLI's own. No default is set, so an untouched control
+ * sends no effort and Claude Code applies its own for that model. Ultracode is
+ * added on the same terms as the built-in rows: xhigh-capable, not Haiku.
+ */
+const buildClaudeListedModelOptions = (listed: ClaudeListedModel[]): ProviderModelOption[] => {
+  const options: ProviderModelOption[] = [];
+  const seen = new Set<string>();
+  for (const model of listed) {
+    if (!model || model.value === 'default') {
+      continue;
+    }
+    const id = model.resolvedModel?.trim() || model.value?.trim();
+    if (!isListedModelId(id) || CLAUDE_BUILT_IN_IDS.has(id) || seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+
+    const label = typeof model.displayName === 'string' && model.displayName.trim()
+      ? model.displayName.trim()
+      : id;
+    const levels = (Array.isArray(model.supportedEffortLevels) ? model.supportedEffortLevels : [])
+      .filter((level): level is NonNullable<ModelInfo['supportedEffortLevels']>[number] => (
+        typeof level === 'string' && /^[a-z]+$/.test(level)
+      ));
+    const ultracode = levels.includes('xhigh') && !/haiku/i.test(id);
+    options.push({
+      value: id,
+      fromCli: true,
+      label,
+      description: `Pinned to ${label}.`,
+      ...(levels.length > 0
+        ? {
+          effort: {
+            values: [
+              ...levels.map((value) => ({ value })),
+              ...(ultracode ? [{ ...ULTRACODE_EFFORT_OPTION }] : []),
+            ],
+          },
+        }
+        : {}),
+    });
+  }
+  return options;
+};
+
+/** Where pinned versions start in the built-in catalog; new releases go first among them. */
+const CLAUDE_FIRST_PINNED_INDEX = CLAUDE_PREDEFINED_MODELS.OPTIONS.indexOf(CLAUDE_PINNED_MODEL_OPTIONS[0]);
+
+/**
+ * The built-in catalog plus the releases the CLI reports that it lacks. With
+ * nothing to add it is the built-in catalog itself.
+ */
+const withClaudeListedModels = (listed: ClaudeListedModel[] | null): ProviderModelsDefinition => {
+  const added = listed ? buildClaudeListedModelOptions(listed) : [];
+  if (added.length === 0) {
+    return CLAUDE_PREDEFINED_MODELS;
+  }
+  return {
+    ...CLAUDE_PREDEFINED_MODELS,
+    OPTIONS: addListedModelOptions(CLAUDE_PREDEFINED_MODELS.OPTIONS, added, CLAUDE_FIRST_PINNED_INDEX),
+  };
+};
+
+/** The neighbours this adapter reads its models through, replaceable in tests. */
 type ClaudeProviderModelsDependencies = {
   readBedrockTarget?: () => Promise<BedrockTarget | null>;
   loadBedrockCatalog?: typeof bedrockModelsService.loadCatalog;
+  readModelRestrictions?: () => Promise<ClaudeModelRestrictions | null>;
+  /** The Agent SDK's `query`, which starts the CLI that lists its models. */
+  startQuery?: typeof query;
+  listCliModels?: () => Promise<ClaudeListedModel[]>;
+  /** Keeps the CLI's last good listing across restarts; without one it is only cached. */
+  listingStore?: CliModelListingStore<ClaudeListedModel[]>;
 };
 
 export class ClaudeProviderModels implements IProviderModels {
   private readonly readBedrockTarget: () => Promise<BedrockTarget | null>;
   private readonly loadBedrockCatalog: typeof bedrockModelsService.loadCatalog;
+  private readonly readModelRestrictions: () => Promise<ClaudeModelRestrictions | null>;
+  private readonly cliModels: CliModelListing<ClaudeListedModel[]>;
 
   constructor(dependencies: ClaudeProviderModelsDependencies = {}) {
     this.readBedrockTarget = dependencies.readBedrockTarget
       ?? (() => new ClaudeProviderAuth().readBedrockTarget());
     this.loadBedrockCatalog = dependencies.loadBedrockCatalog ?? bedrockModelsService.loadCatalog;
+    this.readModelRestrictions = dependencies.readModelRestrictions
+      ?? (() => claudeModelRestrictionsService.read());
+    this.cliModels = new CliModelListing(
+      dependencies.listCliModels ?? (() => readClaudeCliModels(dependencies.startQuery ?? query)),
+      { store: dependencies.listingStore },
+    );
   }
 
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
-    // claude creates a new jsonl file as a separate session for this request.
-    // As a result, it lists the workspace where this is invoked when it shouldn't.
-    //
-    // Disabled for now:
-    // const queryInstance = query({
-    //   prompt: 'Get supported models',
-    //   options: buildClaudeQueryOptions(),
-    // });
-    // const supportedModels = await queryInstance.supportedModels();
-    // queryInstance.close();
-    // return buildClaudeModelsDefinition(supportedModels);
     return this.readCatalog(false);
   }
 
-  /** Lists Amazon Bedrock's Claude models again and returns the catalog built from them. */
+  /** Lists the CLI's, or Amazon Bedrock's, Claude models again and returns the catalog built from them. */
   async refreshSupportedModels(): Promise<ProviderModelsDefinition> {
     return this.readCatalog(true);
   }
 
   /**
-   * The built-in catalog, or while the CLI runs on Amazon Bedrock the alias
-   * rows followed by the models Bedrock lists. Until a listing has succeeded
-   * the built-in catalog stands in.
+   * The CLI's model restrictions as a filter for rows from outside this
+   * adapter's catalog: the Providers service applies it to the user's own models.
+   */
+  async readModelFilter(): Promise<(options: ProviderModelOption[]) => ProviderModelOption[]> {
+    const restrictions = await this.readModelRestrictions();
+    return (options) => claudeModelRestrictionsService.filterOptions(options, restrictions);
+  }
+
+  /**
+   * The catalog the picker shows: every model CloudCLI knows, less the ones the
+   * CLI's own model restrictions (`availableModels`, `deniedModels`) rule out.
    */
   private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
+    const catalog = await this.readUnrestrictedCatalog(refresh);
+    const restrictions = await this.readModelRestrictions();
+    return restrictions
+      ? { ...catalog, OPTIONS: claudeModelRestrictionsService.filterOptions(catalog.OPTIONS, restrictions) }
+      : catalog;
+  }
+
+  /**
+   * The built-in catalog plus the releases the Claude Code CLI reports that it
+   * lacks, or while the CLI runs on Amazon Bedrock the alias rows followed by
+   * the models Bedrock lists. Until a listing has succeeded the built-in
+   * catalog stands in.
+   */
+  private async readUnrestrictedCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
     const target = await this.readBedrockTarget();
     if (!target) {
-      return CLAUDE_PREDEFINED_MODELS;
+      return withClaudeListedModels(
+        await (refresh ? this.cliModels.refresh() : this.cliModels.read()),
+      );
     }
 
     const { options, source } = await this.loadBedrockCatalog({

@@ -681,7 +681,7 @@ router.get(
   }),
 );
 
-/** Lists the provider's models again where they come from Amazon Bedrock, and returns the catalog. */
+/** Lists the provider's models again where they come from its CLI or Amazon Bedrock, and returns the catalog. */
 router.post(
   '/:provider/models/refresh',
   asyncHandler(async (req: Request, res: Response) => {
