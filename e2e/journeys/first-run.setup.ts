@@ -1,4 +1,4 @@
-import { ACCOUNT, CLAUDE_ACCOUNT_EMAIL, SIGNED_IN_STATE_FILE } from '../support/environment.js';
+import { ACCOUNT, AGENT_ACCOUNTS, SIGNED_IN_STATE_FILE } from '../support/environment.js';
 import { expect, test } from '../support/journey.js';
 
 test('a new install asks for an account, then git details, and opens the app', async ({ page }) => {
@@ -16,8 +16,10 @@ test('a new install asks for an account, then git details, and opens the app', a
   await page.getByRole('button', { name: 'Next' }).click();
 
   await expect(page.getByRole('heading', { name: 'Connect Your AI Agents' })).toBeVisible();
-  // The Claude CLI the server found is the fake one, and it is signed in.
-  await expect(page.getByText(CLAUDE_ACCOUNT_EMAIL)).toBeVisible();
+  // The agent CLIs the server found are the fake ones, and each is signed in.
+  for (const account of Object.values(AGENT_ACCOUNTS)) {
+    await expect(page.getByText(account, { exact: true })).toBeVisible();
+  }
   await page.getByRole('button', { name: 'Complete Setup' }).click();
 
   await expect(page.getByRole('heading', { name: 'No projects found' })).toBeVisible();

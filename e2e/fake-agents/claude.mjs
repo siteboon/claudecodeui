@@ -26,8 +26,8 @@
 // listed above (other tools than Write, slash commands, subagents) is not
 // imitated yet: add it here when a journey needs it.
 //
-// Set FAKE_CLAUDE_LOG to a file to record each launch and each line received,
-// one JSON object per line.
+// Set FAKE_CLAUDE_LOG to a file to record each launch, each line received and
+// each turn that was stopped, one JSON object per line.
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -460,6 +460,7 @@ function stopTurn() {
   if (!activeTurn) {
     return;
   }
+  logForTests({ stopped: 'interrupt' });
   clearTimeout(activeTurn.timer);
   pendingPermissions.clear();
   activeTurn.stop?.();

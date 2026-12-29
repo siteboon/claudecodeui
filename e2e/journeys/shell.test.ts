@@ -1,4 +1,4 @@
-import { conversations } from '../fake-claude/conversations.mjs';
+import { conversations } from '../fake-agents/conversations.mjs';
 import { addProject, createProjectFolder, openView, sendPrompt, stopButton } from '../support/app.js';
 import { expect, test } from '../support/journey.js';
 

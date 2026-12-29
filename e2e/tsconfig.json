@@ -9,9 +9,9 @@
     "noEmit": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    // The scripted conversations are plain JavaScript, shared with the fake Claude.
+    // The scripted conversations are plain JavaScript, shared with the fake agents.
     "allowJs": true
   },
-  "include": ["**/*.ts", "fake-claude/conversations.mjs"],
+  "include": ["**/*.ts", "fake-agents/conversations.mjs"],
   "exclude": [".run"]
 }

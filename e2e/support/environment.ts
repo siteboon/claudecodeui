@@ -14,8 +14,16 @@ export const APP_STATE_DIRECTORY = path.join(RUN_DIRECTORY, 'app');
 export const HOME_DIRECTORY = path.join(APP_STATE_DIRECTORY, 'home');
 export const DATABASE_FILE = path.join(APP_STATE_DIRECTORY, 'data', 'cloudcli.db');
 export const SERVER_LOG_FILE = path.join(APP_STATE_DIRECTORY, 'server.log');
-/** Every launch of the fake Claude and every line it was sent, one JSON object per line. */
-export const FAKE_CLAUDE_LOG_FILE = path.join(APP_STATE_DIRECTORY, 'fake-claude.log');
+/**
+ * What each fake agent was started with and what it was sent, one JSON object
+ * per line. The first place to look when a journey gets no reply.
+ */
+export const FAKE_AGENT_LOG_FILES = {
+  claude: path.join(APP_STATE_DIRECTORY, 'fake-claude.log'),
+  codex: path.join(APP_STATE_DIRECTORY, 'fake-codex.log'),
+  cursor: path.join(APP_STATE_DIRECTORY, 'fake-cursor.log'),
+  opencode: path.join(APP_STATE_DIRECTORY, 'fake-opencode.log'),
+};
 
 /** The only folder the app may open projects from. */
 export const WORKSPACES_DIRECTORY = path.join(APP_STATE_DIRECTORY, 'workspaces');
@@ -26,8 +34,19 @@ export const CLIENT_BUILD_DIRECTORY = path.join(RUN_DIRECTORY, 'client');
 /** The browser state of the signed-in account, saved by the first-run journey for the others. */
 export const SIGNED_IN_STATE_FILE = path.join(RUN_DIRECTORY, 'signed-in.json');
 
-export const FAKE_CLAUDE_FILE = path.join(REPOSITORY_ROOT, 'e2e', 'fake-claude', 'claude.mjs');
-/** First on the server's PATH. It holds the fake Claude under the name `claude`, for the Shell tab. */
+const FAKE_AGENTS_DIRECTORY = path.join(REPOSITORY_ROOT, 'e2e', 'fake-agents');
+export const FAKE_CLAUDE_FILE = path.join(FAKE_AGENTS_DIRECTORY, 'claude.mjs');
+/**
+ * The fake agents by the command CloudCLI runs each one as. Codex, Cursor and
+ * OpenCode are found by that name on the PATH, and so is Claude in the Shell tab.
+ */
+export const FAKE_AGENT_COMMANDS = {
+  claude: FAKE_CLAUDE_FILE,
+  codex: path.join(FAKE_AGENTS_DIRECTORY, 'codex.mjs'),
+  'cursor-agent': path.join(FAKE_AGENTS_DIRECTORY, 'cursor-agent.mjs'),
+  opencode: path.join(FAKE_AGENTS_DIRECTORY, 'opencode.mjs'),
+};
+/** First on the server's PATH. It holds the commands above. */
 export const COMMANDS_DIRECTORY = path.join(APP_STATE_DIRECTORY, 'bin');
 
 // Away from 3001 and 5173, so a run does not collide with `npm run dev`.
@@ -44,5 +63,15 @@ export const ACCOUNT = {
   gitEmail: 'e2e-tester@example.com',
 };
 
-/** The Claude account the fake Claude is signed in to when the app starts. */
-export const CLAUDE_ACCOUNT_EMAIL = 'fake-claude@example.com';
+/**
+ * Who each agent is signed in as when the app starts, the way the app shows it.
+ * Claude's and Codex's come from the files start-app.ts writes, Cursor's from
+ * what the fake `cursor-agent status` prints, and for OpenCode the app names
+ * the provider that has a key.
+ */
+export const AGENT_ACCOUNTS = {
+  claude: 'fake-claude@example.com',
+  codex: 'fake-codex@example.com',
+  cursor: 'fake-cursor@example.com',
+  opencode: 'fake credentials',
+};

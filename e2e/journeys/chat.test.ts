@@ -1,7 +1,7 @@
-import { conversations } from '../fake-claude/conversations.mjs';
+import { conversations } from '../fake-agents/conversations.mjs';
 import { DEMO_PROJECT_DIRECTORY } from '../support/environment.js';
 import { expect, test } from '../support/journey.js';
-import { addProject, createProjectFolder, sendPrompt, stopButton } from '../support/app.js';
+import { addProject, createProjectFolder, sendPrompt, stopButton, turnsStopped } from '../support/app.js';
 
 test('a prompt in a new project gets a reply from Claude, and the conversation survives a reload', async ({ page }) => {
   const { prompt, reply } = conversations.greeting;
@@ -26,12 +26,15 @@ test('a reply can be stopped while it is being written, and the chat carries on 
   const sentences = reply.match(/Part \d+ of the explanation\./g) ?? [];
 
   await addProject(page, createProjectFolder('interrupted-reply'));
+  const stoppedBefore = turnsStopped('claude');
   await sendPrompt(page, prompt);
 
   await expect(page.getByText(sentences[1])).toBeVisible();
   await stopButton(page).click();
 
   await expect(stopButton(page)).toBeHidden();
+  // Claude itself was told to stop, not only the page.
+  await expect.poll(() => turnsStopped('claude')).toBe(stoppedBefore + 1);
   // What was written stays, and nothing more arrives.
   await expect(page.getByText(sentences[1])).toBeVisible();
   await expect(page.getByText(sentences.at(-1)!)).toBeHidden();
