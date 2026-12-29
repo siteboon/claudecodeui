@@ -46,16 +46,38 @@
 
 ## Fitur
 
-- **Desain Responsif** - Berfungsi mulus di desktop, tablet, dan mobile sehingga Anda juga dapat menggunakan agent dari perangkat mobile
-- **Antarmuka Chat Interaktif** - Antarmuka chat bawaan untuk berkomunikasi dengan agent secara lancar
-- **Terminal Shell Terintegrasi** - Akses langsung ke CLI agent melalui fungsi shell bawaan
-- **File Explorer** - Struktur file interaktif dengan syntax highlighting dan pengeditan langsung
-- **Git Explorer** - Lihat perubahan, lakukan stage dan commit, serta berpindah branch
-- **Penggunaan Browser** - Buka session browser untuk riset web, pengujian, dan tugas browser yang dijalankan agent
-- **Manajemen Session** - Lanjutkan percakapan, kelola beberapa session, dan lacak riwayat
+**Agent dan chat**
+
+- **Empat Agent, Satu Antarmuka** - Claude Code, Cursor CLI, Codex, dan OpenCode, masing-masing masuk dengan akun Anda sendiri. Session yang Anda mulai di CLI masing-masing ditemukan secara otomatis
+- **Antarmuka Chat Interaktif** - Balasan muncul saat sedang ditulis, sementara pemanggilan tool, diff, dan subagent ditampilkan langsung di dalam percakapan. Pilih model dan mode izin dari kolom input pesan. Claude Code dan OpenCode meminta persetujuan tool di dalam chat
+- **Tetap Mengetik Saat Agent Bekerja** - Masukkan pesan berikutnya ke antrean atau jadwalkan untuk nanti. Pada agent yang mendukungnya, arahkan giliran yang sedang berjalan atau ajukan pertanyaan sampingan yang tidak masuk ke session
+- **Manajemen Session** - Lanjutkan, ganti nama, sematkan, dan arsipkan percakapan, cari di seluruh isi semua percakapan, dan ekspor satu percakapan sebagai HTML, Markdown, atau JSON. Session Claude Code dan Codex dapat di-fork dari pesan mana pun
+- **Kompatibilitas Model** - Pemilih model menampilkan model yang dilaporkan CLI Claude Code, Codex, dan OpenCode, model Amazon Bedrock saat Claude Code atau Codex berjalan di Bedrock, serta model kustom Anda sendiri, dengan pengaturan tingkat penalaran jika modelnya mendukung (daftar lengkap model yang didukung tersedia saat runtime melalui `GET /api/providers/:provider/models`)
+- **Suara** *(Opsional)* - Diktekan pesan dan dengarkan balasan yang dibacakan melalui backend audio yang kompatibel dengan OpenAI, seperti OpenAI, Groq, atau server lokal
+
+**Workspace**
+
+- **Terminal Shell Terintegrasi** - Akses langsung ke CLI agent melalui terminal bawaan, dengan panel tombol pintasan untuk ponsel
+- **File Explorer** - Struktur file interaktif dengan pencarian dan unggahan, serta editor dengan syntax highlighting, pengeditan langsung, dan pratinjau Markdown, gambar, PDF, video, dan audio
+- **Git Explorer** - Lihat perubahan, lakukan stage dan commit, fetch, pull, dan push, pindah dan bandingkan branch, telusuri commit, serta jalankan session berdampingan di Git worktree
+- **Penggunaan Browser** - Agent membuka session browser untuk riset web dan pengujian. Pantau di tab Browser, lalu klik atau ketik sendiri bila perlu. Nonaktif secara default; aktifkan di Pengaturan → Browser
+- **Palet Perintah** - Tekan `Ctrl+K` / `⌘K` untuk melompat ke tindakan, file, session, commit, dan branch
+
+**Perluas dan otomatiskan**
+
+- **Server MCP dan Skills** - Kelola server MCP dan skills setiap agent dari Pengaturan. Keduanya dibaca dari konfigurasi milik agent itu sendiri dan ditulis kembali ke sana
 - **Sistem Plugin** - Perluas CloudCLI dengan plugin kustom — tambahkan tab baru, layanan backend, dan integrasi. [Buat plugin Anda sendiri →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)
+- **REST API** - Jalankan agent dan lanjutkan session yang sudah ada dari tools Anda sendiri dengan API key (`/api/agent`)
+- **Notifikasi** - Notifikasi push browser, notifikasi aplikasi desktop, bunyi notifikasi, atau webhook ke endpoint Anda sendiri saat sebuah proses berhenti, gagal, atau membutuhkan perhatian Anda
 - **Integrasi TaskMaster AI** *(Opsional)* - Manajemen project tingkat lanjut dengan perencanaan tugas berbasis AI, parsing PRD, dan otomatisasi workflow
-- **Kompatibilitas Model** - Mendukung keluarga model Claude dan GPT (daftar lengkap model yang didukung tersedia saat runtime melalui `GET /api/providers/:provider/models`)
+
+**Akses dari mana saja**
+
+- **Desain Responsif** - Berfungsi mulus di desktop, tablet, dan mobile sehingga Anda juga dapat menggunakan agent dari perangkat mobile. Dapat ditambahkan ke layar utama sebagai PWA
+- **Aplikasi Desktop** - Aplikasi pendamping opsional di menu bar dan tray yang membuka workspace lokal, remote, dan cloud; tersedia untuk macOS, Windows, dan Linux
+- **15 Bahasa** - Antarmuka yang diterjemahkan, dengan deteksi otomatis teks kanan-ke-kiri di pesan chat
+
+Semua ini merupakan bagian dari UI open source, baik Anda menjalankannya secara self-hosted maupun menggunakan CloudCLI Cloud.
 
 
 ## Mulai Cepat
@@ -63,6 +85,15 @@
 ### CloudCLI Cloud (Direkomendasikan)
 
 Cara tercepat untuk memulai — tanpa setup lokal. Dapatkan [lingkungan pengembangan berbasis container](https://cloudcli.ai/cloud-environments) yang dikelola sepenuhnya dan dapat diakses melalui [web, aplikasi mobile, API, atau IDE favorit Anda](https://cloudcli.ai/cross-device).
+
+CloudCLI Cloud menjalankan UI open source yang sama dan menambahkan hal-hal yang tidak dapat disediakan sendiri oleh server self-hosted:
+
+- **Lingkungan yang Selalu Aktif** - Container persisten dan terisolasi untuk setiap project dengan Claude Code, Cursor CLI, Codex, dan OpenCode yang sudah terpasang. Agent tetap bekerja setelah Anda menutup laptop
+- **Semua Perangkat dan IDE** - Browser, [aplikasi Android](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile), VS Code dan Cursor langsung dari dashboard, atau SSH dari terminal maupun IDE apa pun seperti JetBrains Gateway
+- **REST API Cloud** - Buat, jalankan, dan hentikan lingkungan, jalankan agent di dalamnya, lalu pantau atau lanjutkan session-nya dari skrip dan CI. [Dokumentasi API →](https://developer.cloudcli.ai/)
+- **Server MCP yang Di-host** - Biarkan Claude atau klien MCP lain [mengelola lingkungan Anda dan menjalankan coding agent di dalamnya](https://cloudcli.ai/docs/mcp-servers/connect-cloudcli-to-ai-clients)
+- **Node n8n** - [Node n8n terverifikasi](https://cloudcli.ai/integrations) dengan template yang memulai agent dari issue Jira, Linear, atau GitHub
+- **Tim** - [Bagikan lingkungan dengan rekan tim](https://cloudcli.ai/teams), siapkan server MCP dan skills satu kali untuk seluruh organisasi, dan kelola anggota dengan peran dan satu tagihan
 
 **[Mulai dengan CloudCLI Cloud](https://cloudcli.ai)**
 
@@ -117,7 +148,7 @@ CloudCLI UI adalah [lapisan UI open source](https://cloudcli.ai/open-source) yan
 | | Self-Hosted (npm) | Self-Hosted (Docker Sandbox) *(Eksperimental)* | CloudCLI Cloud |
 |---|---|---|---|
 | **Paling cocok untuk** | Session agent lokal di mesin Anda sendiri | Agent terisolasi dengan IDE web/mobile | [Tim yang ingin menjalankan agent di cloud](https://cloudcli.ai/teams) |
-| **Cara mengakses** | Browser melalui `[yourip]:port` | Browser melalui `localhost:port` | Browser, IDE apa pun, [REST API, n8n](https://cloudcli.ai/integrations) |
+| **Cara mengakses** | Browser melalui `[yourip]:port` | Browser melalui `localhost:port` | Browser, IDE apa pun, [REST API, n8n](https://cloudcli.ai/integrations), klien MCP |
 | **Setup** | `npx @cloudcli-ai/cloudcli` | `npx @cloudcli-ai/cloudcli@latest sandbox ~/project` | Tidak perlu setup |
 | **Isolasi** | Berjalan di host Anda | Sandbox tingkat hypervisor (microVM) | Isolasi cloud penuh |
 | **Mesin harus tetap menyala** | Ya | Ya | Tidak |
@@ -126,7 +157,7 @@ CloudCLI UI adalah [lapisan UI open source](https://cloudcli.ai/open-source) yan
 | **Agent yang didukung** | Claude Code, Cursor CLI, Codex, OpenCode | Claude Code, Codex | [Claude Code, Cursor CLI, Codex, OpenCode](https://cloudcli.ai/ai-coding-agents) |
 | **File explorer dan Git** | Ya | Ya | Ya |
 | **Konfigurasi MCP** | Disinkronkan dengan `~/.claude` | Dikelola melalui UI | Dikelola melalui UI |
-| **REST API** | Ya | Ya | Ya |
+| **REST API** | Ya, menjalankan agent | Ya, menjalankan agent | Ya, menjalankan agent dan mengelola lingkungan |
 | **Berbagi dengan tim** | Tidak | Tidak | Ya |
 | **Biaya platform** | Gratis, open source | Gratis, open source | [Mulai €7/bulan](https://cloudcli.ai/pricing) |
 
