@@ -3,7 +3,6 @@ import type { Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer, type VerifyClientCallbackSync } from 'ws';
 
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
-import { VIEWER_COOKIE_NAME } from '@/modules/browser-use/index.js';
 import { verifyWebSocketClient } from '@/modules/websocket/services/websocket-auth.service.js';
 import { handlePluginWsProxy } from '@/modules/websocket/services/plugin-websocket-proxy.service.js';
 import { handleShellConnection } from '@/modules/websocket/services/shell-websocket.service.js';
@@ -16,18 +15,20 @@ type WebSocketServerDependencies = {
   shell: Parameters<typeof handleShellConnection>[1];
   getPluginPort: Parameters<typeof handlePluginWsProxy>[2];
   browserUseViewer?: (ws: WebSocket, pathname: string) => void;
-  authenticateBrowserUseViewer?: (pathname: string, token: string | null) => boolean;
+  authenticateBrowserUseViewer?: (pathname: string, cookieHeader: string | undefined) => boolean;
 };
 
-function readCookieValue(header: unknown, name: string): string | null {
-  if (!header) return null;
-  const prefix = `${name}=`;
-  const cookie = String(header).split(';').map((part) => part.trim()).find((part) => part.startsWith(prefix));
-  return cookie ? decodeURIComponent(cookie.slice(prefix.length)) : null;
+/** Null for a request target such as `//`, which an upgrade can carry but which is not a URL. */
+function readPathname(url: string | undefined): string | null {
+  try {
+    return new URL(url ?? '/', 'http://localhost').pathname;
+  } catch {
+    return null;
+  }
 }
 
-function getBrowserUseViewerToken(url: URL, headers: Record<string, unknown>): string | null {
-  return url.searchParams.get('viewerToken') || readCookieValue(headers.cookie, VIEWER_COOKIE_NAME);
+function isBrowserUseViewerPath(pathname: string): boolean {
+  return pathname.startsWith('/api/browser-use/sessions/') && pathname.endsWith('/viewer/websockify');
 }
 
 /**
@@ -103,13 +104,13 @@ export function createWebSocketServer(
     verifyClient: ((
       info: Parameters<VerifyClientCallbackSync<AuthenticatedWebSocketRequest>>[0]
     ) => {
-      const requestUrl = new URL(info.req.url ?? '/', 'http://localhost');
-      if (
-        requestUrl.pathname.startsWith('/api/browser-use/sessions/')
-        && requestUrl.pathname.endsWith('/viewer/websockify')
-      ) {
-        const token = getBrowserUseViewerToken(requestUrl, info.req.headers as Record<string, unknown>);
-        return Boolean(dependencies.authenticateBrowserUseViewer?.(requestUrl.pathname, token));
+      // An error thrown here is not caught by anything and would stop the server.
+      const pathname = readPathname(info.req.url);
+      if (pathname === null) {
+        return false;
+      }
+      if (isBrowserUseViewerPath(pathname)) {
+        return Boolean(dependencies.authenticateBrowserUseViewer?.(pathname, info.req.headers.cookie));
       }
       return verifyWebSocketClient(info, dependencies.verifyClient);
     }),
@@ -142,7 +143,7 @@ export function createWebSocketServer(
       return;
     }
 
-    if (pathname.startsWith('/api/browser-use/sessions/') && pathname.endsWith('/viewer/websockify')) {
+    if (isBrowserUseViewerPath(pathname)) {
       dependencies.browserUseViewer?.(ws, pathname);
       return;
     }

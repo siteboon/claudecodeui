@@ -1,24 +1,15 @@
 import type { RequestHandler } from 'express';
 import rateLimit from 'express-rate-limit';
 
-type ValidateViewerToken = (
-  sessionId: string,
-  token: string | null | undefined,
-) => boolean;
+type HasViewerAccess = (sessionId: string, grant: string) => boolean;
 
-/** Viewer assets live under this path and are the only routes a bare token opens. */
 const VIEWER_PATH_PATTERN = /^\/sessions\/([^/]+)\/viewer(?:\/|$)/;
+const VIEWER_OPEN_PATH_PATTERN = /^\/sessions\/[^/]+\/viewer\/open\/?$/;
 
-/**
- * How many rejected viewer-token attempts one caller may make per window.
- * Loading noVNC pulls dozens of assets, so only rejected requests count: a
- * browser that holds a valid token never approaches the limit, while guessing
- * tokens runs out after {@link VIEWER_TOKEN_ATTEMPT_LIMIT} tries.
- */
-const VIEWER_TOKEN_ATTEMPT_WINDOW_MS = 60_000;
-const VIEWER_TOKEN_ATTEMPT_LIMIT = 30;
+const VIEWER_OPEN_WINDOW_MS = 60_000;
+const VIEWER_OPEN_FAILURE_LIMIT = 30;
 
-function decodePathSegment(value: string): string | null {
+function decodeOrNull(value: string): string | null {
   try {
     return decodeURIComponent(value);
   } catch {
@@ -27,48 +18,46 @@ function decodePathSegment(value: string): string | null {
 }
 
 function readCookieValue(header: string | undefined, name: string): string | null {
-  if (!header) return null;
-
   const prefix = `${name}=`;
   const cookie = header
-    .split(';')
+    ?.split(';')
     .map((part) => part.trim())
     .find((part) => part.startsWith(prefix));
-  if (!cookie) return null;
-
-  return decodePathSegment(cookie.slice(prefix.length));
-}
-
-function readQueryToken(value: unknown): string | null {
-  return typeof value === 'string' ? value : null;
+  return cookie ? decodeOrNull(cookie.slice(prefix.length)) : null;
 }
 
 /**
  * Creates the Browser API authentication middleware consumed by the server
- * composition root. Viewer assets accept only a session-scoped viewer token;
- * every other Browser API route delegates to the normal application auth.
+ * composition root. Viewer pages accept only the viewer cookie of their own
+ * session; every other Browser API route delegates to the normal application auth.
  */
 export function createBrowserUseApiAuthentication(
   authenticateToken: RequestHandler,
-  validateViewerToken: ValidateViewerToken,
+  hasViewerAccess: HasViewerAccess,
   viewerCookieName: string,
 ): RequestHandler {
   return (req, res, next) => {
-    const match = VIEWER_PATH_PATTERN.exec(req.path || '');
+    const path = req.path || '';
+    const match = VIEWER_PATH_PATTERN.exec(path);
     if (!match) {
       return authenticateToken(req, res, next);
     }
 
-    const sessionId = decodePathSegment(match[1]);
-    const token = readQueryToken(req.query.viewerToken)
-      ?? readCookieValue(req.headers.cookie, viewerCookieName);
-    if (sessionId && validateViewerToken(sessionId, token)) {
+    // The route itself checks the one-time ticket, because checking it also uses it up.
+    if (VIEWER_OPEN_PATH_PATTERN.test(path)) {
+      next();
+      return;
+    }
+
+    const sessionId = decodeOrNull(match[1]);
+    const grant = readCookieValue(req.headers.cookie, viewerCookieName);
+    if (sessionId && grant && hasViewerAccess(sessionId, grant)) {
       next();
       return;
     }
 
     res.status(401).json({
-      error: 'Browser viewer access requires a valid session token.',
+      error: 'Browser viewer access has ended. Press Take control in the Co-browse tab to open it again.',
     });
   };
 }
@@ -78,32 +67,34 @@ export function createBrowserUseApiAuthentication(
  * composition root. Only the exact noVNC websockify path is eligible.
  */
 export function createBrowserUseViewerWebSocketAuthentication(
-  validateViewerToken: ValidateViewerToken,
-): (pathname: string, token: string | null) => boolean {
-  return (pathname, token) => {
+  hasViewerAccess: HasViewerAccess,
+  viewerCookieName: string,
+): (pathname: string, cookieHeader: string | undefined) => boolean {
+  return (pathname, cookieHeader) => {
     const match =
       /^\/api\/browser-use\/sessions\/([^/]+)\/viewer\/websockify$/.exec(pathname);
-    const sessionId = match ? decodePathSegment(match[1]) : null;
-    return Boolean(sessionId && validateViewerToken(sessionId, token));
+    const sessionId = match ? decodeOrNull(match[1]) : null;
+    const grant = readCookieValue(cookieHeader, viewerCookieName);
+    return Boolean(sessionId && grant && hasViewerAccess(sessionId, grant));
   };
 }
 
 /**
- * Creates the rate limit the server composition root puts in front of the
- * Browser API. A viewer token is a bearer secret in a URL, so the one request
- * shape worth limiting is a *failed* attempt to present one; everything else
- * on this router is already behind application auth and is left alone.
+ * Limits how often one caller can present a wrong ticket, used by the server
+ * composition root in front of the Browser API. Only the ticket exchange is
+ * counted: the viewer loads dozens of files at once, and those carry the cookie.
  */
 export function createBrowserUseViewerRateLimit(): RequestHandler {
   return rateLimit({
-    windowMs: VIEWER_TOKEN_ATTEMPT_WINDOW_MS,
-    limit: VIEWER_TOKEN_ATTEMPT_LIMIT,
+    windowMs: VIEWER_OPEN_WINDOW_MS,
+    limit: VIEWER_OPEN_FAILURE_LIMIT,
     skipSuccessfulRequests: true,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
-    skip: (req) => !VIEWER_PATH_PATTERN.test(req.path || ''),
-    message: {
-      error: 'Too many Browser viewer attempts. Wait a minute and open the viewer link again.',
-    },
+    skip: (req) => !VIEWER_OPEN_PATH_PATTERN.test(req.path || ''),
+    // Behind a proxy every caller shares its address. Trusting the forwarded header instead
+    // would let a caller choose a new address for each guess.
+    validate: { xForwardedForHeader: false },
+    message: 'Too many attempts to open the Browser viewer. Wait a minute, then press Take control again.',
   });
 }

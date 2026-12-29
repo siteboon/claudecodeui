@@ -56,43 +56,33 @@ test('Browser API authentication delegates non-viewer routes to application auth
   assert.equal(continued, true);
 });
 
-test('Browser API authentication accepts viewer tokens from query or scoped cookie', () => {
-  const acceptedTokens: Array<string | null | undefined> = [];
+test('Browser API authentication accepts the viewer cookie and nothing in the address', () => {
   const middleware = createBrowserUseApiAuthentication(
     () => {
       throw new Error('Application auth must not run for viewer assets.');
     },
-    (sessionId, token) => {
-      acceptedTokens.push(token);
-      return sessionId === 'session/id' && token === 'viewer-token';
-    },
+    (sessionId, grant) => sessionId === 'session/id' && grant === 'viewer-grant',
     'viewer_cookie',
   );
-
-  for (const request of [
-    {
-      path: '/sessions/session%2Fid/viewer/vnc.html',
-      query: { viewerToken: 'viewer-token' },
-      headers: {},
-    },
-    {
-      path: '/sessions/session%2Fid/viewer/app/ui.js',
-      query: {},
-      headers: { cookie: 'unrelated=1; viewer_cookie=viewer-token' },
-    },
-  ]) {
+  const isAccepted = (request: { path: string; query?: object; headers?: object }) => {
     let continued = false;
     middleware(
-      request as unknown as Request,
+      { query: {}, headers: {}, ...request } as unknown as Request,
       createResponse().response,
       () => {
         continued = true;
       },
     );
-    assert.equal(continued, true);
-  }
+    return continued;
+  };
 
-  assert.deepEqual(acceptedTokens, ['viewer-token', 'viewer-token']);
+  const path = '/sessions/session%2Fid/viewer/app/ui.js';
+  assert.equal(isAccepted({ path, headers: { cookie: 'unrelated=1; viewer_cookie=viewer-grant' } }), true);
+  assert.equal(isAccepted({ path, query: { viewerToken: 'viewer-grant' } }), false);
+  assert.equal(isAccepted({ path, headers: { cookie: 'viewer_cookie=%E0%A4%A' } }), false);
+  // The ticket exchange has no cookie yet; its route checks the ticket.
+  assert.equal(isAccepted({ path: '/sessions/session%2Fid/viewer/open' }), true);
+  assert.equal(isAccepted({ path: '/sessions/session%2Fid/viewer/open/vnc.html' }), false);
 });
 
 test('Browser API authentication rejects invalid and malformed viewer credentials', () => {
@@ -120,44 +110,33 @@ test('Browser API authentication rejects invalid and malformed viewer credential
     assert.equal(continued, false);
     assert.equal(result.getStatusCode(), 401);
     assert.deepEqual(result.getBody(), {
-      error: 'Browser viewer access requires a valid session token.',
+      error: 'Browser viewer access has ended. Press Take control in the Co-browse tab to open it again.',
     });
   }
 });
 
 test('Browser viewer WebSocket authentication validates only the exact viewer path', () => {
   const authenticate = createBrowserUseViewerWebSocketAuthentication(
-    (sessionId, token) => sessionId === 'session/id' && token === 'viewer-token',
+    (sessionId, grant) => sessionId === 'session/id' && grant === 'viewer-grant',
+    'viewer_cookie',
   );
+  const cookie = 'viewer_cookie=viewer-grant';
+  const viewerPath = '/api/browser-use/sessions/session%2Fid/viewer/websockify';
 
-  assert.equal(
-    authenticate(
-      '/api/browser-use/sessions/session%2Fid/viewer/websockify',
-      'viewer-token',
-    ),
-    true,
-  );
-  assert.equal(
-    authenticate('/api/browser-use/sessions/session%2Fid/viewer/vnc.html', 'viewer-token'),
-    false,
-  );
-  assert.equal(
-    authenticate('/api/browser-use/sessions/%E0%A4%A/viewer/websockify', 'viewer-token'),
-    false,
-  );
+  assert.equal(authenticate(viewerPath, cookie), true);
+  assert.equal(authenticate(viewerPath, undefined), false);
+  assert.equal(authenticate(viewerPath, 'viewer_cookie=%E0%A4%A'), false);
+  assert.equal(authenticate('/api/browser-use/sessions/session%2Fid/viewer/vnc.html', cookie), false);
+  assert.equal(authenticate('/api/browser-use/sessions/%E0%A4%A/viewer/websockify', cookie), false);
 });
 
-/**
- * Serves the rate limit the way the server does, so the assertions below see
- * the same request path, status codes and per-IP counters production sees.
- */
+/** Serves the rate limit the way the server does, behind a proxy that sets X-Forwarded-For. */
 async function withViewerRateLimitServer(
   run: (request: (path: string) => Promise<number>) => Promise<void>,
 ): Promise<void> {
   const app = express();
   app.use('/api/browser-use', createBrowserUseViewerRateLimit(), (req, res) => {
-    // Stands in for the real middleware: a token is only accepted when present.
-    res.status(req.query.viewerToken === 'viewer-token' ? 200 : 401).json({});
+    res.status(req.query.ticket === 'valid' ? 200 : 401).json({});
   });
 
   const server = createServer(app);
@@ -167,7 +146,9 @@ async function withViewerRateLimitServer(
 
   try {
     await run(async (path) => {
-      const response = await fetch(`http://127.0.0.1:${port}${path}`);
+      const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+        headers: { 'x-forwarded-for': '203.0.113.7' },
+      });
       await response.arrayBuffer();
       return response.status;
     });
@@ -176,35 +157,27 @@ async function withViewerRateLimitServer(
   }
 }
 
-test('the Browser viewer rate limit stops a run of rejected tokens', async () => {
-  await withViewerRateLimitServer(async (request) => {
-    const statuses = new Set<number>();
-    for (let attempt = 0; attempt < 30; attempt += 1) {
-      statuses.add(await request('/api/browser-use/sessions/abc/viewer/vnc.html'));
-    }
+const OPEN_PATH = '/api/browser-use/sessions/abc/viewer/open';
 
-    assert.deepEqual([...statuses], [401], 'the first 30 attempts answer 401, not 429');
-    assert.equal(
-      await request('/api/browser-use/sessions/abc/viewer/vnc.html'),
-      429,
-      'the 31st rejected attempt is rate limited',
-    );
+test('the Browser viewer rate limit stops a run of wrong tickets', async () => {
+  await withViewerRateLimitServer(async (request) => {
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      assert.equal(await request(`${OPEN_PATH}?ticket=wrong`), 401);
+    }
+    assert.equal(await request(`${OPEN_PATH}?ticket=wrong`), 429);
   });
 });
 
-test('the Browser viewer rate limit leaves accepted tokens and other routes alone', async () => {
+test('the Browser viewer rate limit leaves valid tickets and viewer files alone', async () => {
   await withViewerRateLimitServer(async (request) => {
     for (let attempt = 0; attempt < 40; attempt += 1) {
-      assert.equal(
-        await request('/api/browser-use/sessions/abc/viewer/app/ui.js?viewerToken=viewer-token'),
-        200,
-        'loading viewer assets with a valid token never hits the limit',
-      );
+      assert.equal(await request(`${OPEN_PATH}?ticket=valid`), 200);
     }
 
-    // /status and /sessions carry application auth, so they are skipped entirely.
-    for (let attempt = 0; attempt < 40; attempt += 1) {
-      assert.equal(await request('/api/browser-use/status'), 401);
-    }
+    // noVNC asks for dozens of files at once, so these must not be counted at all.
+    const statuses = await Promise.all(
+      Array.from({ length: 80 }, () => request('/api/browser-use/sessions/abc/viewer/app/ui.js')),
+    );
+    assert.deepEqual([...new Set(statuses)], [401]);
   });
 });

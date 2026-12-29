@@ -105,12 +105,13 @@ const agentRoutes = createAgentModule({
     queryOpenCode,
 });
 const authenticateBrowserUseViewer = createBrowserUseViewerWebSocketAuthentication(
-    (sessionId, token) => browserUseService.validateViewerToken(sessionId, token),
+    (sessionId, grant) => browserUseService.hasViewerAccess(sessionId, grant),
+    VIEWER_COOKIE_NAME,
 );
-const limitBrowserUseViewerAttempts = createBrowserUseViewerRateLimit();
+const limitBrowserUseViewerTickets = createBrowserUseViewerRateLimit();
 const authenticateBrowserUse = createBrowserUseApiAuthentication(
     authenticateToken,
-    (sessionId, token) => browserUseService.validateViewerToken(sessionId, token),
+    (sessionId, grant) => browserUseService.hasViewerAccess(sessionId, grant),
     VIEWER_COOKIE_NAME,
 );
 
@@ -223,7 +224,7 @@ app.use('/api/browser-use-mcp', parsePublicBody, browserUseMcpRoutes);
 // Browser API Routes (protected)
 app.use(
     '/api/browser-use',
-    limitBrowserUseViewerAttempts,
+    limitBrowserUseViewerTickets,
     authenticateBrowserUse,
     parseAuthenticatedBody,
     browserUseRoutes,

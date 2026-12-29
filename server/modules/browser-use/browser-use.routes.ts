@@ -2,7 +2,12 @@ import express from 'express';
 import type { Response } from 'express';
 
 import { browserUseService } from '@/modules/browser-use/browser-use.service.js';
-import { VIEWER_COOKIE_NAME, VIEWER_TOKEN_TTL_MS } from '@/modules/browser-use/browser-use.viewer.js';
+import {
+  getViewerBasePath,
+  getViewerPageUrl,
+  VIEWER_COOKIE_NAME,
+  VIEWER_TOKEN_TTL_MS,
+} from '@/modules/browser-use/browser-use.viewer.js';
 
 const router = express.Router();
 
@@ -14,7 +19,7 @@ const router = express.Router();
  * `code` to localized copy; `message` is an English fallback and `details`
  * may carry the underlying error text for diagnostics.
  */
-export const BROWSER_USE_ERROR_CODES = {
+const BROWSER_USE_ERROR_CODES = {
   STATUS_LOAD_FAILED: 'BROWSER_USE_STATUS_LOAD_FAILED',
   SETTINGS_LOAD_FAILED: 'BROWSER_USE_SETTINGS_LOAD_FAILED',
   SETTINGS_SAVE_FAILED: 'BROWSER_USE_SETTINGS_SAVE_FAILED',
@@ -23,6 +28,7 @@ export const BROWSER_USE_ERROR_CODES = {
   SESSION_STOP_FAILED: 'BROWSER_USE_SESSION_STOP_FAILED',
   SESSION_DELETE_FAILED: 'BROWSER_USE_SESSION_DELETE_FAILED',
   SESSION_INPUT_FAILED: 'BROWSER_USE_SESSION_INPUT_FAILED',
+  SESSION_VIEWER_FAILED: 'BROWSER_USE_SESSION_VIEWER_FAILED',
 } as const;
 
 function sendError(
@@ -72,17 +78,6 @@ function isSecureRequest(req: express.Request): boolean {
     .trim()
     .toLowerCase();
   return req.secure || forwardedProto === 'https';
-}
-
-function readQueryString(originalUrl: string): string {
-  const queryIndex = originalUrl.indexOf('?');
-  if (queryIndex < 0) {
-    return '';
-  }
-  const params = new URLSearchParams(originalUrl.slice(queryIndex + 1));
-  params.delete('viewerToken');
-  const nextQuery = params.toString();
-  return nextQuery ? `?${nextQuery}` : '';
 }
 
 router.get('/status', async (_req, res) => {
@@ -167,6 +162,46 @@ router.get('/sessions', async (_req, res) => {
   }
 });
 
+router.post('/sessions/:sessionId/viewer-ticket', (req, res) => {
+  try {
+    const url = browserUseService.createViewerLink(readParam(req.params.sessionId));
+    res.setHeader('cache-control', 'no-store');
+    res.json({ success: true, data: { url } });
+  } catch (error) {
+    sendError(
+      res,
+      404,
+      BROWSER_USE_ERROR_CODES.SESSION_VIEWER_FAILED,
+      'Failed to open the Browser viewer.',
+      error instanceof Error ? error.message : undefined,
+    );
+  }
+});
+
+// Swaps the one-time ticket for the viewer cookie, then moves on to an address without a secret.
+router.get('/sessions/:sessionId/viewer/open', (req, res) => {
+  const sessionId = readParam(req.params.sessionId);
+  const ticket = typeof req.query.ticket === 'string' ? req.query.ticket : '';
+  const grant = ticket ? browserUseService.redeemViewerTicket(sessionId, ticket) : null;
+  res.setHeader('cache-control', 'no-store');
+  res.setHeader('referrer-policy', 'no-referrer');
+  if (!grant) {
+    res.status(401).type('text/plain').send(
+      'This viewer link was already used or has expired. Press Take control in the Co-browse tab to get a new one.',
+    );
+    return;
+  }
+
+  res.cookie(VIEWER_COOKIE_NAME, grant, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isSecureRequest(req),
+    maxAge: VIEWER_TOKEN_TTL_MS,
+    path: getViewerBasePath(sessionId),
+  });
+  res.redirect(303, getViewerPageUrl(sessionId));
+});
+
 router.get('/sessions/:sessionId/viewer/*', async (req, res) => {
   try {
     const sessionId = readParam(req.params.sessionId);
@@ -180,19 +215,8 @@ router.get('/sessions/:sessionId/viewer/*', async (req, res) => {
       return;
     }
 
-    const viewerToken = readParam(req.query.viewerToken as string | string[] | undefined);
-    if (viewerPath === 'vnc.html' && browserUseService.validateViewerToken(sessionId, viewerToken)) {
-      res.cookie(VIEWER_COOKIE_NAME, viewerToken, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: isSecureRequest(req),
-        maxAge: VIEWER_TOKEN_TTL_MS,
-        path: '/api/browser-use/sessions/' + encodeURIComponent(sessionId) + '/viewer',
-      });
-    }
-    const target = browserUseService.getViewerProxyTarget(sessionId);
-    const query = readQueryString(req.originalUrl);
-    const upstream = await fetch(`http://127.0.0.1:${target.websockifyPort}/${viewerPath}${query}`, {
+    const port = browserUseService.getViewerPort(sessionId);
+    const upstream = await fetch(`http://127.0.0.1:${port}/${viewerPath}`, {
       headers: {
         accept: String(req.headers.accept || '*/*'),
       },

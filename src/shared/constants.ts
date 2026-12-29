@@ -26,6 +26,11 @@ type GitStatusFileGroup = 'modified' | 'added' | 'deleted' | 'untracked';
 export const CLOUDCLI_WORDMARK_FONT_FAMILY =
   'ui-sans-serif, system-ui, sans-serif, Apple Color Emoji, Segoe UI Emoji, Segoe UI Symbol, Noto Color Emoji';
 
+//----------------- DOCUMENTATION LINKS ------------
+
+/** The public Browser guide, linked from the Browser panel and from its settings tab. */
+export const BROWSER_USE_GUIDE_URL = 'https://cloudcli.ai/docs/browser-use';
+
 // ---------------------------
 
 //----------------- APPLICATION VERSION ------------

@@ -3,13 +3,12 @@ import { useTranslation } from 'react-i18next';
 import { Download, ExternalLink, Eye, Loader2, Zap } from 'lucide-react';
 
 import { Button, Input } from '@/shared/ui';
-import { api, readApiJson, ApiRequestError } from '@/shared/api';
+import { api, getApiErrorKey, readApiJson } from '@/shared/api';
+import { BROWSER_USE_GUIDE_URL } from '@/shared/constants';
 import SettingsCard from '@/modules/settings/SettingsCard';
 import SettingsRow from '@/modules/settings/SettingsRow';
 import SettingsSection from '@/modules/settings/SettingsSection';
 import SettingsToggle from '@/modules/settings/SettingsToggle';
-
-const BROWSER_USE_GUIDE_URL = 'https://cloudcli.ai/docs/browser-use';
 
 type BrowserUseSettings = {
   enabled: boolean;
@@ -33,7 +32,6 @@ type BrowserUseStatus = {
   message: string;
 };
 
-/** Rendered by Settings for the "browser" tab, configuring the browser automation integration. */
 const BROWSER_USE_ERROR_KEYS: Record<string, string> = {
   BROWSER_USE_STATUS_LOAD_FAILED: 'browserUseSettings.loadStatusFailed',
   BROWSER_USE_SETTINGS_LOAD_FAILED: 'browserUseSettings.loadSettingsFailed',
@@ -42,12 +40,10 @@ const BROWSER_USE_ERROR_KEYS: Record<string, string> = {
 };
 
 function localizeApiError(err: unknown, fallbackKey: string, t: (key: string) => string): string {
-  if (err instanceof ApiRequestError && err.code && BROWSER_USE_ERROR_KEYS[err.code]) {
-    return t(BROWSER_USE_ERROR_KEYS[err.code]);
-  }
-  return t(fallbackKey);
+  return t(getApiErrorKey(err, BROWSER_USE_ERROR_KEYS, fallbackKey));
 }
 
+/** Rendered by Settings for the "browser" tab, configuring the browser automation integration. */
 export default function BrowserUseSettingsTab() {
   const { t } = useTranslation('settings');
   const [settings, setSettings] = useState<BrowserUseSettings | null>(null);

@@ -18,8 +18,8 @@ export type BrowserUseSession = {
   lastAction: string | null;
   message: string | null;
   backend: BrowserUseBackend;
-  viewerUrl: string | null;
-  viewerEmbedUrl: string | null;
+  /** True while the session has a live viewer that Take control can open. */
+  viewerAvailable: boolean;
   profileName: string | null;
   viewport: {
     width: number;
@@ -40,10 +40,11 @@ export type RuntimeHandle = {
   page?: any;
   processes?: Array<ReturnType<typeof spawn>>;
   viewer?: {
-    display: string;
-    vncPort: number;
     websockifyPort: number;
-    noVncRoot: string;
+    /** The only Origin websockify accepts. Web pages cannot send it, so they cannot reach the port. */
+    websockifyOrigin: string;
+    /** Private folder of the socket between websockify and x11vnc. */
+    socketDir: string;
   };
 };
 

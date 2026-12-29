@@ -5,6 +5,8 @@ import type { RuntimeHandle } from './browser-use.types.js';
 type BrowserUseViewer = NonNullable<RuntimeHandle['viewer']>;
 
 export const VIEWER_COOKIE_NAME = 'browser_use_viewer_token';
+/** How long the link behind Take control can wait to be opened. */
+export const VIEWER_TICKET_TTL_MS = 60_000;
 const DEFAULT_VIEWER_TOKEN_TTL_MS = 30 * 60 * 1000;
 const parsedViewerTokenTtlMs = Number.parseInt(
   process.env.CLOUDCLI_BROWSER_USE_VIEWER_TOKEN_TTL_MS || String(DEFAULT_VIEWER_TOKEN_TTL_MS),
@@ -15,21 +17,32 @@ export const VIEWER_TOKEN_TTL_MS =
     ? parsedViewerTokenTtlMs
     : DEFAULT_VIEWER_TOKEN_TTL_MS;
 
-export function getViewerUrl(sessionId: string, viewerToken?: string): string {
-  const basePath = `/api/browser-use/sessions/${encodeURIComponent(sessionId)}/viewer`;
-  const websockifyPath = viewerToken
-    ? `${basePath}/websockify?viewerToken=${encodeURIComponent(viewerToken)}`
-    : `${basePath}/websockify`;
+/** The path every viewer request of a session starts with, and the scope of its cookie. */
+export function getViewerBasePath(sessionId: string): string {
+  return `/api/browser-use/sessions/${encodeURIComponent(sessionId)}/viewer`;
+}
+
+/** The one-time link that swaps a ticket for the viewer cookie. */
+export function getViewerOpenUrl(sessionId: string, ticket: string): string {
+  return `${getViewerBasePath(sessionId)}/open?ticket=${encodeURIComponent(ticket)}`;
+}
+
+/** The noVNC page itself. It carries no credential, so it is safe in history and logs. */
+export function getViewerPageUrl(sessionId: string): string {
+  const basePath = getViewerBasePath(sessionId);
   const params = new URLSearchParams({
     autoconnect: '1',
     resize: 'scale',
     reconnect: '1',
-    path: websockifyPath,
+    path: `${basePath}/websockify`,
   });
-  if (viewerToken) {
-    params.set('viewerToken', viewerToken);
-  }
   return `${basePath}/vnc.html?${params.toString()}`;
+}
+
+/** Codes such as 1005 and 1006 only describe a closed socket; sending one makes `close` throw. */
+function isSendableCloseCode(code: number): boolean {
+  return (code >= 3000 && code <= 4999)
+    || (code >= 1000 && code <= 1014 && ![1004, 1005, 1006].includes(code));
 }
 
 export function handleViewerWebSocket(
@@ -37,7 +50,7 @@ export function handleViewerWebSocket(
   pathname: string,
   getSessionViewer: (sessionId: string) => BrowserUseViewer | null | undefined,
 ) {
-  const match = /^\/api\/browser-use\/sessions\/([^/]+)\/viewer\/websockify\/?$/.exec(pathname);
+  const match = /^\/api\/browser-use\/sessions\/([^/]+)\/viewer\/websockify$/.exec(pathname);
   const sessionId = match ? decodeURIComponent(match[1]) : '';
   const viewer = sessionId ? getSessionViewer(sessionId) : null;
   if (!viewer) {
@@ -45,7 +58,9 @@ export function handleViewerWebSocket(
     return;
   }
 
-  const upstream = new WebSocket(`ws://127.0.0.1:${viewer.websockifyPort}`);
+  const upstream = new WebSocket(`ws://127.0.0.1:${viewer.websockifyPort}`, {
+    origin: viewer.websockifyOrigin,
+  });
   upstream.on('open', () => {
     clientWs.on('message', (data) => {
       if (upstream.readyState === WebSocket.OPEN) {
@@ -59,8 +74,13 @@ export function handleViewerWebSocket(
     });
   });
   upstream.on('close', (code, reason) => {
-    if (clientWs.readyState === WebSocket.OPEN) {
+    if (clientWs.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    if (isSendableCloseCode(code)) {
       clientWs.close(code, reason);
+    } else {
+      clientWs.close(1011, 'Browser viewer closed');
     }
   });
   upstream.on('error', () => {
@@ -69,8 +89,6 @@ export function handleViewerWebSocket(
     }
   });
   clientWs.on('close', () => {
-    if (upstream.readyState === WebSocket.OPEN) {
-      upstream.close();
-    }
+    upstream.close();
   });
 }

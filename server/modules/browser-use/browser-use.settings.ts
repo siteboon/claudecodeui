@@ -12,7 +12,7 @@ const BROWSER_USE_SETTINGS_KEY = 'browser_use_settings';
 const BROWSER_USE_MCP_TOKEN_KEY = 'browser_use_mcp_token';
 const MAX_PROFILE_NAME_LENGTH = 80;
 
-export const DEFAULT_BROWSER_USE_SETTINGS: BrowserUseSettings = {
+const DEFAULT_BROWSER_USE_SETTINGS: BrowserUseSettings = {
   enabled: false,
   persistSessions: false,
   defaultProfileName: 'default',
@@ -100,7 +100,7 @@ function findExistingProfileName(normalizedProfileName: string): string | null {
   }
 }
 
-export function useVisibleCamoufoxBackend(settings: BrowserUseSettings): boolean {
+export function isCoBrowseSelected(settings: BrowserUseSettings): boolean {
   return settings.browserBackend === 'camoufox-vnc';
 }
 

@@ -2,13 +2,14 @@ import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 
 import { WebSocket } from 'ws';
 import spawn from 'cross-spawn';
 
 import { providerMcpService } from '@/modules/providers/index.js';
-import { getModuleDirectory, IS_PLATFORM, secretsMatch } from '@/shared/utils.js';
+import { getModuleDirectory, IS_PLATFORM } from '@/shared/utils.js';
 
 import { getBrowserUseRuntime } from './browser-use-runtime.js';
 import {
@@ -28,11 +29,11 @@ import {
 import {
   getOrCreateMcpToken,
   getProfilePath,
+  isCoBrowseSelected,
   normalizeBrowserBackend,
   PROFILE_ROOT,
   readSettings,
   resolveSessionProfileName,
-  useVisibleCamoufoxBackend,
   writeSettings,
 } from './browser-use.settings.js';
 import type {
@@ -43,7 +44,13 @@ import type {
   RuntimeProbe,
   RuntimeReadiness,
 } from './browser-use.types.js';
-import { getViewerUrl, handleViewerWebSocket, VIEWER_TOKEN_TTL_MS } from './browser-use.viewer.js';
+import { createViewerAccess } from './browser-use.viewer-access.js';
+import {
+  getViewerOpenUrl,
+  handleViewerWebSocket,
+  VIEWER_TICKET_TTL_MS,
+  VIEWER_TOKEN_TTL_MS,
+} from './browser-use.viewer.js';
 
 const require = createRequire(import.meta.url);
 const __dirname = getModuleDirectory(import.meta.url);
@@ -52,7 +59,10 @@ const SESSION_TTL_MS = Number.parseInt(process.env.CLOUDCLI_BROWSER_USE_SESSION_
 
 const sessions = new Map<string, BrowserUseSession>();
 const handles = new Map<string, RuntimeHandle>();
-const viewerTokens = new Map<string, { token: string; expiresAt: number }>();
+const viewerAccess = createViewerAccess({
+  ticketTtlMs: VIEWER_TICKET_TTL_MS,
+  grantTtlMs: VIEWER_TOKEN_TTL_MS,
+});
 
 const sessionLocks = new Map<string, Promise<unknown>>();
 
@@ -124,7 +134,7 @@ function getSetupMessage(settings: BrowserUseSettings, readiness: RuntimeReadine
     return 'Install Playwright and Chromium to use browser sessions.';
   }
 
-  if (useVisibleCamoufoxBackend(settings)) {
+  if (isCoBrowseSelected(settings)) {
     if (!VISIBLE_BROWSER_ENABLED) {
       return 'Co-browse is selected, but visible browser sessions are disabled.';
     }
@@ -154,7 +164,7 @@ function getSetupMessage(settings: BrowserUseSettings, readiness: RuntimeReadine
   return readiness.installMessage || 'Browser runtime is not ready.';
 }
 
-function isVisibleCamoufoxReady(): boolean {
+function isCoBrowseReady(): boolean {
   return VISIBLE_BROWSER_ENABLED
     && !isPlaywrightTooNewForCoBrowse(getPlaywrightVersion())
     && Boolean(getCoBrowseBrowserExecutable())
@@ -277,9 +287,9 @@ function assertRuntimeProcessesAlive(processes: Array<ReturnType<typeof spawn>>,
   }
 }
 
-async function isPortListening(port: number): Promise<boolean> {
+async function isListening(target: net.NetConnectOpts): Promise<boolean> {
   return new Promise((resolve) => {
-    const socket = net.createConnection({ host: '127.0.0.1', port });
+    const socket = net.createConnection(target);
     let settled = false;
     const finish = (listening: boolean) => {
       if (settled) {
@@ -296,8 +306,8 @@ async function isPortListening(port: number): Promise<boolean> {
   });
 }
 
-async function waitForRuntimePort(
-  port: number,
+async function waitForRuntimeListener(
+  target: net.NetConnectOpts,
   label: string,
   processes: Array<ReturnType<typeof spawn>>,
   timeoutMs = 5_000,
@@ -305,13 +315,13 @@ async function waitForRuntimePort(
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     assertRuntimeProcessesAlive(processes, label);
-    if (await isPortListening(port)) {
+    if (await isListening(target)) {
       return;
     }
     await delay(100);
   }
   assertRuntimeProcessesAlive(processes, label);
-  throw new Error(`${label} did not start listening on 127.0.0.1:${port}.`);
+  throw new Error(`${label} did not start listening.`);
 }
 
 function waitForRuntimeProcessExit(child: ReturnType<typeof spawn>, timeoutMs: number): Promise<boolean> {
@@ -450,14 +460,31 @@ function startXvfbProcess(): Promise<{ child: ReturnType<typeof spawn>; display:
   });
 }
 
-async function startVisibleRuntime(): Promise<NonNullable<RuntimeHandle['viewer']> & { processes: Array<ReturnType<typeof spawn>> }> {
+function removeViewerSocketDir(viewer?: Pick<NonNullable<RuntimeHandle['viewer']>, 'socketDir'>): void {
+  if (viewer) {
+    fs.rmSync(viewer.socketDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Starts the display, x11vnc and websockify for one session. Any web page can open a WebSocket
+ * to a local port, so x11vnc listens on a private socket file instead of a port, and websockify
+ * accepts only the secret origin that this server sends.
+ */
+async function startVisibleRuntime(): Promise<{
+  display: string;
+  viewer: NonNullable<RuntimeHandle['viewer']>;
+  processes: Array<ReturnType<typeof spawn>>;
+}> {
   const processes: Array<ReturnType<typeof spawn>> = [];
+  const socketDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cloudcli-viewer-'));
+  const vncSocket = path.join(socketDir, 'vnc.sock');
+  const websockifyOrigin = `http://${randomUUID()}.invalid`;
 
   try {
     const xvfb = await startXvfbProcess();
     const display = xvfb.display;
     processes.push(xvfb.child);
-    const vncPort = await findAvailablePort();
     const websockifyPort = await findAvailablePort();
 
     assertRuntimeProcessesAlive(processes, 'Xvfb');
@@ -469,17 +496,18 @@ async function startVisibleRuntime(): Promise<NonNullable<RuntimeHandle['viewer'
     processes.push(spawnRuntimeProcess(x11vncBin, [
       '-display',
       display,
-      '-localhost',
       '-forever',
       '-shared',
       '-rfbport',
-      String(vncPort),
+      '0',
+      '-unixsock',
+      vncSocket,
       '-nopw',
       '-quiet',
     ], {
       env: getViewerLibraryEnv(),
     }));
-    await waitForRuntimePort(vncPort, 'x11vnc', processes);
+    await waitForRuntimeListener({ path: vncSocket }, 'x11vnc', processes);
 
     if (!isNoVncInstalled()) {
       throw new Error(`noVNC is missing at ${NOVNC_ROOT}.`);
@@ -491,20 +519,24 @@ async function startVisibleRuntime(): Promise<NonNullable<RuntimeHandle['viewer'
     processes.push(spawnRuntimeProcess(websockifyBin, [
       '--web',
       NOVNC_ROOT,
+      '--auth-plugin',
+      'ExpectOrigin',
+      '--auth-source',
+      websockifyOrigin,
+      '--unix-target',
+      vncSocket,
       `127.0.0.1:${websockifyPort}`,
-      `127.0.0.1:${vncPort}`,
     ]));
-    await waitForRuntimePort(websockifyPort, 'websockify', processes);
+    await waitForRuntimeListener({ host: '127.0.0.1', port: websockifyPort }, 'websockify', processes);
 
     return {
       display,
-      vncPort,
-      websockifyPort,
-      noVncRoot: NOVNC_ROOT,
+      viewer: { websockifyPort, websockifyOrigin, socketDir },
       processes,
     };
   } catch (error) {
     await stopRuntimeProcesses(processes);
+    removeViewerSocketDir({ socketDir });
     throw error;
   }
 }
@@ -613,7 +645,7 @@ async function installRuntime(): Promise<{ success: boolean; message: string }> 
   }
 
   const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const coBrowseSelected = useVisibleCamoufoxBackend(readSettings());
+  const coBrowseSelected = isCoBrowseSelected(readSettings());
   const reportProgress = (message: string) => {
     lastInstallMessage = message;
   };
@@ -758,35 +790,12 @@ function getSessionViewer(sessionId: string): RuntimeHandle['viewer'] | null {
   return handles.get(sessionId)?.viewer || null;
 }
 
-function createViewerToken(sessionId: string): string {
-  const token = randomUUID();
-  viewerTokens.set(sessionId, {
-    token,
-    expiresAt: Date.now() + VIEWER_TOKEN_TTL_MS,
-  });
-  return token;
-}
-
-function deleteViewerToken(sessionId: string) {
-  viewerTokens.delete(sessionId);
-}
-
-function validateViewerTokenForSession(sessionId: string, token: string | null | undefined): boolean {
-  if (!token) {
-    return false;
+function requireSessionViewer(sessionId: string): NonNullable<RuntimeHandle['viewer']> {
+  const viewer = getSessionViewer(sessionId);
+  if (!viewer) {
+    throw new Error('Browser viewer is not available for this session.');
   }
-  const session = sessions.get(sessionId);
-  const viewer = session?.ownerId === AGENT_OWNER_ID && session.status === 'ready'
-    ? handles.get(sessionId)?.viewer || null
-    : null;
-  const stored = viewerTokens.get(sessionId);
-  if (!viewer || !stored || !secretsMatch(token, stored.token) || stored.expiresAt < Date.now()) {
-    if (stored?.expiresAt && stored.expiresAt < Date.now()) {
-      viewerTokens.delete(sessionId);
-    }
-    return false;
-  }
-  return true;
+  return viewer;
 }
 
 function ownerSessions(ownerId: string): BrowserUseSession[] {
@@ -796,10 +805,11 @@ function ownerSessions(ownerId: string): BrowserUseSession[] {
 async function closeHandle(sessionId: string): Promise<void> {
   const handle = handles.get(sessionId);
   handles.delete(sessionId);
-  deleteViewerToken(sessionId);
+  viewerAccess.revokeSession(sessionId);
   await handle?.context?.close?.().catch(() => undefined);
   await handle?.browser?.close().catch(() => undefined);
   await stopRuntimeProcesses(handle?.processes);
+  removeViewerSocketDir(handle?.viewer);
 }
 
 async function expireStaleSessions(now = Date.now()): Promise<void> {
@@ -893,13 +903,13 @@ export const browserUseService = {
   async getStatus() {
     const settings = readSettings();
     const readiness = getRuntimeReadiness();
-    const useVisibleBackend = useVisibleCamoufoxBackend(settings);
-    const visibleCamoufoxReady = useVisibleBackend
+    const useVisibleBackend = isCoBrowseSelected(settings);
+    const coBrowseReady = useVisibleBackend
       && readiness.playwrightInstalled
-      && isVisibleCamoufoxReady();
+      && isCoBrowseReady();
     const available = settings.enabled
       && readiness.playwrightInstalled
-      && (useVisibleBackend ? visibleCamoufoxReady : readiness.chromiumInstalled);
+      && (useVisibleBackend ? coBrowseReady : readiness.chromiumInstalled);
 
     return {
       enabled: settings.enabled,
@@ -987,9 +997,8 @@ export const browserUseService = {
       updatedAt: now,
       lastAction: 'create',
       message: null,
-      backend: useVisibleCamoufoxBackend(settings) ? 'camoufox-vnc' : 'playwright',
-      viewerUrl: null,
-      viewerEmbedUrl: null,
+      backend: isCoBrowseSelected(settings) ? 'camoufox-vnc' : 'playwright',
+      viewerAvailable: false,
       profileName,
       viewport: { width: 1440, height: 900 },
       cursor: null,
@@ -1001,9 +1010,9 @@ export const browserUseService = {
     }
 
     const readiness = getRuntimeReadiness();
-    const useVisibleBackend = useVisibleCamoufoxBackend(settings);
-    const visibleCamoufoxReady = useVisibleBackend && isVisibleCamoufoxReady();
-    if (!settings.enabled || !readiness.playwrightInstalled || !readiness.playwright || (useVisibleBackend ? !visibleCamoufoxReady : !readiness.chromiumInstalled)) {
+    const useVisibleBackend = isCoBrowseSelected(settings);
+    const coBrowseReady = useVisibleBackend && isCoBrowseReady();
+    if (!settings.enabled || !readiness.playwrightInstalled || !readiness.playwright || (useVisibleBackend ? !coBrowseReady : !readiness.chromiumInstalled)) {
       session.message = getSetupMessage(settings, readiness);
       sessions.set(session.id, session);
       return publicSession(session);
@@ -1027,31 +1036,24 @@ export const browserUseService = {
 
     try {
       if (useVisibleBackend) {
-        const camoufoxExecutable = getCoBrowseBrowserExecutable();
-        if (!camoufoxExecutable) {
+        const coBrowseExecutable = getCoBrowseBrowserExecutable();
+        if (!coBrowseExecutable) {
           throw new Error('The co-browse browser (Camoucat) is not installed.');
         }
-        launchOptions.executablePath = camoufoxExecutable;
+        launchOptions.executablePath = coBrowseExecutable;
         launchOptions.args = [];
         session.backend = 'camoufox-vnc';
 
         if (VNC_VIEWER_SUPPORTED) {
           const runtime = await startVisibleRuntime();
-          viewer = {
-            display: runtime.display,
-            vncPort: runtime.vncPort,
-            websockifyPort: runtime.websockifyPort,
-            noVncRoot: runtime.noVncRoot,
-          };
+          viewer = runtime.viewer;
           processes = runtime.processes;
           launchOptions.env = {
             ...process.env,
             DISPLAY: runtime.display,
             ...getViewerLibraryEnv(),
           };
-          const viewerToken = createViewerToken(session.id);
-          session.viewerUrl = getViewerUrl(session.id, viewerToken);
-          session.viewerEmbedUrl = session.viewerUrl;
+          session.viewerAvailable = true;
         } else {
           // Without a VNC pipeline the browser opens as a normal window on the host desktop.
           session.message = 'Browser window is open on the machine running CloudCLI.';
@@ -1076,6 +1078,7 @@ export const browserUseService = {
       await context?.close?.().catch(() => undefined);
       await browser?.close?.().catch(() => undefined);
       await stopRuntimeProcesses(processes);
+      removeViewerSocketDir(viewer);
       throw error;
     }
     session.status = 'ready';
@@ -1396,19 +1399,23 @@ export const browserUseService = {
     return { deleted: true, sessionId };
   },
 
-  getViewerProxyTarget(sessionId: string) {
-    const viewer = getSessionViewer(sessionId);
-    if (!viewer) {
-      throw new Error('Browser viewer is not available for this session.');
-    }
-    return {
-      websockifyPort: viewer.websockifyPort,
-      noVncRoot: viewer.noVncRoot,
-    };
+  getViewerPort(sessionId: string): number {
+    return requireSessionViewer(sessionId).websockifyPort;
   },
 
-  validateViewerToken(sessionId: string, token: string | null | undefined) {
-    return validateViewerTokenForSession(sessionId, token);
+  /** The one-time link behind Take control. */
+  createViewerLink(sessionId: string): string {
+    requireSessionViewer(sessionId);
+    return getViewerOpenUrl(sessionId, viewerAccess.issueTicket(sessionId));
+  },
+
+  /** Uses up the ticket and returns the value for the viewer cookie, or null when it is not valid. */
+  redeemViewerTicket(sessionId: string, ticket: string): string | null {
+    return getSessionViewer(sessionId) ? viewerAccess.redeemTicket(sessionId, ticket) : null;
+  },
+
+  hasViewerAccess(sessionId: string, grant: string): boolean {
+    return Boolean(getSessionViewer(sessionId)) && viewerAccess.hasGrant(sessionId, grant);
   },
 
   handleViewerWebSocket(clientWs: WebSocket, pathname: string) {

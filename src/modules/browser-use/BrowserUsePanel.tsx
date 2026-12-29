@@ -20,10 +20,10 @@ import {
 
 import { cn } from '@/shared/utils';
 import { Badge, Button, Input, Tooltip } from '@/shared/ui';
-import { api, readApiJson, ApiRequestError } from '@/shared/api';
+import { api, getApiErrorKey, readApiJson } from '@/shared/api';
+import { BROWSER_USE_GUIDE_URL } from '@/shared/constants';
 import type { SettingsMainTab } from '@/shared/types';
 
-const BROWSER_USE_GUIDE_URL = 'https://cloudcli.ai/docs/browser-use';
 const BROWSER_USE_CACHE_TTL_MS = 30_000;
 
 type BrowserUseBackend = 'playwright' | 'camoufox-vnc';
@@ -52,8 +52,7 @@ type BrowserUseSession = {
   lastAction: string | null;
   message: string | null;
   backend?: BrowserUseBackend;
-  viewerUrl?: string | null;
-  viewerEmbedUrl?: string | null;
+  viewerAvailable: boolean;
   createdBy: 'agent';
   profileName: string | null;
   viewport: {
@@ -104,14 +103,12 @@ const BROWSER_USE_PANEL_ERROR_KEYS: Record<string, string> = {
   BROWSER_USE_SESSION_STOP_FAILED: 'browserUse.actionFailed',
   BROWSER_USE_SESSION_DELETE_FAILED: 'browserUse.actionFailed',
   BROWSER_USE_SESSION_INPUT_FAILED: 'browserUse.actionFailed',
+  BROWSER_USE_SESSION_VIEWER_FAILED: 'browserUse.actionFailed',
   BROWSER_USE_RUNTIME_INSTALL_FAILED: 'browserUse.installFailed',
 };
 
 function localizeApiError(err: unknown, fallbackKey: string, t: TranslateFn): string {
-  if (err instanceof ApiRequestError && err.code && BROWSER_USE_PANEL_ERROR_KEYS[err.code]) {
-    return t(BROWSER_USE_PANEL_ERROR_KEYS[err.code]);
-  }
-  return t(fallbackKey);
+  return t(getApiErrorKey(err, BROWSER_USE_PANEL_ERROR_KEYS, fallbackKey));
 }
 
 
@@ -210,7 +207,7 @@ export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }
   const activeSessions = sessions.filter((session) => session.status === 'ready');
   const isInitialLoading = isRefreshing && !hasLoadedOnce && sessions.length === 0;
   const isBackgroundRefreshing = isRefreshing && !isInitialLoading;
-  // "Not available" covers either engine: Chromium for Playwright, Camoufox and the viewer for co-browse.
+  // "Not available" covers either engine: Chromium for Playwright, Camoucat and the viewer for co-browse.
   const needsBrowserBinaries = Boolean(status?.enabled && !status.available);
   const usesLocalWindowViewer = status?.viewerMode === 'window';
   const isCoBrowse = status?.browserBackend === 'camoufox-vnc';
@@ -306,6 +303,14 @@ export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }
     const response = await api.browserUse.deleteSession(selectedSession.id);
     await readApiJson(response);
     setIsFullscreen(false);
+  });
+
+  // Each viewer link works once, so every press asks for a new one.
+  const takeControl = () => runAction(async () => {
+    if (!selectedSession) return;
+    const response = await api.browserUse.createViewerTicket(selectedSession.id);
+    const { data } = await readApiJson<{ data: { url: string } }>(response);
+    window.open(data.url, '_blank', 'noopener,noreferrer');
   });
 
   const [inputText, setInputText] = useState('');
@@ -724,12 +729,13 @@ export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }
                   <div className="hidden text-xs text-muted-foreground md:block">
                     {formatAction(selectedSession?.lastAction || null, t)}
                   </div>
-                  {selectedSession?.viewerUrl && selectedSession.status === 'ready' && (
+                  {selectedSession?.viewerAvailable && selectedSession.status === 'ready' && (
                     <Button
                       variant="outline"
                       size="sm"
                       className="h-8"
-                      onClick={() => window.open(selectedSession.viewerUrl || '', '_blank', 'noopener,noreferrer')}
+                      onClick={takeControl}
+                      disabled={isBusy}
                       title={t('browserUse.takeControlTitle')}
                       aria-label={t('browserUse.takeControlTitle')}
                     >
@@ -737,7 +743,7 @@ export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }
                       {t('browserUse.takeControl')}
                     </Button>
                   )}
-                  {usesLocalWindowViewer && selectedSession?.backend === 'camoufox-vnc' && !selectedSession.viewerUrl && selectedSession.status === 'ready' && (
+                  {usesLocalWindowViewer && selectedSession?.backend === 'camoufox-vnc' && !selectedSession.viewerAvailable && selectedSession.status === 'ready' && (
                     <span
                       className="hidden rounded border border-border/70 bg-muted/30 px-2 py-1 text-[10px] text-muted-foreground md:inline"
                       title={t('browserUse.windowOnHostTitle')}
