@@ -8,8 +8,8 @@
 //   - Its home directory, database and projects live under e2e/.run/app and
 //     are emptied on every start. Nothing of yours is read or changed, and
 //     every run begins with no account, the way a new install does.
-//   - Claude is the fake in e2e/fake-claude, already signed in. No Claude
-//     account and no network are involved.
+//   - Claude is the fake in e2e/fake-claude, already signed in, in the chat and
+//     in the Shell tab. No Claude account and no network are involved.
 //   - It is the self-hosted app, whatever VITE_IS_PLATFORM your own .env sets.
 //
 // Playwright starts it (see playwright.config.ts) and stops it after the run.
@@ -27,6 +27,7 @@ import {
   CLAUDE_ACCOUNT_EMAIL,
   CLIENT_BUILD_DIRECTORY,
   CLIENT_PORT,
+  COMMANDS_DIRECTORY,
   DATABASE_FILE,
   DEMO_PROJECT_DIRECTORY,
   FAKE_CLAUDE_FILE,
@@ -56,6 +57,8 @@ const serverEnvironment: NodeJS.ProcessEnv = {
   ...Object.fromEntries(
     INHERITED_VARIABLES.filter((name) => process.env[name]).map((name) => [name, process.env[name]]),
   ),
+  // The Shell tab runs whatever `claude` comes first on the PATH.
+  PATH: [COMMANDS_DIRECTORY, process.env.PATH].join(path.delimiter),
   HOME: HOME_DIRECTORY,
   HOST: SERVER_HOST,
   SERVER_PORT: String(SERVER_PORT),
@@ -119,6 +122,15 @@ function prepareAppState() {
   fs.writeFileSync(
     path.join(claudeDirectory, '.credentials.json'),
     JSON.stringify({ email: CLAUDE_ACCOUNT_EMAIL, claudeAiOauth: { accessToken: 'not-a-real-token' } }),
+  );
+
+  // The chat is given the fake by CLAUDE_CLI_PATH. The Shell tab types
+  // `claude` into a terminal instead, so the fake is also a command of that name.
+  fs.mkdirSync(COMMANDS_DIRECTORY, { recursive: true });
+  fs.writeFileSync(
+    path.join(COMMANDS_DIRECTORY, 'claude'),
+    `#!/bin/sh\nexec "${process.execPath}" "${FAKE_CLAUDE_FILE}" "$@"\n`,
+    { mode: 0o755 },
   );
 
   fs.mkdirSync(DEMO_PROJECT_DIRECTORY, { recursive: true });

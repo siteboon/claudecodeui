@@ -12,6 +12,16 @@ export const conversations = {
     prompt: 'Say hello to the team',
     reply: 'Hello team. Everything you see here was produced without a Claude account.',
   },
+  // A second prompt, for journeys that carry a conversation on.
+  followUp: {
+    prompt: 'And say goodbye to the team',
+    reply: 'Goodbye team. This reply carries the same conversation on.',
+  },
+  // Another subject, for journeys that need a second session next to the first.
+  projectName: {
+    prompt: 'Suggest a name for this project',
+    reply: 'How about "Lighthouse"? It is short and easy to say.',
+  },
   // Claude asks for permission to write a file. `tool.input.file_path` is
   // relative to the project. `replyWhenDenied` is what it says after a refusal.
   createFile: {
