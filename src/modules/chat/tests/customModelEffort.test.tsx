@@ -61,6 +61,12 @@ const CATALOG: Partial<Record<LLMProvider, ProviderModelsDefinition>> = {
     DEFAULT: 'auto',
     EFFORT_LEVELS: [],
   },
+  antigravity: {
+    OPTIONS: [{ value: 'gemini-pro-low', label: 'Gemini Pro Low', effort: {
+      default: 'low', values: [{ value: 'low' }, { value: 'high' }],
+    } }],
+    DEFAULT: 'gemini-pro-low', EFFORT_LEVELS: ['low', 'medium', 'high', 'xhigh', 'max'],
+  },
   // What OpenCode serves on a machine with only OpenCode Zen connected: none of
   // the visible built-in models declares effort, yet the provider supports it.
   opencode: {
@@ -106,6 +112,7 @@ const createActions = () => {
     },
     remove: async () => {},
     setCustomModelsOnly: async () => {},
+    refresh: async () => {},
   };
   return { actions, created, updated };
 };
@@ -141,6 +148,22 @@ test('the model library declares effort levels for a new custom model', async ()
       effort: { values: ['low', 'max'] },
     },
   });
+});
+
+test('the model library accepts a model id that contains spaces, but not a tab', async () => {
+  const { actions, created } = createActions();
+  render(<ModelLibraryPanel initialProvider="claude" providerModelCatalog={CATALOG} actions={actions} />);
+
+  fireEvent.change(screen.getByLabelText('Model name'), { target: { value: 'Gateway Sonnet' } });
+  fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'Claude\tSonnet 5.5' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add model' }));
+  await screen.findByText('Model IDs cannot contain line breaks or tabs.');
+  assert.equal(created.length, 0);
+
+  fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'Claude Sonnet 5.5' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add model' }));
+  await waitFor(() => assert.equal(created.length, 1));
+  assert.equal(created[0]?.input.id, 'Claude Sonnet 5.5');
 });
 
 test('editing a custom model keeps its default level and can clear its levels', async () => {
@@ -201,5 +224,18 @@ test('the composer offers exactly the declared levels for a selected custom mode
   await waitFor(() => assert.equal(result.current.providerModelsLoading, false));
   assert.equal(result.current.provider, 'claude');
   assert.equal(result.current.currentProviderModel, 'my-custom-model');
+  assert.deepEqual(result.current.currentProviderEffortOptions, [{ value: 'low' }, { value: 'high' }]);
+});
+
+test('AGY uses the shared effort picker and preserves a saved selection while catalogs hydrate', async () => {
+  localStorage.setItem('antigravity-effort', 'high');
+  const { useChatProviderState } = await import('@/modules/chat/hooks/useChatProviderState');
+  const { result } = renderHook(() => useChatProviderState({
+    selectedSession: { id: 'agy-session', __provider: 'antigravity' }, selectedProject: null,
+  }));
+  await waitFor(() => assert.equal(result.current.providerModelsLoading, false));
+  assert.equal(result.current.provider, 'antigravity');
+  assert.equal(result.current.currentProviderModel, 'gemini-pro-low');
+  assert.equal(result.current.currentProviderEffort, 'high');
   assert.deepEqual(result.current.currentProviderEffortOptions, [{ value: 'low' }, { value: 'high' }]);
 });

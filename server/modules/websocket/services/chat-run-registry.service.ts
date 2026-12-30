@@ -27,6 +27,13 @@ type ChatRun = {
   appSessionId: string;
   provider: LLMProvider;
   providerSessionId: string | null;
+  /**
+   * Set when this run replaces the session's provider session instead of
+   * continuing it (an edit of the very first prompt). The row moves only once
+   * the new session announces itself, so a run that dies first leaves the
+   * conversation where it was.
+   */
+  replacesProviderSession: boolean;
   status: ChatRunStatus;
   lastSeq: number;
   events: NormalizedMessage[];
@@ -44,9 +51,10 @@ const COMPLETED_RUN_RETENTION_MS = 5 * 60 * 1000;
 
 /**
  * Upper bound on buffered events per run so a very long tool-heavy run cannot
- * grow memory unbounded. When exceeded, the oldest events are dropped —
- * a reconnecting client whose `lastSeq` predates the buffer falls back to a
- * REST history refresh, which is always the authoritative source.
+ * grow memory unbounded. When exceeded, the oldest events are dropped, streamed
+ * pieces before anything else. A reconnecting client whose `lastSeq` predates
+ * the buffer falls back to a REST history refresh, which is always the
+ * authoritative source.
  */
 const MAX_BUFFERED_EVENTS_PER_RUN = 5000;
 
@@ -99,6 +107,8 @@ function evictRunLater(run: ChatRun): void {
  * 2. Assign the next `seq` so clients can detect/replay gaps.
  * 3. Buffer the event for `chat.subscribe` replay.
  * 4. Flip the run to `completed` when the terminal `complete` event passes by.
+ * 5. Forget the streamed pieces of a message once the message itself is in the
+ *    log. A replay then brings each finished message once.
  */
 function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): NormalizedMessage | null {
   // Exactly-one-complete contract: when a run is aborted the chat handler
@@ -127,9 +137,17 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
     notifyRunSettled(run.appSessionId);
   }
 
+  if (message.replacesStreamedText) {
+    run.events = run.events.filter((event) => event.kind !== 'stream_delta');
+  }
   run.events.push(outbound);
   if (run.events.length > MAX_BUFFERED_EVENTS_PER_RUN) {
-    run.events.splice(0, run.events.length - MAX_BUFFERED_EVENTS_PER_RUN);
+    // Pieces of the message being written go first, and the one just added
+    // last: the finished message brings their text again, and nothing brings
+    // back the tool calls and replies before it.
+    const oldestPiece = run.events.findIndex((event) => event.kind === 'stream_delta');
+    const isReplaceable = oldestPiece >= 0 && oldestPiece < run.events.length - 1;
+    run.events.splice(isReplaceable ? oldestPiece : 0, 1);
   }
 
   return outbound;
@@ -186,7 +204,11 @@ function recordProviderSessionId(run: ChatRun, providerSessionId: string): void 
   run.providerSessionId = providerSessionId;
 
   try {
-    sessionsDb.assignProviderSessionId(run.appSessionId, providerSessionId);
+    if (run.replacesProviderSession) {
+      sessionsDb.replaceProviderSession(run.appSessionId, providerSessionId);
+    } else {
+      sessionsDb.assignProviderSessionId(run.appSessionId, providerSessionId);
+    }
     void broadcastSessionUpserted(run.appSessionId).catch((error) => {
       const message = error instanceof Error ? error.message : String(error);
       console.error('[ChatRunRegistry] Failed to broadcast canonical session mapping', {
@@ -245,6 +267,7 @@ export const chatRunRegistry = {
       appSessionId: input.appSessionId,
       provider: input.provider,
       providerSessionId: input.providerSessionId,
+      replacesProviderSession: false,
       status: 'running',
       lastSeq: 0,
       events: [],

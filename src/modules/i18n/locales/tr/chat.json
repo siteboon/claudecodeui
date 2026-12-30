@@ -18,6 +18,7 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
+    "antigravity": "Antigravity",
     "opencode": "OpenCode"
   },
   "tools": {
@@ -195,7 +196,8 @@
       "willRead": "{{provider}} bunu bir sonraki araç çağrısında okuyacak",
       "attachments_one": "{{count}} dosya eklendi",
       "attachments_other": "{{count}} dosya eklendi"
-    }
+    },
+    "routeSessionUnresolved": "Bu konuşma hâlâ yükleniyor. Kısa bir süre bekleyin veya kenar çubuğundan yeniden açıp tekrar gönderin."
   },
   "composer": {
     "reasoning": "Düşünme",
@@ -226,6 +228,7 @@
       "claude": "Claude'u {{model}} ile kullanmaya hazır. Mesajını aşağıya yazmaya başla.",
       "cursor": "Cursor'ı {{model}} ile kullanmaya hazır. Mesajını aşağıya yazmaya başla.",
       "codex": "Codex'i {{model}} ile kullanmaya hazır. Mesajını aşağıya yazmaya başla.",
+      "antigravity": "Antigravity ile {{model}} kullanmaya hazır. Mesajını aşağıya yazmaya başla.",
       "opencode": "OpenCode {{model}} ile kullanıma hazır. Mesajınızı aşağıya yazmaya başlayın.",
       "default": "Başlamak için yukarıdan bir sağlayıcı seç"
     },
@@ -376,6 +379,14 @@
     "forkFromHere": "Buradan çatalla",
     "answeredBy": "{{model}} tarafından yanıtlandı"
   },
+  "quote": {
+    "reply": "Yanıtta alıntıla",
+    "replyInNewSession": "Yeni oturumda alıntıla",
+    "copy": "Kopyala",
+    "menuLabel": "Seçili metin eylemleri",
+    "goToSource": "Alıntılanan mesaja git",
+    "untitledSource": "önceki oturum"
+  },
   "export": {
     "trigger": "Sohbeti dışa aktar",
     "heading": "Şu biçimde dışa aktar",
@@ -476,5 +487,15 @@
     "customModelsOnlyHint": "Yerleşik {{provider}} modellerini tüm model seçicilerde gizler ve ilk modelinizi varsayılan yapar. Bir model ekleyene kadar yerleşik modeller listede kalır.",
     "builtInModelsHidden": "“Yalnızca kendi modellerimi kullan” açıkken model seçicilerde gizlenir.",
     "customModelsOnlyFailed": "Bu ayar değiştirilemedi."
+  },
+  "starPrompt": {
+    "question": "CloudCLI'yi beğendiniz mi?",
+    "message": "GitHub'daki bir yıldız, başkalarının onu bulmasına yardımcı olur.",
+    "starAs": "@{{account}} olarak yıldızla",
+    "openGitHub": "GitHub'ı aç",
+    "starring": "Yıldız veriliyor…",
+    "thanks": "Yıldız için teşekkürler!",
+    "failed": "İşlem tamamlanamadı. Yıldızı GitHub'da verebilirsiniz.",
+    "close": "Kapat"
   }
 }

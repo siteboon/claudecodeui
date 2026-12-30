@@ -309,6 +309,14 @@ export const api = {
     cancel: (id: string) => del(`/api/scheduled-messages/${encodeURIComponent(id)}`),
   },
 
+  // GitHub star prompt. `claim` returns the prompt when it is due and uses up
+  // one of its asks, so call it only where the prompt can be shown.
+  starPrompt: {
+    claim: () => post('/api/star-prompt/claim'),
+    star: () => post('/api/star-prompt/star'),
+    repositoryOpened: () => post('/api/star-prompt/repository-opened'),
+  },
+
   // Workspace file tree
   readFile: (projectId: string, filePath: string) =>
     get(`/api/file-tree/projects/${projectId}/file${query({ filePath })}`),
@@ -336,6 +344,8 @@ export const api = {
   // Uploads with a progress bar go through XMLHttpRequest, which needs the URL.
   uploadFilesUrl: (projectId: string) =>
     `/api/file-tree/projects/${encodeURIComponent(projectId)}/files/upload`,
+  // Per-file size cap (server-configurable) and per-request file count the upload endpoint enforces.
+  fileUploadLimits: () => get('/api/file-tree/upload-limits'),
 
   // Browse filesystem for project suggestions
   browseFilesystem: (dirPath: string | null = null) =>
@@ -441,6 +451,7 @@ export const api = {
       del(`/api/providers/${provider}/models/${recordId}`),
     setCustomModelsOnly: (provider: string, enabled: boolean) =>
       put(`/api/providers/${provider}/models/custom-only`, { enabled }),
+    refreshModels: (provider: string) => post(`/api/providers/${provider}/models/refresh`),
     dismissSideQuestion: (sessionId: string, sideQuestionId: string) =>
       del(
         `/api/providers/sessions/${encodeURIComponent(sessionId)}/side-questions/${encodeURIComponent(sideQuestionId)}`,
@@ -654,6 +665,9 @@ export const api = {
 
   system: {
     update: () => post('/api/system/update'),
+    // Whether the computer running the server is kept awake while agents work.
+    keepAwake: () => get('/api/system/keep-awake'),
+    saveKeepAwake: (enabled: boolean) => put('/api/system/keep-awake', { enabled }),
   },
 };
 

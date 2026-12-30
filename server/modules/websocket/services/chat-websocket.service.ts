@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 
 import type { WebSocket } from 'ws';
 
-import { sessionsDb } from '@/modules/database/index.js';
+import { receivedPromptsDb, sessionsDb } from '@/modules/database/index.js';
+import { notifyRunFailed } from '@/modules/notifications/index.js';
 import {
   MAX_CONCURRENT_SIDE_QUESTIONS_PER_SESSION,
   providerCapabilitiesService,
@@ -29,7 +31,7 @@ import type {
   SideQuestionEvent,
   SideQuestionRuntime,
 } from '@/shared/types.js';
-import { parseIncomingJsonObject, SIDE_QUESTION_ID_PATTERN } from '@/shared/utils.js';
+import { createNormalizedMessage, parseIncomingJsonObject, SIDE_QUESTION_ID_PATTERN } from '@/shared/utils.js';
 
 /**
  * Trust boundary for client-supplied image attachments: chat.send options come
@@ -155,6 +157,33 @@ function readRequiredSessionId(data: AnyRecord): string | null {
   return sessionId.length > 0 ? sessionId : null;
 }
 
+/** The id a client gave a prompt to tell its deliveries apart, or null when it gave none that is usable. */
+function readClientRequestId({ clientRequestId }: AnyRecord): string | null {
+  return typeof clientRequestId === 'string' && clientRequestId && clientRequestId.length <= 128
+    ? clientRequestId
+    : null;
+}
+
+/**
+ * Answers a prompt that will not run, and remembers the answer: when neither
+ * the receipt nor this reached the browser, the prompt comes again and is
+ * answered with it (see `confirmSendReceived`).
+ */
+function refusePrompt(
+  ws: WebSocket,
+  userId: string | number | null,
+  data: AnyRecord,
+  code: string,
+  error: string,
+  sessionId?: string,
+): void {
+  const requestId = readClientRequestId(data);
+  if (requestId) {
+    receivedPromptsDb.recordRefusal(String(userId ?? ''), requestId, { code, error, sessionId: sessionId ?? null });
+  }
+  sendProtocolError(ws, code, error, sessionId);
+}
+
 /**
  * Handles `chat.send`: resolves the session row (provider, project path, and
  * provider-native id all come from the database — never from the client),
@@ -166,7 +195,7 @@ async function handleChatSend(
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies
 ): Promise<void> {
-  const resolved = resolveSendTarget(ws, data, dependencies, 'chat.send');
+  const resolved = resolveSendTarget(refusePrompt.bind(null, ws, userId, data), data, dependencies, 'chat.send');
   if (!resolved) {
     return;
   }
@@ -182,24 +211,24 @@ type ResolvedSendTarget = {
 
 /**
  * Shared front half of `chat.send` and `chat.edit-send`: the session row and
- * provider come from the database, never from the client.
+ * provider come from the database, never from the client. `refuse` tells the
+ * client why there is no target.
  */
 function resolveSendTarget(
-  ws: WebSocket,
+  refuse: (code: string, error: string, sessionId?: string) => void,
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies,
   frameName: string,
 ): ResolvedSendTarget | null {
   const sessionId = readRequiredSessionId(data);
   if (!sessionId) {
-    sendProtocolError(ws, 'SESSION_ID_REQUIRED', `${frameName} requires a sessionId.`);
+    refuse('SESSION_ID_REQUIRED', `${frameName} requires a sessionId.`);
     return null;
   }
 
   const session = sessionsDb.getSessionById(sessionId);
   if (!session) {
-    sendProtocolError(
-      ws,
+    refuse(
       'SESSION_NOT_FOUND',
       `Session "${sessionId}" was not found. Create it via POST /api/providers/sessions first.`,
       sessionId
@@ -209,7 +238,7 @@ function resolveSendTarget(
 
   const provider = session.provider as LLMProvider;
   if (!dependencies.runtime.hasRuntime(provider)) {
-    sendProtocolError(ws, 'UNSUPPORTED_PROVIDER', `Provider "${provider}" is not available.`, sessionId);
+    refuse('UNSUPPORTED_PROVIDER', `Provider "${provider}" is not available.`, sessionId);
     return null;
   }
 
@@ -230,6 +259,49 @@ function readVerifiedAttachments(clientOptions: AnyRecord): ChatAttachmentDescri
   return verifiedAttachments.filter(
     (descriptor, index, all) => all.findIndex((candidate) => candidate.path === descriptor.path) === index,
   );
+}
+
+/**
+ * Returns the error to show when a turn's working directory is not a folder on
+ * this machine, or null when the turn can start there.
+ *
+ * Every runtime runs its CLI in that directory (as the spawn cwd, or through
+ * `--cd` for Codex), and none of them names the folder when it is missing.
+ * Node reports a missing spawn cwd as ENOENT, the same code as a missing
+ * executable, so the Claude SDK says "Claude Code native binary not found" (or
+ * "exists but failed to launch"). OpenCode shows "spawn opencode ENOENT", Codex
+ * "No such file or directory", and Cursor exits with no message at all. Users
+ * then reinstall a CLI that is fine. The real cause is a session whose folder
+ * only exists somewhere else (created inside WSL or on another computer) or
+ * that was moved or deleted, so that is what the error says.
+ *
+ * Synchronous on purpose, like the Shell tab's own project-path check: the
+ * runtime still starts in the same tick as before, so nothing that races a
+ * send (an abort, a second frame) sees a new window.
+ */
+function describeMissingWorkingDirectory(workingDirectory: unknown): string | null {
+  // Without a directory the runtimes fall back to the server's own cwd. Only
+  // an empty value counts, because that is the runtimes' own truthiness test.
+  if (typeof workingDirectory !== 'string' || !workingDirectory) {
+    return null;
+  }
+
+  try {
+    if (fs.statSync(workingDirectory).isDirectory()) {
+      return null;
+    }
+  } catch (error) {
+    // Only "nothing there" is diagnosed here; anything else (e.g. EACCES) is
+    // left for the runtime to report as it always has.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      return null;
+    }
+  }
+
+  return `Project folder "${workingDirectory}" was not found on this machine. The session may have been `
+    + 'created in WSL or on another computer, or the folder was moved or deleted. Restore the folder, '
+    + 'or continue the session where the folder exists.';
 }
 
 /**
@@ -260,8 +332,10 @@ async function dispatchRun(
 
   if (!run) {
     if (ws) {
-      sendProtocolError(
+      refusePrompt(
         ws,
+        userId,
+        data,
         'RUN_IN_PROGRESS',
         `Session "${sessionId}" already has a run in progress.`,
         sessionId
@@ -292,10 +366,33 @@ async function dispatchRun(
     sessionId,
     cwd: clientOptions.cwd ?? session.project_path ?? undefined,
     projectPath: session.project_path ?? clientOptions.projectPath,
+    // A chat shows a reply while it is written. The runtime's other callers
+    // (/api/agent, commit messages) read finished messages and do not ask.
+    streamsText: true,
   };
 
   let failure: string | null = null;
   try {
+    // Checked before `beforeRun` so an edit does not truncate or rewind a
+    // conversation whose turn cannot start. Reported the way a runtime reports
+    // its own failure: an error in the chat, plus the "run failed"
+    // notification, because a queued or scheduled turn often fails while
+    // nobody is watching. The `finally` below emits the terminal `complete`.
+    // `cwd || projectPath` is the directory Codex, Cursor and OpenCode pick.
+    const missingDirectoryError = describeMissingWorkingDirectory(runtimeOptions.cwd || runtimeOptions.projectPath);
+    if (missingDirectoryError) {
+      console.warn('[Chat] Working directory is missing; not starting the provider', { sessionId, provider });
+      run.writer.send(createNormalizedMessage({ kind: 'error', content: missingDirectoryError, sessionId, provider }));
+      notifyRunFailed({
+        userId,
+        provider,
+        sessionId,
+        sessionName: clientOptions.sessionSummary,
+        error: missingDirectoryError,
+      });
+      return { started: true, error: missingDirectoryError };
+    }
+
     // Record what this turn runs with so reopening the session later restores the
     // same model, reasoning effort and permission mode, and so the resume path
     // has a session-scoped model answer to use. A failed write only costs that
@@ -380,7 +477,7 @@ function handleChatSideQuestion(
   const idLooksValid = SIDE_QUESTION_ID_PATTERN.test(sideQuestionId);
   const rawSessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
 
-  const resolved = resolveSendTarget(ws, data, dependencies, 'chat.side_question');
+  const resolved = resolveSendTarget(sendProtocolError.bind(null, ws), data, dependencies, 'chat.side_question');
   if (!resolved) {
     // resolveSendTarget already sent its own protocol_error; a valid-looking
     // id additionally gets the side-question-shaped refusal the client reads
@@ -495,7 +592,8 @@ async function handleChatEditSend(
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies
 ): Promise<void> {
-  const resolved = resolveSendTarget(ws, data, dependencies, 'chat.edit-send');
+  const refuse = refusePrompt.bind(null, ws, userId, data);
+  const resolved = resolveSendTarget(refuse, data, dependencies, 'chat.edit-send');
   if (!resolved) {
     return;
   }
@@ -503,7 +601,7 @@ async function handleChatEditSend(
   const { sessionId, session, provider } = resolved;
   const anchorId = typeof data.anchorId === 'string' ? data.anchorId.trim() : '';
   if (!anchorId) {
-    sendProtocolError(ws, 'ANCHOR_REQUIRED', 'chat.edit-send requires the anchorId of the message being replaced.', sessionId);
+    refuse('ANCHOR_REQUIRED', 'chat.edit-send requires the anchorId of the message being replaced.', sessionId);
     return;
   }
 
@@ -511,8 +609,7 @@ async function handleChatEditSend(
   try {
     const anchor = await sessionsService.resolveEditAnchor(sessionId, anchorId);
     if (!anchor) {
-      sendProtocolError(
-        ws,
+      refuse(
         'EDIT_NOT_SUPPORTED',
         `Provider "${provider}" cannot replace an already-sent message.`,
         sessionId
@@ -520,13 +617,13 @@ async function handleChatEditSend(
       return;
     }
     if (!anchor.found) {
-      sendProtocolError(ws, 'ANCHOR_NOT_FOUND', 'That message is no longer in the transcript.', sessionId);
+      refuse('ANCHOR_NOT_FOUND', 'That message is no longer in the transcript.', sessionId);
       return;
     }
     resumeThroughId = anchor.resumeThroughId;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    sendProtocolError(ws, 'ANCHOR_LOOKUP_FAILED', `Could not read the transcript: ${message}`, sessionId);
+    refuse('ANCHOR_LOOKUP_FAILED', `Could not read the transcript: ${message}`, sessionId);
     return;
   }
 
@@ -570,12 +667,16 @@ async function handleChatEditSend(
         anchorId,
       });
 
+      // Nothing precedes an edited first prompt, so the run starts a new
+      // provider session. The row follows it when it announces its id.
+      run.replacesProviderSession = !rewinds && resumeThroughId === null;
+
       if (rewinds) {
         try {
           await sessionsService.rewindSessionForEdit(sessionId, resumeThroughId);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          sendProtocolError(ws, 'EDIT_REWIND_FAILED', `Could not rewind the conversation: ${message}`, sessionId);
+          refuse('EDIT_REWIND_FAILED', `Could not rewind the conversation: ${message}`, sessionId);
           // Ends the run before the provider is asked to continue a
           // conversation that was not rewound after all.
           throw error;
@@ -606,7 +707,7 @@ async function handleChatSteer(
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies
 ): Promise<void> {
-  const resolved = resolveSendTarget(ws, data, dependencies, 'chat.steer');
+  const resolved = resolveSendTarget(sendProtocolError.bind(null, ws), data, dependencies, 'chat.steer');
   if (!resolved) {
     return;
   }
@@ -911,6 +1012,39 @@ export async function runDetachedChatTurn(
   );
 }
 
+/**
+ * Confirms that a `chat.send` or `chat.edit-send` arrived. Returns false when
+ * it had arrived before, and must then not start its turn a second time.
+ *
+ * A browser cannot tell that a frame was lost: writing to a socket whose
+ * connection is gone succeeds. So it keeps each prompt until this receipt and
+ * sends it again after a reconnect, under the same `clientRequestId`. The
+ * receipt only says "arrived"; a prompt that is then refused is answered with
+ * a `protocol_error` like before, also when it comes again. A frame without an
+ * id is not confirmed.
+ */
+function confirmSendReceived(ws: WebSocket, userId: string | number | null, data: AnyRecord): boolean {
+  const clientRequestId = readClientRequestId(data);
+  if (!clientRequestId) {
+    return true;
+  }
+
+  const sender = String(userId ?? '');
+  const isNew = receivedPromptsDb.record(sender, clientRequestId);
+  sendJson(ws, {
+    kind: 'chat_send_received',
+    clientRequestId,
+    sessionId: readRequiredSessionId(data),
+    timestamp: new Date().toISOString(),
+  });
+  // shortcut: an edit still being checked when it comes again has no refusal yet, and one that follows goes to the first socket only.
+  const refusal = isNew ? null : receivedPromptsDb.getRefusal(sender, clientRequestId);
+  if (refusal) {
+    sendProtocolError(ws, refusal.code, refusal.error, refusal.sessionId ?? undefined);
+  }
+  return isNew;
+}
+
 export function handleChatConnection(
   ws: WebSocket,
   request: AuthenticatedWebSocketRequest,
@@ -933,10 +1067,14 @@ export function handleChatConnection(
 
       switch (messageType) {
         case 'chat.edit-send':
-          await handleChatEditSend(ws, userId, data, dependencies);
+          if (confirmSendReceived(ws, userId, data)) {
+            await handleChatEditSend(ws, userId, data, dependencies);
+          }
           return;
         case 'chat.send':
-          await handleChatSend(ws, userId, data, dependencies);
+          if (confirmSendReceived(ws, userId, data)) {
+            await handleChatSend(ws, userId, data, dependencies);
+          }
           return;
         case 'chat.side_question':
           handleChatSideQuestion(ws, data, dependencies);

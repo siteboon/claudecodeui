@@ -28,6 +28,12 @@ export const CLOUDCLI_WORDMARK_FONT_FAMILY =
 
 // ---------------------------
 
+//----------------- GITHUB REPOSITORY ------------
+/** CloudCLI's public repository. Used by every link that takes the user there to star or read the code. */
+export const GITHUB_REPO_URL = 'https://github.com/siteboon/claudecodeui';
+
+// ---------------------------
+
 //----------------- APPLICATION VERSION ------------
 
 /**
@@ -78,19 +84,6 @@ export const DEFAULT_EFFORT_VALUE = 'default';
 
 // ---------------------------
 
-//----------------- FILE UPLOAD LIMITS ------------
-
-/** Largest single file the upload endpoint accepts, in megabytes. Source of truth for the two derived limits below. */
-export const MAX_FILE_UPLOAD_SIZE_MB = 200;
-
-/** `MAX_FILE_UPLOAD_SIZE_MB` in bytes, for comparing against `File.size` before uploading. */
-export const MAX_FILE_UPLOAD_SIZE_BYTES = MAX_FILE_UPLOAD_SIZE_MB * 1024 * 1024;
-
-/** Human-readable form of the size limit, shown in the file tree header and in upload errors. */
-export const MAX_FILE_UPLOAD_SIZE_LABEL = `${MAX_FILE_UPLOAD_SIZE_MB}MB`;
-
-// ---------------------------
-
 //----------------- CHAT ATTACHMENT LIMITS ------------
 
 /** Most files the chat composer holds at once; the composer refuses the rest and names them in its rejection notice. */
@@ -133,6 +126,7 @@ export const MCP_PROVIDER_NAMES: Record<McpProvider, string> = {
   cursor: 'Cursor',
   codex: 'Codex',
   opencode: 'OpenCode',
+  antigravity: 'Antigravity',
 };
 
 /** Scopes each provider can install an MCP server into; drives the scope selector and validation. */
@@ -141,6 +135,7 @@ export const MCP_SUPPORTED_SCOPES: Record<McpProvider, McpScope[]> = {
   cursor: ['user', 'project'],
   codex: ['user', 'project'],
   opencode: ['user', 'project'],
+  antigravity: ['user', 'project'],
 };
 
 /** Transports each provider can talk to an MCP server over; drives the transport selector and validation. */
@@ -149,6 +144,7 @@ export const MCP_SUPPORTED_TRANSPORTS: Record<McpProvider, McpTransport[]> = {
   cursor: ['stdio', 'http'],
   codex: ['stdio', 'http'],
   opencode: ['stdio', 'http'],
+  antigravity: ['stdio', 'http'],
 };
 
 /** Transports offered when configuring a global (provider-agnostic) MCP server. */
@@ -167,6 +163,7 @@ export const MCP_SUPPORTS_WORKING_DIRECTORY: Record<McpProvider, boolean> = {
   cursor: false,
   codex: true,
   opencode: false,
+  antigravity: false,
 };
 
 // ---------------------------
@@ -237,7 +234,28 @@ export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Record<LLMProvider, UserPrefer
   cursor: 'cursorPermissions',
   codex: 'codexPermissions',
   opencode: 'opencodePermissions',
+  antigravity: 'antigravityPermissions',
 };
+
+// ---------------------------
+
+//----------------- TEXT INPUT COMPOSITION ------------
+
+/**
+ * How long after an IME composition ends an Enter still belongs to it, in
+ * milliseconds.
+ *
+ * An Enter that confirms an IME candidate must not also submit.
+ * `event.isComposing` alone is not enough: Safari fires `compositionend`
+ * BEFORE the confirming Enter's `keydown`, so the flag is already `false` when
+ * the handler runs. Chrome and Firefox fire it after, which is why the naive
+ * guard looks correct on those two. That Safari sequence is synchronous
+ * (microseconds), while a person pressing Enter a second time takes at least
+ * 100ms and never lands inside this window. Used by the chat composer and by
+ * the deny-reason field of a permission prompt: compare it with the time since
+ * the field's last `compositionend`.
+ */
+export const SAFARI_IME_RACE_WINDOW_MS = 30;
 
 // ---------------------------
 
@@ -251,3 +269,23 @@ export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Record<LLMProvider, UserPrefer
  * the layer is all that Escape does.
  */
 export const ESCAPE_LAYER_SELECTOR = '[data-escape-layer], [aria-modal="true"], [role="menu"]';
+
+// ---------------------------
+
+//----------------- PLUGIN LOCALIZATION ------------
+
+/** Links installed manifest IDs to the settings resource shared by recommendation cards and tab labels. */
+export const PLUGIN_TRANSLATION_KEYS = {
+  'project-stats': 'starterPlugin',
+  'web-terminal': 'terminalPlugin',
+  'workspace-scheduled-prompts': 'scheduledPromptPlugin',
+  'prism': 'prismCloudCLI',
+  'session-manager': 'sessionManagerPlugin',
+  'token-cost-calculator': 'tokenCostCalculatorPlugin',
+  'task-queue': 'taskQueuePlugin',
+  'claude-github-issue': 'githubIssuesBoardPlugin',
+  'claude-usage': 'claudeUsagePlugin',
+  'codex-usage': 'codexUsagePlugin',
+  'glm-usage': 'glmUsagePlugin',
+  'agent-monitor': 'agentMonitorPlugin',
+} as const;

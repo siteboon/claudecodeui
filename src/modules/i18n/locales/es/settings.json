@@ -223,6 +223,13 @@
       }
     }
   },
+  "keepAwake": {
+    "title": "Mantener despierto el equipo de CloudCLI mientras trabajan los agentes",
+    "description": "Evita que el equipo en el que se ejecuta CloudCLI entre en suspensión por sí solo mientras un agente está trabajando, incluso mientras espera tu respuesta o la aprobación de una herramienta, para que las ejecuciones largas no se interrumpan. Cerrar la tapa de un portátil todavía puede suspenderlo.",
+    "unsupported": "No disponible en el equipo en el que se ejecuta CloudCLI. En Linux se necesita systemd (systemd-inhibit); WSL no es compatible.",
+    "loadFailed": "No se pudo cargar este ajuste.",
+    "saveFailed": "No se pudo guardar este ajuste. Inténtalo de nuevo."
+  },
   "appearanceSettings": {
     "darkMode": {
       "label": "Modo oscuro",
@@ -452,6 +459,9 @@
       },
       "opencode": {
         "description": "Asistente CLI OpenCode"
+      },
+      "antigravity": {
+        "description": "Asistente CLI Antigravity"
       }
     },
     "connectionStatus": "Estado de la conexión",
@@ -610,7 +620,8 @@
       "claude": "Los servidores del Model Context Protocol proporcionan herramientas y fuentes de datos adicionales a Claude",
       "cursor": "Los servidores del Model Context Protocol proporcionan herramientas y fuentes de datos adicionales a Cursor",
       "codex": "Los servidores del Model Context Protocol proporcionan herramientas y fuentes de datos adicionales a Codex",
-      "opencode": "Los servidores del Model Context Protocol proporcionan herramientas y fuentes de datos adicionales a OpenCode"
+      "opencode": "Los servidores del Model Context Protocol proporcionan herramientas y fuentes de datos adicionales a OpenCode",
+      "antigravity": "Los servidores del Model Context Protocol proporcionan herramientas y fuentes de datos adicionales a Antigravity"
     },
     "addButton": "Añadir servidor MCP",
     "empty": "No hay servidores MCP configurados",
@@ -899,9 +910,9 @@
     "menuLabel": "Añadir servidor MCP",
     "globalButtonLabel": "Añadir servidor MCP global",
     "providerButtonLabel": "Añadir servidor MCP de {{provider}}",
-    "globalAddDescription": "Añadir servidor MCP global escribe un servidor stdio o HTTP común en Claude, Cursor, Codex y OpenCode.",
+    "globalAddDescription": "Añadir servidor MCP global escribe un servidor stdio o HTTP común en Claude, Cursor, Codex, OpenCode y Antigravity.",
     "providerAddDescription": "{{button}} solo cambia {{provider}}.",
-    "globalModalDescription": "Añade este servidor MCP a todos los proveedores: Claude, Cursor, Codex y OpenCode. Solo se admiten los transportes stdio y HTTP, porque la misma configuración debe funcionar en todos los proveedores.",
+    "globalModalDescription": "Añade este servidor MCP a todos los proveedores: Claude, Cursor, Codex, OpenCode y Antigravity. Solo se admiten los transportes stdio y HTTP, porque la misma configuración debe funcionar en todos los proveedores.",
     "refreshingScopes": "Actualizando los ámbitos del proyecto...",
     "loadingServers": "Cargando servidores MCP...",
     "configCwd": "Directorio",

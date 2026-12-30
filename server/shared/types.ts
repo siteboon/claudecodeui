@@ -66,7 +66,7 @@ export type AuthenticatedWebSocketRequest = IncomingMessage & {
  * Use this as the source of truth whenever a function or payload needs to identify
  * a specific LLM integration.
  */
-export type LLMProvider = 'claude' | 'codex' | 'cursor' | 'opencode';
+export type LLMProvider = 'claude' | 'codex' | 'cursor' | 'opencode' | 'antigravity';
 
 /**
  * One selectable model row in a provider model catalog.
@@ -79,13 +79,101 @@ export type ProviderModelOption = {
   recordId?: number;
   /** True for user-created rows; false for immutable CloudCLI defaults. */
   isCustom?: boolean;
+  /**
+   * True for a row an adapter added because the provider's CLI reported it.
+   * The Providers service lets a custom model with the same id win over it, and
+   * leaves this out of merged catalogs.
+   */
+  fromCli?: boolean;
   effort?: {
     default?: string;
     values: {
       value: string;
       description?: string;
+      /** The CLI's own model id for this level, when it lists each level as a separate model (Antigravity). */
+      modelId?: string;
     }[];
   };
+};
+
+/**
+ * Where a provider CLI that runs on Amazon Bedrock sends its requests, as far
+ * as the CLI's own configuration says. A provider's auth adapter reads it, its
+ * models adapter hands it to the Bedrock models service, and the service fills
+ * a missing field the way the AWS SDK does: `AWS_PROFILE`, `AWS_REGION`, then
+ * the Region of the profile.
+ */
+export type BedrockTarget = {
+  /**
+   * `runtime` lists inference profiles, the ids Bedrock Runtime takes. `mantle`
+   * lists the models of the Mantle endpoint, which Codex's `amazon-bedrock`
+   * provider calls.
+   */
+  endpoint: 'runtime' | 'mantle';
+  /** AWS profile the CLI configuration names, when it names one. */
+  profile?: string;
+  /** AWS Region the CLI configuration names, when it names one. */
+  region?: string;
+  /**
+   * AWS variables the CLI takes from its own configuration over the server
+   * environment, such as the `env` block of Claude's `settings.json`: access
+   * keys, `AWS_PROFILE`, `AWS_REGION`, or `AWS_BEARER_TOKEN_BEDROCK`. The
+   * Bedrock models service applies them over its environment for one listing.
+   * They may hold secrets: nothing stores them, and no API response carries them.
+   */
+  environment?: Record<string, string>;
+  /**
+   * `bearer` when the CLI authenticates with the Bedrock API key in
+   * `AWS_BEARER_TOKEN_BEDROCK`, by its own precedence over the AWS profile.
+   * The list calls then send the key as a bearer token.
+   */
+  authentication?: 'bearer';
+};
+
+/**
+ * One active inference profile of a Region, as the Bedrock models service
+ * lists it for the Claude and Codex model adapters.
+ */
+export type BedrockInferenceProfile = {
+  /** The id a Bedrock Runtime request names as its model, such as `us.anthropic.claude-fable-5-2`. */
+  id: string;
+  /** AWS's own sentence on the Regions the profile routes to. */
+  description: string;
+  /** The foundation model the profile routes to, such as `anthropic.claude-fable-5-2`. */
+  modelId: string;
+  /** ISO 8601 time AWS created the profile. */
+  createdAt: string;
+};
+
+/**
+ * One foundation model of a vendor in a Region, as the Bedrock models service
+ * lists it for the Claude model adapter.
+ */
+export type BedrockFoundationModel = {
+  id: string;
+  /** AWS's display name, such as `Claude Fable 5.2`. */
+  name: string;
+  /** True once AWS has announced the model's end of life. It still answers until then. */
+  legacy: boolean;
+};
+
+/**
+ * State of a model catalog that an adapter builds from Amazon Bedrock. Present
+ * on a catalog only while the provider's CLI runs on Bedrock. The model library
+ * shows it next to its Refresh button.
+ */
+export type ProviderModelsBedrockSource = {
+  /** AWS Region whose models were listed. */
+  region: string;
+  /** ISO 8601 time of the last listing that succeeded; null before the first. */
+  refreshedAt: string | null;
+  /**
+   * Why the last attempt failed: Bedrock could not be asked, or the catalog
+   * could not be stored. It describes the listing attempt alone. Which options
+   * a merged catalog shows depends on the adapter's fallback and on "use only
+   * my models" as well.
+   */
+  error?: string;
 };
 
 /**
@@ -94,6 +182,15 @@ export type ProviderModelOption = {
 export type ProviderModelsDefinition = {
   OPTIONS: ProviderModelOption[];
   DEFAULT: string;
+  /**
+   * Set by the Claude and Codex adapters while their CLI runs on Amazon
+   * Bedrock. It describes the last Bedrock listing: its Region, its time, and
+   * why it failed. It says nothing about which options `OPTIONS` holds: a
+   * failed listing leaves the adapter's fallback there, and "use only my
+   * models" leaves the custom rows alone. The Providers service passes it
+   * through to merged catalogs. Absent everywhere else.
+   */
+  BEDROCK?: ProviderModelsBedrockSource;
   /**
    * Reasoning-effort levels a custom entry of this catalog may declare, weakest
    * first; empty for providers without effort support. The Providers service
@@ -244,6 +341,7 @@ export type MessageKind =
  */
 export type GatewayEventKind =
   | 'chat_subscribed'
+  | 'chat_send_received'
   | 'session_upserted'
   | 'loading_progress'
   | 'protocol_error'
@@ -507,6 +605,20 @@ export type NormalizedMessage = {
    * has to survive a reload — never a value this app synthesized.
    */
   transcriptAnchorId?: string;
+  /**
+   * On a finished assistant `text`: this is the whole of what the preceding
+   * `stream_delta` events showed as it was written, so it takes their place
+   * instead of following them. Set by a runtime that sends a message both
+   * ways (today: Claude and Antigravity); a provider that only streams never sets it.
+   */
+  replacesStreamedText?: boolean;
+  /**
+   * On a `stream_delta`: a message starts with this text, so what is still held
+   * of streamed text before it is void. That is an attempt the provider broke
+   * off and began again, or, for a client that was disconnected, a reply whose
+   * end it missed. Set by the runtimes that set `replacesStreamedText`.
+   */
+  startsStreamedText?: boolean;
   sessionId: string;
   timestamp: string;
   provider: LLMProvider;

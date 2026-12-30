@@ -223,6 +223,7 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
         operationLoading={operationLoading}
         isUploading={upload.uploadProgress?.status === 'uploading'}
         uploadProgress={upload.uploadProgress?.progress ?? null}
+        maxUploadSizeLabel={upload.maxUploadSizeLabel}
       />
 
       <FileTreeUploadProgress upload={upload.uploadProgress} />
@@ -251,11 +252,7 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
                 if (e.key === 'Enter') operations.handleConfirmCreate();
                 if (e.key === 'Escape') operations.handleCancelCreate();
               }}
-              onBlur={() => {
-                setTimeout(() => {
-                  if (operations.isCreating) operations.handleConfirmCreate();
-                }, 100);
-              }}
+              onBlur={operations.handleCreateInputBlur}
               className="h-6 flex-1 text-sm"
               disabled={operationLoading}
             />
@@ -288,6 +285,7 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
           renameValue={operations.renameValue}
           setRenameValue={operations.setRenameValue}
           handleConfirmRename={operations.handleConfirmRename}
+          handleRenameInputBlur={operations.handleRenameInputBlur}
           handleCancelRename={operations.handleCancelRename}
           renameInputRef={renameInputRef}
           operationLoading={operationLoading}

@@ -11,6 +11,7 @@ import type {
   ProviderSkillListOptions,
   ProviderAuthStatus,
   ProviderCurrentActiveModel,
+  ProviderModelOption,
   ProviderModelsDefinition,
   ProviderMcpServer,
   ProviderSkillCreateInput,
@@ -125,7 +126,12 @@ export interface IProviderFork {
     projectPath: string;
     upToAnchorId?: string;
     title?: string;
-  }): Promise<{ providerSessionId: string; jsonlPath: string }>;
+  }): Promise<{
+    providerSessionId: string;
+    jsonlPath: string;
+    /** Deletes the fork's own files. Called when the app could not record the fork. */
+    dispose?: () => Promise<void>;
+  }>;
 }
 
 // ---------------------------
@@ -142,6 +148,28 @@ export interface IProviderModels {
    * Returns the curated predefined catalog owned by this provider adapter.
    */
   getSupportedModels(): Promise<ProviderModelsDefinition>;
+
+  /**
+   * Rebuilds a catalog that the adapter lists from outside the source tree,
+   * and returns it. Claude, Codex, OpenCode and Antigravity implement it: they
+   * list the models their CLI reports, or for Claude and Codex Amazon Bedrock's
+   * while the CLI runs on it. The Providers service falls back to
+   * `getSupportedModels()` for the rest.
+   */
+  refreshSupportedModels?(): Promise<ProviderModelsDefinition>;
+
+  /**
+   * Reads the provider's own model restrictions and returns a filter that
+   * leaves out the models they do not allow.
+   *
+   * `getSupportedModels()` already has them left out. The Providers service
+   * applies the filter to the user's custom models, so one that names a
+   * restricted model is not offered either. A model the adapter cannot place
+   * must be kept. The filter itself is synchronous, so the service can read
+   * rows, filter them and write in one step that no other request interrupts.
+   * Only adapters whose CLI enforces such restrictions implement it: Claude.
+   */
+  readModelFilter?(): Promise<(options: ProviderModelOption[]) => ProviderModelOption[]>;
 
   /**
    * Reads the model the provider itself believes one session is running with.

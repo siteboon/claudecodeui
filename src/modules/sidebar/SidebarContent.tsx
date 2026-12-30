@@ -1,5 +1,5 @@
-import { type ReactNode } from 'react';
-import { Activity, Archive, Folder, MessageSquare, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { type ReactNode, useId, useState } from 'react';
+import { Activity, Archive, ChevronDown, ChevronRight, Folder, MessageSquare, RotateCcw, Search, Trash2 } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { LLMProviderLogo, ScrollArea } from '@/shared/ui';
@@ -8,6 +8,7 @@ import { formatCompactAge, getAllSessions } from '@/modules/sidebar/utils/sideba
 import SidebarFooter from '@/modules/sidebar/SidebarFooter';
 import SidebarHeader from '@/modules/sidebar/SidebarHeader';
 import SidebarProjectList from '@/modules/sidebar/SidebarProjectList';
+import SidebarNewConversation from '@/modules/sidebar/SidebarNewConversation';
 import SidebarRecentConversations from '@/modules/sidebar/SidebarRecentConversations';
 import SidebarPinnedSessions from '@/modules/sidebar/SidebarPinnedSessions';
 import SessionPinButton from '@/modules/sidebar/SessionPinButton';
@@ -88,6 +89,8 @@ type SidebarContentProps = {
   isMobile: boolean;
   isLoading: boolean;
   projects: Project[];
+  /** The same projects in the order the Projects tab lists them: starred first, then the chosen sort. */
+  sortedProjects: Project[];
   runningSessionsCount: number;
   archivedProjects: ArchivedProjectListItem[];
   archivedSessions: ArchivedSessionListItem[];
@@ -99,6 +102,8 @@ type SidebarContentProps = {
   isRecentConversationsLoading: boolean;
   isLoadingMoreRecentConversations: boolean;
   recentConversationsError: boolean;
+  /** The recent conversations have been answered at least once, with a list or an error. */
+  hasRecentConversationsSettled: boolean;
   searchFilter: string;
   onSearchFilterChange: (value: string) => void;
   onClearSearchFilter: () => void;
@@ -137,6 +142,7 @@ export default function SidebarContent({
   isMobile,
   isLoading,
   projects,
+  sortedProjects,
   runningSessionsCount,
   archivedProjects,
   archivedSessions,
@@ -148,6 +154,7 @@ export default function SidebarContent({
   isRecentConversationsLoading,
   isLoadingMoreRecentConversations,
   recentConversationsError,
+  hasRecentConversationsSettled,
   searchFilter,
   onSearchFilterChange,
   onClearSearchFilter,
@@ -177,6 +184,9 @@ export default function SidebarContent({
   projectListProps,
   t,
 }: SidebarContentProps) {
+  // Keep each project's disclosure choice while the archive is filtered or reloaded.
+  const [collapsedArchiveProjects, setCollapsedArchiveProjects] = useState(() => new Set<string>());
+  const archiveId = useId();
   const showConversationSearch = searchMode === 'conversations' && searchFilter.trim().length >= 2;
   const showPinsAboveLists = (searchMode === 'projects' || searchMode === 'conversations') && !searchFilter.trim();
   const hasSearchResults = Boolean(
@@ -186,6 +196,40 @@ export default function SidebarContent({
   const groupedArchivedSessions = groupArchivedSessionsByProject(archivedSessions);
   const visibleArchivedItemsCount = archivedProjects.length + archivedSessions.length;
   const isRenamingOnMobile = isMobile && projectListProps.activeRename !== null;
+
+  const archiveSessionsId = (projectKey: string) => `${archiveId}-${encodeURIComponent(projectKey)}`;
+
+  const renderArchiveProjectToggle = (projectKey: string, projectName: string) => {
+    const isExpanded = !collapsedArchiveProjects.has(projectKey);
+    const label = isExpanded
+      ? t('archived.collapseProject', { project: projectName })
+      : t('archived.expandProject', { project: projectName });
+    const Chevron = isExpanded ? ChevronDown : ChevronRight;
+
+    return (
+      <button
+        type="button"
+        className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-expanded={isExpanded}
+        aria-controls={archiveSessionsId(projectKey)}
+        aria-label={label}
+        title={label}
+        onClick={() => {
+          setCollapsedArchiveProjects((previous) => {
+            const next = new Set(previous);
+            if (next.has(projectKey)) {
+              next.delete(projectKey);
+            } else {
+              next.add(projectKey);
+            }
+            return next;
+          });
+        }}
+      >
+        <Chevron className="size-4" aria-hidden />
+      </button>
+    );
+  };
 
   return (
     <div
@@ -213,6 +257,17 @@ export default function SidebarContent({
       />
 
       <ScrollArea className="flex-1 overflow-y-auto overscroll-contain md:px-1.5 md:py-2">
+        {searchMode === 'conversations' && !searchFilter.trim() && (
+          <SidebarNewConversation
+            projects={sortedProjects}
+            selectedProject={projectListProps.selectedProject}
+            recentConversations={recentConversations}
+            hasLoadedRecentConversations={hasRecentConversationsSettled}
+            onNewSession={projectListProps.onNewSession}
+            onShowAllProjects={() => onSearchModeChange('projects')}
+            t={t}
+          />
+        )}
         {(showPinsAboveLists || showConversationSearch) && (
           <SidebarPinnedSessions
             showSessions={showPinsAboveLists && searchMode === 'conversations'}
@@ -560,9 +615,14 @@ export default function SidebarContent({
                         <RotateCcw className="h-3 w-3" />
                         {t('archived.restoreAction', 'Restore')}
                       </button>
+                      {projectSessions.length > 0 && renderArchiveProjectToggle(project.projectId, project.displayName)}
                     </div>
                     {projectSessions.length > 0 && (
-                      <div className="border-t border-border/45 bg-muted/[0.08]">
+                      <div
+                        id={archiveSessionsId(project.projectId)}
+                        hidden={collapsedArchiveProjects.has(project.projectId)}
+                        className="border-t border-border/45 bg-muted/[0.08]"
+                      >
                         {projectSessions.map((session) => (
                           <button
                             key={String(session.id)}
@@ -651,8 +711,13 @@ export default function SidebarContent({
                         </p>
                       )}
                     </div>
+                    {renderArchiveProjectToggle(group.key, group.projectDisplayName)}
                   </div>
-                  <div className="border-t border-border/45 bg-muted/[0.08]">
+                  <div
+                    id={archiveSessionsId(group.key)}
+                    hidden={collapsedArchiveProjects.has(group.key)}
+                    className="border-t border-border/45 bg-muted/[0.08]"
+                  >
                     {group.sessions.map((session) => (
                       <div
                         key={session.sessionId}

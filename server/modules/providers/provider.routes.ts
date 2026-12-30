@@ -340,6 +340,7 @@ const parseProvider = (value: unknown): LLMProvider => {
     || normalized === 'codex'
     || normalized === 'cursor'
     || normalized === 'opencode'
+    || normalized === 'antigravity'
   ) {
     return normalized;
   }
@@ -619,8 +620,12 @@ const parseCustomProviderModelPayload = (payload: unknown): CustomProviderModelI
       statusCode: 400,
     });
   }
-  if (id.length > 200 || /\s/.test(id)) {
-    throw new AppError('id must be 200 characters or fewer and cannot contain whitespace.', {
+  // The id is the exact name the provider or the gateway behind it accepts,
+  // and some gateways name models with spaces ("Claude Sonnet 5.5"). Every
+  // runtime hands it over as one value, so a space is safe. Line breaks, tabs
+  // and other whitespace never belong to a model name and stay refused.
+  if (id.length > 200 || /[^\S ]/.test(id)) {
+    throw new AppError('id must be 200 characters or fewer and cannot contain line breaks or tabs.', {
       code: 'INVALID_MODEL_ID',
       statusCode: 400,
     });
@@ -677,6 +682,16 @@ router.get(
   asyncHandler(async (req: Request, res: Response) => {
     const provider = parseProvider(req.params.provider);
     const models = await providerModelsService.getProviderModels(provider);
+    res.json(createApiSuccessResponse({ provider, models }));
+  }),
+);
+
+/** Lists the provider's models again where they come from its CLI or Amazon Bedrock, and returns the catalog. */
+router.post(
+  '/:provider/models/refresh',
+  asyncHandler(async (req: Request, res: Response) => {
+    const provider = parseProvider(req.params.provider);
+    const models = await providerModelsService.refreshProviderModels(provider);
     res.json(createApiSuccessResponse({ provider, models }));
   }),
 );

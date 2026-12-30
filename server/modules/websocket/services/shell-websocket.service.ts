@@ -5,7 +5,7 @@ import path from 'node:path';
 import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
-import { resolveCodexCommandLine } from '@/modules/providers/index.js';
+import { resolveAntigravityExecutable, resolveCodexCommandLine } from '@/modules/providers/index.js';
 import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
 
 type ShellIncomingMessage = {
@@ -31,6 +31,10 @@ type PtySessionEntry = {
   ws: WebSocket | null;
   buffer: string[];
   timeoutId: NodeJS.Timeout | null;
+  // When the pty last showed signs of life (ms since the epoch): its latest
+  // output, or the moment its client detached if that came later. A detached
+  // pty is only ended once it has been quiet for the whole timeout.
+  lastActivityAt: number;
   projectPath: string;
   sessionId: string | null;
   // The app theme a Claude CLI in this pty was launched for; null for any other
@@ -40,6 +44,7 @@ type PtySessionEntry = {
 };
 
 const ptySessionsMap = new Map<string, PtySessionEntry>();
+// How long a detached pty may go without output before it is ended.
 const PTY_SESSION_TIMEOUT = 30 * 60 * 1000;
 const SHELL_URL_PARSE_BUFFER_LIMIT = 32768;
 const TRAILING_URL_PUNCTUATION_REGEX = /[)\]}>.,;:!?]+$/;
@@ -206,6 +211,13 @@ type ShellLaunch = {
   claudeFollowsAppTheme: boolean;
 };
 
+/** A program found by path, with its arguments, as the shell reads it. */
+function quoteCommandLine(commandLine: string[]): string {
+  const quoted = commandLine.map(quoteShellArgument).join(' ');
+  // PowerShell runs a quoted program only through the call operator.
+  return os.platform() === 'win32' ? `& ${quoted}` : quoted;
+}
+
 /**
  * Resolves provider command line for plain shell and agent-backed shell modes.
  */
@@ -241,11 +253,7 @@ function buildShellCommand(
     // node_modules/.bin first on the PATH this shell inherits, where a bare
     // `codex` is the bundled CLI even when the user's own is newer.
     const commandLine = (dependencies.resolveCodexCommandLine ?? resolveCodexCommandLine)();
-    let codex = commandLine ? commandLine.map(quoteShellArgument).join(' ') : 'codex';
-    if (os.platform() === 'win32' && commandLine) {
-      // PowerShell runs a quoted program only through the call operator.
-      codex = `& ${codex}`;
-    }
+    const codex = commandLine ? quoteCommandLine(commandLine) : 'codex';
     if (resumeSessionId) {
       if (os.platform() === 'win32') {
         return otherProgram(`${codex} resume "${resumeSessionId}"; if ($LASTEXITCODE -ne 0) { ${codex} }`);
@@ -260,6 +268,14 @@ function buildShellCommand(
       return otherProgram(`opencode --session "${resumeSessionId}"`);
     }
     return otherProgram(initialCommand || 'opencode');
+  }
+
+  if (provider === 'antigravity') {
+    const agy = quoteCommandLine([resolveAntigravityExecutable()]);
+    if (resumeSessionId) {
+      return otherProgram(`${agy} --conversation "${resumeSessionId}"`);
+    }
+    return otherProgram(initialCommand || agy);
   }
 
   // Launching with the flag is what unlocks "bypass permissions" in the CLI's
@@ -536,6 +552,44 @@ function prioritizeUserNpmGlobalBin(env: NodeJS.ProcessEnv): { key: string; valu
 }
 
 /**
+ * Arms the timer that ends a detached pty once it has been quiet for
+ * PTY_SESSION_TIMEOUT. Output does not touch the timer: it only moves
+ * `lastActivityAt`, and the timer re-arms itself for the time still left when
+ * it finds the pty was active in the meantime. That keeps the per-chunk cost of
+ * a busy pty at a single timestamp write.
+ */
+function scheduleDetachedPtyCleanup(
+  ptySessionKey: string,
+  session: PtySessionEntry,
+  delayMs: number
+): void {
+  session.timeoutId = setTimeout(() => {
+    // A reconnect may win just as this timer becomes runnable. Re-check the
+    // active socket so a queued cleanup can never kill a reattached PTY.
+    if (ptySessionsMap.get(ptySessionKey) !== session || session.ws !== null) {
+      return;
+    }
+
+    // Capped at the full timeout so a clock that jumped backwards cannot keep
+    // the pty alive for longer than one extra timeout.
+    const remainingMs = Math.min(
+      PTY_SESSION_TIMEOUT - (Date.now() - session.lastActivityAt),
+      PTY_SESSION_TIMEOUT
+    );
+    if (remainingMs > 0) {
+      scheduleDetachedPtyCleanup(ptySessionKey, session, remainingMs);
+      return;
+    }
+
+    console.log(
+      `[INFO] Ending detached shell session after ${PTY_SESSION_TIMEOUT / 60000} minutes without a client or output: project=${session.projectPath} session=${session.sessionId ?? 'default'}`
+    );
+    session.pty.kill();
+    ptySessionsMap.delete(ptySessionKey);
+  }, delayMs);
+}
+
+/**
  * Used by this module's websocket gateway to connect the standalone Shell UI
  * to a retained PTY while keeping process lifecycle ownership on the server.
  */
@@ -682,6 +736,7 @@ export function handleShellConnection(
           ws,
           buffer: [],
           timeoutId: null,
+          lastActivityAt: Date.now(),
           projectPath,
           sessionId,
           claudeColorScheme,
@@ -696,6 +751,10 @@ export function handleShellConnection(
           if (!session) {
             return;
           }
+
+          // Output counts as activity, so a detached pty that is still working
+          // is not ended; see scheduleDetachedPtyCleanup.
+          session.lastActivityAt = Date.now();
 
           if (session.buffer.length < 5000) {
             session.buffer.push(chunk);
@@ -801,6 +860,8 @@ export function handleShellConnection(
                 ? 'Codex'
                 : provider === 'opencode'
                     ? 'OpenCode'
+                    : provider === 'antigravity'
+                      ? 'Antigravity'
                   : 'Claude';
           welcomeMsg = hasSession && resumeSessionId
             ? `\x1b[36mResuming ${providerName} session ${resumeSessionId} in: ${projectPath}\x1b[0m\r\n`
@@ -863,16 +924,11 @@ export function handleShellConnection(
     if (session.timeoutId) {
       clearTimeout(session.timeoutId);
     }
-    session.timeoutId = setTimeout(() => {
-      // A reconnect may win just as this timer becomes runnable. Re-check the
-      // active socket so a queued cleanup can never kill a reattached PTY.
-      if (ptySessionsMap.get(ptySessionKey as string) !== session || session.ws !== null) {
-        return;
-      }
 
-      session.pty.kill();
-      ptySessionsMap.delete(ptySessionKey as string);
-    }, PTY_SESSION_TIMEOUT);
+    // The quiet period starts at the detach: output from before it does not
+    // shorten the time a client has to come back.
+    session.lastActivityAt = Date.now();
+    scheduleDetachedPtyCleanup(ptySessionKey, session, PTY_SESSION_TIMEOUT);
   });
 
   ws.on('error', (error) => {

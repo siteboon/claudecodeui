@@ -13,11 +13,13 @@ type ChangesViewProps = {
   projectPath: string;
   gitStatus: GitStatusResponse | null;
   gitDiff: GitDiffMap;
+  gitDiffErrors: Record<string, string>;
   isLoading: boolean;
   wrapText: boolean;
   isCreatingInitialCommit: boolean;
   onWrapTextChange: (wrapText: boolean) => void;
   onCreateInitialCommit: () => Promise<boolean>;
+  onLoadFileDiff: (filePath: string) => Promise<void>;
   onOpenFile: (filePath: string) => Promise<void>;
   onDiscardFile: (filePath: string) => Promise<void>;
   onDeleteFile: (filePath: string) => Promise<void>;
@@ -34,11 +36,13 @@ export default function ChangesView({
   projectPath,
   gitStatus,
   gitDiff,
+  gitDiffErrors,
   isLoading,
   wrapText,
   isCreatingInitialCommit,
   onWrapTextChange,
   onCreateInitialCommit,
+  onLoadFileDiff,
   onOpenFile,
   onDiscardFile,
   onDeleteFile,
@@ -96,17 +100,27 @@ export default function ChangesView({
     };
   }, [onExpandedFilesChange]);
 
-  const toggleFileExpanded = useCallback((filePath: string) => {
-    setExpandedFiles((previous) => {
-      const next = new Set(previous);
-      if (next.has(filePath)) {
-        next.delete(filePath);
-      } else {
-        next.add(filePath);
+  const toggleFileExpanded = useCallback(
+    (filePath: string) => {
+      const isExpanding = !expandedFiles.has(filePath);
+      setExpandedFiles((previous) => {
+        const next = new Set(previous);
+        if (next.has(filePath)) {
+          next.delete(filePath);
+        } else {
+          next.add(filePath);
+        }
+        return next;
+      });
+
+      // Always re-requested on open: a diff kept from an earlier open may
+      // predate the file's latest edit.
+      if (isExpanding) {
+        void onLoadFileDiff(filePath);
       }
-      return next;
-    });
-  }, []);
+    },
+    [expandedFiles, onLoadFileDiff],
+  );
 
   // Staging is real: every toggle runs git add / git reset through the API.
   // The set is flipped optimistically; the queued API call keeps the git
@@ -240,6 +254,7 @@ export default function ChangesView({
               <FileChangeList
                 gitStatus={gitStatus}
                 gitDiff={gitDiff}
+                gitDiffErrors={gitDiffErrors}
                 expandedFiles={expandedFiles}
                 selectedFiles={selectedFiles}
                 isMobile={isMobile}
@@ -277,6 +292,7 @@ export default function ChangesView({
               <FileChangeList
                 gitStatus={gitStatus}
                 gitDiff={gitDiff}
+                gitDiffErrors={gitDiffErrors}
                 expandedFiles={expandedFiles}
                 selectedFiles={selectedFiles}
                 isMobile={isMobile}

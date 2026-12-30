@@ -39,7 +39,23 @@ const validSubscriptionCredentials = (email?: string) => ({
   ...(email ? { email } : {}),
 });
 
-const ENV_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'] as const;
+// The Bedrock and AWS variables are cleared per test as well. A shell that runs
+// Claude Code on Bedrock exports them. They outrank every other credential.
+const ENV_KEYS = [
+  'CLAUDE_CODE_OAUTH_TOKEN',
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'AWS_PROFILE',
+  'AWS_REGION',
+  'AWS_DEFAULT_REGION',
+  'AWS_BEARER_TOKEN_BEDROCK',
+  'AWS_ACCESS_KEY_ID',
+  'AWS_SECRET_ACCESS_KEY',
+  'AWS_SESSION_TOKEN',
+  'AWS_CONFIG_FILE',
+  'AWS_SHARED_CREDENTIALS_FILE',
+] as const;
 
 const withEnv = async (
   overrides: Partial<Record<(typeof ENV_KEYS)[number], string>>,
@@ -68,17 +84,27 @@ const withEnv = async (
   }
 };
 
+/**
+ * Points the home directory at a temp directory: `HOME` on POSIX and
+ * `USERPROFILE` on Windows, which `os.homedir()` reads. `CLAUDE_CONFIG_DIR`
+ * is cleared, and a test that needs it sets it.
+ */
 const withTempHome = async (fn: (homeDir: string) => Promise<void>) => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'claude-auth-test-'));
-  const originalHome = process.env.HOME;
+  const homeKeys = ['HOME', 'USERPROFILE', 'CLAUDE_CONFIG_DIR'] as const;
+  const original = Object.fromEntries(homeKeys.map((key) => [key, process.env[key]]));
   process.env.HOME = homeDir;
+  process.env.USERPROFILE = homeDir;
+  delete process.env.CLAUDE_CONFIG_DIR;
   try {
     await fn(homeDir);
   } finally {
-    if (originalHome === undefined) {
-      delete process.env.HOME;
-    } else {
-      process.env.HOME = originalHome;
+    for (const key of homeKeys) {
+      if (original[key] === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = original[key];
+      }
     }
     await rm(homeDir, { recursive: true, force: true });
   }
@@ -330,6 +356,84 @@ test('checkCredentials: a valid subscription login with no API key reports crede
   });
 });
 
+// With CLAUDE_CODE_USE_BEDROCK on, Claude Code authenticates with AWS and reads
+// no Anthropic credential. A Bedrock host has no `claude /login` session. The
+// status reports connected.
+
+test('checkCredentials: CLAUDE_CODE_USE_BEDROCK in settings.json env with AWS_PROFILE is authenticated via bedrock and names the profile', async () => {
+  await withTempHome(async (homeDir) => {
+    await writeSettingsFile(homeDir, { CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'example-profile' });
+
+    await withEnv({}, async () => {
+      const status = await checkCredentials(new ClaudeProviderAuth());
+      assert.equal(status.authenticated, true);
+      assert.equal(status.method, 'bedrock');
+      assert.equal(status.email, 'Amazon Bedrock, AWS profile example-profile');
+      assert.equal(status.error, undefined);
+    });
+  });
+});
+
+test('checkCredentials: CLAUDE_CODE_USE_BEDROCK in the process env with no named AWS credential reports plain Amazon Bedrock', async () => {
+  await withTempHome(async () => {
+    await withEnv({ CLAUDE_CODE_USE_BEDROCK: 'true' }, async () => {
+      const status = await checkCredentials(new ClaudeProviderAuth());
+      assert.equal(status.authenticated, true);
+      assert.equal(status.method, 'bedrock');
+      assert.equal(status.email, 'Amazon Bedrock');
+    });
+  });
+});
+
+test('checkCredentials: AWS_BEARER_TOKEN_BEDROCK is named ahead of AWS_PROFILE', async () => {
+  await withTempHome(async () => {
+    await withEnv(
+      { CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'example-profile', AWS_BEARER_TOKEN_BEDROCK: 'test-bedrock-key' },
+      async () => {
+        const status = await checkCredentials(new ClaudeProviderAuth());
+        assert.equal(status.method, 'bedrock');
+        assert.equal(status.email, 'Amazon Bedrock, API key');
+      },
+    );
+  });
+});
+
+test('checkCredentials: Bedrock outranks ANTHROPIC_API_KEY and reports no subscription override', async () => {
+  await withTempHome(async (homeDir) => {
+    await writeCredentialsFile(homeDir, validSubscriptionCredentials('someone@example.com'));
+
+    await withEnv({ CLAUDE_CODE_USE_BEDROCK: '1', ANTHROPIC_API_KEY: 'test-api-key' }, async () => {
+      const status = await checkCredentials(new ClaudeProviderAuth());
+      assert.equal(status.authenticated, true);
+      assert.equal(status.method, 'bedrock');
+      assert.equal(status.subscriptionOverride, undefined);
+    });
+  });
+});
+
+test('checkCredentials: a falsy CLAUDE_CODE_USE_BEDROCK leaves the Anthropic credential checks in charge', async () => {
+  await withTempHome(async () => {
+    await withEnv({ CLAUDE_CODE_USE_BEDROCK: '0', AWS_PROFILE: 'example-profile' }, async () => {
+      const status = await checkCredentials(new ClaudeProviderAuth());
+      assert.equal(status.authenticated, false);
+      assert.equal(status.method, null);
+    });
+  });
+});
+
+test('checkCredentials: CLAUDE_CODE_USE_BEDROCK in settings.json env overrides the process env', async () => {
+  await withTempHome(async (homeDir) => {
+    // The CLI assigns the settings.json env block over the env it inherits.
+    await writeSettingsFile(homeDir, { CLAUDE_CODE_USE_BEDROCK: '0' });
+
+    await withEnv({ CLAUDE_CODE_USE_BEDROCK: '1' }, async () => {
+      const status = await checkCredentials(new ClaudeProviderAuth());
+      assert.equal(status.authenticated, false);
+      assert.equal(status.method, null);
+    });
+  });
+});
+
 test('getStatus: passes the subscription override through to the wire shape, and omits the key when there is none', async () => {
   await withTempHome(async (homeDir) => {
     await writeCredentialsFile(homeDir, validSubscriptionCredentials('someone@example.com'));
@@ -353,6 +457,102 @@ test('getStatus: passes the subscription override through to the wire shape, and
       assert.equal(status.method, 'credentials_file');
       // Omitted, not null: existing JSON consumers see exactly the old payload.
       assert.equal('subscriptionOverride' in status, false);
+    });
+  });
+});
+
+// The models adapter lists Amazon Bedrock's models for the profile and Region
+// the CLI itself uses.
+test('readBedrockTarget: names the profile and Region of the settings.json env block, which outranks the process env', async () => {
+  await withTempHome(async (homeDir) => {
+    await writeSettingsFile(homeDir, {
+      CLAUDE_CODE_USE_BEDROCK: '1',
+      AWS_PROFILE: 'example-profile',
+      AWS_REGION: 'us-east-1',
+    });
+
+    await withEnv({ AWS_PROFILE: 'other-profile', AWS_REGION: 'us-west-2' }, async () => {
+      assert.deepEqual(await new ClaudeProviderAuth().readBedrockTarget(), {
+        endpoint: 'runtime',
+        profile: 'example-profile',
+        region: 'us-east-1',
+        environment: { AWS_PROFILE: 'example-profile', AWS_REGION: 'us-east-1' },
+      });
+    });
+  });
+});
+
+test('readBedrockTarget: hands on the AWS keys of the settings.json env block, which the setup wizard can save there', async () => {
+  await withTempHome(async (homeDir) => {
+    await writeSettingsFile(homeDir, {
+      CLAUDE_CODE_USE_BEDROCK: '1',
+      AWS_ACCESS_KEY_ID: 'AKIDEXAMPLE',
+      AWS_SECRET_ACCESS_KEY: 'example-secret',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'us.anthropic.claude-opus-5-5',
+    });
+
+    await withEnv({}, async () => {
+      assert.deepEqual(await new ClaudeProviderAuth().readBedrockTarget(), {
+        endpoint: 'runtime',
+        environment: { AWS_ACCESS_KEY_ID: 'AKIDEXAMPLE', AWS_SECRET_ACCESS_KEY: 'example-secret' },
+      });
+    });
+  });
+});
+
+test('readBedrockTarget: a Bedrock API key in the settings.json env block or the process env selects bearer authentication', async () => {
+  await withTempHome(async (homeDir) => {
+    await writeSettingsFile(homeDir, { CLAUDE_CODE_USE_BEDROCK: '1', AWS_BEARER_TOKEN_BEDROCK: 'example-api-key' });
+    await withEnv({}, async () => {
+      assert.deepEqual(await new ClaudeProviderAuth().readBedrockTarget(), {
+        endpoint: 'runtime',
+        environment: { AWS_BEARER_TOKEN_BEDROCK: 'example-api-key' },
+        authentication: 'bearer',
+      });
+    });
+
+    await writeSettingsFile(homeDir, { CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'example-profile' });
+    await withEnv({ AWS_BEARER_TOKEN_BEDROCK: 'example-api-key' }, async () => {
+      const target = await new ClaudeProviderAuth().readBedrockTarget();
+      assert.equal(target?.authentication, 'bearer');
+      assert.equal(target?.profile, 'example-profile');
+    });
+  });
+});
+
+test('readBedrockTarget: reads settings.json from CLAUDE_CONFIG_DIR when it is set, as the CLI does', async () => {
+  await withTempHome(async (homeDir) => {
+    const configDir = path.join(homeDir, 'claude-config');
+    await mkdir(configDir, { recursive: true });
+    await writeFile(
+      path.join(configDir, 'settings.json'),
+      JSON.stringify({ env: { CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'config-dir-profile' } }),
+    );
+
+    await withEnv({}, async () => {
+      assert.equal(await new ClaudeProviderAuth().readBedrockTarget(), null);
+      process.env.CLAUDE_CONFIG_DIR = configDir;
+      assert.equal((await new ClaudeProviderAuth().readBedrockTarget())?.profile, 'config-dir-profile');
+    });
+  });
+});
+
+test('readBedrockTarget: falls back to AWS_DEFAULT_REGION, and leaves out what nothing names', async () => {
+  await withTempHome(async () => {
+    await withEnv({ CLAUDE_CODE_USE_BEDROCK: 'true', AWS_DEFAULT_REGION: 'eu-west-1' }, async () => {
+      assert.deepEqual(await new ClaudeProviderAuth().readBedrockTarget(), { endpoint: 'runtime', region: 'eu-west-1' });
+    });
+
+    await withEnv({ CLAUDE_CODE_USE_BEDROCK: 'true' }, async () => {
+      assert.deepEqual(await new ClaudeProviderAuth().readBedrockTarget(), { endpoint: 'runtime' });
+    });
+  });
+});
+
+test('readBedrockTarget: is null while the CLI is not switched to Bedrock', async () => {
+  await withTempHome(async () => {
+    await withEnv({ AWS_PROFILE: 'example-profile', AWS_REGION: 'us-east-1' }, async () => {
+      assert.equal(await new ClaudeProviderAuth().readBedrockTarget(), null);
     });
   });
 });

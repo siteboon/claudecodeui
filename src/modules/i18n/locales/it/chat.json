@@ -17,7 +17,8 @@
     "tool": "Strumento",
     "claude": "Claude",
     "cursor": "Cursor",
-    "codex": "Codex"
+    "codex": "Codex",
+    "antigravity": "Antigravity"
   },
   "tools": {
     "settings": "Impostazioni strumento",
@@ -143,7 +144,8 @@
     "queue": {
       "append": "Aggiungi al messaggio in coda",
       "notCombinable": "Impossibile mettere in coda il messaggio: un comando con / viene eseguito da solo, quindi non può essere unito al messaggio in coda. Invialo dopo che il messaggio in coda è stato inviato."
-    }
+    },
+    "routeSessionUnresolved": "Questa conversazione è ancora in caricamento. Attendi un momento o riaprila dalla barra laterale, poi invia di nuovo."
   },
   "providerSelection": {
     "title": "Scegli il tuo assistente AI",
@@ -159,6 +161,7 @@
       "claude": "Pronto a usare Claude con {{model}}. Inizia a digitare il tuo messaggio qui sotto.",
       "cursor": "Pronto a usare Cursor con {{model}}. Inizia a digitare il tuo messaggio qui sotto.",
       "codex": "Pronto a usare Codex con {{model}}. Inizia a digitare il tuo messaggio qui sotto.",
+      "antigravity": "Pronto a usare Antigravity con {{model}}. Inizia a digitare il tuo messaggio qui sotto.",
       "default": "Seleziona un provider sopra per iniziare"
     },
     "pressToSearch": "Premi <kbd>{{shortcut}}</kbd> per cercare sessioni, file e commit",
@@ -252,6 +255,14 @@
     "forkFromHere": "Dirama da qui",
     "answeredBy": "Risposto da {{model}}"
   },
+  "quote": {
+    "reply": "Cita nella risposta",
+    "replyInNewSession": "Cita in una nuova sessione",
+    "copy": "Copia",
+    "menuLabel": "Azioni per il testo selezionato",
+    "goToSource": "Vai al messaggio citato",
+    "untitledSource": "sessione precedente"
+  },
   "composer": {
     "permissionHeading": "Come approvare le azioni di {{provider}}?",
     "permissionCycleHint": "Premi Tab nel campo di testo per cambiare modalità",
@@ -303,5 +314,15 @@
     "customModelsOnlyHint": "Nasconde i modelli integrati di {{provider}} in tutti i selettori di modello e rende predefinito il tuo primo modello. I modelli integrati restano visibili finché non aggiungi un modello.",
     "builtInModelsHidden": "Nascosti nei selettori di modello finché «Usa solo i miei modelli» è attivo.",
     "customModelsOnlyFailed": "Impossibile modificare questa impostazione."
+  },
+  "starPrompt": {
+    "question": "Ti piace CloudCLI?",
+    "message": "Una stella su GitHub aiuta altre persone a trovarlo.",
+    "starAs": "Stella come @{{account}}",
+    "openGitHub": "Apri GitHub",
+    "starring": "Aggiunta della stella…",
+    "thanks": "Grazie per la stella!",
+    "failed": "Non è andata a buon fine. Puoi aggiungere la stella su GitHub.",
+    "close": "Chiudi"
   }
 }

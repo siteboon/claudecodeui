@@ -30,11 +30,12 @@ import {
 import { taskmasterRoutes } from './modules/taskmaster/index.js';
 import { commandsRoutes } from './modules/commands/index.js';
 import { settingsRoutes } from './modules/settings/index.js';
-import { createSystemModule } from './modules/system/index.js';
+import { createSystemModule, keepAwakeService } from './modules/system/index.js';
 import { createAgentModule } from './modules/agent/index.js';
 import projectModuleRoutes from './modules/projects/projects.routes.js';
 import notificationRoutes from './modules/notifications/notifications.routes.js';
 import { userRoutes } from './modules/user/index.js';
+import { starPromptRoutes } from './modules/star-prompt/index.js';
 import {
     getPluginPort,
     pluginsRoutes,
@@ -88,6 +89,7 @@ const queryClaude = providerRuntimeService.getRunner('claude');
 const queryCursor = providerRuntimeService.getRunner('cursor');
 const queryCodex = providerRuntimeService.getRunner('codex');
 const queryOpenCode = providerRuntimeService.getRunner('opencode');
+const queryAntigravity = providerRuntimeService.getRunner('antigravity');
 const gitRoutes = createGitModule({
     queryClaude,
     queryCursor,
@@ -97,6 +99,7 @@ const agentRoutes = createAgentModule({
     queryCursor,
     queryCodex,
     queryOpenCode,
+    queryAntigravity,
 });
 
 // Single WebSocket server that handles chat, shell, and plugin proxy paths.
@@ -196,6 +199,9 @@ app.use('/api/notifications', authenticateToken, parseAuthenticatedBody, notific
 
 // User API Routes (protected)
 app.use('/api/user', authenticateToken, parseAuthenticatedBody, userRoutes);
+
+// GitHub star prompt (protected)
+app.use('/api/star-prompt', authenticateToken, parseAuthenticatedBody, starPromptRoutes);
 
 // Plugins API Routes (protected)
 app.use('/api/plugins', authenticateToken, parseAuthenticatedBody, pluginsRoutes);
@@ -362,6 +368,10 @@ async function startServer() {
         // Initialize authentication database
         await initializeDatabase();
 
+        // Reads the saved "keep this computer awake while agents work" choice
+        // before any run can start.
+        keepAwakeService.initialize();
+
         // Configure Web Push (VAPID keys)
         configureWebPush();
 
@@ -423,6 +433,7 @@ async function startServer() {
         closeScheduledMessageDispatcher();
         // Clean up plugin processes on shutdown
         const shutdownRuntimeServices = async () => {
+            keepAwakeService.shutdown();
             try {
                 await browserUseService.stopAllSessions();
             } catch (err) {

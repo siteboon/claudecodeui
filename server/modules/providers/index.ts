@@ -19,6 +19,10 @@ export { reapOrphanedOpenCodeServers } from './list/opencode/opencode-runtime.pr
 // the same Codex install that chats run.
 export { resolveCodexCommandLine } from './list/codex/codex-cli.js';
 
+// resolveAntigravityExecutable: used by the websocket module's Shell tab to
+// start the same Antigravity CLI that chats run.
+export { resolveAntigravityExecutable } from './list/antigravity/antigravity-cli.js';
+
 export { initializeSessionsWatcher } from './services/sessions-watcher.service.js';
 export { closeSessionsWatcher } from './services/sessions-watcher.service.js';
 
