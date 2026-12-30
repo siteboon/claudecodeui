@@ -9,14 +9,9 @@ import {
   findFilesRecursivelyCreatedAfter,
   normalizeSessionName,
   readFileTimestamps,
-} from '@/shared/utils.js';
-import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
-
-type ParsedSession = {
-  sessionId: string;
-  projectPath: string;
-  sessionName?: string;
-};
+  readOptionalString,
+} from '@/shared/index.js';
+import type { IProviderSessionSynchronizer, ProviderFileSynchronizationResult, ProviderTranscriptSession } from '@/shared/index.js';
 
 /**
  * Session indexer for Codex transcript artifacts.
@@ -60,7 +55,8 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
         parsed.sessionName,
         timestamps.createdAt,
         timestamps.updatedAt,
-        filePath
+        filePath,
+        parsed.nativeForkParentId
       );
       processed += 1;
     }
@@ -72,26 +68,34 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
    * Parses and upserts one Codex session JSONL file.
    */
   async synchronizeFile(filePath: string): Promise<string | null> {
+    return (await this.synchronizeFileWithRecovery(filePath)).sessionId;
+  }
+
+  /** Orchestration publishes recovered metadata while retired transcripts remain excluded. */
+  async synchronizeFileWithRecovery(filePath: string): Promise<ProviderFileSynchronizationResult> {
+    const recoveredSessionIds: string[] = [];
     if (!filePath.endsWith('.jsonl')) {
-      return null;
+      return { sessionId: null, recoveredSessionIds };
     }
 
     const nameMap = await buildLookupMap(path.join(this.codexHome, 'session_index.jsonl'), 'id', 'thread_name');
-    const parsed = await this.processSessionFile(filePath, nameMap);
+    const parsed = await this.processSessionFile(filePath, nameMap, recoveredSessionIds);
     if (!parsed) {
-      return null;
+      return { sessionId: null, recoveredSessionIds };
     }
 
     const timestamps = await readFileTimestamps(filePath);
-    return sessionsDb.createSession(
+    const sessionId = sessionsDb.createSession(
       parsed.sessionId,
       this.provider,
       parsed.projectPath,
       parsed.sessionName,
       timestamps.createdAt,
       timestamps.updatedAt,
-      filePath
+      filePath,
+      parsed.nativeForkParentId
     );
+    return { sessionId, recoveredSessionIds };
   }
 
   /**
@@ -99,8 +103,9 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
    */
   private async processSessionFile(
     filePath: string,
-    nameMap: Map<string, string>
-  ): Promise<ParsedSession | null> {
+    nameMap: Map<string, string>,
+    recoveredSessionIds?: string[],
+  ): Promise<ProviderTranscriptSession | null> {
     const parsed = await extractFirstValidJsonlData(filePath, (rawData) => {
       const data = rawData as Record<string, unknown>;
       const payload = data.payload as Record<string, unknown> | undefined;
@@ -114,6 +119,8 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       return {
         sessionId,
         projectPath,
+        nativeForkParentId: data.type === 'session_meta'
+          ? readOptionalString(payload?.forked_from_id) : undefined,
         isSubagent: payload ? this.isSubagentSessionMeta(payload) : false,
       };
     });
@@ -128,6 +135,10 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
     // itself discovered from disk, whose app id is its original thread id, it
     // would hand the row back to that thread.
     if (sessionsDb.isProviderSessionSuperseded(parsed.sessionId, this.provider)) {
+      if (parsed.nativeForkParentId) {
+        const recoveredId = sessionsDb.recordSupersededNativeForkParent(this.provider, parsed.sessionId, parsed.nativeForkParentId);
+        if (recoveredId) recoveredSessionIds?.push(recoveredId);
+      }
       return null;
     }
 

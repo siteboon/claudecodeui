@@ -88,22 +88,32 @@ test('migration upgrades the previous schema without changing sessions and prese
 
 
 for (const replacement of ['assign', 'repoint', 'fork'] as const) {
-  test(`${replacement} preserves duplicate pins, user ownership and pin order`, async () => {
+  test(`${replacement} preserves duplicate pins and reports redirected native forks`, async () => {
     await withDatabase((userId, otherUserId) => {
-      sessionsDb.createAppSession('native-duplicate', 'codex', '/workspace/one');
+      sessionsDb.createSession('native-duplicate', 'codex', '/workspace/one');
+      sessionsDb.createSession('native-child', 'codex', '/workspace/one', undefined, undefined, undefined, null, 'native-duplicate');
+      assert.deepEqual(sessionsDb.reconcileNativeForks(), ['native-child']);
       sessionPinsDb.setPinned(userId, 'old-session', true);
       sessionPinsDb.setPinned(userId, 'new-session', true);
       sessionPinsDb.setPinned(userId, 'native-duplicate', true);
       sessionPinsDb.setPinned(otherUserId, 'native-duplicate', true);
       const previousPin = getConnection().prepare('SELECT pin_id FROM session_pins WHERE user_id = ?').get(otherUserId);
       const target = replacement === 'fork' ? 'fork-target' : 'old-session';
-      if (replacement === 'assign') sessionsDb.assignProviderSessionId(target, 'native-duplicate');
-      else if (replacement === 'repoint') sessionsDb.repointSessionToProviderSession(target, {
-        providerSessionId: 'native-duplicate', jsonlPath: '/transcripts/duplicate.jsonl',
-      });
-      else sessionsDb.createForkedSession({ sessionId: target, provider: 'codex', projectPath: '/workspace/one',
-        customName: 'Fork target', providerSessionId: 'native-duplicate', jsonlPath: '/transcripts/duplicate.jsonl',
-        forkedFromSessionId: 'old-session', model: null, effort: null });
+      let affectedForkIds: string[];
+      if (replacement === 'assign') {
+        affectedForkIds = sessionsDb.assignProviderSessionId(target, 'native-duplicate');
+      } else if (replacement === 'repoint') {
+        affectedForkIds = sessionsDb.repointSessionToProviderSession(target, {
+          providerSessionId: 'native-duplicate', jsonlPath: '/transcripts/duplicate.jsonl',
+        });
+      } else {
+        const fork = sessionsDb.createForkedSession({ sessionId: target, provider: 'codex', projectPath: '/workspace/one',
+          customName: 'Fork target', providerSessionId: 'native-duplicate', jsonlPath: '/transcripts/duplicate.jsonl',
+          forkedFromSessionId: 'old-session', model: null, effort: null });
+        affectedForkIds = fork.affectedForkIds;
+      }
+      assert.deepEqual(affectedForkIds, ['native-child']);
+      assert.equal(sessionsDb.getSessionById('native-child')?.forked_from_session_id, target);
       assert.equal(sessionsDb.getSessionById('native-duplicate'), null);
       assert.deepEqual(sessionPinsDb.list(otherUserId).map((pin) => pin.session_id), [target]);
       assert.deepEqual(getConnection().prepare('SELECT pin_id FROM session_pins WHERE user_id = ?').get(otherUserId), previousPin);

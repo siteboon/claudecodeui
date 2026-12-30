@@ -11,14 +11,12 @@ import {
   normalizeSessionName,
   readFileTimestamps,
   readNewlineDelimitedLines,
-} from '@/shared/utils.js';
-import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
+  readObjectRecord,
+  readOptionalString,
+} from '@/shared/index.js';
+import type { IProviderSessionSynchronizer, ProviderFileSynchronizationResult, ProviderTranscriptSession } from '@/shared/index.js';
 
-type ParsedSession = {
-  sessionId: string;
-  projectPath: string;
-  /** Unset for a session that already has a name, which is then left as it is. */
-  sessionName?: string;
+type ParsedSession = ProviderTranscriptSession & {
   /** The title set with the CLI's /rename, '' for none; unset when the transcript could not be read. */
   cliTitle?: string;
   /** The CLI title on record when the transcript was read; null for none yet. */
@@ -124,20 +122,27 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
    * Parses and upserts one Claude session JSONL file.
    */
   async synchronizeFile(filePath: string): Promise<string | null> {
+    return (await this.synchronizeFileWithRecovery(filePath)).sessionId;
+  }
+
+  /** Orchestration publishes recovered metadata while retired transcripts remain excluded. */
+  async synchronizeFileWithRecovery(filePath: string): Promise<ProviderFileSynchronizationResult> {
+    const recoveredSessionIds: string[] = [];
     if (!filePath.endsWith('.jsonl')) {
-      return null;
+      return { sessionId: null, recoveredSessionIds };
     }
     if (this.isSubagentTranscript(filePath)) {
-      return null;
+      return { sessionId: null, recoveredSessionIds };
     }
 
     const nameMap = await buildLookupMap(path.join(this.claudeHome, 'history.jsonl'), 'sessionId', 'display');
-    const parsed = await this.processSessionFile(filePath, nameMap);
+    const parsed = await this.processSessionFile(filePath, nameMap, recoveredSessionIds);
     if (!parsed) {
-      return null;
+      return { sessionId: null, recoveredSessionIds };
     }
 
-    return this.indexSession(parsed, filePath);
+    const sessionId = await this.indexSession(parsed, filePath, recoveredSessionIds);
+    return { sessionId, recoveredSessionIds };
   }
 
   /**
@@ -147,12 +152,16 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
    * whether it is retired is asked once more, with nothing awaited between the
    * answer and the write. Returns null, writing no session, when it is.
    */
-  private async indexSession(parsed: ParsedSession, filePath: string): Promise<string | null> {
+  private async indexSession(
+    parsed: ParsedSession,
+    filePath: string,
+    recoveredSessionIds?: string[],
+  ): Promise<string | null> {
     const [timestamps, lastTurnAt] = await Promise.all([
       readFileTimestamps(filePath),
       this.readLastTurnTimestamp(filePath),
     ]);
-    if (this.skipRetiredTranscript(parsed.sessionId, filePath)) {
+    if (this.skipRetiredTranscript(parsed, filePath, recoveredSessionIds)) {
       return null;
     }
 
@@ -163,7 +172,8 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       parsed.sessionName,
       timestamps.createdAt,
       lastTurnAt ?? timestamps.updatedAt,
-      filePath
+      filePath,
+      parsed.nativeForkParentId
     );
     // Remembered from the start, also when there is none, so the next title
     // that differs is known to be a rename. Compared with what was on record
@@ -229,9 +239,19 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
    * discovered from disk, whose app id is that transcript's id, it would hand
    * the row back to the context the user cleared.
    */
-  private skipRetiredTranscript(providerSessionId: string, filePath: string): boolean {
+  private skipRetiredTranscript(
+    parsed: ProviderTranscriptSession,
+    filePath: string,
+    recoveredSessionIds?: string[],
+  ): boolean {
+    const { sessionId: providerSessionId, nativeForkParentId } = parsed;
     if (!sessionsDb.isProviderSessionSuperseded(providerSessionId, this.provider)) {
       return false;
+    }
+
+    if (nativeForkParentId) {
+      const recoveredId = sessionsDb.recordSupersededNativeForkParent(this.provider, providerSessionId, nativeForkParentId);
+      if (recoveredId) recoveredSessionIds?.push(recoveredId);
     }
 
     // Cleared before this file was ever indexed: its path is not on record
@@ -245,7 +265,8 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
    */
   private async processSessionFile(
     filePath: string,
-    nameMap: Map<string, string>
+    nameMap: Map<string, string>,
+    recoveredSessionIds?: string[],
   ): Promise<ParsedSession | null> {
     const parsed = await extractFirstValidJsonlData(filePath, (rawData) => {
       const data = rawData as Record<string, unknown>;
@@ -256,9 +277,14 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
         return null;
       }
 
+      const fork = readObjectRecord(data.forkedFrom);
       return {
         sessionId,
         projectPath,
+        // Claude writes both ids on copied fork messages. parentUuid by
+        // itself links messages within a transcript, including regular chats.
+        nativeForkParentId: readOptionalString(fork?.messageUuid)
+          ? readOptionalString(fork?.sessionId) : undefined,
       };
     });
 
@@ -266,7 +292,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       return null;
     }
 
-    if (this.skipRetiredTranscript(parsed.sessionId, filePath)) {
+    if (this.skipRetiredTranscript(parsed, filePath, recoveredSessionIds)) {
       return null;
     }
 
