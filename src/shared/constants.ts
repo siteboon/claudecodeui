@@ -28,6 +28,12 @@ export const CLOUDCLI_WORDMARK_FONT_FAMILY =
 
 // ---------------------------
 
+//----------------- GITHUB REPOSITORY ------------
+/** CloudCLI's public repository. Used by every link that takes the user there to star or read the code. */
+export const GITHUB_REPO_URL = 'https://github.com/siteboon/claudecodeui';
+
+// ---------------------------
+
 //----------------- APPLICATION VERSION ------------
 
 /**
