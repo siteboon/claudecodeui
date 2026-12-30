@@ -33,6 +33,12 @@ export const BROWSER_USE_GUIDE_URL = 'https://cloudcli.ai/docs/browser-use';
 
 // ---------------------------
 
+//----------------- GITHUB REPOSITORY ------------
+/** CloudCLI's public repository. Used by every link that takes the user there to star or read the code. */
+export const GITHUB_REPO_URL = 'https://github.com/siteboon/claudecodeui';
+
+// ---------------------------
+
 //----------------- APPLICATION VERSION ------------
 
 /**
