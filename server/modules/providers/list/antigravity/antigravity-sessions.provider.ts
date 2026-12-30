@@ -242,6 +242,11 @@ export class AntigravitySessionsProvider implements IProviderSessions {
       projectPath: session.project_path ?? process.cwd(), upToAnchorId: keepThroughId,
     });
     try {
+      // The copy took a moment to write, and the session can have been deleted
+      // in it. Nothing would point to the copy then, and no write here fails.
+      if (!sessionsDb.getSessionById(sessionId)) {
+        throw new AppError('Session was not found.', { code: 'SESSION_NOT_FOUND', statusCode: 404 });
+      }
       sessionsDb.markProviderSessionSuperseded({
         provider: PROVIDER, providerSessionId: session.provider_session_id, sessionId, jsonlPath: session.jsonl_path,
       });

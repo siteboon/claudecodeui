@@ -49,7 +49,8 @@ export class AntigravityMcpProvider extends McpProvider {
    * counterpart in ACP; it starts in the workspace and its tools ask first.
    */
   async listAcpProjectServers(workspacePath: string): Promise<AnyRecord[]> {
-    const servers = new Map<string, AnyRecord>();
+    // By name; null is a server that was switched off.
+    const servers = new Map<string, AnyRecord | null>();
     for (const folder of await listFoldersUpToGitRoot(workspacePath)) {
       let stored: Record<string, unknown>;
       try {
@@ -60,19 +61,21 @@ export class AntigravityMcpProvider extends McpProvider {
         continue;
       }
       for (const [name, entry] of Object.entries(stored)) {
-        // The file nearest to the workspace decides, also when it switches a server off.
+        // The file nearest to the workspace decides. It can switch a server off
+        // by name alone, and that hides the same server of a folder above it.
         if (servers.has(name)) continue;
+        if (readObjectRecord(entry)?.disabled === true) {
+          servers.set(name, null);
+          continue;
+        }
         const server = this.normalizeServerConfig('project', name, entry);
         if (!server) continue;
-        servers.set(name, {
-          isDisabled: readObjectRecord(entry)?.disabled === true,
-          acpServer: server.transport === 'http'
-            ? { type: 'http', name, url: server.url, headers: toNameValuePairs(server.headers) }
-            : { name, command: server.command, args: server.args ?? [], env: toNameValuePairs(server.env) },
-        });
+        servers.set(name, server.transport === 'http'
+          ? { type: 'http', name, url: server.url, headers: toNameValuePairs(server.headers) }
+          : { name, command: server.command, args: server.args ?? [], env: toNameValuePairs(server.env) });
       }
     }
-    return [...servers.values()].filter((server) => !server.isDisabled).map((server) => server.acpServer);
+    return [...servers.values()].filter((server): server is AnyRecord => server !== null);
   }
 
   protected async readScopedServers(scope: McpScope, workspacePath: string): Promise<Record<string, unknown>> {

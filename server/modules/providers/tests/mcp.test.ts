@@ -437,6 +437,27 @@ test('antigravity chats are handed the servers of the project and its repository
 });
 
 /**
+ * A folder switches a server of the repository off by name. It does not have
+ * to repeat how that server starts.
+ */
+test('an antigravity project switches off a server of its repository by name alone', { concurrency: false }, async (context) => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-mcp-antigravity-off-'));
+  context.after(() => fs.rm(tempRoot, { recursive: true, force: true }));
+  const workspacePath = path.join(tempRoot, 'packages', 'app');
+  const writeServers = async (folder: string, servers: Record<string, unknown>) => {
+    await fs.mkdir(path.join(folder, '.agents'), { recursive: true });
+    await fs.writeFile(path.join(folder, '.agents', 'mcp_config.json'), JSON.stringify({ mcpServers: servers }), 'utf8');
+  };
+  await fs.mkdir(path.join(tempRoot, '.git'), { recursive: true });
+  await writeServers(tempRoot, { docs: { command: 'from-repository' }, kept: { command: 'kept' } });
+  await writeServers(workspacePath, { docs: { disabled: true } });
+
+  assert.deepEqual(await new AntigravityMcpProvider().listAcpProjectServers(workspacePath), [
+    { name: 'kept', command: 'kept', args: [], env: [] },
+  ]);
+});
+
+/**
  * The Antigravity CLI leaves an empty config file behind on its first start.
  */
 test('providerMcpService lists and adds antigravity servers while the CLI\'s config file is still empty', { concurrency: false }, async () => {

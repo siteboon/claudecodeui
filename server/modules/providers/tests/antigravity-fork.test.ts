@@ -339,6 +339,23 @@ test('an AGY edit that cannot be saved leaves no copy of the conversation behind
   });
 });
 
+test('an AGY edit leaves no copy of the conversation behind when its session was deleted meanwhile', async () => {
+  await fixture(async (_input, root) => {
+    const forkSession = AntigravityForkProvider.prototype.forkSession;
+    // The copy takes a moment to write. Another tab deletes the session in it.
+    AntigravityForkProvider.prototype.forkSession = async function (input) {
+      const copy = await forkSession.call(this, input);
+      sessionsDb.deleteSessionById(APP);
+      return copy;
+    };
+    try {
+      await assert.rejects(new AntigravitySessionsProvider().rewindSession(APP, '1'), { code: 'SESSION_NOT_FOUND' });
+      assert.deepEqual(await readdir(path.join(root, 'conversations')), [`${SOURCE}.db`]);
+      assert.deepEqual(await readdir(path.join(root, 'brain')), [SOURCE]);
+    } finally { AntigravityForkProvider.prototype.forkSession = forkSession; }
+  });
+});
+
 test('AGY rejects executor references encoded as bytes instead of protobuf integers', async () => {
   await fixture(async (input, root) => {
     const source = new Database(path.join(root, 'conversations', `${SOURCE}.db`));
