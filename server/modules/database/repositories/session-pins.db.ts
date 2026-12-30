@@ -18,6 +18,12 @@ export const sessionPinsDb = {
     `).all(userId) as SessionPinRecord[];
   },
 
+  /** Check persisted membership independently of whether a pin is visible in the sidebar. */
+  hasPin(userId: number, sessionId: string): boolean {
+    return getConnection().prepare('SELECT 1 FROM session_pins WHERE user_id = ? AND session_id = ?')
+      .get(userId, sessionId) !== undefined;
+  },
+
   /** Repeated pin requests preserve order; unpinning and pinning again puts a session first. */
   setPinned(userId: number, sessionId: string, isPinned: boolean): void {
     const db = getConnection();

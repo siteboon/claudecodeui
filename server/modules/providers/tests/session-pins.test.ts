@@ -104,6 +104,35 @@ test('pins API validates authentication, body, id and archive state without chan
 });
 
 
+test('pin confirmation is scoped to the user and independent of sidebar visibility', async () => {
+  await withServer(async (baseUrl, userId, otherUserId) => {
+    sessionsService.setSessionPinned(userId, 'pin-target', true);
+    const confirm = async (id = userId) => {
+      const response = await fetch(`${baseUrl}/pinned?confirmSessionId=pin-target`, {
+        headers: { 'x-test-user': String(id) },
+      });
+      assert.equal(response.status, 200);
+      const { data } = await response.json() as {
+        data: { sessions: Array<{ sessionId: string }>; confirmedIsPinned: boolean };
+      };
+      return { sessions: data.sessions.map((session) => session.sessionId), confirmedIsPinned: data.confirmedIsPinned };
+    };
+    assert.deepEqual(await confirm(), { sessions: ['pin-target'], confirmedIsPinned: true });
+    sessionsDb.updateSessionIsArchived('pin-target', true);
+    assert.deepEqual(await confirm(), { sessions: [], confirmedIsPinned: true });
+    sessionsDb.updateSessionIsArchived('pin-target', false);
+    projectsDb.updateProjectIsArchived('/workspace/pins', true);
+    assert.deepEqual(await confirm(), { sessions: [], confirmedIsPinned: true });
+    assert.deepEqual(await confirm(otherUserId), { sessions: [], confirmedIsPinned: false });
+    sessionsService.setSessionPinned(userId, 'pin-target', false);
+    assert.deepEqual(await confirm(), { sessions: [], confirmedIsPinned: false });
+    const invalid = await fetch(`${baseUrl}/pinned?confirmSessionId=bad%2Fid`, {
+      headers: { 'x-test-user': String(userId) },
+    });
+    assert.equal(invalid.status, 400);
+  });
+});
+
 test('pinned forks include canonical ancestry beyond project pages and stop at archived parents', async () => {
   await withServer(async (baseUrl, userId) => {
     sessionsDb.createForkedSession({ sessionId: 'child', provider: 'codex', projectPath: '/workspace/pins',

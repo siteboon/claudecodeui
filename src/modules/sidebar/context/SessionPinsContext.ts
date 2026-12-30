@@ -9,6 +9,7 @@ type SessionPinsState = {
   hasError: boolean;
   pendingSessionId: string | null;
   refresh: () => Promise<void>;
+  retry: () => Promise<void>;
   setPinned: (sessionId: string, isPinned: boolean) => Promise<void>;
 };
 
