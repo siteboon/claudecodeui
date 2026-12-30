@@ -204,17 +204,24 @@ describe('the open session tabs', () => {
     expect(within(tab('Fix login bug')).queryByText('p1')).toBeNull();
   });
 
-  it('shows that a session is working, and marks an unread one that is not in view', () => {
+  it('shows one status at a time: the spinner while a session works, the unread mark once the work has ended', () => {
     busySessionIds = new Set(['s1']);
     attentionSessionIds = new Set(['s1', 's2']);
-    renderNav();
+    const { rerender } = renderNav();
     openFromSidebar(login, docs);
 
+    // Working and unread: the spinner says so, and the mark waits.
     expect(within(tab('Fix login bug')).getByRole('img', { name: 'Working' })).toBeTruthy();
-    expect(within(tab('Fix login bug')).getByRole('img', { name: 'New activity' })).toBeTruthy();
+    expect(within(tab('Fix login bug')).queryByRole('img', { name: 'New activity' })).toBeNull();
     // The tab in view is being read, so it carries no mark.
     expect(within(tab('Write the docs')).queryByRole('img', { name: 'New activity' })).toBeNull();
     expect(within(tab('Write the docs')).queryByRole('img', { name: 'Working' })).toBeNull();
+
+    busySessionIds = new Set();
+    rerender(<WorkspaceSessionNav isMobile={false} />);
+
+    expect(within(tab('Fix login bug')).queryByRole('img', { name: 'Working' })).toBeNull();
+    expect(within(tab('Fix login bug')).getByRole('img', { name: 'New activity' })).toBeTruthy();
   });
 });
 

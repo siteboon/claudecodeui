@@ -121,6 +121,7 @@ export function useSessionTabs(): SessionTabs {
     ): SessionTabView => {
       const loaded = loadedSessions.get(id);
       const projectId = loaded?.project.projectId ?? stored.projectId;
+      const isWorking = busySessionIds.has(id) && !backgroundSessionIds.has(id);
       return {
         id,
         title: loaded ? getSessionTitle(loaded.session) : stored.title || t('mainContent.newSession'),
@@ -128,8 +129,10 @@ export function useSessionTabs(): SessionTabs {
         projectId,
         projectName: loaded?.project.displayName ?? stored.projectName,
         isActive: id === selectedSessionId,
-        isWorking: busySessionIds.has(id) && !backgroundSessionIds.has(id),
-        needsAttention: id !== selectedSessionId && attentionSessionIds.has(id),
+        isWorking,
+        // One status at a time: while the spinner shows, the mark waits. It comes when the work
+        // ends, which is when there is something to go and read.
+        needsAttention: !isWorking && id !== selectedSessionId && attentionSessionIds.has(id),
         isOtherProject: Boolean(projectId && selectedProjectId && projectId !== selectedProjectId),
         isDraft: false,
         canClose: true,
