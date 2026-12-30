@@ -3,12 +3,14 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import '@/modules/i18n';
-import type { AppTab, Plugin } from '@/shared/types';
+import type { AppTab, Plugin, WorkspaceMainView, WorkspaceTool } from '@/shared/types';
 
 /**
- * The header's view switch shares one row with the session tabs, so it has to
- * stay narrow however many plugins are installed: every view is an icon that
- * names itself only while it is open, and plugins past the first two sit in one
+ * The header's controls for what the workspace shows. Chat and Shell are one
+ * two-way switch: the same session, as its chat or as its provider's CLI.
+ * Apart from it are the tools that open in the side panel, as icons: a click
+ * opens one, a click on the open one closes it. The row has to stay narrow
+ * however many plugins are installed, so plugins past the first two sit in one
  * Plugins menu, from which up to two can be pinned back into the row.
  */
 
@@ -32,25 +34,42 @@ const { default: WorkspaceTabs } = await import('@/modules/project-workspace/Wor
  */
 const readStorageAgain = () => { window.dispatchEvent(new StorageEvent('storage')); };
 
-/** The view switch with the open view held in state, as the workspace holds it. */
-function ViewSwitch({ initialTab = 'chat', showBrowser = false, showTasks = false }: {
-  initialTab?: AppTab; showBrowser?: boolean; showTasks?: boolean;
+/** The controls with the layout held in state, as the workspace holds it: a main view and at most one open tool. */
+function ViewSwitch({ initialTool = null, toolCoversMain = false, showBrowser = false, showTasks = false }: {
+  initialTool?: WorkspaceTool | null; toolCoversMain?: boolean; showBrowser?: boolean; showTasks?: boolean;
 }) {
-  const [activeTab, setActiveTab] = useState<AppTab>(initialTab);
+  const [mainView, setMainView] = useState<WorkspaceMainView>('chat');
+  const [openTool, setOpenTool] = useState<WorkspaceTool | null>(initialTool);
+  const showView = (view: AppTab) => {
+    if (view === 'chat' || view === 'shell') {
+      setMainView(view);
+      if (toolCoversMain) setOpenTool(null);
+    } else {
+      setOpenTool(view);
+    }
+  };
   return (
     <WorkspaceTabs
-      activeTab={activeTab}
-      setActiveTab={setActiveTab}
+      frontView={toolCoversMain && openTool !== null ? openTool : mainView}
+      openTool={openTool}
+      onShowView={showView}
+      onToggleTool={(tool) => setOpenTool(openTool === tool ? null : tool)}
       shouldShowBrowserTab={showBrowser}
       shouldShowTasksTab={showTasks}
     />
   );
 }
 
-const views = () => screen.getByRole('tablist', { name: 'Workspace views' });
-const viewNames = () => within(views()).getAllByRole('tab').map((tab) => tab.getAttribute('aria-label'));
-const view = (name: string) => within(views()).getByRole('tab', { name });
-const openView = () => within(views()).getByRole('tab', { selected: true });
+const mainViews = () => screen.getByRole('tablist', { name: 'Workspace views' });
+const mainView = (name: string) => within(mainViews()).getByRole('tab', { name });
+const selectedMainView = () => within(mainViews()).queryByRole('tab', { selected: true });
+const tools = () => screen.getByRole('toolbar', { name: 'Side panel' });
+// The Plugins button and its menu's rows are buttons too; a tool is the one with a pressed state.
+const toolButtons = () => within(tools()).getAllByRole('button').filter((button) => button.hasAttribute('aria-pressed'));
+const toolNames = () => toolButtons().map((button) => button.getAttribute('aria-label'));
+const tool = (name: string) => within(tools()).getByRole('button', { name });
+const openToolNames = () => toolButtons().filter((button) => button.getAttribute('aria-pressed') === 'true')
+  .map((button) => button.getAttribute('aria-label'));
 const pluginsButton = () => screen.getByRole('button', { name: /^Plugins/ });
 const pluginsMenu = () => screen.getByRole('dialog', { name: 'Plugins' });
 
@@ -67,79 +86,112 @@ beforeEach(() => {
   installedPlugins = [];
 });
 
-describe('the built-in views', () => {
-  it('offers chat, shell, files and source control, and the browser and tasks only when they are on', () => {
+describe('the switch between Chat and Shell', () => {
+  it('offers the two with their names written out, and selects the one in view', () => {
+    render(<ViewSwitch />);
+
+    expect(within(mainViews()).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Chat', 'Shell']);
+    expect(selectedMainView()?.textContent).toBe('Chat');
+
+    fireEvent.click(mainView('Shell'));
+
+    expect(selectedMainView()?.textContent).toBe('Shell');
+  });
+
+  it('moves to the other one with the arrow keys', () => {
+    render(<ViewSwitch />);
+
+    fireEvent.keyDown(mainView('Chat'), { key: 'ArrowRight' });
+    expect(selectedMainView()?.textContent).toBe('Shell');
+
+    fireEvent.keyDown(mainView('Shell'), { key: 'ArrowRight' });
+    expect(selectedMainView()?.textContent).toBe('Chat');
+  });
+
+  it('stays as it is while a tool opens beside the main view', () => {
+    render(<ViewSwitch />);
+
+    fireEvent.click(tool('Files'));
+
+    expect(selectedMainView()?.textContent).toBe('Chat');
+    expect(openToolNames()).toEqual(['Files']);
+  });
+
+  it('selects neither while a tool is over the main view, and a click on one brings it back', () => {
+    render(<ViewSwitch toolCoversMain initialTool="files" />);
+
+    expect(selectedMainView()).toBeNull();
+    // Neither is selected, so the first one is where the Tab key stops.
+    expect(within(mainViews()).getAllByRole('tab').map((tab) => tab.tabIndex)).toEqual([0, -1]);
+
+    fireEvent.click(mainView('Chat'));
+
+    expect(selectedMainView()?.textContent).toBe('Chat');
+    expect(openToolNames()).toEqual([]);
+  });
+});
+
+describe('the tools of the side panel', () => {
+  it('offers files and source control, and the browser and tasks only when they are on', () => {
     const { unmount } = render(<ViewSwitch />);
-    expect(viewNames()).toEqual(['Chat', 'Shell', 'Files', 'Source Control']);
+    expect(toolNames()).toEqual(['Files', 'Source Control']);
     unmount();
 
     render(<ViewSwitch showBrowser showTasks />);
-    expect(viewNames()).toEqual(['Chat', 'Shell', 'Files', 'Source Control', 'Browser', 'Tasks']);
+    expect(toolNames()).toEqual(['Files', 'Source Control', 'Browser', 'Tasks']);
   });
 
-  it('writes out the name of the open view only; the others are icons named for assistive technology', () => {
+  it('are icons named for assistive technology, apart from the switch', () => {
     render(<ViewSwitch />);
 
-    expect(openView().textContent).toBe('Chat');
-    expect(view('Files').textContent).toBe('');
-
-    fireEvent.click(view('Files'));
-
-    expect(openView().textContent).toBe('Files');
-    expect(view('Chat').textContent).toBe('');
+    expect(tool('Files').textContent).toBe('');
+    expect(within(mainViews()).queryByRole('button', { name: 'Files' })).toBeNull();
+    expect(within(tools()).queryByRole('tab')).toBeNull();
   });
 
-  it('moves to the next view with the arrow keys and opens it', () => {
+  it('opens a tool on a click, puts another in its place, and closes the open one on a second click', () => {
     render(<ViewSwitch />);
 
-    fireEvent.keyDown(view('Chat'), { key: 'ArrowRight' });
-    expect(openView().getAttribute('aria-label')).toBe('Shell');
+    fireEvent.click(tool('Files'));
+    expect(openToolNames()).toEqual(['Files']);
 
-    fireEvent.keyDown(view('Shell'), { key: 'End' });
-    expect(openView().getAttribute('aria-label')).toBe('Source Control');
+    fireEvent.click(tool('Source Control'));
+    expect(openToolNames()).toEqual(['Source Control']);
+
+    fireEvent.click(tool('Source Control'));
+    expect(openToolNames()).toEqual([]);
   });
 });
 
 describe('plugins in the header', () => {
-  it('gives one or two plugins a tab of their own, without a Plugins menu', () => {
+  it('gives one or two plugins an icon of their own, without a Plugins menu', () => {
     installedPlugins = [plugin('stats', 'Project Stats'), plugin('notes', 'Notes'), plugin('off', 'Disabled one', false)];
     render(<ViewSwitch />);
 
-    expect(viewNames()).toEqual(['Chat', 'Shell', 'Files', 'Source Control', 'Project Stats', 'Notes']);
+    expect(toolNames()).toEqual(['Files', 'Source Control', 'Project Stats', 'Notes']);
     expect(screen.queryByRole('button', { name: /^Plugins/ })).toBeNull();
   });
 
   it('puts three or more plugins behind one Plugins button, and opens the one that is chosen', () => {
     installedPlugins = FOUR_PLUGINS;
     render(<ViewSwitch />);
-    expect(viewNames()).toEqual(['Chat', 'Shell', 'Files', 'Source Control']);
+    expect(toolNames()).toEqual(['Files', 'Source Control']);
 
     fireEvent.click(pluginsButton());
     expect(within(pluginsMenu()).getAllByRole('button', { name: /^(Project Stats|Notes|Deploy|Database)$/ }))
       .toHaveLength(4);
     fireEvent.click(within(pluginsMenu()).getByRole('button', { name: 'Deploy' }));
 
-    // The menu closes, no built-in view is selected, and the button says which plugin is open.
+    // The menu closes, no built-in tool is marked open, and the button says which plugin is.
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(within(views()).queryByRole('tab', { selected: true })).toBeNull();
+    expect(openToolNames()).toEqual([]);
     expect(pluginsButton().getAttribute('aria-label')).toBe('Plugins: Deploy');
     expect(pluginsButton().textContent).toBe('Deploy');
   });
 
-  it('keeps the views reachable with the Tab key while a plugin from the menu is open', () => {
-    installedPlugins = FOUR_PLUGINS;
-    render(<ViewSwitch initialTab="plugin:deploy" />);
-
-    // No view is selected, so the first one is where the Tab key stops.
-    expect(within(views()).getAllByRole('tab').map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1]);
-
-    fireEvent.click(view('Files'));
-    expect(within(views()).getAllByRole('tab').map((tab) => tab.tabIndex)).toEqual([-1, -1, 0, -1]);
-  });
-
   it('marks the open plugin in the menu', () => {
     installedPlugins = FOUR_PLUGINS;
-    render(<ViewSwitch initialTab="plugin:notes" />);
+    render(<ViewSwitch initialTool="plugin:notes" />);
 
     fireEvent.click(pluginsButton());
 
@@ -147,24 +199,24 @@ describe('plugins in the header', () => {
     expect(within(pluginsMenu()).getByRole('button', { name: 'Deploy' }).getAttribute('aria-current')).toBeNull();
   });
 
-  it('gives a pinned plugin a tab in the row, and remembers the pin on the next visit', () => {
+  it('gives a pinned plugin an icon in the row, and remembers the pin on the next visit', () => {
     installedPlugins = FOUR_PLUGINS;
     const { unmount } = render(<ViewSwitch />);
 
     fireEvent.click(pluginsButton());
     fireEvent.click(within(pluginsMenu()).getByRole('button', { name: 'Pin Deploy to the header' }));
 
-    expect(viewNames()).toEqual(['Chat', 'Shell', 'Files', 'Source Control', 'Deploy']);
+    expect(toolNames()).toEqual(['Files', 'Source Control', 'Deploy']);
     expect(within(pluginsMenu()).getByRole('button', { name: 'Unpin Deploy from the header' })).toBeTruthy();
 
     unmount();
     readStorageAgain();
     render(<ViewSwitch />);
 
-    expect(viewNames()).toEqual(['Chat', 'Shell', 'Files', 'Source Control', 'Deploy']);
-    fireEvent.click(view('Deploy'));
-    expect(openView().textContent).toBe('Deploy');
-    // The open plugin has its own tab, so the Plugins button does not repeat its name.
+    expect(toolNames()).toEqual(['Files', 'Source Control', 'Deploy']);
+    fireEvent.click(tool('Deploy'));
+    expect(openToolNames()).toEqual(['Deploy']);
+    // The open plugin has its own icon, so the Plugins button does not repeat its name.
     expect(pluginsButton().getAttribute('aria-label')).toBe('Plugins');
   });
 
@@ -176,7 +228,7 @@ describe('plugins in the header', () => {
 
     fireEvent.click(within(pluginsMenu()).getByRole('button', { name: 'Unpin Deploy from the header' }));
 
-    expect(viewNames()).toEqual(['Chat', 'Shell', 'Files', 'Source Control']);
+    expect(toolNames()).toEqual(['Files', 'Source Control']);
   });
 
   it('lets two plugins be pinned and no more', () => {
@@ -190,7 +242,7 @@ describe('plugins in the header', () => {
     expect(third.disabled).toBe(true);
     fireEvent.click(third);
 
-    expect(viewNames()).toEqual(['Chat', 'Shell', 'Files', 'Source Control', 'Notes', 'Deploy']);
+    expect(toolNames()).toEqual(['Files', 'Source Control', 'Notes', 'Deploy']);
   });
 
   it('does not count the pin of a plugin that is no longer enabled against the two', () => {
@@ -204,12 +256,12 @@ describe('plugins in the header', () => {
     // Deploy is removed; four plugins are still enabled.
     installedPlugins = [plugin('stats', 'Project Stats'), plugin('notes', 'Notes'), plugin('db', 'Database'), plugin('logs', 'Logs')];
     render(<ViewSwitch />);
-    expect(viewNames()).toEqual(['Chat', 'Shell', 'Files', 'Source Control', 'Notes']);
+    expect(toolNames()).toEqual(['Files', 'Source Control', 'Notes']);
 
     fireEvent.click(pluginsButton());
     fireEvent.click(within(pluginsMenu()).getByRole('button', { name: 'Pin Database to the header' }));
 
-    expect(viewNames()).toEqual(['Chat', 'Shell', 'Files', 'Source Control', 'Notes', 'Database']);
+    expect(toolNames()).toEqual(['Files', 'Source Control', 'Notes', 'Database']);
   });
 
   it('adds a filter to a long plugin list', () => {

@@ -19,6 +19,20 @@ type EditorSidebarProps = {
   onUnsavedChangesChange?: (hasUnsavedChanges: boolean) => void;
   projectPath?: string;
   fillSpace?: boolean;
+  /**
+   * The editor sits inside a panel that has its own width, drag handle and
+   * expand button: it fills that panel, shows no handle, and never pops itself
+   * out for lack of room, which is the panel's call.
+   */
+  embedded?: boolean;
+  /** Told whenever the editor leaves its place for the floating window, or comes back, so the host can give the place to something else. */
+  onPoppedOutChange?: (poppedOut: boolean) => void;
+  /**
+   * False while the host keeps the docked editor mounted behind something else,
+   * such as another tab of its panel. The editor then leaves Escape and
+   * Ctrl/Cmd+S alone. A floating editor is always in view.
+   */
+  isInView?: boolean;
 };
 
 // Minimum width for the left content (file tree, chat, etc.)
@@ -26,7 +40,7 @@ const MIN_LEFT_CONTENT_WIDTH = 200;
 // Minimum width for the editor sidebar
 const MIN_EDITOR_WIDTH = 280;
 
-/** Used by the project-workspace module to dock the code editor beside the workspace content, with drag-to-resize and pop-out behaviour. */
+/** Used by the project-workspace module to show the code editor in its side panel (`embedded`), or docked by itself with drag-to-resize, and floating over the page on a phone or when popped out. */
 export default function EditorSidebar({
   editingFile,
   isMobile,
@@ -40,6 +54,9 @@ export default function EditorSidebar({
   onUnsavedChangesChange,
   projectPath,
   fillSpace,
+  embedded = false,
+  onPoppedOutChange,
+  isInView = true,
 }: EditorSidebarProps) {
   const [poppedOut, setPoppedOut] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -52,7 +69,7 @@ export default function EditorSidebar({
   // Track how much room the container can spare so the left content keeps at
   // least MIN_LEFT_CONTENT_WIDTH as the window resizes.
   useEffect(() => {
-    if (!editingFile || isMobile || poppedOut) return;
+    if (!editingFile || isMobile || poppedOut || embedded) return;
 
     const updateAvailableWidth = () => {
       if (!containerRef.current) return;
@@ -84,7 +101,11 @@ export default function EditorSidebar({
       window.removeEventListener('resize', updateAvailableWidth);
       resizeObserver.disconnect();
     };
-  }, [editingFile, isMobile, poppedOut]);
+  }, [editingFile, isMobile, poppedOut, embedded]);
+
+  useEffect(() => {
+    onPoppedOutChange?.(poppedOut);
+  }, [poppedOut, onPoppedOutChange]);
 
   const effectiveWidth = maxEditorWidth === null
     ? editorWidth
@@ -109,7 +130,8 @@ export default function EditorSidebar({
   const isFloating = isMobile || poppedOut;
 
   // In files tab, fill the remaining width unless user has dragged manually.
-  const useFlexLayout = editorExpanded || (fillSpace && !hasManualWidth);
+  // Inside a panel the editor always takes what the panel gives it.
+  const useFlexLayout = embedded || editorExpanded || (fillSpace && !hasManualWidth);
 
   // The resize handle sits in a fixed child slot, so dropping it never shifts
   // the editor's position and remounts it. `contents` makes the wrappers give
@@ -117,9 +139,9 @@ export default function EditorSidebar({
   return (
     <div
       ref={containerRef}
-      className={isFloating ? 'contents' : `flex h-full min-w-0 ${editorExpanded ? 'flex-1' : ''}`}
+      className={isFloating ? 'contents' : `flex h-full min-w-0 ${editorExpanded || embedded ? 'flex-1' : ''}`}
     >
-      {!isFloating && !editorExpanded && (
+      {!isFloating && !editorExpanded && !embedded && (
         <div
           ref={resizeHandleRef}
           onMouseDown={onResizeStart}
@@ -133,7 +155,7 @@ export default function EditorSidebar({
       <div
         className={isFloating
           ? 'contents'
-          : `h-full overflow-hidden border-l border-gray-200 dark:border-gray-700 ${useFlexLayout ? 'min-w-0 flex-1' : ''}`}
+          : `h-full overflow-hidden ${embedded ? '' : 'border-l border-gray-200 dark:border-gray-700'} ${useFlexLayout ? 'min-w-0 flex-1' : ''}`}
         style={isFloating || useFlexLayout ? undefined : { width: `${effectiveWidth}px`, minWidth: `${MIN_EDITOR_WIDTH}px` }}
       >
         <CodeEditor
@@ -145,6 +167,7 @@ export default function EditorSidebar({
           isExpanded={!isFloating && editorExpanded}
           onToggleExpand={isFloating ? null : onToggleEditorExpand}
           onPopOut={isFloating ? null : handlePopOut}
+          shortcutsEnabled={isFloating || isInView}
         />
       </div>
     </div>

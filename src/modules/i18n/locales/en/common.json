@@ -129,7 +129,13 @@
     "filterPlugins": "Filter plugins",
     "pinPlugin": "Pin {{name}} to the header",
     "unpinPlugin": "Unpin {{name}} from the header",
-    "noPlugins": "No plugin matches"
+    "noPlugins": "No plugin matches",
+    "sidePanel": "Side panel",
+    "sidePanelTabs": "Open in the side panel",
+    "expandPanel": "Expand to full width",
+    "restorePanel": "Show beside the session",
+    "closePanel": "Close side panel",
+    "resizePanel": "Resize side panel"
   },
   "fileTree": {
     "loading": "Loading files...",

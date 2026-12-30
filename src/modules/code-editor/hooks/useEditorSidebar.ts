@@ -85,6 +85,24 @@ export const useEditorSidebar = ({
     setEditorExpanded(false);
   }, []);
 
+  // For a host that closes the editor from a button of its own, such as the
+  // side panel's close button. A dirty buffer asks first, like the editor's own
+  // X. Returns whether the editor is closed afterwards, so the host can leave
+  // its panel open when the user keeps the file.
+  const handleRequestCloseEditor = useCallback((): boolean => {
+    if (
+      editingFileRef.current !== null
+      && hasUnsavedChangesRef.current
+      // No inline fallback, as in `handleFileOpen` above.
+      && !window.confirm(t('unsavedChanges.confirmClose'))
+    ) {
+      return false;
+    }
+    setEditingFile(null);
+    setEditorExpanded(false);
+    return true;
+  }, [t]);
+
   const handleToggleEditorExpand = useCallback(() => {
     setEditorExpanded((previous) => !previous);
   }, []);
@@ -187,6 +205,7 @@ export const useEditorSidebar = ({
     resizeHandleRef,
     handleFileOpen,
     handleCloseEditor,
+    handleRequestCloseEditor,
     handleToggleEditorExpand,
     handleResizeStart,
     handleUnsavedChangesChange,

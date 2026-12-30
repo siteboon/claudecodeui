@@ -2,14 +2,14 @@ import { ChevronDown, Pin, PinOff, Puzzle } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { AppTab } from '@/shared/types';
+import type { WorkspaceTool } from '@/shared/types';
 import { cn } from '@/shared/utils';
 import { PluginIcon } from '@/modules/plugins';
 import HeaderPopover from '@/modules/project-workspace/HeaderPopover';
 
 /** One enabled plugin as the header lists it. */
 type PluginsMenuItem = {
-  id: AppTab;
+  id: WorkspaceTool;
   label: string;
   pluginName: string;
   iconFile: string;
@@ -18,11 +18,14 @@ type PluginsMenuItem = {
 
 type PluginsMenuProps = {
   items: PluginsMenuItem[];
-  activeTab: AppTab;
+  /** The tool open in the side panel, which may be one of these plugins. */
+  openTool: WorkspaceTool | null;
   /** False once the header holds as many pinned plugins as it has room for. */
   canPinMore: boolean;
-  onSelect: (tab: AppTab) => void;
+  onSelect: (tool: WorkspaceTool) => void;
   onTogglePinned: (pluginName: string) => void;
+  /** On a phone the button is a 44px touch target, like the tools beside it. */
+  isMobile?: boolean;
 };
 
 /** From this many plugins on, the menu gets a filter field. */
@@ -31,10 +34,11 @@ const FILTER_FROM_PLUGIN_COUNT = 6;
 /**
  * Rendered by WorkspaceTabs once more than two plugins are enabled: one button
  * that lists them all, so the header keeps its width however many are
- * installed. While a plugin that is not pinned is open, the button shows its
- * name, so the header still says what is on screen.
+ * installed. A chosen plugin opens in the side panel. While a plugin that is
+ * not pinned is open, the button shows its name, so the header still says what
+ * is in the panel.
  */
-export default function PluginsMenu({ items, activeTab, canPinMore, onSelect, onTogglePinned }: PluginsMenuProps) {
+export default function PluginsMenu({ items, openTool, canPinMore, onSelect, onTogglePinned, isMobile = false }: PluginsMenuProps) {
   const { t } = useTranslation();
   const buttonRef = useRef<HTMLButtonElement>(null);
   // Whether the list of plugins is showing.
@@ -48,7 +52,7 @@ export default function PluginsMenu({ items, activeTab, canPinMore, onSelect, on
   }, []);
 
   // The open plugin, when it is one the header does not already show as a pinned icon.
-  const activeUnpinned = items.find((item) => item.id === activeTab && !item.isPinned);
+  const activeUnpinned = items.find((item) => item.id === openTool && !item.isPinned);
   const menuLabel = t('workspaceViews.plugins', { defaultValue: 'Plugins' });
   const filterLabel = t('workspaceViews.filterPlugins', { defaultValue: 'Filter plugins' });
 
@@ -66,7 +70,8 @@ export default function PluginsMenu({ items, activeTab, canPinMore, onSelect, on
         aria-expanded={isOpen}
         onClick={() => (isOpen ? close() : setIsOpen(true))}
         className={cn(
-          'flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/60',
+          'flex shrink-0 touch-manipulation items-center gap-1.5 rounded-md px-2 text-[13px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/60',
+          isMobile ? 'h-11 min-w-11 justify-center' : 'h-8',
           activeUnpinned
             ? 'bg-accent px-2.5 text-foreground'
             : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
@@ -104,7 +109,7 @@ export default function PluginsMenu({ items, activeTab, canPinMore, onSelect, on
           )}
           <ul className="min-h-0 overflow-y-auto">
             {matchingItems.map((item) => {
-              const isActive = item.id === activeTab;
+              const isActive = item.id === openTool;
               const pinLabel = item.isPinned
                 ? t('workspaceViews.unpinPlugin', { name: item.label, defaultValue: 'Unpin {{name}} from the header' })
                 : t('workspaceViews.pinPlugin', { name: item.label, defaultValue: 'Pin {{name}} to the header' });

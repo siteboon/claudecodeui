@@ -1,14 +1,29 @@
-import { useEffect, useRef, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
-import type { AppTab, Project, ProjectSession } from '@/shared/types';
+import type { AppTab, Project, ProjectSession, WorkspaceTool } from '@/shared/types';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
 import WorkspaceConnectionStatus from '@/modules/project-workspace/WorkspaceConnectionStatus';
 import WorkspaceTabs from '@/modules/project-workspace/WorkspaceTabs';
 import WorkspaceTitle from '@/modules/project-workspace/WorkspaceTitle';
 
 type WorkspaceHeaderProps = {
+  /** The view the main area shows: Chat or Shell, or a tool while its panel is over them. */
   activeTab: AppTab;
-  setActiveTab: Dispatch<SetStateAction<AppTab>>;
+  /** Shows a view where it belongs: Chat and Shell in the main area, a tool in the side panel. */
+  setActiveTab: (view: AppTab) => void;
+  /**
+   * The tool open in the side panel, which on a wide screen sits beside the main view. Left out
+   * where there is no panel beside the main view: the tool in view, if any, is then the open one.
+   */
+  openTool?: WorkspaceTool | null;
+  /** Opens a tool in the side panel, or closes the open one. Left out, a tool is only ever opened. */
+  onToggleTool?: (tool: WorkspaceTool) => void;
+  /**
+   * Whether the side panel is over the main view. With a tool in it `activeTab` already says so;
+   * with only a file in it `activeTab` is still Chat or Shell, and this keeps the switch from
+   * marking a view that is not on screen.
+   */
+  isMainViewCovered?: boolean;
   selectedProject: Project;
   selectedSession: ProjectSession | null;
   shouldShowTasksTab: boolean;
@@ -25,14 +40,17 @@ type WorkspaceHeaderProps = {
 };
 
 /**
- * Rendered by WorkspaceMain as the one bar above every workspace view: which
- * project is open, the open sessions, the chat connection status and the switch
- * between the views. One row on desktop; on a phone the views get a row of
- * their own under the title.
+ * Rendered by WorkspaceMain as the one bar above the workspace: which project
+ * is open, the open sessions, the chat connection status, the switch between
+ * Chat and Shell and the tools of the side panel. One row on desktop; on a
+ * phone the switch and the tools get a row of their own under the title.
  */
 export default function WorkspaceHeader({
   activeTab,
   setActiveTab,
+  openTool,
+  onToggleTool,
+  isMainViewCovered = false,
   selectedProject,
   selectedSession,
   shouldShowTasksTab,
@@ -66,25 +84,33 @@ export default function WorkspaceHeader({
     return () => el.removeEventListener('wheel', handleWheel);
   }, [isMobile]);
 
-  // Keeps the open view's tab in sight when the row is scrolled.
+  const toolInView: WorkspaceTool | null = activeTab === 'chat' || activeTab === 'shell' ? null : activeTab;
+  const shownOpenTool = openTool === undefined ? toolInView : openTool;
+
+  // Keeps the control of what is in view in sight when the row is scrolled: the open tool
+  // when there is one, since it is the one that may be off the edge, else the main view.
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       const el = viewsScrollRef.current;
-      const activeTabElement = el?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+      const activeTabElement = el?.querySelector<HTMLElement>('[aria-pressed="true"]')
+        ?? el?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
       if (el && activeTabElement && el.scrollWidth > el.clientWidth) {
         activeTabElement.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
       }
     });
 
     return () => window.cancelAnimationFrame(frame);
-  }, [activeTab]);
+  }, [activeTab, shownOpenTool]);
 
   const views = (
     <WorkspaceTabs
-      activeTab={activeTab}
-      setActiveTab={setActiveTab}
+      frontView={isMainViewCovered && toolInView === null ? null : activeTab}
+      openTool={shownOpenTool}
+      onShowView={setActiveTab}
+      onToggleTool={onToggleTool ?? setActiveTab}
       shouldShowTasksTab={shouldShowTasksTab}
       shouldShowBrowserTab={shouldShowBrowserTab}
+      isMobile={isMobile}
     />
   );
 

@@ -2,9 +2,15 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { api } from '@/shared/api';
 
-/** Tracks whether the Browser Use workspace is enabled in server settings. */
-export function useBrowserUseEnabled() {
-  const [browserUseEnabled, setBrowserUseEnabled] = useState(false);
+/**
+ * Tracks whether the Browser Use workspace is enabled in server settings.
+ * Null until the settings have answered once, so that a caller can tell "off"
+ * from "not known yet": the workspace keeps a saved Browser panel open through
+ * a reload on the first, and closes it only on the second.
+ */
+export function useBrowserUseEnabled(): boolean | null {
+  // Whether the server has Browser Use on; null while the first answer is on its way.
+  const [browserUseEnabled, setBrowserUseEnabled] = useState<boolean | null>(null);
 
   const loadBrowserUseSettings = useCallback(async () => {
     try {

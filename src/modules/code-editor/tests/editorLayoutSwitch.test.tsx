@@ -205,3 +205,86 @@ test('an editor opened on mobile is floating from the start', async () => {
   assert.equal(isDocked(), false);
   assert.equal(toolbarPanels.at(-1)?.isSidebar, false);
 });
+
+// Inside the workspace's side panel, which has its own handle, width and expand button.
+const onPoppedOutChange = vi.fn();
+const onCloseEmbeddedEditor = vi.fn();
+
+const embeddedSidebar = (isMobile: boolean, editingFile: CodeEditorFile | null = file) => (
+  <div>
+    <EditorSidebar
+      editingFile={editingFile}
+      isMobile={isMobile}
+      editorExpanded={false}
+      editorWidth={600}
+      hasManualWidth={false}
+      resizeHandleRef={{ current: null }}
+      onResizeStart={() => undefined}
+      onCloseEditor={onCloseEmbeddedEditor}
+      onToggleEditorExpand={() => undefined}
+      onUnsavedChangesChange={onUnsavedChangesChange}
+      projectPath="/repo"
+      embedded
+      onPoppedOutChange={onPoppedOutChange}
+    />
+  </div>
+);
+
+const renderEmbeddedSidebar = async () => {
+  containerWidth = 1400;
+  toolbarPanels.length = 0;
+  onPoppedOutChange.mockClear();
+  const view = render(embeddedSidebar(false));
+  const editor = await screen.findByTestId<HTMLTextAreaElement>('editor');
+  await waitFor(() => assert.equal(editor.value, 'hello'));
+  return { ...view, editor };
+};
+
+test('an editor inside a panel has no handle of its own and takes the width it is given', async () => {
+  const { container } = await renderEmbeddedSidebar();
+
+  assert.equal(isDocked(), false, 'the panel has the handle');
+  assert.equal(isFloating(container), false);
+  assert.equal(container.querySelector<HTMLElement>('[style*="width"]'), null, 'no width of its own');
+  assert.equal(toolbarPanels.at(-1)?.isSidebar, true);
+});
+
+test('an editor inside a panel does not pop itself out when the panel is narrow', async () => {
+  const { container, editor } = await renderEmbeddedSidebar();
+  typeInto(editor, 'hello edited');
+
+  // Narrower than the standalone editor would accept: here the panel decides.
+  containerWidth = 300;
+  act(() => { window.dispatchEvent(new Event('resize')); });
+
+  assert.equal(isFloating(container), false);
+  assertBufferSurvived();
+});
+
+test('an editor inside a panel tells its host when it floats out and when it comes back, and keeps the buffer', async () => {
+  const { container, editor, rerender } = await renderEmbeddedSidebar();
+  typeInto(editor, 'hello edited');
+  assert.deepEqual(onPoppedOutChange.mock.calls.at(-1), [false]);
+
+  const popOut = toolbarPanels.at(-1)?.onPopOut;
+  assert.ok(popOut, 'the embedded toolbar still offers a pop-out button');
+  act(() => popOut());
+
+  await waitFor(() => assert.ok(isFloating(container)));
+  assert.deepEqual(onPoppedOutChange.mock.calls.at(-1), [true]);
+  assertBufferSurvived();
+
+  // No room for the panel beside the session: the host asks for the floating layout itself.
+  rerender(embeddedSidebar(true));
+  assert.ok(isFloating(container));
+  assertBufferSurvived();
+
+  // Closed while floating, the editor is back in its place for the next file, and says so.
+  rerender(embeddedSidebar(false));
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  fireEvent.click(screen.getByTitle('actions.close'));
+  assert.equal(onCloseEmbeddedEditor.mock.calls.length, 1);
+  rerender(embeddedSidebar(false, null));
+
+  assert.deepEqual(onPoppedOutChange.mock.calls.at(-1), [false]);
+});

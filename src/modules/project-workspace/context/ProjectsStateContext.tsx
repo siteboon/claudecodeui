@@ -16,8 +16,7 @@ type ProjectMainState = Pick<
   ProjectsState,
   | 'selectedProject'
   | 'selectedSession'
-  | 'activeTab'
-  | 'setActiveTab'
+  | 'workspaceViews'
   | 'setSidebarOpen'
   | 'isLoadingProjects'
   | 'openSettings'
@@ -35,12 +34,12 @@ type ProjectMainState = Pick<
 
 type ProjectCommandState = Pick<
   ProjectsState,
-  'selectedProject' | 'handleNewSession' | 'openSettings' | 'setActiveTab'
+  'selectedProject' | 'handleNewSession' | 'openSettings' | 'showView'
 >;
 
 type ProjectEffectsState = Pick<
   ProjectsState,
-  'openSettings' | 'refreshProjectsSilently' | 'setActiveTab' | 'setSidebarOpen'
+  'openSettings' | 'refreshProjectsSilently' | 'showView' | 'setSidebarOpen'
 >;
 
 /**
@@ -111,8 +110,7 @@ export function ProjectsStateProvider({
     () => ({
       selectedProject: state.selectedProject,
       selectedSession: state.selectedSession,
-      activeTab: state.activeTab,
-      setActiveTab: state.setActiveTab,
+      workspaceViews: state.workspaceViews,
       setSidebarOpen: state.setSidebarOpen,
       isLoadingProjects: state.isLoadingProjects,
       openSettings: state.openSettings,
@@ -127,7 +125,6 @@ export function ProjectsStateProvider({
     }),
     [
       sessionId,
-      state.activeTab,
       state.externalMessageUpdate,
       state.handleNewSession,
       state.handleProjectSelect,
@@ -139,8 +136,8 @@ export function ProjectsStateProvider({
       state.renameSession,
       state.selectedProject,
       state.selectedSession,
-      state.setActiveTab,
       state.setSidebarOpen,
+      state.workspaceViews,
     ],
   );
 
@@ -149,23 +146,23 @@ export function ProjectsStateProvider({
       selectedProject: state.selectedProject,
       handleNewSession: state.handleNewSession,
       openSettings: state.openSettings,
-      setActiveTab: state.setActiveTab,
+      showView: state.showView,
     }),
-    [state.handleNewSession, state.openSettings, state.selectedProject, state.setActiveTab],
+    [state.handleNewSession, state.openSettings, state.selectedProject, state.showView],
   );
 
   const effectsState = useMemo<ProjectEffectsState>(
     () => ({
       openSettings: state.openSettings,
       refreshProjectsSilently: state.refreshProjectsSilently,
-      setActiveTab: state.setActiveTab,
+      showView: state.showView,
       setSidebarOpen: state.setSidebarOpen,
     }),
     [
       state.openSettings,
       state.refreshProjectsSilently,
-      state.setActiveTab,
       state.setSidebarOpen,
+      state.showView,
     ],
   );
 

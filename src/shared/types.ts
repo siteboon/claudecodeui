@@ -82,6 +82,44 @@ export type ProviderModelActions = {
 /** Identifies the workspace pane the user is looking at; plugin panes are namespaced by plugin id. */
 export type AppTab = 'chat' | 'files' | 'shell' | 'git' | 'tasks' | 'browser' | `plugin:${string}`;
 
+/** What the main area of the workspace shows for the open session: its chat, or its provider's CLI in a shell. Never both. */
+export type WorkspaceMainView = Extract<AppTab, 'chat' | 'shell'>;
+
+/** A view that opens in the side panel beside the session: Files, Source Control, Browser, Tasks or a plugin. */
+export type WorkspaceTool = Exclude<AppTab, WorkspaceMainView>;
+
+/** What the side panel shows of the two it can hold at once: the open tool, or the open file. Shared by the layout hook, the layout and the panel. */
+export type WorkspacePanelFront = 'tool' | 'file';
+
+/**
+ * How the workspace is laid out, and the ways to change it: the main view, the tool open in the
+ * side panel, and the panel's size. Owned by `useWorkspaceViews`, read by the workspace header and
+ * layout. The main view, the open tool, the width and the expanded state are saved per browser.
+ */
+export type WorkspaceViews = {
+  mainView: WorkspaceMainView;
+  /** The tool open in the side panel; null while none is. */
+  tool: WorkspaceTool | null;
+  /** Which of the panel's tabs is in front while a file is open in it beside the tool. */
+  panelFront: WorkspacePanelFront;
+  /** The width the user dragged the panel to, in pixels; null until they do. */
+  panelWidth: number | null;
+  /** Whether the panel takes the whole width of the workspace, over the main view. */
+  panelExpanded: boolean;
+  /** Shows a view where it belongs: Chat and Shell in the main area, brought into sight; any other in the side panel. */
+  showView: (view: AppTab) => void;
+  /** Opens a tool in the side panel, or closes it when it is the open one. */
+  toggleTool: (tool: WorkspaceTool) => void;
+  closeTool: () => void;
+  /** Brings the main view into sight when the side panel is over it. */
+  revealMain: () => void;
+  setPanelFront: (front: WorkspacePanelFront) => void;
+  setPanelWidth: (width: number) => void;
+  setPanelExpanded: (expanded: boolean) => void;
+  /** Told by the layout whether an open tool hides the main view even when not expanded: a phone, or a window too narrow for both. */
+  setToolCoversMain: (covers: boolean) => void;
+};
+
 /** A message queued to be sent to a session at a future time. */
 export type ScheduledMessage = {
   id: string;

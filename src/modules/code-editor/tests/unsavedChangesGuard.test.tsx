@@ -450,3 +450,66 @@ test('the same path in another project is a different file, so it asks first', (
   act(() => result.current.handleFileOpen('/repo/sub/a.txt'));
   assert.equal(result.current.editingFile?.projectId, 'p2');
 });
+
+test('a host closing the editor from its own button asks first while dirty, and learns whether it closed', () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  const { result } = renderHook(() => useEditorSidebar({ selectedProject: project, isMobile: false }));
+
+  act(() => result.current.handleFileOpen('/repo/a.txt'));
+  act(() => result.current.handleUnsavedChangesChange(true));
+  let closed: boolean | null = null;
+  act(() => { closed = result.current.handleRequestCloseEditor(); });
+
+  assert.equal(confirm.mock.calls.length, 1);
+  // Reported so the side panel stays open around the file the user kept.
+  assert.equal(closed, false);
+  assert.equal(result.current.editingFile?.path, '/repo/a.txt');
+
+  confirm.mockReturnValue(true);
+  act(() => { closed = result.current.handleRequestCloseEditor(); });
+
+  assert.equal(closed, true);
+  assert.equal(result.current.editingFile, null);
+});
+
+test('a host closing a clean editor, or none at all, is never asked anything', () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  const { result } = renderHook(() => useEditorSidebar({ selectedProject: project, isMobile: false }));
+
+  let closed: boolean | null = null;
+  act(() => { closed = result.current.handleRequestCloseEditor(); });
+  assert.equal(closed, true);
+
+  act(() => result.current.handleFileOpen('/repo/a.txt'));
+  act(() => { closed = result.current.handleRequestCloseEditor(); });
+
+  assert.equal(confirm.mock.calls.length, 0);
+  assert.equal(closed, true);
+  assert.equal(result.current.editingFile, null);
+});
+
+test('an editor kept out of sight leaves Escape and the save key to what is on screen', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  saveFile.mockClear();
+  const onClose = vi.fn();
+  const { rerender } = render(<CodeEditor file={file} onClose={onClose} shortcutsEnabled={false} />);
+  const editor = await screen.findByTestId<HTMLTextAreaElement>('editor');
+  await waitFor(() => assert.equal(editor.value, 'hello'));
+  typeInto(editor, 'hello edited');
+
+  // Pressed somewhere else on the page, such as in the file tree in front of this editor.
+  pressEscape();
+  fireEvent.keyDown(document, { key: 's', ctrlKey: true });
+
+  assert.equal(confirm.mock.calls.length, 0, 'nothing asks to discard a file that is not on screen');
+  assert.equal(onClose.mock.calls.length, 0);
+  assert.equal(saveFile.mock.calls.length, 0);
+
+  // Back in front, the same keys are its own again.
+  rerender(<CodeEditor file={file} onClose={onClose} shortcutsEnabled />);
+  pressEscape();
+
+  assert.equal(confirm.mock.calls.length, 1);
+  assert.equal(onClose.mock.calls.length, 1);
+});
+
