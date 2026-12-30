@@ -100,14 +100,18 @@ function isProcessRunning(pid: number): boolean {
   }
 }
 
-/** Sessions live in memory, so the files of a CloudCLI that no longer runs are of no use. */
+/**
+ * Sessions live in memory, so the files of a CloudCLI that no longer runs are of no use. Call it
+ * before the first session starts: files under this process id are then left by an earlier
+ * CloudCLI too, because a container often gives every start the same id.
+ */
 export function removeAbandonedSessionData(): void {
   if (!fs.existsSync(SESSION_DATA_ROOT)) {
     return;
   }
   for (const folder of fs.readdirSync(SESSION_DATA_ROOT)) {
     const pid = Number.parseInt(folder, 10);
-    if (Number.isInteger(pid) && !isProcessRunning(pid)) {
+    if (Number.isInteger(pid) && (pid === process.pid || !isProcessRunning(pid))) {
       fs.rmSync(path.join(SESSION_DATA_ROOT, folder), { recursive: true, force: true });
     }
   }

@@ -69,7 +69,10 @@ test('after a crash the running tab list is kept', () => {
 test('a temporary profile is private, loses only its caches, and goes away with the session', () => {
   const profilePath = createTemporaryProfile('temporary');
   prepareProfile('temporary', profilePath, false);
-  assert.equal(fs.statSync(path.dirname(profilePath)).mode & 0o077, 0);
+  if (process.platform !== 'win32') {
+    // Windows has no permission bits to look at.
+    assert.equal(fs.statSync(path.dirname(profilePath)).mode & 0o077, 0);
+  }
   fs.mkdirSync(path.join(profilePath, 'cache2'));
   fs.writeFileSync(path.join(profilePath, 'cookies.sqlite'), 'cookies');
   saveTabs('temporary', profilePath);
@@ -80,11 +83,12 @@ test('a temporary profile is private, loses only its caches, and goes away with 
 });
 
 test('only session files of a CloudCLI that no longer runs are removed', () => {
-  const running = path.dirname(createTemporaryProfile('running'));
+  const running = path.join(sessionDataRoot, `${process.ppid}-running`);
   // Above the highest process id Linux gives out.
   const abandoned = path.join(sessionDataRoot, '99999999-abandoned');
-  fs.mkdirSync(abandoned, { recursive: true });
+  // Left by an earlier start that had the same process id, as is usual in a container.
+  const sameId = path.join(sessionDataRoot, `${process.pid}-abandoned`);
+  [running, abandoned, sameId].forEach((folder) => fs.mkdirSync(folder, { recursive: true }));
   removeAbandonedSessionData();
-  assert.equal(fs.existsSync(running), true);
-  assert.equal(fs.existsSync(abandoned), false);
+  assert.deepEqual([running, abandoned, sameId].map((folder) => fs.existsSync(folder)), [true, false, false]);
 });

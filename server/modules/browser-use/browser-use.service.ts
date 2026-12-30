@@ -135,6 +135,8 @@ const handles = new Map<string, RuntimeHandle>();
 const resumeStates = new Map<string, BrowserUseResumeState>();
 // Sessions whose browser is starting. They count towards the limit before they are ready.
 const openingSessions = new Set<string>();
+// Goes up each time all sessions are stopped, so a browser that was starting then is closed too.
+let stopAllCount = 0;
 // Profile folders in use, by session, until their browser has fully closed.
 const openProfiles = new Map<string, string>();
 let expiryTimer: NodeJS.Timeout | null = null;
@@ -793,6 +795,7 @@ async function openBrowser(session: BrowserUseSession, playwright: any, resumeSt
     openProfiles.set(session.id, namedProfilePath);
   }
   openingSessions.add(session.id);
+  const stopAllCountAtStart = stopAllCount;
   startExpiryTimer();
 
   try {
@@ -851,6 +854,9 @@ async function openBrowser(session: BrowserUseSession, playwright: any, resumeSt
       ? await reopenTabs(handle.context, resumeState)
       : handle.context.pages()[0] || await handle.context.newPage();
 
+    if (stopAllCount !== stopAllCountAtStart) {
+      throw new Error('All browser sessions were closed while this one was starting.');
+    }
     handle.context.on('close', () => {
       // Not closed by `endSession`, which takes the handle away first.
       if (handles.get(session.id)?.context === handle.context) {
@@ -882,8 +888,13 @@ function isWebAddress(url: string): boolean {
 async function reopenTabs(context: any, resumeState: BrowserUseResumeState): Promise<any> {
   const addresses = resumeState.tabs.filter(isWebAddress);
   const activeAddress = resumeState.tabs[resumeState.activeTab] ?? '';
+  // Several tabs can have the same address, so this is the first, second, … tab with it.
+  const activeOccurrence = resumeState.tabs.slice(0, resumeState.activeTab).filter((tab) => tab === activeAddress).length;
   const getWebPages = (): any[] => context.pages().filter((page: any) => isWebAddress(page.url()));
-  const findActivePage = () => context.pages().find((page: any) => page.url() === activeAddress);
+  const findActivePage = () => {
+    const matches = context.pages().filter((page: any) => page.url() === activeAddress);
+    return matches[activeOccurrence] ?? matches.at(-1);
+  };
 
   // Reopened tabs are there when the browser has started, but get their address one by one.
   const deadline = Date.now() + 5_000;
@@ -893,8 +904,17 @@ async function reopenTabs(context: any, resumeState: BrowserUseResumeState): Pro
 
   // After a crash the newest tabs can be missing. A Playwright session reopens none.
   const reopened = getWebPages().map((page) => page.url());
-  const missing = addresses.filter((address) => !reopened.includes(address)).slice(0, addresses.length - reopened.length);
-  const emptyPages: any[] = reopened.length === 0 ? context.pages().slice(0, 1) : [];
+  const missingCount = Math.max(0, addresses.length - reopened.length);
+  const missing = addresses.filter((address) => {
+    const index = reopened.indexOf(address);
+    if (index === -1) {
+      return true;
+    }
+    // One open tab stands for one saved tab, also when addresses repeat.
+    reopened.splice(index, 1);
+    return false;
+  }).slice(0, missingCount);
+  const emptyPages: any[] = getWebPages().length === 0 ? context.pages().slice(0, 1) : [];
   while (emptyPages.length < missing.length) {
     emptyPages.push(await context.newPage());
   }
@@ -921,7 +941,11 @@ async function captureSession(session: BrowserUseSession, page: any): Promise<vo
   session.screenshotDataUrl = `data:image/jpeg;base64,${Buffer.from(screenshot).toString('base64')}`;
   session.title = await page.title().catch(() => null);
   session.url = page.url() || session.url;
-  session.viewport = page.viewportSize?.() || session.viewport;
+  // Clicks on the screenshot are scaled to this. A co-browse page has no fixed size, because it
+  // fills its window, so the page itself is asked.
+  session.viewport = page.viewportSize()
+    ?? await page.evaluate('({ width: innerWidth, height: innerHeight })').catch(() => null)
+    ?? session.viewport;
   session.updatedAt = new Date().toISOString();
 }
 
@@ -1045,14 +1069,13 @@ export const browserUseService = {
   },
 
   async createAgentSession(options?: { profileName?: string | null; keepOpenMinutes?: number | null }) {
+    await expireStaleSessions();
     const settings = readSettings();
     if (!settings.enabled) {
       throw new Error('Browser agent tools are disabled.');
     }
 
     const keepOpenMinutes = readKeepOpenMinutes(options?.keepOpenMinutes);
-    await expireStaleSessions();
-
     const now = new Date().toISOString();
     const session: BrowserUseSession = {
       id: randomUUID(),
@@ -1096,6 +1119,7 @@ export const browserUseService = {
    */
   async resumeSession(sessionId: string, options: { keepOpenMinutes?: number | null; byUser?: boolean } = {}) {
     return withSessionLock(sessionId, async () => {
+      await expireStaleSessions();
       const session = await this.getAgentSession(sessionId);
       const keepOpenMinutes = readKeepOpenMinutes(options.keepOpenMinutes);
       if (session.status === 'unavailable') {
@@ -1105,7 +1129,6 @@ export const browserUseService = {
         if (session.endedByUser && !options.byUser) {
           throw new Error('The user ended this browser session, so only they can resume it, with Resume in the Browser panel. Ask them, or create a new session.');
         }
-        await expireStaleSessions();
         const readiness = getRuntimeReadiness();
         if (!isBackendReady(session.backend, readiness)) {
           throw new Error(getSetupMessage({ ...readSettings(), browserBackend: session.backend }, readiness));
@@ -1404,6 +1427,7 @@ export const browserUseService = {
   },
 
   async stopAllSessions() {
+    stopAllCount += 1;
     await Promise.all([...sessions.values()]
       .filter((session) => handles.has(session.id))
       .map((session) => endSessionAtOnce(session, 'shutdown', 'This browser session closed because the browser was turned off.')));

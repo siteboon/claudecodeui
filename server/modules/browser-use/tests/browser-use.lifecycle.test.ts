@@ -27,7 +27,8 @@ class FakePage {
   url = () => this.address;
   title = async () => `Title of ${this.address}`;
   screenshot = async () => Buffer.from('screenshot');
-  viewportSize = () => ({ width: 1440, height: 900 });
+  viewportSize: () => { width: number; height: number } | null = () => ({ width: 1440, height: 900 });
+  evaluate = async () => ({ width: 1280, height: 725 });
   isClosed = () => false;
   waitForLoadState = async () => undefined;
   goto = async (address: string) => { this.address = address; };
@@ -57,8 +58,13 @@ class FakeContext extends EventEmitter {
 }
 
 const contexts: FakeContext[] = [];
+/** What the next browser opens by itself, as a browser does with the tabs of a profile. */
+let reopenedAddresses: string[] = [];
 const openContext = async (options: LaunchOptions) => {
   const context = new FakeContext(options);
+  for (const address of reopenedAddresses.splice(0)) {
+    await (await context.newPage()).goto(address);
+  }
   contexts.push(context);
   return context;
 };
@@ -176,6 +182,59 @@ test('an agent resumes a closed session with its tabs and sign-ins', async () =>
   assert.deepEqual(context?.options.storageState, { cookies: [{ name: 'signed-in' }], origins: [] });
 });
 
+test('the tab the agent was on stays the active one when tabs have the same address', async () => {
+  const { id } = await browserUseService.createAgentSession();
+  await browserUseService.agentNavigate(id, 'https://example.com/form');
+  await browserUseService.agentTabs(id, { action: 'new', url: 'https://example.com/form' });
+  await browserUseService.agentTabs(id, { action: 'new', url: 'https://example.com/other' });
+  await browserUseService.agentTabs(id, { action: 'select', index: 1 });
+  await browserUseService.agentStopSession(id);
+  await browserUseService.resumeSession(id);
+
+  const { tabs } = await browserUseService.agentTabs(id, { action: 'list' });
+  assert.deepEqual(tabs.map((tab: { url: string; active: boolean }) => [tab.url, tab.active]), [
+    ['https://example.com/form', false],
+    ['https://example.com/form', true],
+    ['https://example.com/other', false],
+  ]);
+});
+
+test('a tab that the browser did not reopen is opened again, also when another has its address', async () => {
+  const { id } = await browserUseService.createAgentSession({ profileName: 'work' });
+  await browserUseService.agentNavigate(id, 'https://example.com/form');
+  await browserUseService.agentTabs(id, { action: 'new', url: 'https://example.com/form' });
+  await browserUseService.agentTabs(id, { action: 'new', url: 'https://example.com/other' });
+  await browserUseService.agentStopSession(id);
+  reopenedAddresses = ['https://example.com/form', 'https://example.com/other'];
+  await browserUseService.resumeSession(id);
+
+  assert.deepEqual(contexts.at(-1)?.pages().map((page) => page.url()).sort(), [
+    'https://example.com/form', 'https://example.com/form', 'https://example.com/other',
+  ]);
+});
+
+test('a browser that is still starting when all sessions are stopped does not stay open', async (t) => {
+  const { launch } = fakePlaywright.chromium;
+  t.mock.method(fakePlaywright.chromium, 'launch', async () => {
+    await browserUseService.stopAllSessions();
+    return launch();
+  }, { times: 1 });
+
+  await assert.rejects(browserUseService.createAgentSession(), /closed while this one was starting/);
+
+  assert.deepEqual(contexts.map((context) => context.isOpen), [false]);
+  assert.deepEqual(await browserUseService.listSessions(), []);
+});
+
+test('clicks on the picture of a co-browse page use the size the page really has', async () => {
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  writeSettings({ ...await browserUseService.getSettings(), browserBackend: 'co-browse' });
+  const { id } = await browserUseService.createAgentSession();
+  contexts[0].pages()[0].viewportSize = () => null;
+  const { viewport } = await browserUseService.agentNavigate(id, 'https://example.com');
+  assert.deepEqual(viewport, { width: 1280, height: 725 });
+});
+
 test('a session on a saved profile gets its session cookies back, which the profile does not keep', async () => {
   const { id } = await browserUseService.createAgentSession({ profileName: 'work' });
   await browserUseService.agentStopSession(id);
@@ -241,8 +300,8 @@ test('a co-browse window on the host desktop does not close by itself', async (t
   assert.equal(session.status, 'ready');
 });
 
-test('an engine that is installed but does not start stays unavailable until it does', async (t) => {
-  // Stands in for npm, so the install only does its check at the end.
+test('an engine that is installed but does not start stays unavailable until it does', { skip: process.platform === 'win32' }, async (t) => {
+  // A shell script stands in for npm, so the install only does its check at the end.
   const fakeBin = path.join(testRoot, 'bin');
   fs.mkdirSync(fakeBin);
   fs.writeFileSync(path.join(fakeBin, 'npm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });

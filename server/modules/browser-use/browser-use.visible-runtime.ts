@@ -1,5 +1,5 @@
 import type { ChildProcess, StdioOptions } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -144,6 +144,23 @@ async function stopProcesses(processes: ChildProcess[]): Promise<void> {
   }
 }
 
+/**
+ * The key file that a program needs to reach the display, in the format of `xauth`. Without one,
+ * every account on this machine could look at the browser and type in it. It holds one entry
+ * that counts for any display, because Xvfb chooses the number itself.
+ */
+function writeDisplayKey(filePath: string): void {
+  const anyAddress = Buffer.from([0xff, 0xff]);
+  const withLength = (value: Buffer) => {
+    const length = Buffer.alloc(2);
+    length.writeUInt16BE(value.length);
+    return Buffer.concat([length, value]);
+  };
+  const [address, displayNumber] = [Buffer.alloc(0), Buffer.alloc(0)];
+  const fields = [address, displayNumber, Buffer.from('MIT-MAGIC-COOKIE-1'), randomBytes(16)];
+  fs.writeFileSync(filePath, Buffer.concat([anyAddress, ...fields.map(withLength)]), { mode: 0o600 });
+}
+
 /** Xvfb picks a free display by itself and writes its number to the fourth pipe. */
 function readDisplay(xvfb: ChildProcess): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -189,12 +206,14 @@ export async function startVisibleRuntime(): Promise<VisibleRuntime> {
   const processes: ChildProcess[] = [];
   const socketDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cloudcli-viewer-'));
   const vncSocket = path.join(socketDir, 'vnc.sock');
+  const displayKey = path.join(socketDir, 'display.key');
   const websockifyOrigin = `http://${randomUUID()}.invalid`;
 
   try {
+    writeDisplayKey(displayKey);
     const xvfb = spawnRuntimeProcess(
       'Xvfb',
-      ['-displayfd', '3', '-screen', '0', '1440x900x24', '-ac', '-nolisten', 'tcp'],
+      ['-displayfd', '3', '-screen', '0', '1440x900x24', '-auth', displayKey, '-nolisten', 'tcp'],
       { stdio: ['ignore', 'ignore', 'pipe', 'pipe'] },
     );
     processes.push(xvfb);
@@ -210,7 +229,7 @@ export async function startVisibleRuntime(): Promise<VisibleRuntime> {
       '-unixsock', vncSocket,
       '-nopw',
       '-quiet',
-    ], { env: getViewerLibraryEnv() }));
+    ], { env: { XAUTHORITY: displayKey, ...getViewerLibraryEnv() } }));
     await waitForListener({ path: vncSocket }, 'x11vnc', processes);
 
     const websockifyPort = await reserveFreePort();
@@ -225,7 +244,7 @@ export async function startVisibleRuntime(): Promise<VisibleRuntime> {
     return {
       viewer: { websockifyPort, websockifyOrigin, socketDir, openViews: 0, lastViewClosedAt: 0 },
       processes,
-      browserEnv: { DISPLAY: display, ...getViewerLibraryEnv() },
+      browserEnv: { DISPLAY: display, XAUTHORITY: displayKey, ...getViewerLibraryEnv() },
     };
   } catch (error) {
     await stopVisibleRuntime({ processes, viewer: { socketDir } });
