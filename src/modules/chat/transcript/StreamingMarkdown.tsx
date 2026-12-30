@@ -8,6 +8,8 @@ type StreamingMarkdownProps = {
   /** False once the reply is complete, which stops the splitting. */
   isStreaming: boolean;
   className?: string;
+  /** Keep single newlines, for terminal output such as Claude Code's /usage. */
+  breaks?: boolean;
 };
 
 /**
@@ -48,6 +50,7 @@ export default function StreamingMarkdown({
   content,
   isStreaming,
   className,
+  breaks,
 }: StreamingMarkdownProps) {
   const { settled, pending } = useMemo(
     () => (isStreaming ? splitStreamingMarkdown(content) : { settled: content, pending: '' }),
@@ -56,8 +59,8 @@ export default function StreamingMarkdown({
 
   return (
     <div className={className}>
-      {settled && <MarkdownBody>{settled}</MarkdownBody>}
-      {pending && <MarkdownBody>{pending}</MarkdownBody>}
+      {settled && <MarkdownBody breaks={breaks}>{settled}</MarkdownBody>}
+      {pending && <MarkdownBody breaks={breaks}>{pending}</MarkdownBody>}
     </div>
   );
 }

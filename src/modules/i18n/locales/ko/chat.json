@@ -18,7 +18,8 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
-    "opencode": "OpenCode"
+    "opencode": "OpenCode",
+    "antigravity": "Antigravity"
   },
   "tools": {
     "settings": "도구 설정",
@@ -79,7 +80,9 @@
     "needsInput": "{{agent}}에서 입력이 필요합니다",
     "dismiss": "거절",
     "alwaysAllow": "항상 허용",
-    "alwaysAllowCovers": "'항상 허용' 적용 대상"
+    "alwaysAllowCovers": "'항상 허용' 적용 대상",
+    "denyReason": "대신 무엇을 할지 {{agent}}에게 알려주기 (선택 사항)",
+    "theAgent": "에이전트"
   },
   "permissions": {
     "grant": "{{tool}}에 대한 권한 부여",
@@ -184,6 +187,7 @@
       "cursor": "{{model}} 모델로 Cursor를 사용할 준비가 되었습니다. 아래에 메시지를 입력하세요.",
       "codex": "{{model}} 모델로 Codex를 사용할 준비가 되었습니다. 아래에 메시지를 입력하세요.",
       "opencode": "{{model}} 모델로 OpenCode를 사용할 준비가 되었습니다. 아래에 메시지를 입력하세요.",
+      "antigravity": "{{model}} 모델로 Antigravity를 사용할 준비가 되었습니다. 아래에 메시지를 입력하세요.",
       "default": "시작하려면 위에서 제공자를 선택하세요"
     },
     "pressToSearch": "<kbd>{{shortcut}}</kbd>를 눌러 세션, 파일 및 커밋을 검색하세요",
@@ -460,6 +464,7 @@
     "modelDeleteFailed": "이 모델을 삭제하지 못했습니다.",
     "cancelEditing": "편집 취소",
     "userDeniedTool": "사용자가 도구 사용을 거부했습니다",
+    "userDeniedToolAndSaid": "사용자가 도구 사용을 거부하고 다음과 같이 말했습니다. {{reason}}",
     "showTokenUsage": "토큰 사용량 표시",
     "fallbackCommands": {
       "models": "현재 제공자에서 사용할 수 있는 모델을 살펴봅니다.",
@@ -501,6 +506,16 @@
     "tokensLabel_one": "토큰",
     "tokensLabel_other": "토큰",
     "escClosesModal": "Esc 키를 누르면 창이 닫힙니다.",
+    "close": "닫기"
+  },
+  "starPrompt": {
+    "question": "CloudCLI가 마음에 드시나요?",
+    "message": "GitHub 스타는 다른 사람들이 찾는 데 도움이 됩니다.",
+    "starAs": "@{{account}} 계정으로 스타",
+    "openGitHub": "GitHub 열기",
+    "starring": "스타를 누르는 중…",
+    "thanks": "스타를 눌러 주셔서 감사합니다!",
+    "failed": "완료하지 못했습니다. GitHub에서 직접 스타를 누를 수 있습니다.",
     "close": "닫기"
   }
 }

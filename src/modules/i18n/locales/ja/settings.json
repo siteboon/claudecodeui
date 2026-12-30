@@ -117,6 +117,9 @@
     "arrowUp": "上矢印",
     "arrowDown": "下矢印",
     "scrollDown": "下にスクロール",
+    "pasteField": "ここを長押しして「ペースト」を選んでください",
+    "pasteSend": "ターミナルに送信",
+    "pasteClose": "閉じる",
     "handle": {
       "closePanel": "ショートカットパネルを閉じる",
       "openPanel": "ショートカットパネルを開く"
@@ -465,6 +468,9 @@
       "codex": {
         "description": "OpenAI Codex AIアシスタント"
       },
+      "antigravity": {
+        "description": "Antigravity CLI アシスタント"
+      },
       "opencode": {
         "description": "OpenCode CLI アシスタント"
       }
@@ -625,6 +631,7 @@
       "claude": "Model Context Protocolサーバーは、Claudeに追加のツールやデータソースを提供します",
       "cursor": "Model Context Protocolサーバーは、Cursorに追加のツールやデータソースを提供します",
       "codex": "Model Context Protocolサーバーは、Codexに追加のツールやデータソースを提供します",
+      "antigravity": "Model Context Protocolサーバーは、Antigravityに追加のツールとデータソースを提供します",
       "opencode": "Model Context Protocol サーバーは、OpenCode に追加のツールとデータソースを提供します"
     },
     "addButton": "MCPサーバーを追加",
@@ -919,9 +926,9 @@
     "menuLabel": "MCP サーバーを追加",
     "globalButtonLabel": "グローバル MCP サーバーを追加",
     "providerButtonLabel": "{{provider}} の MCP サーバーを追加",
-    "globalAddDescription": "グローバル MCP サーバーを追加すると、共通の stdio または HTTP サーバーが Claude、Cursor、Codex、OpenCode に書き込まれます。",
+    "globalAddDescription": "グローバル MCP サーバーを追加すると、共通の stdio または HTTP サーバーが Claude、Cursor、Codex、OpenCode、Antigravity に書き込まれます。",
     "providerAddDescription": "{{button}} は {{provider}} だけを変更します。",
-    "globalModalDescription": "この MCP サーバーを、Claude、Cursor、Codex、OpenCode のすべてのプロバイダーに追加します。同じ設定がすべてのプロバイダーで動作する必要があるため、stdio と HTTP のトランスポートのみに対応しています。",
+    "globalModalDescription": "この MCP サーバーを、Claude、Cursor、Codex、OpenCode、Antigravity のすべてのプロバイダーに追加します。同じ設定がすべてのプロバイダーで動作する必要があるため、stdio と HTTP のトランスポートのみに対応しています。",
     "refreshingScopes": "プロジェクトのスコープを更新しています...",
     "loadingServers": "MCP サーバーを読み込んでいます...",
     "configCwd": "Cwd",

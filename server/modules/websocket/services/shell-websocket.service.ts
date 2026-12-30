@@ -5,7 +5,7 @@ import path from 'node:path';
 import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
-import { resolveCodexCommandLine } from '@/modules/providers/index.js';
+import { resolveAntigravityExecutable, resolveCodexCommandLine } from '@/modules/providers/index.js';
 import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
 
 type ShellIncomingMessage = {
@@ -214,6 +214,13 @@ type ShellLaunch = {
   claudeFollowsAppTheme: boolean;
 };
 
+/** A program found by path, with its arguments, as the shell reads it. */
+function quoteCommandLine(commandLine: string[]): string {
+  const quoted = commandLine.map(quoteShellArgument).join(' ');
+  // PowerShell runs a quoted program only through the call operator.
+  return os.platform() === 'win32' ? `& ${quoted}` : quoted;
+}
+
 /**
  * Resolves provider command line for plain shell and agent-backed shell modes.
  */
@@ -249,11 +256,7 @@ function buildShellCommand(
     // node_modules/.bin first on the PATH this shell inherits, where a bare
     // `codex` is the bundled CLI even when the user's own is newer.
     const commandLine = (dependencies.resolveCodexCommandLine ?? resolveCodexCommandLine)();
-    let codex = commandLine ? commandLine.map(quoteShellArgument).join(' ') : 'codex';
-    if (os.platform() === 'win32' && commandLine) {
-      // PowerShell runs a quoted program only through the call operator.
-      codex = `& ${codex}`;
-    }
+    const codex = commandLine ? quoteCommandLine(commandLine) : 'codex';
     if (resumeSessionId) {
       if (os.platform() === 'win32') {
         return otherProgram(`${codex} resume "${resumeSessionId}"; if ($LASTEXITCODE -ne 0) { ${codex} }`);
@@ -268,6 +271,14 @@ function buildShellCommand(
       return otherProgram(`opencode --session "${resumeSessionId}"`);
     }
     return otherProgram(initialCommand || 'opencode');
+  }
+
+  if (provider === 'antigravity') {
+    const agy = quoteCommandLine([resolveAntigravityExecutable()]);
+    if (resumeSessionId) {
+      return otherProgram(`${agy} --conversation "${resumeSessionId}"`);
+    }
+    return otherProgram(initialCommand || agy);
   }
 
   // Launching with the flag is what unlocks "bypass permissions" in the CLI's
@@ -860,6 +871,8 @@ export function handleShellConnection(
                 ? 'Codex'
                 : provider === 'opencode'
                     ? 'OpenCode'
+                    : provider === 'antigravity'
+                      ? 'Antigravity'
                   : 'Claude';
           welcomeMsg = hasSession && resumeSessionId
             ? `\x1b[36mResuming ${providerName} session ${resumeSessionId} in: ${projectPath}\x1b[0m\r\n`

@@ -28,6 +28,12 @@ export const CLOUDCLI_WORDMARK_FONT_FAMILY =
 
 // ---------------------------
 
+//----------------- GITHUB REPOSITORY ------------
+/** CloudCLI's public repository. Used by every link that takes the user there to star or read the code. */
+export const GITHUB_REPO_URL = 'https://github.com/siteboon/claudecodeui';
+
+// ---------------------------
+
 //----------------- APPLICATION VERSION ------------
 
 /**
@@ -120,6 +126,7 @@ export const MCP_PROVIDER_NAMES: Record<McpProvider, string> = {
   cursor: 'Cursor',
   codex: 'Codex',
   opencode: 'OpenCode',
+  antigravity: 'Antigravity',
 };
 
 /** Scopes each provider can install an MCP server into; drives the scope selector and validation. */
@@ -128,6 +135,7 @@ export const MCP_SUPPORTED_SCOPES: Record<McpProvider, McpScope[]> = {
   cursor: ['user', 'project'],
   codex: ['user', 'project'],
   opencode: ['user', 'project'],
+  antigravity: ['user', 'project'],
 };
 
 /** Transports each provider can talk to an MCP server over; drives the transport selector and validation. */
@@ -136,6 +144,7 @@ export const MCP_SUPPORTED_TRANSPORTS: Record<McpProvider, McpTransport[]> = {
   cursor: ['stdio', 'http'],
   codex: ['stdio', 'http'],
   opencode: ['stdio', 'http'],
+  antigravity: ['stdio', 'http'],
 };
 
 /** Transports offered when configuring a global (provider-agnostic) MCP server. */
@@ -154,6 +163,7 @@ export const MCP_SUPPORTS_WORKING_DIRECTORY: Record<McpProvider, boolean> = {
   cursor: false,
   codex: true,
   opencode: false,
+  antigravity: false,
 };
 
 // ---------------------------
@@ -224,7 +234,28 @@ export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Record<LLMProvider, UserPrefer
   cursor: 'cursorPermissions',
   codex: 'codexPermissions',
   opencode: 'opencodePermissions',
+  antigravity: 'antigravityPermissions',
 };
+
+// ---------------------------
+
+//----------------- TEXT INPUT COMPOSITION ------------
+
+/**
+ * How long after an IME composition ends an Enter still belongs to it, in
+ * milliseconds.
+ *
+ * An Enter that confirms an IME candidate must not also submit.
+ * `event.isComposing` alone is not enough: Safari fires `compositionend`
+ * BEFORE the confirming Enter's `keydown`, so the flag is already `false` when
+ * the handler runs. Chrome and Firefox fire it after, which is why the naive
+ * guard looks correct on those two. That Safari sequence is synchronous
+ * (microseconds), while a person pressing Enter a second time takes at least
+ * 100ms and never lands inside this window. Used by the chat composer and by
+ * the deny-reason field of a permission prompt: compare it with the time since
+ * the field's last `compositionend`.
+ */
+export const SAFARI_IME_RACE_WINDOW_MS = 30;
 
 // ---------------------------
 

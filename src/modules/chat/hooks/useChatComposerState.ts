@@ -17,7 +17,9 @@ import {
   MAX_CHAT_ATTACHMENT_COUNT,
   MAX_CHAT_ATTACHMENT_SIZE_BYTES,
   PROVIDER_PERMISSION_PREFERENCE_KEYS,
+  SAFARI_IME_RACE_WINDOW_MS,
 } from '@/shared/constants';
+import { createUuid } from '@/shared/utils';
 import { readUserPreference } from '@/shared/userSettings';
 import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
@@ -59,6 +61,8 @@ type UseChatComposerStateArgs = {
   canAbortSession: boolean;
   tokenBudget: Record<string, unknown> | null;
   sendMessage: (message: unknown) => void;
+  /** The WebSocket provider's: whether the server has every prompt sent to a session, once that is known. */
+  waitForPromptReceipts?: (sessionId: string) => Promise<boolean>;
   /** Whether the chat socket is currently open; a side-question ask while it is not would send nothing and leave the optimistic entry pending forever. */
   isConnected?: boolean;
   sendByCtrlEnter?: boolean;
@@ -140,23 +144,6 @@ const createFakeSubmitEvent = () => {
   return { preventDefault: () => undefined } as unknown as FormEvent<HTMLFormElement>;
 };
 
-/**
- * A v4 UUID for a steered message or attachment upload request. The id becomes the message's transcript
- * uuid, so it must be a real one. `crypto.randomUUID` only exists in secure
- * contexts, and the app is often opened over plain http on a LAN address
- * (a phone on the same network), so this falls back to `getRandomValues`.
- */
-const createSteerMessageId = (): string => {
-  if (typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-};
-
 /** Whether a live user message is the echo of the steered message with this id. */
 const isEchoOfSteer = (echoId: string, messageId: string): boolean => (
   // A text-only message is echoed under its own id; one with images is split
@@ -218,18 +205,6 @@ const getNotificationSessionSummary = (
 };
 
 /**
- * Enter that CONFIRMS an IME candidate must not also submit.
- *
- * `event.isComposing` alone is not enough: Safari fires `compositionend` BEFORE the confirming
- * Enter's `keydown`, so the flag is already `false` by the time the handler runs. Chrome and
- * Firefox fire it after, which is why the naive guard looks correct on those two and the bug
- * reads as Safari-only. A tight window after `compositionend` covers it — that sequence is
- * synchronous (microseconds), while a human pressing Enter a second time takes >= 100ms and
- * never lands inside it.
- */
-const SAFARI_IME_RACE_WINDOW_MS = 30;
-
-/**
  * A phone or tablet types through an on-screen keyboard: its return key is
  * labelled "new line", and Shift+Enter — the desktop combination for a newline
  * in Enter-to-send mode — cannot be typed on it at all. `(pointer: coarse)`
@@ -260,6 +235,7 @@ export function useChatComposerState({
   canAbortSession,
   tokenBudget,
   sendMessage,
+  waitForPromptReceipts,
   isConnected = true,
   supportsSideQuestions = false,
   sendByCtrlEnter,
@@ -1100,7 +1076,7 @@ export function useChatComposerState({
   // agent reads it. Attachments must already be uploaded.
   const steerIntoRunningTurn = useCallback(
     (message: { content: string; attachments: File[]; uploadedAttachments: unknown[] }, steerSessionKey: string, submittedScope: string | null, submittedRevision: number) => {
-      const messageId = createSteerMessageId();
+      const messageId = createUuid();
       updatePendingSteers((current) => [...current, {
         messageId,
         sessionKey: steerSessionKey,
@@ -1283,6 +1259,14 @@ export function useChatComposerState({
           return;
         }
 
+        // The turn may only be running here so far: its prompt can still be on
+        // its way over a broken connection. The queue is stored over HTTP and
+        // would get there first. The message stays in the composer meanwhile,
+        // and for good when the prompt was given up on, which the chat says.
+        if (sessionKey && waitForPromptReceipts && !(await waitForPromptReceipts(sessionKey))) {
+          return;
+        }
+
         // Steering sends the message into the running turn instead of after
         // it, when the send menu asked for that and the provider can take it.
         // A slash command is a turn of its own, so it always waits in the queue.
@@ -1294,7 +1278,7 @@ export function useChatComposerState({
         const queuedSessionKey = sessionKey;
         let uploadedAttachments: unknown[] = [];
         try {
-          uploadedAttachments = await uploadAttachmentFiles(currentAttachments, createSteerMessageId());
+          uploadedAttachments = await uploadAttachmentFiles(currentAttachments, createUuid());
         } catch (error) {
           const message = error instanceof Error ? error.message : 'Unknown error';
           console.error('Queued file upload failed:', error);
@@ -1366,7 +1350,7 @@ export function useChatComposerState({
       let uploadedAttachments = previouslyUploadedAttachments;
       if (uploadedAttachments.length === 0 && currentAttachments.length > 0) {
         try {
-          uploadedAttachments = await uploadAttachmentFiles(currentAttachments, createSteerMessageId());
+          uploadedAttachments = await uploadAttachmentFiles(currentAttachments, createUuid());
         } catch (error) {
           const message = error instanceof Error ? error.message : 'Unknown error';
           console.error('File upload failed:', error);
@@ -1579,6 +1563,7 @@ export function useChatComposerState({
       slashCommands,
       steerIntoRunningTurn,
       supportsSteering,
+      waitForPromptReceipts,
       refuseUnresolvedRouteSession,
       t,
     ],

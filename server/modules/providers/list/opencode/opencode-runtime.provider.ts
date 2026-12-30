@@ -57,6 +57,7 @@ import {
 } from '@/shared/image-attachments.js';
 import {
   createNotificationEvent,
+  notifyApprovalRequired,
   notifyRunFailed,
   notifyRunStopped,
   notifyUserIfEnabled,
@@ -1032,15 +1033,13 @@ async function runOpenCodeTurn(
       onTimeout: () => void replyToPermission(request.id, 'reject'),
     });
 
-    notify({
+    notifyApprovalRequired({
+      userId,
       provider: PROVIDER,
       sessionId: turnSessionId(),
-      kind: 'action_required',
-      code: 'permission.required',
-      meta: { toolName: request.permission, sessionName: sessionSummary },
-      severity: 'warning',
-      requiresUserAction: true,
-      dedupeKey: `opencode:permission:${turnSessionId()}:${request.id}`,
+      requestId: request.id,
+      toolName: request.permission,
+      sessionName: sessionSummary,
     });
   };
 

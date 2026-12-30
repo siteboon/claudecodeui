@@ -5,7 +5,7 @@ import type { NavigateFunction } from 'react-router-dom';
 //----------------- LLM PROVIDER MODEL CATALOG ------------
 
 /** Identifies which coding-agent CLI backs a session, project selection or model list. */
-export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'opencode';
+export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'opencode' | 'antigravity';
 
 /** One selectable model in a provider's model menu, including its optional reasoning-effort choices. */
 export type ProviderModelOption = {
@@ -568,6 +568,13 @@ export type NormalizedMessage = {
    */
   transcriptAnchorId?: string;
   /**
+   * On a finished assistant `text`: it is the whole of what the `stream_delta`
+   * frames before it showed, and takes the place of the streamed row.
+   */
+  replacesStreamedText?: boolean;
+  /** On a `stream_delta`: a message starts with this text, so streamed text still held from before is void. */
+  startsStreamedText?: boolean;
+  /**
    * Set only on the client-side optimistic echo of an edited message, naming
    * the anchor that echo replaces. Never sent by the backend.
    *
@@ -589,6 +596,14 @@ export type NormalizedMessage = {
    * when the cut was made, so this is where those rows begin.
    */
   replacesAfterRowCount?: number;
+  /**
+   * Set only on the client-side optimistic echo of a sent message: the last
+   * user message that was saved when it was sent. Never sent by the backend.
+   *
+   * The saved copy of the echo can only come after it. Without this, a message
+   * sent twice in a few seconds is taken for the first one, which is saved.
+   */
+  sentAfterSavedPrompt?: NormalizedMessage;
   sessionId: string;
   timestamp: string;
   provider: LLMProvider;
