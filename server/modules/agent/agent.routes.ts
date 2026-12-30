@@ -8,7 +8,7 @@ import type { ProviderRunFunction } from '@/shared/types.js';
 import { normalizeProjectPath } from '../../shared/utils.js';
 
 /** The providers an Agent API run can start: the ones with a runtime and a model catalog. */
-const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode'];
+const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode', 'antigravity'];
 
 /**
  * Permission modes an Agent API caller may ask for, per provider. The first entry is what a request that names
@@ -21,13 +21,15 @@ const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode'];
  *     request for approval could never be answered;
  *   - opencode: `default` asks in the session's tab, `acceptEdits` approves file edits once and `plan` runs
  *     OpenCode's plan agent;
- *   - cursor: its CLI cannot ask, so bypass is the only mode.
+ *   - cursor: its CLI cannot ask, so bypass is the only mode;
+ *   - antigravity: it can only ask in a chat, so bypass is the only mode.
  */
 export const AGENT_PERMISSION_MODES: Readonly<Record<string, readonly string[]>> = {
   claude: ['bypassPermissions', 'default', 'acceptEdits', 'plan'],
   codex: ['bypassPermissions', 'acceptEdits'],
   opencode: ['bypassPermissions', 'default', 'acceptEdits', 'plan'],
   cursor: ['bypassPermissions'],
+  antigravity: ['bypassPermissions'],
 };
 
 /** What the route reads off a session row it continues: the row, not the request, says which provider and project a session belongs to. */
@@ -61,6 +63,7 @@ type AgentRouterDependencies = {
   queryCursor: ProviderRunFunction;
   queryCodex: ProviderRunFunction;
   queryOpenCode: ProviderRunFunction;
+  queryAntigravity: ProviderRunFunction;
   GithubClient: typeof import('@octokit/rest').Octokit;
 };
 
@@ -85,6 +88,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
   const spawnCursor = dependencies.queryCursor;
   const queryCodex = dependencies.queryCodex;
   const spawnOpenCode = dependencies.queryOpenCode;
+  const spawnAntigravity = dependencies.queryAntigravity;
   const Octokit = dependencies.GithubClient;
   const router = express.Router();
 
@@ -651,7 +655,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                          - Source for auto-generated branch names (if createBranch=true and no branchName)
    *                          - Fallback for PR title if no commits are made
    *
-   * @param {string} provider - (Optional) AI provider to use. Options: 'claude' | 'cursor' | 'codex' | 'opencode'
+   * @param {string} provider - (Optional) AI provider to use. Options: 'claude' | 'cursor' | 'codex' | 'opencode' | 'antigravity'
    *                           Default: 'claude'
    *
    * @param {boolean} stream - (Optional) Enable Server-Sent Events (SSE) streaming for real-time updates.
@@ -669,19 +673,25 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                        which is the first custom model while "Use only my models" is on. Cursor
    *                        without that setting leaves the choice to its CLI.
    *
-   *                        Claude models: 'default', 'sonnet', 'opus', 'haiku', 'sonnet[1m]', 'opus[1m]', 'fable',
-   *                                       or a pinned version such as 'claude-opus-5-5', 'claude-sonnet-5-5',
-   *                                       'claude-fable-5-2', 'claude-haiku-5-5' (full list in the catalog)
+   *                        Claude, Codex, OpenCode and Antigravity list the models their CLI offers the
+   *                        account signed in, so the catalog is the place to read them
+   *                        (GET /api/providers/:provider/models).
+   *                        Claude models: 'default' (default), 'opus', 'fable', 'sonnet', 'haiku', or an exact
+   *                                       version such as 'claude-opus-5-5' (full list in the catalog)
    *                        Cursor models: 'gpt-5' (default), 'gpt-5.2', 'gpt-5.2-high', 'sonnet-4.5', 'opus-4.5',
    *                                       'composer-1', 'auto', 'gpt-5.1', 'gpt-5.1-high',
    *                                       'gpt-5.1-codex', 'gpt-5.1-codex-high', 'gpt-5.1-codex-max',
    *                                       'gpt-5.1-codex-max-high', 'opus-4.1', 'grok', and thinking variants
-   *                        Codex models: 'gpt-5.6-sol' (default), 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-astra',
-   *                                      'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5'
+   *                        Codex models: such as 'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6-luna'. The default is
+   *                                      the model set in ~/.codex/config.toml when the account is offered
+   *                                      it, else the first model the CLI lists
+   *                        Antigravity models: 'default' (default), the model the CLI is set to, or one the
+   *                                            CLI lists, such as 'gemini-4-hydrogen'. It refuses any other
    *
    * @param {string} effort - (Optional) Reasoning effort for providers/models that support it.
    *                          Claude supports: 'low', 'medium', 'high', 'xhigh', 'max' depending on model.
-   *                          Codex supports: 'low', 'medium', 'high', 'xhigh', 'max', 'ultra' depending on model.
+   *                          Codex supports: 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent' depending on model.
+   *                          Antigravity supports: 'low', 'medium', 'high', 'xhigh', 'max' depending on model.
    *                          'default' or omission lets the provider decide.
    *
    * @param {string} permissionMode - (Optional) How the run's tool calls are approved. Default: "bypassPermissions".
@@ -800,7 +810,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    * Input Validations (400 Bad Request):
    *   - Either githubUrl OR projectPath must be provided (not neither)
    *   - message must be non-empty string
-   *   - provider must be 'claude', 'cursor', 'codex', or 'opencode'
+   *   - provider must be 'claude', 'cursor', 'codex', 'opencode', or 'antigravity'
    *   - createBranch/createPR requires githubUrl OR projectPath (not neither)
    *   - branchName must pass Git naming rules (if provided)
    *
@@ -962,7 +972,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
     }
 
     if (requestedProvider !== null && !AGENT_RUN_PROVIDERS.includes(requestedProvider)) {
-      return res.status(400).json({ error: 'provider must be "claude", "cursor", "codex", or "opencode"' });
+      return res.status(400).json({ error: 'provider must be "claude", "cursor", "codex", "opencode", or "antigravity"' });
     }
 
     // Validate GitHub branch/PR creation requirements
@@ -1102,7 +1112,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
       // A request without `model` runs on the catalog's DEFAULT, the value
       // /api/providers/:provider/models and the API docs advertise. It is the
       // first custom model while the provider lists only custom models.
-      // Only the four runnable providers have a catalog: a continued legacy
+      // Only the runnable providers have a catalog: a continued legacy
       // session whose provider is no longer registered must not fail here.
       const providerModels = AGENT_RUN_PROVIDERS.includes(provider)
         ? await providerModelsService.getProviderModels(provider)
@@ -1163,6 +1173,17 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
           model: model || providerModels?.DEFAULT,
           effort,
           permissionMode
+        }, run.writer);
+      } else if (provider === 'antigravity') {
+        console.log('Starting Antigravity CLI session');
+
+        await spawnAntigravity(message.trim(), {
+          projectPath: finalProjectPath,
+          cwd: finalProjectPath,
+          sessionId: appSessionId,
+          model: model || providerModels?.DEFAULT,
+          effort,
+          permissionMode: 'bypassPermissions'
         }, run.writer);
       }
 

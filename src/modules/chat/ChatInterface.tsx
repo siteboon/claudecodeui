@@ -4,6 +4,7 @@ import { ArrowDownIcon } from 'lucide-react';
 
 import { useTasksSettings } from '@/modules/task-master';
 import { usePaletteOpsRegister } from '@/modules/command-palette';
+import { StarPromptRow } from '@/modules/star-prompt';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
 import PermissionContext from '@/modules/chat/context/PermissionContext';
 import { MarkdownWorkspaceContext } from '@/modules/chat/context/MarkdownWorkspaceContext';
@@ -84,7 +85,7 @@ function ChatInterface({
   onShowAllTasks,
 }: ChatInterfaceProps) {
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
-  const { subscribe, isConnected } = useWebSocket();
+  const { subscribe, isConnected, waitForPromptReceipts } = useWebSocket();
   useChatFontFamily();
   const { t } = useTranslation('chat');
   const processingSessions = useProcessingSessions();
@@ -331,6 +332,7 @@ function ChatInterface({
     canAbortSession,
     tokenBudget,
     sendMessage,
+    waitForPromptReceipts,
     isConnected,
     sendByCtrlEnter,
     supportsSteering,
@@ -520,16 +522,21 @@ function ChatInterface({
 
     try {
       const response = await api.forkSession(sourceSessionId, { upToAnchorId: anchorId });
-      const payload = await response.json();
+      const payload = await response.json().catch(() => null);
       const forkedSessionId = payload?.data?.sessionId;
       if (!response.ok || typeof forkedSessionId !== 'string') {
-        throw new Error(payload?.message || `HTTP ${response.status}`);
+        throw new Error(payload?.error?.message || payload?.message || `HTTP ${response.status}`);
       }
       onNavigateToSession?.(forkedSessionId);
     } catch (error) {
+      // A provider can refuse a fork, as Codex does for a turn it never
+      // finished. Nothing else changes on screen then, so the reason is said
+      // in the transcript instead of only in the console.
       console.error('Error forking session:', error);
+      const message = error instanceof Error ? error.message : String(error);
+      addMessage({ type: 'error', content: t('misc.forkFailed', { message }), timestamp: Date.now() });
     }
-  }, [onNavigateToSession, selectedSession?.id]);
+  }, [addMessage, onNavigateToSession, selectedSession?.id, t]);
 
   const boundScheduleSessionId = selectedSession?.id || currentSessionId || null;
   const scheduledSessionId = routeSessionId && routeSessionId !== boundScheduleSessionId ? null : boundScheduleSessionId;
@@ -587,6 +594,12 @@ function ChatInterface({
   // overlapping the last message.
   const hasActivityIndicator = Boolean(sessionActivity && pendingPermissionRequests.length === 0);
 
+  // The star prompt takes its space from the transcript, so a transcript that
+  // is following along has to follow that too.
+  const keepLatestMessageInView = useCallback(() => {
+    if (!isUserScrolledUp) scrollToBottom();
+  }, [isUserScrolledUp, scrollToBottom]);
+
   const selectedProviderLabel =
     provider === 'cursor'
       ? t('messageTypes.cursor')
@@ -594,7 +607,9 @@ function ChatInterface({
         ? t('messageTypes.codex')
         : provider === 'opencode'
             ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
-          : t('messageTypes.claude');
+          : provider === 'antigravity'
+            ? t('messageTypes.antigravity', { defaultValue: 'Antigravity' })
+            : t('messageTypes.claude');
 
   if (!selectedProject) {
     return (
@@ -695,6 +710,14 @@ function ChatInterface({
           )}
 
           <ChatComposer
+          notice={(
+            <StarPromptRow
+              sessionId={scheduledSessionId}
+              isBusy={Boolean(sessionActivity) || pendingPermissionRequests.length > 0}
+              subscribe={subscribe}
+              onShown={keepLatestMessageInView}
+            />
+          )}
           pendingPermissionRequests={pendingPermissionRequests}
           handlePermissionDecision={handlePermissionDecision}
           handleGrantToolPermission={handleGrantToolPermission}

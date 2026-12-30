@@ -1,5 +1,6 @@
 import spawn from 'cross-spawn';
 
+import { resolveAntigravityExecutable } from '@/modules/providers/list/antigravity/antigravity-cli.js';
 import { findUserCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
@@ -98,6 +99,11 @@ const CLI_UPDATERS: Partial<Record<LLMProvider, CliUpdater>> = {
     resolveUpdate: () => ({ command: 'opencode', args: ['upgrade'] }),
     npmPackage: 'opencode-ai',
   },
+  antigravity: {
+    // Like Cursor's CLI, `agy` comes from its own installer only.
+    resolveUpdate: () => ({ command: resolveAntigravityExecutable(), args: ['update'] }),
+    npmPackage: null,
+  },
 };
 
 /** Why the settings page offers no update: the CLI ships with CloudCLI, or the hosting platform manages the CLIs. */
@@ -193,6 +199,7 @@ function getProviderLabel(provider: LLMProvider): string {
     codex: 'Codex',
     cursor: 'Cursor CLI',
     opencode: 'OpenCode',
+    antigravity: 'Antigravity CLI',
   };
   return labels[provider];
 }

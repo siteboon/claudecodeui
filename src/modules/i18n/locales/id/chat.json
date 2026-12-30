@@ -18,7 +18,8 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
-    "opencode": "OpenCode"
+    "opencode": "OpenCode",
+    "antigravity": "Antigravity"
   },
   "tools": {
     "settings": "Pengaturan Tool",
@@ -192,6 +193,7 @@
       "cursor": "Siap menggunakan Cursor dengan {{model}}. Mulai ketik pesan di bawah.",
       "codex": "Siap menggunakan Codex dengan {{model}}. Mulai ketik pesan di bawah.",
       "opencode": "Siap menggunakan OpenCode dengan {{model}}. Mulai ketik pesan di bawah.",
+      "antigravity": "Siap menggunakan Antigravity dengan {{model}}. Mulai ketik pesan di bawah.",
       "default": "Pilih provider di atas untuk memulai"
     },
     "pressToSearch": "Tekan <kbd>{{shortcut}}</kbd> untuk mencari sesi, file, dan commit",
@@ -399,5 +401,15 @@
     "customModelsOnlyHint": "Sembunyikan model bawaan {{provider}} dari semua pemilih model dan jadikan model pertama Anda sebagai default. Model bawaan tetap ditampilkan sampai Anda menambahkan model.",
     "builtInModelsHidden": "Disembunyikan dari pemilih model selama “Gunakan hanya model saya” aktif.",
     "customModelsOnlyFailed": "Pengaturan ini tidak dapat diubah."
+  },
+  "starPrompt": {
+    "question": "Suka CloudCLI?",
+    "message": "Bintang di GitHub membantu orang lain menemukannya.",
+    "starAs": "Beri bintang sebagai @{{account}}",
+    "openGitHub": "Buka GitHub",
+    "starring": "Memberi bintang…",
+    "thanks": "Terima kasih atas bintangnya!",
+    "failed": "Tidak berhasil. Anda tetap bisa memberi bintang di GitHub.",
+    "close": "Tutup"
   }
 }

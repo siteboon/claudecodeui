@@ -7,6 +7,7 @@ import {
   PROJECTS_TABLE_SCHEMA_SQL,
   PROVIDER_MODELS_TABLE_SCHEMA_SQL,
   PUSH_SUBSCRIPTIONS_TABLE_SCHEMA_SQL,
+  RECEIVED_PROMPTS_TABLE_SCHEMA_SQL,
   SESSION_DRAFTS_TABLE_SCHEMA_SQL,
   SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL,
   SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL,
@@ -470,6 +471,36 @@ const addSessionEffortColumn = (db: Database): void => {
 };
 
 /**
+ * Lets the provider-model table hold Antigravity's custom models.
+ *
+ * SQLite cannot change a CHECK constraint, so a table created before Antigravity
+ * is rebuilt once from the current schema. Rows keep their ids, and ids of
+ * deleted rows stay reserved, also when the table is empty.
+ */
+const ensureAntigravityProviderModelsConstraint = (db: Database): void => {
+  const table = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'provider_models'")
+    .get() as { sql: string } | undefined;
+  if (!table || table.sql.includes("'antigravity'")) {
+    return;
+  }
+
+  console.log('Running migration: Adding Antigravity provider model support');
+  const columns = getTableInfo(db, 'provider_models').map((column) => column.name).join(', ');
+  db.transaction(() => {
+    const sequence = db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'provider_models'")
+      .get() as { seq: number } | undefined;
+    db.exec('ALTER TABLE provider_models RENAME TO provider_models__old');
+    db.exec(PROVIDER_MODELS_TABLE_SCHEMA_SQL);
+    db.exec(`INSERT INTO provider_models (${columns}) SELECT ${columns} FROM provider_models__old`);
+    db.exec('DROP TABLE provider_models__old');
+    if (sequence) {
+      db.prepare("DELETE FROM sqlite_sequence WHERE name = 'provider_models'").run();
+      db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('provider_models', ?)").run(sequence.seq);
+    }
+  })();
+};
+
+/**
  * Adds the `permission_mode` column that records a session's permission mode.
  *
  * Existing rows stay NULL; the composer then falls back to the mode it kept in
@@ -494,6 +525,20 @@ const addSessionNameIsProvisionalColumn = (db: Database): void => {
   const columnNames = sessionsTableInfo.map((column) => column.name);
 
   addColumnToTableIfNotExists(db, 'sessions', columnNames, 'name_is_provisional', 'BOOLEAN DEFAULT 0');
+};
+
+/**
+ * Adds the `cli_title` column that holds the last title a session was given
+ * with the provider CLI's /rename.
+ *
+ * Existing rows get NULL: nobody has looked for that title yet, so the first
+ * one found may be older than the name the session has now.
+ */
+const addSessionCliTitleColumn = (db: Database): void => {
+  const sessionsTableInfo = getTableInfo(db, 'sessions');
+  const columnNames = sessionsTableInfo.map((column) => column.name);
+
+  addColumnToTableIfNotExists(db, 'sessions', columnNames, 'cli_title', 'TEXT');
 };
 
 /**
@@ -552,14 +597,17 @@ export const runMigrations = (db: Database) => {
     db.exec('CREATE INDEX IF NOT EXISTS idx_notification_channel_endpoints_user_channel ON notification_channel_endpoints(user_id, channel)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_notification_channel_endpoints_enabled ON notification_channel_endpoints(enabled)');
     db.exec(PROVIDER_MODELS_TABLE_SCHEMA_SQL);
+    // Before the rebuild, which copies the columns the old table has.
+    addProviderModelEffortColumns(db);
+    ensureAntigravityProviderModelsConstraint(db);
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_provider_models_provider_order
       ON provider_models(provider, sort_order, id)
     `);
-    addProviderModelEffortColumns(db);
     db.exec(USER_PREFERENCES_TABLE_SCHEMA_SQL);
     db.exec(SESSION_DRAFTS_TABLE_SCHEMA_SQL);
     db.exec(SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL);
+    db.exec(RECEIVED_PROMPTS_TABLE_SCHEMA_SQL);
     addSupersededTranscriptPathColumn(db);
     addSupersededReasonColumn(db);
 
@@ -574,6 +622,7 @@ export const runMigrations = (db: Database) => {
     addSessionEffortColumn(db);
     addSessionPermissionModeColumn(db);
     addSessionNameIsProvisionalColumn(db);
+    addSessionCliTitleColumn(db);
     addForkedFromSessionIdColumn(db);
     // Create after legacy session-table repairs so the foreign key names the canonical app id.
     db.exec(SESSION_PINS_TABLE_SCHEMA_SQL);

@@ -249,3 +249,19 @@ test('a placeholder name gives way to the provider title once, a chosen name nev
     assert.equal(sessionsDb.getSessionById('app-placeholder')?.custom_name, 'Triage open GitHub issues');
   });
 });
+
+test('countAppStartedSessions counts conversations started here, not ones found on disk or never run', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createSession('found-on-disk', 'claude', '/workspace/demo-project', 'From the CLI');
+    sessionsDb.createAppSession('never-ran', 'claude', '/workspace/demo-project');
+    assert.equal(sessionsDb.countAppStartedSessions(), 0);
+
+    sessionsDb.createAppSession('app-session', 'claude', '/workspace/demo-project');
+    sessionsDb.assignProviderSessionId('app-session', 'provider-session');
+    assert.equal(sessionsDb.countAppStartedSessions(), 1);
+
+    // The stored time has no zone while `since` is ISO, so both must be read as UTC.
+    assert.equal(sessionsDb.countAppStartedSessions(new Date(Date.now() - 60_000).toISOString()), 1);
+    assert.equal(sessionsDb.countAppStartedSessions(new Date(Date.now() + 60_000).toISOString()), 0);
+  });
+});

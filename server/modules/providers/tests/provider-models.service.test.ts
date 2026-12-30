@@ -135,6 +135,7 @@ const createTestService = (options: {
   // Returning undefined models an adapter that found nothing for the session.
   activeModel?: (provider: LLMProvider, sessionId?: string) => string | undefined;
   onCatalogRead?: (provider: LLMProvider) => void;
+  predefined?: ProviderModelsDefinition;
 } = {}) => {
   const catalog = options.catalog ?? createCatalogStore();
   const sessions = options.sessions ?? createSessionStore();
@@ -147,7 +148,7 @@ const createTestService = (options: {
       models: {
         getSupportedModels: async () => {
           options.onCatalogRead?.(provider);
-          return createModels(`${provider}-default`);
+          return options.predefined ?? createModels(`${provider}-default`);
         },
         getCurrentActiveModel: async (sessionId): Promise<ProviderCurrentActiveModel> => {
           const model = options.activeModel?.(provider, sessionId);
@@ -174,6 +175,26 @@ test('provider catalogs merge source-controlled defaults with custom persistence
     isCustom: false,
   });
   assert.deepEqual(catalog.rows.get('codex'), undefined);
+});
+
+test('a native effort variant keeps its built-in ID when the picker lists only its family', async () => {
+  const { service, catalog } = createTestService({ predefined: {
+    OPTIONS: [{
+      value: 'gemini-hydrogen',
+      label: 'Hydrogen',
+      effort: { values: [{ value: 'low', modelId: 'gemini-hydrogen-low' }] },
+    }],
+    DEFAULT: 'gemini-hydrogen',
+  } });
+  await assert.rejects(
+    () => service.createCustomModel('antigravity', { model: 'Duplicate', id: 'gemini-hydrogen-low' }),
+    (error) => error instanceof AppError && error.code === 'MODEL_ID_ALREADY_EXISTS',
+  );
+  catalog.createCustomProviderModel('antigravity', { model: 'Existing', id: 'gemini-hydrogen-low' });
+  const visible = await service.getProviderModels('antigravity');
+  assert.deepEqual(visible.OPTIONS.map(({ value }) => value), ['gemini-hydrogen']);
+  const customOnly = await service.setCustomModelsOnly('antigravity', true);
+  assert.deepEqual(customOnly.OPTIONS.map(({ value }) => value), ['gemini-hydrogen-low']);
 });
 
 test('the custom-models-only flag is off by default and leaves the merged catalog unchanged', async () => {
@@ -419,9 +440,10 @@ test('allowed effort levels come from the provider, not from the built-in models
   // weakest first, and an empty list where effort is unsupported.
   const expectedLevels: Record<LLMProvider, string[]> = {
     claude: ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'],
-    codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+    codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
     cursor: [],
     opencode: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'thinking'],
+    antigravity: ['low', 'medium', 'high', 'xhigh', 'max'],
   };
   for (const [provider, levels] of Object.entries(expectedLevels) as Array<[LLMProvider, string[]]>) {
     assert.deepEqual((await service.getProviderModels(provider)).EFFORT_LEVELS, levels, provider);
@@ -467,6 +489,39 @@ test('a custom model whose id later became a built-in is listed once', async () 
   // Only the built-ins hide it: the row comes back with custom-models-only on.
   const customOnly = await service.setCustomModelsOnly('codex', true);
   assert.deepEqual(customOnly.OPTIONS.map((option) => option.value), ['codex-default', 'other-model']);
+});
+
+test('a custom model wins over a model only the CLI reported, and the marker stays out of the catalog', async () => {
+  const catalog = createCatalogStore();
+  const adapterModels = {
+    ...createModels('codex-default'),
+    OPTIONS: [
+      ...createModels('codex-default').OPTIONS,
+      { value: 'cli-model', label: 'CLI', fromCli: true, effort: { values: [{ value: 'ultra' }] } },
+      { value: 'cli-other', label: 'CLI other', fromCli: true },
+    ],
+  };
+  const service = createProviderModelsService({
+    catalog,
+    sessions: createSessionStore(),
+    settings: createSettingsStore(),
+    resolveProvider: () => ({
+      models: {
+        getSupportedModels: async () => adapterModels,
+        getCurrentActiveModel: async () => buildDefaultProviderCurrentActiveModel(adapterModels),
+      },
+    }),
+  });
+  // Added by hand before the CLI first reported the id.
+  catalog.createCustomProviderModel('codex', { model: 'Mine', id: 'cli-model', effort: { values: ['low'] } });
+
+  const { OPTIONS } = await service.getProviderModels('codex');
+  assert.deepEqual(
+    OPTIONS.map((option) => [option.value, option.label, option.isCustom]),
+    [['codex-default', 'codex-default', false], ['cli-other', 'CLI other', false], ['cli-model', 'Mine', true]],
+  );
+  assert.deepEqual(OPTIONS.at(-1)?.effort, { values: [{ value: 'low' }] });
+  assert.ok(OPTIONS.every((option) => !('fromCli' in option)));
 });
 
 test('a custom model whose id later became a built-in can still be renamed, but not moved onto', async () => {
@@ -761,4 +816,73 @@ test('a refresh reads the catalog of an adapter with nothing to list again', asy
   assert.deepEqual(calls, ['cursor']);
   assert.equal(models.DEFAULT, 'cursor-default');
   assert.equal('BEDROCK' in models, false);
+});
+
+test('a custom model the CLI settings do not allow is neither listed nor added', async () => {
+  const catalog = createCatalogStore();
+  const settings = createSettingsStore();
+  // Stands in for the Claude adapter while its settings rule out Opus.
+  let opusDenied = false;
+  const service = createProviderModelsService({
+    catalog,
+    sessions: createSessionStore(),
+    settings,
+    resolveProvider: () => ({
+      models: {
+        getSupportedModels: async () => createModels('default'),
+        readModelFilter: async () => (options) => options.filter((option) => !(opusDenied && option.value.includes('opus'))),
+        getCurrentActiveModel: async () => buildDefaultProviderCurrentActiveModel(createModels('default')),
+      },
+    }),
+  });
+  const listed = async () => (await service.getProviderModels('claude')).OPTIONS.map((option) => option.value);
+  const { model: opus } = await service.createCustomModel('claude', { model: 'My Opus', id: 'claude-opus-5-5' });
+  const { model: gateway } = await service.createCustomModel('claude', { model: 'Gateway', id: 'gateway-model' });
+  assert.deepEqual(await listed(), ['default', 'claude-opus-5-5', 'gateway-model']);
+
+  opusDenied = true;
+  assert.deepEqual(await listed(), ['default', 'gateway-model']);
+
+  const isRestricted = (error: unknown) => error instanceof AppError && error.code === 'MODEL_RESTRICTED';
+  await assert.rejects(service.createCustomModel('claude', { model: 'Opus', id: 'opus' }), isRestricted);
+  await assert.rejects(
+    service.updateCustomModel('claude', gateway.recordId as number, { model: 'Gateway', id: 'opus' }),
+    isRestricted,
+  );
+
+  // Only custom models: the default is the first one that may run, and a
+  // catalog with none left falls back to the built-ins.
+  const onlyCustom = await service.setCustomModelsOnly('claude', true);
+  assert.equal(onlyCustom.DEFAULT, 'gateway-model');
+  const withoutGateway = await service.deleteCustomModel('claude', gateway.recordId as number);
+  assert.deepEqual(catalog.deleteFallbacks, ['default']);
+  assert.deepEqual(withoutGateway.models.OPTIONS.map((option) => option.value), ['default']);
+
+  // The stored row was only left out, and returns with the restriction gone.
+  opusDenied = false;
+  assert.deepEqual(await listed(), [opus.value]);
+});
+
+test('two custom models deleted at the same moment do not become each other\'s fallback', async () => {
+  const catalog = createCatalogStore();
+  const service = createProviderModelsService({
+    catalog,
+    sessions: createSessionStore(),
+    settings: createSettingsStore(),
+    resolveProvider: () => ({
+      models: {
+        getSupportedModels: async () => createModels('default'),
+        readModelFilter: async () => (options) => options,
+        getCurrentActiveModel: async () => buildDefaultProviderCurrentActiveModel(createModels('default')),
+      },
+    }),
+  });
+  await service.setCustomModelsOnly('claude', true);
+  const { model: first } = await service.createCustomModel('claude', { model: 'First', id: 'first' });
+  const { model: second } = await service.createCustomModel('claude', { model: 'Second', id: 'second' });
+
+  await Promise.all([first, second].map((model) => service.deleteCustomModel('claude', model.recordId as number)));
+
+  // The second deletion sees the first one done: only the built-in is left.
+  assert.deepEqual(catalog.deleteFallbacks, ['second', 'default']);
 });

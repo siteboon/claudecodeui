@@ -1,4 +1,4 @@
-import type { DragEvent, ReactNode, RefObject } from 'react';
+import type { DragEvent, FocusEvent, ReactNode, RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, Folder, FolderOpen, Upload } from 'lucide-react';
 
@@ -32,6 +32,7 @@ type FileTreeNodeProps = {
   renameValue?: string;
   setRenameValue?: (value: string) => void;
   handleConfirmRename?: () => void;
+  handleRenameInputBlur?: (event: FocusEvent<HTMLInputElement>) => void;
   handleCancelRename?: () => void;
   renameInputRef?: RefObject<HTMLInputElement>;
   operationLoading?: boolean;
@@ -96,6 +97,7 @@ export default function FileTreeNode({
   renameValue,
   setRenameValue,
   handleConfirmRename,
+  handleRenameInputBlur,
   handleCancelRename,
   renameInputRef,
   operationLoading,
@@ -145,11 +147,7 @@ export default function FileTreeNode({
             if (e.key === 'Enter') handleConfirmRename();
             if (e.key === 'Escape') handleCancelRename();
           }}
-          onBlur={() => {
-            setTimeout(() => {
-              handleConfirmRename();
-            }, 100);
-          }}
+          onBlur={handleRenameInputBlur}
           className="h-6 flex-1 text-sm"
           disabled={operationLoading}
         />
@@ -275,6 +273,7 @@ export default function FileTreeNode({
               renameValue={renameValue}
               setRenameValue={setRenameValue}
               handleConfirmRename={handleConfirmRename}
+              handleRenameInputBlur={handleRenameInputBlur}
               handleCancelRename={handleCancelRename}
               renameInputRef={renameInputRef}
               operationLoading={operationLoading}

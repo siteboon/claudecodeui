@@ -135,6 +135,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- first words of the first message. The provider's own title replaces a
     -- placeholder once; a name the user typed is never replaced.
     name_is_provisional BOOLEAN DEFAULT 0,
+    -- The title set with the provider CLI's own /rename, as last read from the
+    -- transcript: '' when it held none, NULL until it has been read. The CLI
+    -- repeats this title in the transcript as a session goes on, so only a
+    -- title that differs from this one is a rename.
+    cli_title TEXT,
     project_path TEXT,
     jsonl_path TEXT,
     -- Model and reasoning effort this session runs with. Written when the user
@@ -190,7 +195,7 @@ CREATE TABLE IF NOT EXISTS app_config (
 export const PROVIDER_MODELS_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS provider_models (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    provider TEXT NOT NULL CHECK (provider IN ('claude', 'cursor', 'codex', 'opencode')),
+    provider TEXT NOT NULL CHECK (provider IN ('claude', 'cursor', 'codex', 'opencode', 'antigravity')),
     model_id TEXT NOT NULL,
     model_name TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0,
@@ -283,6 +288,20 @@ CREATE TABLE IF NOT EXISTS session_pins (
 CREATE INDEX IF NOT EXISTS idx_session_pins_user_order ON session_pins(user_id, pin_id DESC);
 `;
 
+/** Database initialization and migrations create the record of prompts that arrived over the chat socket. */
+export const RECEIVED_PROMPTS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS received_prompts (
+    -- Empty for a connection without a user.
+    user_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    -- JSON of the error the sender was given, when the prompt was not run.
+    refusal TEXT,
+    received_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, request_id)
+);
+CREATE INDEX IF NOT EXISTS idx_received_prompts_received_at ON received_prompts(received_at);
+`;
+
 export const INIT_SCHEMA_SQL = `
 -- Initialize authentication database
 PRAGMA foreign_keys = ON;
@@ -336,4 +355,6 @@ ${USER_PREFERENCES_TABLE_SCHEMA_SQL}
 ${SESSION_DRAFTS_TABLE_SCHEMA_SQL}
 
 ${SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL}
+
+${RECEIVED_PROMPTS_TABLE_SCHEMA_SQL}
 `;

@@ -20,7 +20,8 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
-    "opencode": "OpenCode"
+    "opencode": "OpenCode",
+    "antigravity": "Antigravity"
   },
   "tools": {
     "settings": "Ajustes de herramientas",
@@ -209,6 +210,7 @@
       "cursor": "Listo para usar Cursor con {{model}}. Escribe tu mensaje abajo.",
       "codex": "Listo para usar Codex con {{model}}. Escribe tu mensaje abajo.",
       "opencode": "Listo para usar OpenCode con {{model}}. Escribe tu mensaje abajo.",
+      "antigravity": "Listo para usar Antigravity con {{model}}. Escribe tu mensaje abajo.",
       "default": "Selecciona un proveedor arriba para empezar"
     },
     "pressToSearch": "Pulsa <kbd>{{shortcut}}</kbd> para buscar sesiones, archivos y commits",
@@ -440,5 +442,15 @@
     "customModelsOnlyHint": "Oculta los modelos integrados de {{provider}} en todos los selectores de modelos y convierte tu primer modelo en el predeterminado. Los integrados siguen visibles hasta que añadas un modelo.",
     "builtInModelsHidden": "Ocultos en los selectores de modelos mientras «Usar solo mis modelos» esté activado.",
     "customModelsOnlyFailed": "No se pudo cambiar este ajuste."
+  },
+  "starPrompt": {
+    "question": "¿Te gusta CloudCLI?",
+    "message": "Una estrella en GitHub ayuda a otras personas a encontrarlo.",
+    "starAs": "Dar estrella como @{{account}}",
+    "openGitHub": "Abrir GitHub",
+    "starring": "Dando estrella…",
+    "thanks": "¡Gracias por la estrella!",
+    "failed": "No se pudo completar. Puedes dar la estrella en GitHub.",
+    "close": "Cerrar"
   }
 }

@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    // The scripted conversations are plain JavaScript, shared with the fake agents.
+    "allowJs": true
+  },
+  "include": ["**/*.ts", "fake-agents/conversations.mjs"],
+  "exclude": [".run"]
+}
