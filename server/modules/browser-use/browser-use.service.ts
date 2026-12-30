@@ -1362,13 +1362,13 @@ export const browserUseService = {
   },
 
   async deleteSession(sessionId: string) {
-    const { stopped } = await this.stopSession(sessionId, { byUser: true });
-    if (!stopped) {
+    const { session } = await this.stopSession(sessionId, { byUser: true });
+    if (!session) {
       return { deleted: false };
     }
 
-    forgetSession(sessionId);
-    return { deleted: true, sessionId };
+    forgetSession(session.id);
+    return { deleted: true, sessionId: session.id };
   },
 
   /** The one-time link behind Take control. */

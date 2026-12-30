@@ -708,7 +708,8 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
                   <Badge variant="outline" className={selectedSession ? cn('text-[10px]', getStatusTone(selectedSession.status)) : 'text-[10px]'}>
                     {getStatusLabel(selectedSession?.status, t)}
                   </Badge>
-                  <div className="min-w-0 flex-1">
+                  {/* The basis moves the buttons to their own row on a phone, instead of squeezing the title. */}
+                  <div className="min-w-0 flex-1 basis-48">
                     <div className="truncate text-sm font-medium text-foreground">
                       {selectedSession?.title || getDomain(selectedSession?.url || null, t)}
                     </div>

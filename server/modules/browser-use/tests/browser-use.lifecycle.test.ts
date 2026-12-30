@@ -63,7 +63,7 @@ const openContext = async (options: LaunchOptions) => {
   return context;
 };
 
-// Playwright is installed while CloudCLI runs and is not a dependency, so `require` finds none here.
+// The service loads Playwright with `require`, whichever version is installed, so this answers instead.
 const fakePlaywrightPath = path.join(testRoot, 'playwright.cjs');
 fs.writeFileSync(fakePlaywrightPath, 'module.exports = globalThis.fakePlaywright;');
 process.env.CLOUDCLI_BROWSER_USE_CAMOUCAT_EXECUTABLE = fakePlaywrightPath;
@@ -74,10 +74,14 @@ const fakeBrowserType = {
 };
 const fakePlaywright = { chromium: fakeBrowserType, firefox: fakeBrowserType };
 Object.assign(globalThis, { fakePlaywright });
+const fakePlaywrightManifestPath = path.join(testRoot, 'playwright.json');
+fs.writeFileSync(fakePlaywrightManifestPath, JSON.stringify({ version: '1.61.1' }));
+const playwrightFiles = new Map([
+  ['playwright', { url: pathToFileURL(fakePlaywrightPath).href, format: 'commonjs', shortCircuit: true }],
+  ['playwright/package.json', { url: pathToFileURL(fakePlaywrightManifestPath).href, format: 'json', shortCircuit: true }],
+]);
 const playwrightHook = registerHooks({
-  resolve: (specifier, context, nextResolve) => (specifier === 'playwright'
-    ? { url: pathToFileURL(fakePlaywrightPath).href, format: 'commonjs', shortCircuit: true }
-    : nextResolve(specifier, context)),
+  resolve: (specifier, context, nextResolve) => playwrightFiles.get(specifier) ?? nextResolve(specifier, context),
 });
 
 const { closeConnection, initializeDatabase } = await import('@/modules/database/index.js');
