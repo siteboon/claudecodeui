@@ -37,6 +37,8 @@ const {
 const PINNED_BUILD_DIR = '159.0-beta.48-712e6b1c';
 const PINNED_NOVNC_COMMIT = '63107bd06d9e1f6136ff21aeda8cd62cbf0d433e';
 const LINUX_ONLY = { skip: process.platform !== 'linux' };
+// Root installs system packages itself, so it never meets the questions about sudo.
+const LINUX_WITHOUT_ROOT = { skip: process.platform !== 'linux' || process.getuid?.() === 0 };
 const launcher = path.join(runtimeRoot, 'python', 'bin', 'camoucat');
 const pythonInEnv = path.join(runtimeRoot, 'python', 'bin', 'python');
 
@@ -253,17 +255,13 @@ test('a noVNC tag that no longer points at the pinned commit stops the install',
   assert.equal(fs.existsSync(NOVNC_ROOT), false);
 });
 
-test('without administrator rights the missing display programs are named with the command to run', LINUX_ONLY, async () => {
+test('without administrator rights the missing display programs are named with the command to run', LINUX_WITHOUT_ROOT, async () => {
   resetMachine();
   // The machine has apt, and no sudo that works without a password.
   writeProgram(path.join(fakeBin, 'apt-get'));
   writeProgram(path.join(fakeBin, 'sudo'), 'exit 1');
   const runner = createRecordingRunner();
 
-  // Root could install the packages itself, so this case only exists for other users.
-  if (process.getuid?.() === 0) {
-    return;
-  }
   await assert.rejects(
     installCoBrowseRuntime(runner.run, () => undefined),
     /needs Xvfb and x11vnc\..*run `sudo apt-get install -y --no-install-recommends xvfb x11vnc`.*press Install Runtime again/,
@@ -274,7 +272,7 @@ test('without administrator rights the missing display programs are named with t
   assert.deepEqual(listMissingViewerParts(), ['Xvfb', 'x11vnc']);
 });
 
-test('with sudo that needs no password the display programs are installed', LINUX_ONLY, async () => {
+test('with sudo that needs no password the display programs are installed', LINUX_WITHOUT_ROOT, async () => {
   resetMachine();
   writeProgram(path.join(fakeBin, 'apt-get'));
   writeProgram(path.join(fakeBin, 'sudo'), 'exit 0');
@@ -285,9 +283,6 @@ test('with sudo that needs no password the display programs are installed', LINU
       addDisplayPrograms();
     }
   };
-  if (process.getuid?.() === 0) {
-    return;
-  }
 
   await installCoBrowseRuntime(run, () => undefined);
 

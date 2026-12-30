@@ -942,9 +942,9 @@
     "keepOpenDescription": "Uma sessão de navegador fecha quando ninguém a usa por esse tempo, porque uma sessão aberta ocupa memória. Ela continua aberta enquanto a visualização ao vivo estiver aberta, e você pode retomar uma sessão fechada.",
     "engineChip": "Backend",
     "engineChipCoBrowse": "Co-browse ({{runtime}})",
-    "camoufoxWindow": "Janela visível do Camoucat",
-    "camoufoxNoVnc": "Camoucat + noVNC",
-    "camoufoxLabel": "Camoucat",
+    "camoucatWindow": "Janela visível do Camoucat",
+    "camoucatNoVnc": "Camoucat + noVNC",
+    "camoucatLabel": "Camoucat",
     "noVncLabel": "noVNC"
   },
   "mcpServersAdd": {

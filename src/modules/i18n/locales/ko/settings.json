@@ -948,9 +948,9 @@
     "keepOpenDescription": "열려 있는 세션은 메모리를 사용하므로, 이 시간 동안 아무도 사용하지 않으면 브라우저 세션이 닫힙니다. 실시간 화면을 열어 둔 동안에는 닫히지 않으며, 닫힌 세션은 재개할 수 있습니다.",
     "engineChip": "백엔드",
     "engineChipCoBrowse": "Co-browse ({{runtime}})",
-    "camoufoxWindow": "Camoucat 표시 창",
-    "camoufoxNoVnc": "Camoucat + noVNC",
-    "camoufoxLabel": "Camoucat",
+    "camoucatWindow": "Camoucat 표시 창",
+    "camoucatNoVnc": "Camoucat + noVNC",
+    "camoucatLabel": "Camoucat",
     "noVncLabel": "noVNC",
     "playwrightLabel": "Playwright",
     "chromiumLabel": "Chromium"

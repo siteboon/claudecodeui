@@ -225,13 +225,7 @@ function WorkspaceMain({
 
           {shouldShowBrowserTab && activeTab === 'browser' && (
             <div className="h-full overflow-hidden">
-              {/* Keyed by project so another project starts from its own cached view. */}
-              <BrowserUsePanel
-                key={selectedProject.projectId}
-                isVisible={activeTab === 'browser'}
-                projectId={selectedProject.projectId}
-                onShowSettings={onShowSettings}
-              />
+              <BrowserUsePanel isVisible={activeTab === 'browser'} onShowSettings={onShowSettings} />
             </div>
           )}
 

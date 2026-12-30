@@ -3,14 +3,6 @@ import path from 'node:path';
 
 import { PROFILE_ROOT } from './browser-use.settings.js';
 
-/** What a session needs, besides its files, to continue where it stopped. */
-export type ResumeState = {
-  tabs: string[];
-  activeTab: number;
-  /** Cookies and local storage of a Playwright session. Co-browse keeps these in its files. */
-  storageState?: { cookies: any[]; origins: any[] };
-};
-
 // Each ended session keeps its files here until it is deleted. The folder name starts with the
 // process id, so a later start of CloudCLI can tell which folders nobody can resume any more.
 const SESSION_DATA_ROOT = path.join(path.dirname(PROFILE_ROOT), 'sessions');
@@ -48,7 +40,10 @@ function createSessionDataPath(sessionId: string): string {
   return dataPath;
 }
 
-/** The profile of a co-browse session that has no named profile. It goes away with the session. */
+/**
+ * The profile of a co-browse session that has no named profile. It goes away with the session.
+ * Used by browser-use.service.ts, like everything exported here.
+ */
 export function createTemporaryProfile(sessionId: string): string {
   return path.join(createSessionDataPath(sessionId), 'profile');
 }
@@ -91,6 +86,7 @@ export function saveTabs(sessionId: string, profilePath: string): void {
   }
 }
 
+/** Removes what an ended session kept, once the session itself is gone from the list. */
 export function removeSessionData(sessionId: string): void {
   fs.rmSync(getSessionDataPath(sessionId), { recursive: true, force: true });
 }

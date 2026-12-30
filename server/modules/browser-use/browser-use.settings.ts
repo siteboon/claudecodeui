@@ -4,14 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { appConfigDb } from '@/modules/database/index.js';
+import type { BrowserUseBackend, BrowserUseSettings } from '@/shared/types.js';
+import { IS_PLATFORM } from '@/shared/utils.js';
 
-import type { BrowserUseBackend, BrowserUseSettings } from './browser-use.types.js';
-
-const IS_PLATFORM = process.env.VITE_IS_PLATFORM === 'true';
 const BROWSER_USE_SETTINGS_KEY = 'browser_use_settings';
 const BROWSER_USE_MCP_TOKEN_KEY = 'browser_use_mcp_token';
 const MAX_PROFILE_NAME_LENGTH = 80;
 
+// Used by browser-use.service.ts, which also names the range in its error. The tool schema in
+// browser-use-mcp.ts repeats it, because that program runs apart from the server.
 /** The range in which a user or an agent can choose how long an idle session stays open. */
 export const MIN_KEEP_OPEN_MINUTES = 5;
 export const MAX_KEEP_OPEN_MINUTES = 24 * 60;
@@ -21,23 +22,27 @@ const DEFAULT_BROWSER_USE_SETTINGS: BrowserUseSettings = {
   enabled: false,
   persistSessions: false,
   defaultProfileName: 'default',
-  browserBackend: IS_PLATFORM ? 'camoufox-vnc' : 'playwright',
+  browserBackend: IS_PLATFORM ? 'co-browse' : 'playwright',
   keepOpenMinutes: configuredKeepOpenMs > 0 ? configuredKeepOpenMs / 60_000 : 30,
 };
 
+/** Holds one folder per saved profile. Used by browser-use.resume.ts to place session files beside it. */
 export const PROFILE_ROOT = process.env.CLOUDCLI_BROWSER_USE_PROFILE_ROOT
   || path.join(os.homedir(), '.cloudcli', 'browser-use', 'profiles');
 
+/** Used here and by browser-use.service.ts to turn an unknown engine into the default one. */
 export function normalizeBrowserBackend(value: unknown): BrowserUseBackend {
-  return value === 'playwright' || value === 'camoufox-vnc'
+  return value === 'playwright' || value === 'co-browse'
     ? value
     : DEFAULT_BROWSER_USE_SETTINGS.browserBackend;
 }
 
+/** Used here and by browser-use.service.ts to check a value from a user or an agent. */
 export function isValidKeepOpenMinutes(value: unknown): value is number {
   return typeof value === 'number' && value >= MIN_KEEP_OPEN_MINUTES && value <= MAX_KEEP_OPEN_MINUTES;
 }
 
+/** Used when settings are read or saved, so a wrong value becomes the default. */
 export function normalizeKeepOpenMinutes(value: unknown): number {
   return isValidKeepOpenMinutes(value) ? Math.round(value) : DEFAULT_BROWSER_USE_SETTINGS.keepOpenMinutes;
 }
@@ -73,6 +78,7 @@ export function normalizeDefaultProfileName(profileName?: string | null): string
   return normalizeProfileName(profileName) || DEFAULT_BROWSER_USE_SETTINGS.defaultProfileName;
 }
 
+/** Used by browser-use.service.ts for a new session. Null means a session without a saved profile. */
 export function resolveSessionProfileName(settings: BrowserUseSettings, profileName?: string | null): string | null {
   const requestedProfileName = normalizeProfileName(profileName);
   if (String(profileName || '').trim() && !requestedProfileName) {
@@ -85,6 +91,7 @@ export function resolveSessionProfileName(settings: BrowserUseSettings, profileN
   return settings.persistSessions ? normalizeDefaultProfileName(settings.defaultProfileName) : null;
 }
 
+/** Used by browser-use.service.ts to start a browser on a saved profile. */
 export function getProfilePath(profileName: string): string {
   return path.join(PROFILE_ROOT, normalizeDefaultProfileName(profileName));
 }
@@ -114,10 +121,12 @@ function findExistingProfileName(normalizedProfileName: string): string | null {
   }
 }
 
+/** Used by browser-use.service.ts for its status, setup messages and install. */
 export function isCoBrowseSelected(settings: BrowserUseSettings): boolean {
-  return settings.browserBackend === 'camoufox-vnc';
+  return settings.browserBackend === 'co-browse';
 }
 
+/** Used by browser-use.service.ts wherever it needs the current settings. */
 export function readSettings(): BrowserUseSettings {
   try {
     const raw = appConfigDb.get(BROWSER_USE_SETTINGS_KEY);
@@ -139,6 +148,7 @@ export function readSettings(): BrowserUseSettings {
   }
 }
 
+/** Used by browser-use.service.ts to save settings. Returns what was really saved. */
 export function writeSettings(settings: BrowserUseSettings): BrowserUseSettings {
   const normalized = {
     enabled: settings.enabled === true,
@@ -152,6 +162,7 @@ export function writeSettings(settings: BrowserUseSettings): BrowserUseSettings 
   return normalized;
 }
 
+/** The secret between the MCP program and this server. Used by browser-use.service.ts. */
 export function getOrCreateMcpToken(): string {
   const existing = appConfigDb.get(BROWSER_USE_MCP_TOKEN_KEY);
   if (existing) {

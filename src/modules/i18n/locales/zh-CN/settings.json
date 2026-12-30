@@ -948,9 +948,9 @@
     "keepOpenDescription": "打开的会话会占用内存，因此浏览器会话在这段时间内无人使用时会关闭。实时画面打开期间会话不会关闭，已关闭的会话可以恢复。",
     "engineChip": "后端",
     "engineChipCoBrowse": "Co-browse ({{runtime}})",
-    "camoufoxWindow": "Camoucat 可见窗口",
-    "camoufoxNoVnc": "Camoucat + noVNC",
-    "camoufoxLabel": "Camoucat",
+    "camoucatWindow": "Camoucat 可见窗口",
+    "camoucatNoVnc": "Camoucat + noVNC",
+    "camoucatLabel": "Camoucat",
     "noVncLabel": "noVNC"
   },
   "mcpServersAdd": {

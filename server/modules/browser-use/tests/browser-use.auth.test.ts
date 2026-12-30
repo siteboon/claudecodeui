@@ -168,6 +168,17 @@ test('the Browser viewer rate limit stops a run of wrong tickets', async () => {
   });
 });
 
+test('wrong tickets for one session do not lock another one, also behind a shared proxy', async () => {
+  await withViewerRateLimitServer(async (request) => {
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      await request(`${OPEN_PATH}?ticket=wrong`);
+    }
+    assert.equal(await request('/api/browser-use/sessions/other/viewer/open?ticket=valid'), 200);
+    // Writing the same id in another way is no way around the limit.
+    assert.equal(await request('/api/browser-use/sessions/%61bc/viewer/open?ticket=wrong'), 429);
+  });
+});
+
 test('the Browser viewer rate limit leaves valid tickets and viewer files alone', async () => {
   await withViewerRateLimitServer(async (request) => {
     for (let attempt = 0; attempt < 40; attempt += 1) {

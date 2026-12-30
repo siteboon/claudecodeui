@@ -23,24 +23,9 @@ import { cn, formatMinutes } from '@/shared/utils';
 import { Badge, Button, Input, Tooltip } from '@/shared/ui';
 import { api, getApiErrorKey, readApiJson } from '@/shared/api';
 import { BROWSER_USE_GUIDE_URL } from '@/shared/constants';
-import type { SettingsMainTab } from '@/shared/types';
+import type { BrowserUseBackend, BrowserUseStatus, SettingsMainTab } from '@/shared/types';
 
-const BROWSER_USE_CACHE_TTL_MS = 30_000;
-
-type BrowserUseBackend = 'playwright' | 'camoufox-vnc';
-
-type BrowserUseStatus = {
-  enabled: boolean;
-  available: boolean;
-  backend?: BrowserUseBackend;
-  browserBackend?: BrowserUseBackend;
-  viewerMode?: 'novnc' | 'window';
-  playwrightInstalled: boolean;
-  chromiumInstalled: boolean;
-  installInProgress: boolean;
-  sessionCount: number;
-  message: string;
-};
+const LAST_VIEW_TTL_MS = 30_000;
 
 type BrowserUseSession = {
   id: string;
@@ -52,11 +37,12 @@ type BrowserUseSession = {
   updatedAt: string;
   lastAction: string | null;
   message: string | null;
-  backend?: BrowserUseBackend;
+  backend: BrowserUseBackend;
   viewerAvailable: boolean;
   createdBy: 'agent';
   profileName: string | null;
-  keepOpenMinutes: number;
+  /** Null for a session that stays open until someone closes it. */
+  keepOpenMinutes: number | null;
   viewport: {
     width: number;
     height: number;
@@ -70,31 +56,22 @@ type BrowserUseSession = {
 
 type BrowserUsePanelProps = {
   isVisible: boolean;
-  projectId?: string | null;
   onShowSettings?: (tab?: SettingsMainTab) => void;
 };
 
-type BrowserUsePanelCacheEntry = {
-  status: BrowserUseStatus | null;
+type LastView = {
+  status: BrowserUseStatus;
   sessions: BrowserUseSession[];
   selectedSessionId: string | null;
   updatedAt: number;
 };
 
-// Keeps the last status and session list per project for a short time, so switching
-// back to the Browser tab shows them at once while a refresh runs in the background.
-const browserUsePanelCache = new Map<string, BrowserUsePanelCacheEntry>();
+// What the panel showed last. The panel unmounts with its tab, so switching back shows this
+// at once while a refresh runs in the background. Sessions are the same in every project.
+let lastView: LastView | null = null;
 
-function getBrowserUseCacheKey(projectId?: string | null): string {
-  return projectId ? `browser-use:project:${projectId}` : 'browser-use:global';
-}
-
-function getFreshCacheEntry(cacheKey: string): BrowserUsePanelCacheEntry | null {
-  const entry = browserUsePanelCache.get(cacheKey);
-  if (!entry || Date.now() - entry.updatedAt > BROWSER_USE_CACHE_TTL_MS) {
-    return null;
-  }
-  return entry;
+function getRecentLastView(): LastView | null {
+  return lastView && Date.now() - lastView.updatedAt <= LAST_VIEW_TTL_MS ? lastView : null;
 }
 
 type TranslateFn = (key: string, options?: Record<string, unknown>) => string;
@@ -115,7 +92,6 @@ const BROWSER_USE_PANEL_ERROR_KEYS: Record<string, string> = {
 function localizeApiError(err: unknown, fallbackKey: string, t: TranslateFn): string {
   return t(getApiErrorKey(err, BROWSER_USE_PANEL_ERROR_KEYS, fallbackKey));
 }
-
 
 function formatRelativeTime(value: string | null, t: TranslateFn): string {
   if (!value) return t('browserUse.never');
@@ -180,27 +156,24 @@ function getStatusDot(status: BrowserUseSession['status']): string {
 }
 
 function getEngineLabel(backend: BrowserUseBackend | undefined, t: TranslateFn): string {
-  return backend === 'camoufox-vnc' ? t('browserUse.engineCoBrowse') : t('browserUse.enginePlaywright');
+  return backend === 'co-browse' ? t('browserUse.engineCoBrowse') : t('browserUse.enginePlaywright');
 }
 
 const PROMPT_KEYS = ['browserUse.prompt1', 'browserUse.prompt2'];
 
 /** Used by the project-workspace module to render the Browser tab's session list and live preview. */
-export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }: BrowserUsePanelProps) {
+export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUsePanelProps) {
   const { t, i18n } = useTranslation('settings');
-  const cacheKey = getBrowserUseCacheKey(projectId);
-  const initialCacheEntry = getFreshCacheEntry(cacheKey);
-  const [status, setStatus] = useState<BrowserUseStatus | null>(() => initialCacheEntry?.status ?? null);
-  const [sessions, setSessions] = useState<BrowserUseSession[]>(() => initialCacheEntry?.sessions ?? []);
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(() => (
-    initialCacheEntry?.selectedSessionId || initialCacheEntry?.sessions[0]?.id || null
-  ));
-  const [hasLoadedOnce, setHasLoadedOnce] = useState(Boolean(initialCacheEntry));
+  const [status, setStatus] = useState<BrowserUseStatus | null>(() => getRecentLastView()?.status ?? null);
+  const [sessions, setSessions] = useState<BrowserUseSession[]>(() => getRecentLastView()?.sessions ?? []);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(() => getRecentLastView()?.selectedSessionId ?? null);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(() => Boolean(getRecentLastView()));
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   // Shared by refresh and browser input so a refresh cannot overwrite a newer input result (or the reverse).
   const sessionOperationLockRef = useRef(false);
   const [isInstalling, setIsInstalling] = useState(false);
+  // Resuming takes a few seconds, so the Resume button shows a spinner while its own request runs.
   const [isResuming, setIsResuming] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -216,7 +189,7 @@ export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }
   // "Not available" covers either engine: Chromium for Playwright, Camoucat and the viewer for co-browse.
   const needsBrowserBinaries = Boolean(status?.enabled && !status.available);
   const usesLocalWindowViewer = status?.viewerMode === 'window';
-  const isCoBrowse = status?.browserBackend === 'camoufox-vnc';
+  const isCoBrowse = status?.backend === 'co-browse';
   const runtimeLabel = isInitialLoading
     ? t('browserUse.runtimeLoading')
     : !status?.enabled
@@ -250,19 +223,11 @@ export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }
       setStatus(statusData.data);
       setSessions(nextSessions);
       setHasLoadedOnce(true);
-      let nextSelectedSessionId: string | null = null;
-      setSelectedSessionId((current) => {
-        nextSelectedSessionId = current && nextSessions.some((session) => session.id === current)
+      setSelectedSessionId((current) => (
+        current && nextSessions.some((session) => session.id === current)
           ? current
-          : nextSessions[0]?.id || null;
-        return nextSelectedSessionId;
-      });
-      browserUsePanelCache.set(cacheKey, {
-        status: statusData.data,
-        sessions: nextSessions,
-        selectedSessionId: nextSelectedSessionId,
-        updatedAt: Date.now(),
-      });
+          : nextSessions[0]?.id || null
+      ));
       setError(null);
     } catch (err) {
       setHasLoadedOnce(true);
@@ -271,14 +236,12 @@ export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }
       sessionOperationLockRef.current = false;
       setIsRefreshing(false);
     }
-  }, [cacheKey, t]);
+  }, [t]);
 
-  // Remember which session is selected, so the cached view reopens on it.
   useEffect(() => {
-    const cachedEntry = browserUsePanelCache.get(cacheKey);
-    if (!cachedEntry) return;
-    browserUsePanelCache.set(cacheKey, { ...cachedEntry, selectedSessionId });
-  }, [cacheKey, selectedSessionId]);
+    if (!status) return;
+    lastView = { status, sessions, selectedSessionId, updatedAt: Date.now() };
+  }, [status, sessions, selectedSessionId]);
 
   useEffect(() => {
     if (!isVisible) return;
@@ -790,7 +753,7 @@ export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }
                       {t('browserUse.resume')}
                     </Button>
                   )}
-                  {usesLocalWindowViewer && selectedSession?.backend === 'camoufox-vnc' && !selectedSession.viewerAvailable && selectedSession.status === 'ready' && (
+                  {usesLocalWindowViewer && selectedSession?.backend === 'co-browse' && !selectedSession.viewerAvailable && selectedSession.status === 'ready' && (
                     <span
                       className="hidden rounded border border-border/70 bg-muted/30 px-2 py-1 text-[10px] text-muted-foreground md:inline"
                       title={t('browserUse.windowOnHostTitle')}
@@ -870,7 +833,7 @@ export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }
                   <span>{t('browserUse.profileLabel')}</span>
                   <span className="truncate font-medium text-foreground">{selectedSession?.profileName || t('browserUse.temporaryProfile')}</span>
                 </div>
-                {selectedSession?.status === 'ready' && (
+                {selectedSession?.status === 'ready' && selectedSession.keepOpenMinutes !== null && (
                   <div className="flex items-center justify-between gap-3">
                     <span>{t('browserUse.keepOpen')}</span>
                     <span className="shrink-0 font-medium text-foreground">{formatMinutes(selectedSession.keepOpenMinutes, i18n.language)}</span>

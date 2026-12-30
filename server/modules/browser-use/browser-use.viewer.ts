@@ -1,9 +1,10 @@
 import { WebSocket } from 'ws';
 
-import type { RuntimeHandle } from './browser-use.types.js';
+import type { BrowserUseViewer } from '@/shared/types.js';
 
-type BrowserUseViewer = NonNullable<RuntimeHandle['viewer']>;
+const VIEWER_SOCKET_PATH_PATTERN = /^\/api\/browser-use\/sessions\/([^/]+)\/viewer\/websockify$/;
 
+/** Used by browser-use.routes.ts to set the viewer cookie, and by the server to read it. */
 export const VIEWER_COOKIE_NAME = 'browser_use_viewer_token';
 /** How long the link behind Take control can wait to be opened. */
 export const VIEWER_TICKET_TTL_MS = 60_000;
@@ -12,6 +13,7 @@ const parsedViewerTokenTtlMs = Number.parseInt(
   process.env.CLOUDCLI_BROWSER_USE_VIEWER_TOKEN_TTL_MS || String(DEFAULT_VIEWER_TOKEN_TTL_MS),
   10,
 );
+/** How long the viewer cookie opens a new live view. A view that is open stays open. */
 export const VIEWER_TOKEN_TTL_MS =
   Number.isFinite(parsedViewerTokenTtlMs) && parsedViewerTokenTtlMs > 0
     ? parsedViewerTokenTtlMs
@@ -20,6 +22,19 @@ export const VIEWER_TOKEN_TTL_MS =
 /** The path every viewer request of a session starts with, and the scope of its cookie. */
 export function getViewerBasePath(sessionId: string): string {
   return `/api/browser-use/sessions/${encodeURIComponent(sessionId)}/viewer`;
+}
+
+/**
+ * The session of a live view's WebSocket path, or null for every other path. Used by
+ * browser-use.auth.ts to check the upgrade, and by the websocket module to route it.
+ */
+export function readViewerSocketSessionId(pathname: string): string | null {
+  const encodedId = VIEWER_SOCKET_PATH_PATTERN.exec(pathname)?.[1];
+  try {
+    return encodedId ? decodeURIComponent(encodedId) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The one-time link that swaps a ticket for the viewer cookie. */
@@ -45,16 +60,19 @@ function isSendableCloseCode(code: number): boolean {
     || (code >= 1000 && code <= 1014 && ![1004, 1005, 1006].includes(code));
 }
 
+/**
+ * Connects a live view to the websockify of its session, and counts the views that are open.
+ * Used by browser-use.service.ts, which checks the session and hears when nobody looks any more.
+ */
 export function handleViewerWebSocket(
   clientWs: WebSocket,
   pathname: string,
   getSessionViewer: (sessionId: string) => BrowserUseViewer | null | undefined,
   onLastViewClosed?: (sessionId: string) => void,
 ) {
-  const match = /^\/api\/browser-use\/sessions\/([^/]+)\/viewer\/websockify$/.exec(pathname);
-  const sessionId = match ? decodeURIComponent(match[1]) : '';
+  const sessionId = readViewerSocketSessionId(pathname);
   const viewer = sessionId ? getSessionViewer(sessionId) : null;
-  if (!viewer) {
+  if (!sessionId || !viewer) {
     clientWs.close(4404, 'Browser viewer not found');
     return;
   }

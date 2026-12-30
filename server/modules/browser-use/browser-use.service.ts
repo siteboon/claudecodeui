@@ -1,14 +1,20 @@
+import type { ChildProcess } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { WebSocket } from 'ws';
 import spawn from 'cross-spawn';
 
 import { providerMcpService } from '@/modules/providers/index.js';
+import type {
+  BrowserUseBackend,
+  BrowserUseResumeState,
+  BrowserUseSettings,
+  BrowserUseViewer,
+} from '@/shared/types.js';
 import { AppError, getModuleDirectory, IS_PLATFORM } from '@/shared/utils.js';
 
 import { getBrowserUseRuntime } from './browser-use-runtime.js';
@@ -22,9 +28,6 @@ import {
   isNoVncInstalled,
   isPlaywrightTooNewForCoBrowse,
   listMissingViewerParts,
-  NOVNC_ROOT,
-  resolveWebsockifyBin,
-  resolveX11vncBin,
 } from './browser-use.cobrowse-runtime.js';
 import {
   createTemporaryProfile,
@@ -34,7 +37,6 @@ import {
   saveTabs,
   SETTINGS_AFTER_START,
 } from './browser-use.resume.js';
-import type { ResumeState } from './browser-use.resume.js';
 import {
   getOrCreateMcpToken,
   getProfilePath,
@@ -47,15 +49,6 @@ import {
   resolveSessionProfileName,
   writeSettings,
 } from './browser-use.settings.js';
-import type {
-  BrowserUseBackend,
-  BrowserUseSession,
-  BrowserUseSettings,
-  PublicBrowserUseSession,
-  RuntimeHandle,
-  RuntimeProbe,
-  RuntimeReadiness,
-} from './browser-use.types.js';
 import { createViewerAccess } from './browser-use.viewer-access.js';
 import {
   getViewerOpenUrl,
@@ -63,6 +56,12 @@ import {
   VIEWER_TICKET_TTL_MS,
   VIEWER_TOKEN_TTL_MS,
 } from './browser-use.viewer.js';
+import {
+  isVisibleRuntimeRunning,
+  isVncViewerSupported,
+  startVisibleRuntime,
+  stopVisibleRuntime,
+} from './browser-use.visible-runtime.js';
 
 const require = createRequire(import.meta.url);
 const __dirname = getModuleDirectory(import.meta.url);
@@ -73,9 +72,67 @@ const EXPIRY_CHECK_INTERVAL_MS = 30_000;
 /** How long ending a session may wait for a page that does not answer. */
 const END_CAPTURE_TIMEOUT_MS = 5_000;
 
+type BrowserUseSession = {
+  id: string;
+  ownerId: string;
+  createdBy: 'agent';
+  runtime: ReturnType<typeof getBrowserUseRuntime>;
+  status: 'ready' | 'stopped' | 'unavailable';
+  url: string | null;
+  title: string | null;
+  screenshotDataUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastAction: string | null;
+  message: string | null;
+  backend: BrowserUseBackend;
+  profileName: string | null;
+  viewport: {
+    width: number;
+    height: number;
+  } | null;
+  cursor: {
+    x: number;
+    y: number;
+    actor: 'agent';
+  } | null;
+  /** How long this session stays open without activity. Null follows the user's setting. */
+  keepOpenMinutes: number | null;
+  /** The user ended it in the panel. An agent cannot resume it then. */
+  endedByUser: boolean;
+};
+
+type PublicBrowserUseSession = Omit<BrowserUseSession, 'ownerId' | 'keepOpenMinutes'> & {
+  /** Null for a session that never closes by itself. */
+  keepOpenMinutes: number | null;
+  /** True while the session has a live view that Take control can open. */
+  viewerAvailable: boolean;
+};
+
+type RuntimeHandle = {
+  browser?: any;
+  context?: any;
+  page?: any;
+  processes?: ChildProcess[];
+  /** The profile folder in use, when the session has one. */
+  profilePath?: string;
+  viewer?: BrowserUseViewer;
+};
+
+type RuntimeReadiness = {
+  playwright: any | null;
+  playwrightInstalled: boolean;
+  chromiumInstalled: boolean;
+  chromiumExecutablePath: string | null;
+  installInProgress: boolean;
+  installMessage: string | null;
+};
+
+type RuntimeProbe = Omit<RuntimeReadiness, 'installInProgress' | 'installMessage'>;
+
 const sessions = new Map<string, BrowserUseSession>();
 const handles = new Map<string, RuntimeHandle>();
-const resumeStates = new Map<string, ResumeState>();
+const resumeStates = new Map<string, BrowserUseResumeState>();
 // Sessions whose browser is starting. They count towards the limit before they are ready.
 const openingSessions = new Set<string>();
 // Profile folders in use, by session, until their browser has fully closed.
@@ -108,6 +165,9 @@ let lastInstallMessage: string | null = null;
 // What stopped the last install, until the next one starts. It names the exact next step
 // (for example the one command an administrator has to run), so the status shows it first.
 let lastInstallFailure: string | null = null;
+// Engines that are installed but did not start when the install checked them, with the reason.
+// They stay unavailable until a later check starts them.
+const engineStartFailures = new Map<BrowserUseBackend, string>();
 let runtimeProbeCache: { value: RuntimeProbe; updatedAt: number } | null = null;
 
 const AGENT_OWNER_ID = 'agent';
@@ -115,24 +175,6 @@ const MCP_SERVER_NAME = 'cloudcli-browser';
 const LEGACY_MCP_SERVER_NAMES = ['cloudcli-browser-use'];
 const RUNTIME_READINESS_CACHE_TTL_MS = 30_000;
 const VISIBLE_BROWSER_ENABLED = process.env.CLOUDCLI_BROWSER_USE_VISIBLE !== 'false';
-// The noVNC viewer pipeline (Xvfb + x11vnc + websockify) only exists on Linux.
-// On other platforms visible co-browse sessions open a normal window on the host desktop.
-const VNC_VIEWER_SUPPORTED = process.platform === 'linux';
-const LOG_RUNTIME_PROCESS_OUTPUT = process.env.CLOUDCLI_BROWSER_USE_RUNTIME_LOGS === 'true';
-const RUNTIME_PROCESS_SHUTDOWN_TIMEOUT_MS = 1_500;
-
-/**
- * Hosted images name two library folders for x11vnc and the browser. Elsewhere the programs
- * come from the system's own packages and need nothing extra.
- */
-function getViewerLibraryEnv(): NodeJS.ProcessEnv {
-  const libraryPath = [
-    process.env.CLOUDCLI_BROWSER_USE_X11VNC_LIB_DIR,
-    process.env.CLOUDCLI_BROWSER_USE_X11VNC_EXTRA_LIB_DIR,
-    process.env.LD_LIBRARY_PATH,
-  ].filter(Boolean).join(':');
-  return libraryPath ? { LD_LIBRARY_PATH: libraryPath } : {};
-}
 
 function getPlaywrightVersion(): string | null {
   try {
@@ -154,6 +196,11 @@ function getSetupMessage(settings: BrowserUseSettings, readiness: RuntimeReadine
 
   if (!readiness.playwrightInstalled) {
     return 'Install Playwright and Chromium to use browser sessions.';
+  }
+
+  const startFailure = engineStartFailures.get(settings.browserBackend);
+  if (startFailure) {
+    return startFailure;
   }
 
   if (isCoBrowseSelected(settings)) {
@@ -273,297 +320,6 @@ function getRuntimeReadiness(options: { force?: boolean } = {}): RuntimeReadines
   };
 }
 
-function findAvailablePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      server.close(() => {
-        if (typeof address === 'object' && address?.port) {
-          resolve(address.port);
-        } else {
-          reject(new Error('Failed to reserve a browser runtime port.'));
-        }
-      });
-    });
-  });
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function isRuntimeProcessAlive(child: ReturnType<typeof spawn>): boolean {
-  return child.exitCode === null && child.signalCode === null && !child.killed;
-}
-
-function isRuntimeProcessRunning(child: ReturnType<typeof spawn>): boolean {
-  return child.exitCode === null && child.signalCode === null;
-}
-
-function assertRuntimeProcessesAlive(processes: Array<ReturnType<typeof spawn>>, label: string) {
-  const exited = processes.find((child) => !isRuntimeProcessAlive(child));
-  if (exited) {
-    throw new Error(`${label} exited before the Browser viewer runtime was ready.`);
-  }
-}
-
-async function isListening(target: net.NetConnectOpts): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = net.createConnection(target);
-    let settled = false;
-    const finish = (listening: boolean) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      socket.destroy();
-      resolve(listening);
-    };
-    socket.setTimeout(250);
-    socket.once('connect', () => finish(true));
-    socket.once('timeout', () => finish(false));
-    socket.once('error', () => finish(false));
-  });
-}
-
-async function waitForRuntimeListener(
-  target: net.NetConnectOpts,
-  label: string,
-  processes: Array<ReturnType<typeof spawn>>,
-  timeoutMs = 5_000,
-) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    assertRuntimeProcessesAlive(processes, label);
-    if (await isListening(target)) {
-      return;
-    }
-    await delay(100);
-  }
-  assertRuntimeProcessesAlive(processes, label);
-  throw new Error(`${label} did not start listening.`);
-}
-
-function waitForRuntimeProcessExit(child: ReturnType<typeof spawn>, timeoutMs: number): Promise<boolean> {
-  if (!isRuntimeProcessRunning(child)) {
-    return Promise.resolve(true);
-  }
-
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (exited: boolean) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearTimeout(timer);
-      child.off('exit', onExit);
-      resolve(exited);
-    };
-    const onExit = () => finish(true);
-    const timer = setTimeout(() => finish(false), timeoutMs);
-    timer.unref?.();
-    child.once('exit', onExit);
-  });
-}
-
-async function stopRuntimeProcesses(processes?: Array<ReturnType<typeof spawn>>) {
-  const liveProcesses = processes?.filter(isRuntimeProcessRunning) || [];
-  if (liveProcesses.length === 0) {
-    return;
-  }
-
-  liveProcesses.forEach((child) => {
-    try {
-      child.kill('SIGTERM');
-    } catch {
-      // Process may have exited between filtering and signalling.
-    }
-  });
-
-  const exited = await Promise.all(
-    liveProcesses.map((child) => waitForRuntimeProcessExit(child, RUNTIME_PROCESS_SHUTDOWN_TIMEOUT_MS)),
-  );
-  const stubbornProcesses = liveProcesses.filter((child, index) => !exited[index] && isRuntimeProcessRunning(child));
-  if (stubbornProcesses.length === 0) {
-    return;
-  }
-
-  console.warn(`[Browser runtime] Force stopping ${stubbornProcesses.length} runtime process(es).`);
-  stubbornProcesses.forEach((child) => {
-    try {
-      child.kill('SIGKILL');
-    } catch {
-      // Process may have exited before escalation.
-    }
-  });
-  await Promise.all(stubbornProcesses.map((child) => waitForRuntimeProcessExit(child, 500)));
-}
-
-function spawnRuntimeProcess(command: string, args: string[], options: { env?: NodeJS.ProcessEnv } = {}) {
-  const child = spawn(command, args, {
-    env: { ...process.env, ...options.env },
-    stdio: ['ignore', 'ignore', 'pipe'],
-  });
-  child.stderr?.on('data', (chunk) => {
-    if (!LOG_RUNTIME_PROCESS_OUTPUT) {
-      return;
-    }
-    const text = String(chunk).trim();
-    if (text) {
-      console.warn(`[Browser runtime] ${path.basename(command)}: ${text}`);
-    }
-  });
-  child.on('error', (error) => {
-    console.warn(`[Browser runtime] ${path.basename(command)} failed:`, error.message);
-  });
-  return child;
-}
-
-function startXvfbProcess(): Promise<{ child: ReturnType<typeof spawn>; display: string }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn('Xvfb', [
-      '-displayfd',
-      '3',
-      '-screen',
-      '0',
-      '1440x900x24',
-      '-ac',
-      '-nolisten',
-      'tcp',
-    ], {
-      env: process.env,
-      stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
-    });
-
-    let settled = false;
-    let displayOutput = '';
-    const displayPipe = child.stdio[3];
-    const finish = (fn: () => void) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearTimeout(timer);
-      fn();
-    };
-    const timer = setTimeout(() => {
-      void stopRuntimeProcesses([child]);
-      finish(() => reject(new Error('Xvfb did not report an available display.')));
-    }, 5_000);
-    timer.unref?.();
-
-    child.stderr?.on('data', (chunk) => {
-      if (!LOG_RUNTIME_PROCESS_OUTPUT) {
-        return;
-      }
-      const text = String(chunk).trim();
-      if (text) {
-        console.warn(`[Browser runtime] Xvfb: ${text}`);
-      }
-    });
-    child.on('error', (error) => {
-      console.warn('[Browser runtime] Xvfb failed:', error.message);
-      finish(() => reject(error));
-    });
-    child.on('exit', (code, signal) => {
-      finish(() => reject(new Error(`Xvfb exited before reporting a display (${signal || code}).`)));
-    });
-    displayPipe?.on('data', (chunk) => {
-      displayOutput += String(chunk);
-      const match = displayOutput.match(/\d+/);
-      if (!match) {
-        return;
-      }
-      finish(() => resolve({ child, display: `:${match[0]}` }));
-    });
-  });
-}
-
-function removeViewerSocketDir(viewer?: Pick<NonNullable<RuntimeHandle['viewer']>, 'socketDir'>): void {
-  if (viewer) {
-    fs.rmSync(viewer.socketDir, { recursive: true, force: true });
-  }
-}
-
-/**
- * Starts the display, x11vnc and websockify for one session. Any web page can open a WebSocket
- * to a local port, so x11vnc listens on a private socket file instead of a port, and websockify
- * accepts only the secret origin that this server sends.
- */
-async function startVisibleRuntime(): Promise<{
-  display: string;
-  viewer: NonNullable<RuntimeHandle['viewer']>;
-  processes: Array<ReturnType<typeof spawn>>;
-}> {
-  const processes: Array<ReturnType<typeof spawn>> = [];
-  const socketDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cloudcli-viewer-'));
-  const vncSocket = path.join(socketDir, 'vnc.sock');
-  const websockifyOrigin = `http://${randomUUID()}.invalid`;
-
-  try {
-    const xvfb = await startXvfbProcess();
-    const display = xvfb.display;
-    processes.push(xvfb.child);
-    const websockifyPort = await findAvailablePort();
-
-    assertRuntimeProcessesAlive(processes, 'Xvfb');
-
-    const x11vncBin = resolveX11vncBin();
-    if (!x11vncBin) {
-      throw new Error('x11vnc is missing.');
-    }
-    processes.push(spawnRuntimeProcess(x11vncBin, [
-      '-display',
-      display,
-      '-forever',
-      '-shared',
-      // Both are needed: without the second, x11vnc opens IPv6 port 5900 whenever it is free.
-      '-rfbport',
-      '0',
-      '-rfbportv6',
-      '0',
-      '-unixsock',
-      vncSocket,
-      '-nopw',
-      '-quiet',
-    ], {
-      env: getViewerLibraryEnv(),
-    }));
-    await waitForRuntimeListener({ path: vncSocket }, 'x11vnc', processes);
-
-    if (!isNoVncInstalled()) {
-      throw new Error(`noVNC is missing at ${NOVNC_ROOT}.`);
-    }
-    const websockifyBin = resolveWebsockifyBin();
-    if (!websockifyBin) {
-      throw new Error('websockify is missing.');
-    }
-    processes.push(spawnRuntimeProcess(websockifyBin, [
-      '--auth-plugin',
-      'ExpectOrigin',
-      '--auth-source',
-      websockifyOrigin,
-      '--unix-target',
-      vncSocket,
-      `127.0.0.1:${websockifyPort}`,
-    ]));
-    await waitForRuntimeListener({ host: '127.0.0.1', port: websockifyPort }, 'websockify', processes);
-
-    return {
-      display,
-      viewer: { websockifyPort, websockifyOrigin, socketDir, openViews: 0, lastViewClosedAt: 0 },
-      processes,
-    };
-  } catch (error) {
-    await stopRuntimeProcesses(processes);
-    removeViewerSocketDir({ socketDir });
-    throw error;
-  }
-}
-
 const INSTALL_COMMAND_TIMEOUT_MS = Number.parseInt(
   process.env.CLOUDCLI_BROWSER_USE_INSTALL_TIMEOUT_MS || String(10 * 60 * 1000),
   10,
@@ -653,6 +409,21 @@ async function findBrowserStartError(browserType: any, launchOptions: Record<str
   }
 }
 
+/** Starts the browser of an engine once. Throws, and keeps the engine unavailable, when it does not start. */
+async function checkEngineStarts(
+  engine: { backend: BrowserUseBackend; label: string; playwrightBrowserName: 'chromium' | 'firefox' },
+  playwright: any,
+  launchOptions: Record<string, unknown>,
+): Promise<void> {
+  const startError = await findBrowserStartError(playwright[engine.playwrightBrowserName], launchOptions);
+  if (startError) {
+    const failure = describeStartFailure(engine.label, engine.playwrightBrowserName, startError);
+    engineStartFailures.set(engine.backend, failure);
+    throw new Error(failure);
+  }
+  engineStartFailures.delete(engine.backend);
+}
+
 function describeStartFailure(browserLabel: string, playwrightBrowserName: string, startError: string): string {
   if (process.platform !== 'linux') {
     return `${browserLabel} is installed but did not start: ${startError}`;
@@ -716,16 +487,18 @@ async function installRuntime(): Promise<{ success: boolean; message: string }> 
           throw new Error('Co-browse is not installed in this environment yet. Choose the Playwright engine to browse in the meantime.');
         }
         reportProgress('Starting the co-browse browser once to check it...');
-        const startError = await findBrowserStartError(playwright.firefox, { executablePath: browserExecutable });
-        if (startError) {
-          throw new Error(describeStartFailure('The co-browse browser (Camoucat)', 'firefox', startError));
-        }
+        await checkEngineStarts(
+          { backend: 'co-browse', label: 'The co-browse browser (Camoucat)', playwrightBrowserName: 'firefox' },
+          playwright,
+          { executablePath: browserExecutable },
+        );
       } else {
         reportProgress('Starting Chromium once to check it...');
-        const startError = await findBrowserStartError(playwright.chromium, { args: ['--disable-dev-shm-usage'] });
-        if (startError) {
-          throw new Error(describeStartFailure('Chromium', 'chromium', startError));
-        }
+        await checkEngineStarts(
+          { backend: 'playwright', label: 'Chromium', playwrightBrowserName: 'chromium' },
+          playwright,
+          { args: ['--disable-dev-shm-usage'] },
+        );
       }
 
       lastInstallMessage = 'Browser runtime installed.';
@@ -800,7 +573,14 @@ function resolveUploadFiles(rawPaths: string[]): string[] {
   });
 }
 
-function getKeepOpenMinutes(session: BrowserUseSession): number {
+/**
+ * Null for a co-browse window on the host desktop. Nothing shows whether somebody is working in
+ * it, so it stays open until the user or an agent closes it.
+ */
+function getKeepOpenMinutes(session: BrowserUseSession): number | null {
+  if (session.backend === 'co-browse' && !isVncViewerSupported()) {
+    return null;
+  }
   return session.keepOpenMinutes ?? readSettings().keepOpenMinutes;
 }
 
@@ -817,15 +597,21 @@ function readKeepOpenMinutes(requested?: number | null): number | null {
 
 function publicSession(session: BrowserUseSession): PublicBrowserUseSession {
   const { ownerId: _ownerId, ...publicFields } = session;
-  return { ...publicFields, keepOpenMinutes: getKeepOpenMinutes(session) };
+  return {
+    ...publicFields,
+    keepOpenMinutes: getKeepOpenMinutes(session),
+    viewerAvailable: Boolean(getSessionViewer(session.id)),
+  };
 }
 
-function getSessionViewer(sessionId: string): RuntimeHandle['viewer'] | null {
+/** The live view of an open session, or null when it has none or one of its programs has stopped. */
+function getSessionViewer(sessionId: string): BrowserUseViewer | null {
   const session = sessions.get(sessionId);
-  if (!session || session.ownerId !== AGENT_OWNER_ID || session.status !== 'ready') {
+  const handle = handles.get(sessionId);
+  if (!session || session.ownerId !== AGENT_OWNER_ID || session.status !== 'ready' || !handle?.viewer) {
     return null;
   }
-  return handles.get(sessionId)?.viewer || null;
+  return isVisibleRuntimeRunning(handle.processes ?? []) ? handle.viewer : null;
 }
 
 function ownerSessions(ownerId: string): BrowserUseSession[] {
@@ -855,8 +641,7 @@ function getOpenSession(sessionId: string): { session: BrowserUseSession; handle
 async function closeBrowser(sessionId: string, handle?: RuntimeHandle): Promise<void> {
   await handle?.context?.close?.().catch(() => undefined);
   await handle?.browser?.close().catch(() => undefined);
-  await stopRuntimeProcesses(handle?.processes);
-  removeViewerSocketDir(handle?.viewer);
+  await stopVisibleRuntime(handle ?? {});
   openProfiles.delete(sessionId);
 }
 
@@ -878,7 +663,6 @@ async function endSession(session: BrowserUseSession, lastAction: string, messag
   handles.delete(session.id);
   viewerAccess.revokeSession(session.id);
   session.status = 'stopped';
-  session.viewerAvailable = false;
   session.lastAction = lastAction;
   session.message = message;
   session.updatedAt = new Date().toISOString();
@@ -887,7 +671,7 @@ async function endSession(session: BrowserUseSession, lastAction: string, messag
   }
 
   const pages: any[] = handle.context.pages();
-  const resumeState: ResumeState = {
+  const resumeState: BrowserUseResumeState = {
     tabs: pages.map((page) => page.url()),
     activeTab: Math.max(0, pages.indexOf(handle.page)),
   };
@@ -897,7 +681,7 @@ async function endSession(session: BrowserUseSession, lastAction: string, messag
   }
   resumeStates.set(session.id, resumeState);
   await closeBrowser(session.id, handle);
-  if (session.backend === 'camoufox-vnc' && handle.profilePath) {
+  if (session.backend === 'co-browse' && handle.profilePath) {
     try {
       saveTabs(session.id, handle.profilePath);
     } catch (error) {
@@ -934,7 +718,12 @@ async function expireStaleSessions(now = Date.now()): Promise<void> {
     const viewer = handles.get(session.id)?.viewer;
     const lastActiveAt = Math.max(Date.parse(session.updatedAt), viewer?.lastViewClosedAt ?? 0);
     const keepOpenMinutes = getKeepOpenMinutes(session);
-    if (viewer?.openViews || !Number.isFinite(lastActiveAt) || now - lastActiveAt <= keepOpenMinutes * 60_000) {
+    if (
+      keepOpenMinutes === null
+      || viewer?.openViews
+      || !Number.isFinite(lastActiveAt)
+      || now - lastActiveAt <= keepOpenMinutes * 60_000
+    ) {
       return;
     }
 
@@ -965,7 +754,8 @@ function startExpiryTimer(): void {
 
 function isBackendReady(backend: BrowserUseBackend, readiness: RuntimeReadiness): boolean {
   return readiness.playwrightInstalled
-    && (backend === 'camoufox-vnc' ? isCoBrowseReady() : readiness.chromiumInstalled);
+    && !engineStartFailures.has(backend)
+    && (backend === 'co-browse' ? isCoBrowseReady() : readiness.chromiumInstalled);
 }
 
 /** Null for a session without a saved profile. A browser cannot share a profile that is open. */
@@ -987,7 +777,7 @@ function getFreeProfilePath(session: BrowserUseSession): string | null {
  * Starts the browser of a new session, or of an ended one with `resumeState`, and marks the
  * session ready. The caller must hold the session lock when the session is already in the list.
  */
-async function openBrowser(session: BrowserUseSession, playwright: any, resumeState?: ResumeState): Promise<void> {
+async function openBrowser(session: BrowserUseSession, playwright: any, resumeState?: BrowserUseResumeState): Promise<void> {
   const openCount = ownerSessions(session.ownerId).filter((item) => item.status === 'ready').length;
   if (openCount + openingSessions.size >= MAX_SESSIONS_PER_OWNER) {
     throw new AppError(
@@ -996,7 +786,7 @@ async function openBrowser(session: BrowserUseSession, playwright: any, resumeSt
     );
   }
 
-  const isCoBrowse = session.backend === 'camoufox-vnc';
+  const isCoBrowse = session.backend === 'co-browse';
   const handle: RuntimeHandle = { processes: [] };
   const namedProfilePath = getFreeProfilePath(session);
   if (namedProfilePath) {
@@ -1023,15 +813,11 @@ async function openBrowser(session: BrowserUseSession, playwright: any, resumeSt
       launchOptions.executablePath = coBrowseExecutable;
       launchOptions.firefoxUserPrefs = SETTINGS_AFTER_START;
 
-      if (VNC_VIEWER_SUPPORTED) {
+      if (isVncViewerSupported()) {
         const runtime = await startVisibleRuntime();
         handle.viewer = runtime.viewer;
         handle.processes = runtime.processes;
-        launchOptions.env = {
-          ...process.env,
-          DISPLAY: runtime.display,
-          ...getViewerLibraryEnv(),
-        };
+        launchOptions.env = { ...process.env, ...runtime.browserEnv };
       } else {
         // Without a VNC pipeline the browser opens as a normal window on the host desktop.
         message = 'Browser window is open on the machine running CloudCLI.';
@@ -1072,7 +858,6 @@ async function openBrowser(session: BrowserUseSession, playwright: any, resumeSt
       }
     });
     session.message = message;
-    session.viewerAvailable = Boolean(handle.viewer);
   } catch (error) {
     await closeBrowser(session.id, handle);
     throw error;
@@ -1094,7 +879,7 @@ function isWebAddress(url: string): boolean {
 }
 
 /** Returns the page the agent was on. Opens the tabs that the browser did not reopen by itself. */
-async function reopenTabs(context: any, resumeState: ResumeState): Promise<any> {
+async function reopenTabs(context: any, resumeState: BrowserUseResumeState): Promise<any> {
   const addresses = resumeState.tabs.filter(isWebAddress);
   const activeAddress = resumeState.tabs[resumeState.activeTab] ?? '';
   const getWebPages = (): any[] => context.pages().filter((page: any) => isWebAddress(page.url()));
@@ -1196,21 +981,18 @@ export const browserUseService = {
   async getStatus() {
     const settings = readSettings();
     const readiness = getRuntimeReadiness();
-    const useVisibleBackend = isCoBrowseSelected(settings);
     const available = settings.enabled && isBackendReady(settings.browserBackend, readiness);
 
     return {
       enabled: settings.enabled,
       runtime: getBrowserUseRuntime(),
-      backend: useVisibleBackend ? 'camoufox-vnc' : 'playwright',
-      browserBackend: settings.browserBackend,
-      viewerMode: VNC_VIEWER_SUPPORTED ? 'novnc' : 'window',
+      backend: settings.browserBackend,
+      viewerMode: isVncViewerSupported() ? 'novnc' : 'window',
       available,
       playwrightInstalled: readiness.playwrightInstalled,
       chromiumInstalled: readiness.chromiumInstalled,
-      camoufoxInstalled: Boolean(getCoBrowseBrowserExecutable()),
+      coBrowseBrowserInstalled: Boolean(getCoBrowseBrowserExecutable()),
       noVncInstalled: isNoVncInstalled(),
-      x11vncInstalled: Boolean(resolveX11vncBin()),
       installInProgress: readiness.installInProgress,
       sessionCount: sessions.size,
       message: available
@@ -1286,7 +1068,6 @@ export const browserUseService = {
       lastAction: 'create',
       message: null,
       backend: settings.browserBackend,
-      viewerAvailable: false,
       profileName: resolveSessionProfileName(settings, options?.profileName),
       viewport: { width: 1440, height: 900 },
       cursor: null,

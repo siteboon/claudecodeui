@@ -905,9 +905,9 @@
     "keepOpenDescription": "Relace prohlížeče se zavře, když ji po tuto dobu nikdo nepoužívá, protože otevřená relace zabírá paměť. Dokud máte otevřené živé zobrazení, zůstává otevřená a zavřenou relaci můžete obnovit.",
     "engineChip": "Backend",
     "engineChipCoBrowse": "Co-browse ({{runtime}})",
-    "camoufoxWindow": "Viditelné okno Camoucat",
-    "camoufoxNoVnc": "Camoucat + noVNC",
-    "camoufoxLabel": "Camoucat",
+    "camoucatWindow": "Viditelné okno Camoucat",
+    "camoucatNoVnc": "Camoucat + noVNC",
+    "camoucatLabel": "Camoucat",
     "noVncLabel": "noVNC"
   },
   "mcpServersAdd": {

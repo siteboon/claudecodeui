@@ -1,6 +1,8 @@
 import type { RequestHandler } from 'express';
 import rateLimit from 'express-rate-limit';
 
+import { readViewerSocketSessionId } from './browser-use.viewer.js';
+
 type HasViewerAccess = (sessionId: string, grant: string) => boolean;
 
 const VIEWER_PATH_PATTERN = /^\/sessions\/([^/]+)\/viewer(?:\/|$)/;
@@ -71,18 +73,16 @@ export function createBrowserUseViewerWebSocketAuthentication(
   viewerCookieName: string,
 ): (pathname: string, cookieHeader: string | undefined) => boolean {
   return (pathname, cookieHeader) => {
-    const match =
-      /^\/api\/browser-use\/sessions\/([^/]+)\/viewer\/websockify$/.exec(pathname);
-    const sessionId = match ? decodeOrNull(match[1]) : null;
+    const sessionId = readViewerSocketSessionId(pathname);
     const grant = readCookieValue(cookieHeader, viewerCookieName);
     return Boolean(sessionId && grant && hasViewerAccess(sessionId, grant));
   };
 }
 
 /**
- * Limits how often one caller can present a wrong ticket, used by the server
- * composition root in front of the Browser API. Only the ticket exchange is
- * counted: the viewer loads dozens of files at once, and those carry the cookie.
+ * Limits how often a wrong ticket can be presented for one session, used by the
+ * server composition root in front of the Browser API. Only the ticket exchange
+ * is counted: the viewer loads dozens of files at once, and those carry the cookie.
  */
 export function createBrowserUseViewerRateLimit(): RequestHandler {
   return rateLimit({
@@ -92,9 +92,10 @@ export function createBrowserUseViewerRateLimit(): RequestHandler {
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     skip: (req) => !VIEWER_OPEN_PATH_PATTERN.test(req.path || ''),
-    // Behind a proxy every caller shares its address. Trusting the forwarded header instead
-    // would let a caller choose a new address for each guess.
-    validate: { xForwardedForHeader: false },
+    // Counted per session and not per address. Behind a proxy all callers share one address,
+    // so anybody could use up the attempts of everybody else. A session id is random and only
+    // known to who opened it.
+    keyGenerator: (req) => decodeOrNull(VIEWER_PATH_PATTERN.exec(req.path || '')?.[1] ?? '') ?? '',
     message: 'Too many attempts to open the Browser viewer. Wait a minute, then press Take control again.',
   });
 }

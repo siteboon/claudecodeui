@@ -1962,3 +1962,59 @@ export type CliApplication = {
 export type SandboxCommandService = {
   execute(argumentsList: string[]): Promise<number>;
 };
+
+// ---------------------------
+//----------------- BROWSER USE MODULE CONTRACTS ------------
+/**
+ * The two browser engines an agent's session can run on.
+ *
+ * `playwright` is a headless Chromium. `co-browse` is a browser with a visible window that a
+ * person can take over. The value is stored in the saved settings, so renaming one needs a
+ * migration.
+ */
+export type BrowserUseBackend = 'playwright' | 'co-browse';
+
+/**
+ * Browser settings as saved in the app config.
+ *
+ * Read and write them through `readSettings` and `writeSettings` of the browser-use module,
+ * which fill in defaults and repair values that are out of range.
+ */
+export type BrowserUseSettings = {
+  enabled: boolean;
+  persistSessions: boolean;
+  defaultProfileName: string;
+  browserBackend: BrowserUseBackend;
+  /** How long a session stays open without activity. */
+  keepOpenMinutes: number;
+};
+
+/**
+ * The live view of one co-browse session, from its display to the browser of the user.
+ *
+ * Created when the session starts and shared by the service, which reads the activity to
+ * decide whether the session is idle, and the viewer proxy, which updates it.
+ */
+export type BrowserUseViewer = {
+  websockifyPort: number;
+  /** The only Origin websockify accepts. Web pages cannot send it, so they cannot reach the port. */
+  websockifyOrigin: string;
+  /** Private folder of the socket between websockify and x11vnc. */
+  socketDir: string;
+  /** Live views open right now. A session does not expire while someone is looking at it. */
+  openViews: number;
+  /** When the last live view closed, which counts as activity. */
+  lastViewClosedAt: number;
+};
+
+/**
+ * What a browser session needs, besides its files, to continue where it ended.
+ *
+ * Held in memory only: a restart of CloudCLI forgets it, and the session with it.
+ */
+export type BrowserUseResumeState = {
+  tabs: string[];
+  activeTab: number;
+  /** Cookies and local storage of a Playwright session. Co-browse keeps these in its files. */
+  storageState?: { cookies: AnyRecord[]; origins: AnyRecord[] };
+};

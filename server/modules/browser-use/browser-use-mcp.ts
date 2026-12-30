@@ -101,7 +101,7 @@ const tools: ToolDefinition[] = [
   },
   {
     name: 'browser_list_sessions',
-    description: 'List Browser sessions. Sessions with status "ready" are open; "stopped" ones can be opened again with browser_resume_session. keepOpenMinutes is how long each stays open without activity.',
+    description: 'List Browser sessions. Sessions with status "ready" are open; "stopped" ones can be opened again with browser_resume_session. keepOpenMinutes is how long each stays open without activity; null means it stays open until someone closes it.',
     inputSchema: { type: 'object', properties: {} },
   },
   {

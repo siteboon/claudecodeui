@@ -11,6 +11,7 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -1786,3 +1787,25 @@ export const formatBedrockGeography = (profileId: string, vendor: string): strin
   const geography = profileId.slice(0, vendorIndex);
   return geography === 'global' ? 'Global' : geography.toUpperCase();
 };
+
+// ---------------------------
+//----------------- LOCAL PORT UTILITIES ------------
+/**
+ * Finds a loopback port that is free right now, for a child process that has to be told which
+ * port to listen on. Used by the OpenCode provider and the browser-use viewer.
+ *
+ * The port is released before it is returned, so start the process at once and check that it
+ * really listens: another program can take the port in between.
+ */
+export function reserveFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.unref();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      probe.close(() => (port ? resolve(port) : reject(new Error('No free local port was found.'))));
+    });
+  });
+}

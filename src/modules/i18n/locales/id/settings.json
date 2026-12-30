@@ -914,9 +914,9 @@
     "keepOpenDescription": "Sesi browser ditutup jika tidak ada yang memakainya selama waktu ini, karena sesi yang terbuka memakai memori. Sesi tetap terbuka selama tampilan langsung Anda terbuka, dan sesi yang sudah ditutup dapat dilanjutkan.",
     "engineChip": "Backend",
     "engineChipCoBrowse": "Co-browse ({{runtime}})",
-    "camoufoxWindow": "Jendela terlihat Camoucat",
-    "camoufoxNoVnc": "Camoucat + noVNC",
-    "camoufoxLabel": "Camoucat",
+    "camoucatWindow": "Jendela terlihat Camoucat",
+    "camoucatNoVnc": "Camoucat + noVNC",
+    "camoucatLabel": "Camoucat",
     "noVncLabel": "noVNC"
   },
   "mcpServersAdd": {

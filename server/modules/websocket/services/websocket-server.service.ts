@@ -2,6 +2,7 @@ import type { Server as HttpServer } from 'node:http';
 
 import { WebSocket, WebSocketServer, type VerifyClientCallbackSync } from 'ws';
 
+import { readViewerSocketSessionId } from '@/modules/browser-use/index.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { verifyWebSocketClient } from '@/modules/websocket/services/websocket-auth.service.js';
 import { handlePluginWsProxy } from '@/modules/websocket/services/plugin-websocket-proxy.service.js';
@@ -25,10 +26,6 @@ function readPathname(url: string | undefined): string | null {
   } catch {
     return null;
   }
-}
-
-function isBrowserUseViewerPath(pathname: string): boolean {
-  return pathname.startsWith('/api/browser-use/sessions/') && pathname.endsWith('/viewer/websockify');
 }
 
 /**
@@ -109,7 +106,7 @@ export function createWebSocketServer(
       if (pathname === null) {
         return false;
       }
-      if (isBrowserUseViewerPath(pathname)) {
+      if (readViewerSocketSessionId(pathname)) {
         return Boolean(dependencies.authenticateBrowserUseViewer?.(pathname, info.req.headers.cookie));
       }
       return verifyWebSocketClient(info, dependencies.verifyClient);
@@ -143,7 +140,7 @@ export function createWebSocketServer(
       return;
     }
 
-    if (isBrowserUseViewerPath(pathname)) {
+    if (readViewerSocketSessionId(pathname)) {
       dependencies.browserUseViewer?.(ws, pathname);
       return;
     }

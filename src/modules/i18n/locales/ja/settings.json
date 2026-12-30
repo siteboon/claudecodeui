@@ -952,9 +952,9 @@
     "keepOpenDescription": "開いているセッションはメモリを使うため、この時間だれも使わないとブラウザセッションは閉じます。ライブ画面を開いている間は閉じません。閉じたセッションは再開できます。",
     "engineChip": "バックエンド",
     "engineChipCoBrowse": "Co-browse ({{runtime}})",
-    "camoufoxWindow": "Camoucat の表示ウィンドウ",
-    "camoufoxNoVnc": "Camoucat + noVNC",
-    "camoufoxLabel": "Camoucat",
+    "camoucatWindow": "Camoucat の表示ウィンドウ",
+    "camoucatNoVnc": "Camoucat + noVNC",
+    "camoucatLabel": "Camoucat",
     "noVncLabel": "noVNC"
   },
   "mcpServersAdd": {

@@ -922,9 +922,9 @@
     "keepOpenDescription": "סשן דפדפן נסגר כשאיש אינו משתמש בו במשך הזמן הזה, כי סשן פתוח תופס זיכרון. הוא נשאר פתוח כל עוד התצוגה החיה פתוחה, ואפשר להמשיך סשן שנסגר.",
     "engineChip": "Backend",
     "engineChipCoBrowse": "Co-browse ({{runtime}})",
-    "camoufoxWindow": "חלון גלוי של Camoucat",
-    "camoufoxNoVnc": "Camoucat + noVNC",
-    "camoufoxLabel": "Camoucat",
+    "camoucatWindow": "חלון גלוי של Camoucat",
+    "camoucatNoVnc": "Camoucat + noVNC",
+    "camoucatLabel": "Camoucat",
     "noVncLabel": "noVNC"
   },
   "mcpServersAdd": {

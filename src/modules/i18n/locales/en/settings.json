@@ -957,9 +957,9 @@
     "keepOpenDescription": "A browser session closes when nobody uses it for this long, because an open session uses memory. It stays open while you have the live view open, and you can resume a closed session.",
     "engineChip": "Backend",
     "engineChipCoBrowse": "Co-browse ({{runtime}})",
-    "camoufoxWindow": "Camoucat visible window",
-    "camoufoxNoVnc": "Camoucat + noVNC",
-    "camoufoxLabel": "Camoucat",
+    "camoucatWindow": "Camoucat visible window",
+    "camoucatNoVnc": "Camoucat + noVNC",
+    "camoucatLabel": "Camoucat",
     "noVncLabel": "noVNC"
   },
   "mcpServersAdd": {

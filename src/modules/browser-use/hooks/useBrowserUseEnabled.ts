@@ -8,6 +8,7 @@ import { api } from '@/shared/api';
  */
 export function useBrowserUseEnabled() {
   const [browserUseEnabled, setBrowserUseEnabled] = useState(false);
+  // The Browser tab is labelled Co-browse only while that engine is selected.
   const [isCoBrowse, setIsCoBrowse] = useState(false);
 
   const loadBrowserUseSettings = useCallback(async () => {
@@ -17,7 +18,7 @@ export function useBrowserUseEnabled() {
       const settings = data?.data?.settings;
       const enabled = Boolean(response.ok && data?.success !== false && settings?.enabled);
       setBrowserUseEnabled(enabled);
-      setIsCoBrowse(enabled && settings?.browserBackend === 'camoufox-vnc');
+      setIsCoBrowse(enabled && settings?.browserBackend === 'co-browse');
     } catch {
       setBrowserUseEnabled(false);
       setIsCoBrowse(false);

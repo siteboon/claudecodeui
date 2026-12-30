@@ -6,6 +6,7 @@ import { Button, Input } from '@/shared/ui';
 import { api, getApiErrorKey, readApiJson } from '@/shared/api';
 import { BROWSER_USE_GUIDE_URL } from '@/shared/constants';
 import { formatMinutes } from '@/shared/utils';
+import type { BrowserUseBackend, BrowserUseStatus } from '@/shared/types';
 import SettingsCard from '@/modules/settings/SettingsCard';
 import SettingsRow from '@/modules/settings/SettingsRow';
 import SettingsSection from '@/modules/settings/SettingsSection';
@@ -17,23 +18,8 @@ type BrowserUseSettings = {
   enabled: boolean;
   persistSessions: boolean;
   defaultProfileName: string;
-  browserBackend: 'playwright' | 'camoufox-vnc';
+  browserBackend: BrowserUseBackend;
   keepOpenMinutes: number;
-};
-
-type BrowserUseStatus = {
-  enabled: boolean;
-  available: boolean;
-  backend: 'playwright' | 'camoufox-vnc';
-  browserBackend: 'playwright' | 'camoufox-vnc';
-  viewerMode?: 'novnc' | 'window';
-  playwrightInstalled: boolean;
-  chromiumInstalled: boolean;
-  camoufoxInstalled: boolean;
-  noVncInstalled: boolean;
-  x11vncInstalled: boolean;
-  installInProgress: boolean;
-  message: string;
 };
 
 const BROWSER_USE_ERROR_KEYS: Record<string, string> = {
@@ -52,19 +38,18 @@ export default function BrowserUseSettingsTab() {
   const { t, i18n } = useTranslation('settings');
   const [settings, setSettings] = useState<BrowserUseSettings | null>(null);
   const [status, setStatus] = useState<BrowserUseStatus | null>(null);
-  const [hasLoadedSettings, setHasLoadedSettings] = useState(false);
   const [isSettingsLoading, setIsSettingsLoading] = useState(true);
   const [isStatusLoading, setIsStatusLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // What is typed in the profile field, saved when the field loses focus.
   const [profileNameDraft, setProfileNameDraft] = useState('default');
 
   const loadSettings = useCallback(async () => {
     const settingsResponse = await api.browserUse.settings();
     const settingsData = await readApiJson<{ data: { settings: BrowserUseSettings } }>(settingsResponse);
     setSettings(settingsData.data.settings);
-    setHasLoadedSettings(true);
     setProfileNameDraft(settingsData.data.settings.defaultProfileName || 'default');
   }, []);
 
@@ -76,7 +61,6 @@ export default function BrowserUseSettingsTab() {
 
   useEffect(() => {
     setError(null);
-    setHasLoadedSettings(false);
     setIsSettingsLoading(true);
     setIsStatusLoading(true);
 
@@ -96,7 +80,10 @@ export default function BrowserUseSettingsTab() {
       const response = await api.browserUse.saveSettings(nextSettings);
       const data = await readApiJson<{ data: { settings: BrowserUseSettings } }>(response);
       setSettings(data.data.settings);
-      setHasLoadedSettings(true);
+      if (nextSettings.defaultProfileName !== undefined) {
+        // The server makes a safe folder name of what was typed, so show what it saved.
+        setProfileNameDraft(data.data.settings.defaultProfileName);
+      }
       window.dispatchEvent(new Event('browserUseSettingsChanged'));
       setIsStatusLoading(true);
       await loadStatus();
@@ -134,7 +121,7 @@ export default function BrowserUseSettingsTab() {
   };
 
   const browserEnabled = settings?.enabled === true;
-  const browserDisabled = hasLoadedSettings && settings?.enabled === false;
+  const browserDisabled = settings?.enabled === false;
   const persistSessions = settings?.persistSessions === true;
   const keepOpenMinutes = settings?.keepOpenMinutes ?? 30;
   // The server can start with another value than these, set where CloudCLI runs.
@@ -142,9 +129,11 @@ export default function BrowserUseSettingsTab() {
   const selectedBackend = settings?.browserBackend || 'playwright';
   const effectiveBackend = status?.backend || 'playwright';
   const usesLocalWindowViewer = status?.viewerMode === 'window';
-  const camoufoxRuntimeLabel = usesLocalWindowViewer
-    ? t('browserUseSettings.camoufoxWindow')
-    : t('browserUseSettings.camoufoxNoVnc');
+  // A co-browse window on the host desktop stays open until someone closes it.
+  const closesIdleSessions = !(usesLocalWindowViewer && selectedBackend === 'co-browse');
+  const coBrowseRuntimeLabel = usesLocalWindowViewer
+    ? t('browserUseSettings.camoucatWindow')
+    : t('browserUseSettings.camoucatNoVnc');
   const needsBrowserBinaries = Boolean(browserEnabled && status && !status.available);
   const runtimeLabel = (installed?: boolean) => {
     if (isStatusLoading && !status) {
@@ -164,9 +153,9 @@ export default function BrowserUseSettingsTab() {
             label={t('browserUseSettings.enableLabel')}
             description={t('browserUseSettings.enableDescription')}
           >
-            {isSettingsLoading && !hasLoadedSettings ? (
+            {isSettingsLoading && !settings ? (
               <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-            ) : hasLoadedSettings ? (
+            ) : settings ? (
               <SettingsToggle
                 checked={browserEnabled}
                 onChange={(value) => void updateSettings({ enabled: value })}
@@ -218,7 +207,7 @@ export default function BrowserUseSettingsTab() {
                       icon: Zap,
                     },
                     {
-                      value: 'camoufox-vnc' as const,
+                      value: 'co-browse' as const,
                       label: t('browserUseSettings.engineCoBrowseLabel'),
                       description: usesLocalWindowViewer
                         ? t('browserUseSettings.engineCoBrowseWindowDescription')
@@ -298,22 +287,24 @@ export default function BrowserUseSettingsTab() {
                 </SettingsRow>
               )}
 
-              <SettingsRow
-                label={t('browserUseSettings.keepOpenLabel')}
-                description={t('browserUseSettings.keepOpenDescription')}
-              >
-                <select
-                  value={keepOpenMinutes}
-                  onChange={(event) => void updateSettings({ keepOpenMinutes: Number(event.target.value) })}
-                  disabled={isSaving || isSettingsLoading}
-                  aria-label={t('browserUseSettings.keepOpenLabel')}
-                  className="w-full touch-manipulation rounded-lg border border-input bg-card p-2.5 text-sm text-foreground focus:border-primary focus:ring-1 focus:ring-primary sm:w-40"
+              {closesIdleSessions && (
+                <SettingsRow
+                  label={t('browserUseSettings.keepOpenLabel')}
+                  description={t('browserUseSettings.keepOpenDescription')}
                 >
-                  {keepOpenChoices.map((minutes) => (
-                    <option key={minutes} value={minutes}>{formatMinutes(minutes, i18n.language)}</option>
-                  ))}
-                </select>
-              </SettingsRow>
+                  <select
+                    value={keepOpenMinutes}
+                    onChange={(event) => void updateSettings({ keepOpenMinutes: Number(event.target.value) })}
+                    disabled={isSaving || isSettingsLoading}
+                    aria-label={t('browserUseSettings.keepOpenLabel')}
+                    className="w-full touch-manipulation rounded-lg border border-input bg-card p-2.5 text-sm text-foreground focus:border-primary focus:ring-1 focus:ring-primary sm:w-40"
+                  >
+                    {keepOpenChoices.map((minutes) => (
+                      <option key={minutes} value={minutes}>{formatMinutes(minutes, i18n.language)}</option>
+                    ))}
+                  </select>
+                </SettingsRow>
+              )}
             </>
           )}
 
@@ -321,8 +312,8 @@ export default function BrowserUseSettingsTab() {
           <div className="space-y-4 px-4 py-4">
             <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
               <span className="rounded-md border border-border px-2 py-1">
-                {t('browserUseSettings.engineChip')}: {effectiveBackend === 'camoufox-vnc'
-                  ? t('browserUseSettings.engineChipCoBrowse', { runtime: camoufoxRuntimeLabel })
+                {t('browserUseSettings.engineChip')}: {effectiveBackend === 'co-browse'
+                  ? t('browserUseSettings.engineChipCoBrowse', { runtime: coBrowseRuntimeLabel })
                   : t('browserUseSettings.playwrightLabel')}
               </span>
               <span className="rounded-md border border-border px-2 py-1">
@@ -332,7 +323,7 @@ export default function BrowserUseSettingsTab() {
                 {t('browserUseSettings.chromiumLabel')}: {runtimeLabel(status?.chromiumInstalled)}
               </span>
               <span className="rounded-md border border-border px-2 py-1">
-                {t('browserUseSettings.camoufoxLabel')}: {runtimeLabel(status?.camoufoxInstalled)}
+                {t('browserUseSettings.camoucatLabel')}: {runtimeLabel(status?.coBrowseBrowserInstalled)}
               </span>
               {!usesLocalWindowViewer && (
                 <span className="rounded-md border border-border px-2 py-1">
