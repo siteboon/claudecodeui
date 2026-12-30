@@ -340,6 +340,8 @@ function pruneRealtimeSupersededByServer(
   }
 
   const serverIds = new Set(serverMessages.map((message) => message.id));
+  // Turns are counted in these, without the prompt's own optimistic echo: the
+  // transcript has replaced it by now and it would count as a turn of its own.
   const reconciledRealtimeMessages = removeOptimisticUserEchoes(serverMessages, realtimeMessages);
 
   return reconciledRealtimeMessages.filter((message) => {
@@ -354,7 +356,7 @@ function pruneRealtimeSupersededByServer(
       if (isAssistantTextEchoedInSameTurnOnServer(
         message,
         serverMessages,
-        realtimeMessages,
+        reconciledRealtimeMessages,
         (serverText, streamedText) => serverText.startsWith(streamedText),
       )) {
         return false;
@@ -363,7 +365,7 @@ function pruneRealtimeSupersededByServer(
     }
 
     if (message.kind === 'text' && message.role === 'assistant') {
-      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, realtimeMessages)) {
+      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, reconciledRealtimeMessages)) {
         return false;
       }
       return true;
@@ -374,8 +376,6 @@ function pruneRealtimeSupersededByServer(
     }
 
     if (message.kind === 'error') {
-      // Counted without the prompt's own optimistic echo, which the transcript
-      // has replaced by now and would otherwise count as a turn of its own.
       return !isErrorEchoedInSameTurnOnServer(message, serverMessages, reconciledRealtimeMessages);
     }
 
