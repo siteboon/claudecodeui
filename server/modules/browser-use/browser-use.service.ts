@@ -674,6 +674,13 @@ export const browserUseService = {
       context = await browser.newContext(contextOptions);
       page = await context.newPage();
     }
+    // The tools may have been disabled while the browser started. Stopping all
+    // sessions could not reach this one yet, so it would keep running.
+    if (!readSettings().enabled) {
+      await context.close().catch(() => undefined);
+      await browser?.close().catch(() => undefined);
+      throw new Error('Browser agent tools are disabled.');
+    }
     session.status = 'ready';
     session.message = 'Browser session is ready.';
     sessions.set(session.id, session);
