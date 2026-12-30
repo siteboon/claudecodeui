@@ -11,7 +11,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
-import type { PermissionMode } from '@/shared/types';
+import type { LLMProvider, PermissionMode } from '@/shared/types';
 import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
 import { usePermissionNameFit } from '@/modules/chat/hooks/usePermissionNameFit';
 import {
@@ -83,6 +83,7 @@ type ComposerPermissionMenuProps = {
   /** Modes the active provider supports, in the order the backend reports them. */
   permissionModes: PermissionMode[];
   onSelectPermissionMode: (mode: PermissionMode) => void;
+  provider?: LLMProvider;
   providerLabel: string;
 };
 
@@ -94,6 +95,7 @@ function ComposerPermissionMenu({
   permissionMode,
   permissionModes,
   onSelectPermissionMode,
+  provider,
   providerLabel,
 }: ComposerPermissionMenuProps) {
   const { t } = useTranslation('chat');
@@ -101,7 +103,15 @@ function ComposerPermissionMenu({
   const close = useCallback(() => setIsOpen(false), []);
   const { triggerRef, menuRef, anchor, updateAnchor } = useComposerMenuAnchor(isOpen, close, 22 * 16);
   const modeLabel = (mode: PermissionMode) =>
-    t(`codex.modes.${mode}`, { defaultValue: getAppearance(mode).label || mode });
+    provider === 'codex' && mode === 'auto'
+      ? t('codex.approveForMe', { defaultValue: 'Approve for me' })
+      : t(`codex.modes.${mode}`, { defaultValue: getAppearance(mode).label || mode });
+  const modeDescription = (mode: PermissionMode) => {
+    const description = t(`codex.descriptions.${mode}`, { defaultValue: '' });
+    return provider === 'codex'
+      ? t(`codex.permissionDescriptions.${mode}`, { defaultValue: description })
+      : description;
+  };
   const activeModeLabel = modeLabel(permissionMode);
   // The name is shown only where the composer has room for it, so it never
   // pushes the model menu and the send button onto a second row. Plan mode,
@@ -161,7 +171,7 @@ function ComposerPermissionMenu({
                 key={mode}
                 icon={<ModeIcon className="h-4 w-4" />}
                 label={modeLabel(mode)}
-                description={t(`codex.descriptions.${mode}`, { defaultValue: '' }) || undefined}
+                description={modeDescription(mode) || undefined}
                 isSelected={mode === permissionMode}
                 onSelect={() => {
                   onSelectPermissionMode(mode);

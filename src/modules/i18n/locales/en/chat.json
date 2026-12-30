@@ -141,6 +141,12 @@
     "resetAt": "Claude usage limit reached. Your limit will reset at **{{time}} {{timezone}}** - {{date}}"
   },
   "codex": {
+    "approveForMe": "Approve for me",
+    "permissionDescriptions": {
+      "default": "Commands run in the workspace sandbox. This chat cannot answer manual approval requests.",
+      "auto": "Keeps the workspace sandbox enabled. The Codex reviewer approves or denies eligible requests.",
+      "acceptEdits": "Runs commands allowed by the workspace sandbox. Operations that require approval are denied."
+    },
     "permissionMode": "Permission Mode",
     "modes": {
       "default": "Default Mode",

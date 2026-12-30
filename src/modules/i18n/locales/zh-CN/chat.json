@@ -111,6 +111,12 @@
     "resetAt": "Claude 使用限制已达到。您的限制将在 **{{time}} {{timezone}}** - {{date}} 重置"
   },
   "codex": {
+    "approveForMe": "自动审批",
+    "permissionDescriptions": {
+      "default": "命令在工作区沙箱内运行。此聊天界面无法处理人工审批请求。",
+      "auto": "保留工作区沙箱。符合条件的审批请求由 Codex 审查代理决定放行或拒绝。",
+      "acceptEdits": "运行工作区沙箱内允许的命令。需要审批的操作会被拒绝。"
+    },
     "permissionMode": "权限模式",
     "modes": {
       "default": "默认模式",

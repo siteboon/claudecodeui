@@ -264,3 +264,23 @@ test('the menu ends by saying Tab in the message box switches modes', () => {
 
   assert.equal(getByRole('menu').lastElementChild?.textContent, 'Press Tab in the message box to switch modes');
 });
+
+test('Codex offers automatic review separately from sandbox-only execution', () => {
+  const onSelect = vi.fn();
+  const { getByRole } = render(
+    <ComposerPermissionMenu
+      provider="codex"
+      providerLabel="Codex"
+      permissionMode="default"
+      permissionModes={['default', 'auto', 'acceptEdits', 'bypassPermissions']}
+      onSelectPermissionMode={onSelect}
+    />,
+  );
+
+  fireEvent.click(getByRole('button', { name: /^Default Mode/ }));
+  const auto = getByRole('menuitemradio', { name: /Approve for me/ });
+  assert.match(auto.textContent ?? '', /The Codex reviewer approves or denies eligible requests/);
+  assert.match(getByRole('menuitemradio', { name: /Accept Edits/ }).textContent ?? '', /require approval are denied/);
+  fireEvent.click(auto);
+  assert.deepEqual(onSelect.mock.calls, [['auto']]);
+});

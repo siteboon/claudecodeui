@@ -230,7 +230,7 @@ function transformCodexEvent(event: AnyRecord): AnyRecord {
 
 /**
  * Map permission mode to Codex SDK options
- * @param {string} permissionMode - 'default', 'acceptEdits', or 'bypassPermissions'
+ * @param {string} permissionMode - 'default', 'auto', 'acceptEdits', or 'bypassPermissions'
  * @returns {object} - { sandboxMode, approvalPolicy }
  */
 function mapPermissionModeToCodexOptions(permissionMode: string): Pick<ThreadOptions, 'sandboxMode' | 'approvalPolicy'> {
@@ -245,12 +245,13 @@ function mapPermissionModeToCodexOptions(permissionMode: string): Pick<ThreadOpt
         sandboxMode: 'danger-full-access',
         approvalPolicy: 'never'
       };
+    case 'auto':
     case 'default':
     default:
       return {
         sandboxMode: 'workspace-write',
         // Current Codex CLI versions reject the retired `untrusted` policy.
-        // Keep sandboxing enabled; exec cannot grant interactive approval requests.
+        // Auto mode delegates eligible requests to the CLI reviewer via the SDK config.
         approvalPolicy: 'on-request'
       };
   }
@@ -328,9 +329,10 @@ async function queryCodex(
     // The SDK finds the bundled CLI by itself; the user's own Codex is handed
     // over with the PATH helpers the SDK would otherwise add for the bundle.
     const cli = resolveCodexCli();
+    const config = permissionMode === 'auto' ? { approvals_reviewer: 'auto_review' } : undefined;
     codex = cli?.source === 'user'
-      ? new Codex({ codexPathOverride: cli.executablePath, env: createCodexProcessEnv(cli) })
-      : new Codex();
+      ? new Codex({ codexPathOverride: cli.executablePath, env: createCodexProcessEnv(cli), config })
+      : new Codex({ config });
 
     const threadOptions: ThreadOptions = {
       workingDirectory,
