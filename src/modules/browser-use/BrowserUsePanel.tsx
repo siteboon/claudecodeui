@@ -170,6 +170,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
   const [hasLoadedOnce, setHasLoadedOnce] = useState(() => Boolean(getRecentLastView()));
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
+  const [isInputPending, setIsInputPending] = useState(false);
   // Shared by refresh and browser input so a refresh cannot overwrite a newer input result (or the reverse).
   const sessionOperationLockRef = useRef(false);
   const [isInstalling, setIsInstalling] = useState(false);
@@ -183,8 +184,9 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
     [selectedSessionId, sessions],
   );
 
-  // An action refreshes the list when it is done, which does nothing while another refresh runs.
-  const isActionBlocked = isBusy || isRefreshing;
+  // An action refreshes the list when it is done, and that refresh is skipped while another
+  // refresh or browser input runs. So actions, input and refreshes wait for each other.
+  const isActionBlocked = isBusy || isRefreshing || isInputPending;
   const activeSessions = sessions.filter((session) => session.status === 'ready');
   const isInitialLoading = isRefreshing && !hasLoadedOnce && sessions.length === 0;
   const isBackgroundRefreshing = isRefreshing && !isInitialLoading;
@@ -313,7 +315,6 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
   };
 
   const [inputText, setInputText] = useState('');
-  const [isInputPending, setIsInputPending] = useState(false);
   const [keyboardPoint, setKeyboardPoint] = useState<{ x: number; y: number } | null>(null);
 
   type BrowserInput = { type: 'click'; x: number; y: number } | { type: 'text'; text: string } | { type: 'key'; key: string };
@@ -322,7 +323,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
   // requests cannot act on a different focus state or apply screenshots out of order.
   // Resolves to true only when every input succeeded.
   const sendInputs = useCallback(async (inputs: BrowserInput[]) => {
-    if (!selectedSession || selectedSession.status !== 'ready' || sessionOperationLockRef.current) return false;
+    if (!selectedSession || selectedSession.status !== 'ready' || isActionBlocked || sessionOperationLockRef.current) return false;
     sessionOperationLockRef.current = true;
     setIsInputPending(true);
     setError(null);
@@ -340,7 +341,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
       sessionOperationLockRef.current = false;
       setIsInputPending(false);
     }
-  }, [selectedSession, t]);
+  }, [isActionBlocked, selectedSession, t]);
 
   const sendInput = useCallback((input: BrowserInput) => sendInputs([input]), [sendInputs]);
 
@@ -384,7 +385,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
   };
 
   const submitInputText = async () => {
-    if (!inputText || isInputPending || isRefreshing) return;
+    if (!inputText || isActionBlocked) return;
     const text = inputText;
     // Enter is only sent once the text went through; on failure the draft stays for a retry.
     const sent = await sendInputs([{ type: 'text', text }, { type: 'key', key: 'Enter' }]);
@@ -506,7 +507,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
 
   const renderLoadingState = () => (
     <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-      <div className="flex items-center gap-3 rounded-md border border-border bg-card/40 px-4 py-3 text-sm text-muted-foreground shadow-sm">
+      <div aria-hidden="true" className="flex items-center gap-3 rounded-md border border-border bg-card/40 px-4 py-3 text-sm text-muted-foreground shadow-sm">
         <Loader2 className="h-4 w-4 animate-spin text-primary" />
         {t('browserUse.loadingSessions')}
       </div>
@@ -535,7 +536,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
             onClick={handleSurfaceClick}
             className={cn(
               fullscreen ? 'block max-h-[80vh] w-auto max-w-full object-contain' : 'block max-h-[72vh] w-auto max-w-full object-contain',
-              selectedSession.status === 'ready' && !isInputPending && 'cursor-pointer',
+              selectedSession.status === 'ready' && !isActionBlocked && 'cursor-pointer',
             )}
           />
           {keyboardPoint && (
@@ -577,15 +578,15 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
                 void submitInputText();
               }
             }}
-            disabled={isInputPending || isRefreshing}
+            disabled={isActionBlocked}
             placeholder={t('browserUse.inputPlaceholder')}
             aria-label={t('browserUse.inputPlaceholder')}
             className="min-w-[200px] flex-1"
           />
-          <Button variant="outline" size="sm" onClick={() => void submitInputText()} disabled={!inputText || isInputPending || isRefreshing}>{t('browserUse.inputSend')}</Button>
-          <Button variant="outline" size="sm" onClick={() => void sendInput({ type: 'key', key: 'Backspace' })} disabled={isInputPending || isRefreshing}>{t('browserUse.inputBackspace')}</Button>
-          <Button variant="outline" size="sm" onClick={() => void sendInput({ type: 'key', key: 'Tab' })} disabled={isInputPending || isRefreshing}>{t('browserUse.inputTab')}</Button>
-          <Button variant="outline" size="sm" onClick={() => void sendInput({ type: 'key', key: 'Enter' })} disabled={isInputPending || isRefreshing}>{t('browserUse.inputEnter')}</Button>
+          <Button variant="outline" size="sm" onClick={() => void submitInputText()} disabled={!inputText || isActionBlocked}>{t('browserUse.inputSend')}</Button>
+          <Button variant="outline" size="sm" onClick={() => void sendInput({ type: 'key', key: 'Backspace' })} disabled={isActionBlocked}>{t('browserUse.inputBackspace')}</Button>
+          <Button variant="outline" size="sm" onClick={() => void sendInput({ type: 'key', key: 'Tab' })} disabled={isActionBlocked}>{t('browserUse.inputTab')}</Button>
+          <Button variant="outline" size="sm" onClick={() => void sendInput({ type: 'key', key: 'Enter' })} disabled={isActionBlocked}>{t('browserUse.inputEnter')}</Button>
           <span className="w-full text-xs text-muted-foreground">{t('browserUse.inputHint')}</span>
         </div>
       )}
@@ -613,8 +614,13 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
           <p className="mt-0.5 text-xs text-muted-foreground">
             {isCoBrowse ? t('browserUse.subtitleCoBrowse') : t('browserUse.subtitle')}
           </p>
+          {/* Always mounted, so screen readers announce the text when it appears. The visible
+              copies of it are hidden from them, so it is not read twice. */}
+          <div role="status" aria-live="polite" className="sr-only">
+            {isInitialLoading ? t('browserUse.loadingSessions') : isBackgroundRefreshing ? t('browserUse.refreshingSessions') : null}
+          </div>
           {isBackgroundRefreshing && (
-            <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+            <div aria-hidden="true" className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
               <RefreshCw className="h-3 w-3 animate-spin" />
               {t('browserUse.refreshingSessions')}
             </div>
@@ -648,7 +654,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
             size="sm"
             className="h-7 w-7 p-0"
             onClick={() => void refresh()}
-            disabled={isRefreshing || isBusy || isInputPending}
+            disabled={isActionBlocked}
             title={t('browserUse.refreshSessions')}
             aria-label={t('browserUse.refreshSessions')}
           >
@@ -795,7 +801,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
             {sessions.length > 0 ? (
               <div className="space-y-2">{sessions.map(renderSessionItem)}</div>
             ) : isInitialLoading ? (
-              <div className="flex items-center justify-center gap-2 rounded-md border border-dashed border-border/70 px-3 py-8 text-center text-xs text-muted-foreground">
+              <div aria-hidden="true" className="flex items-center justify-center gap-2 rounded-md border border-dashed border-border/70 px-3 py-8 text-center text-xs text-muted-foreground">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 {t('browserUse.loadingSessionsShort')}
               </div>
