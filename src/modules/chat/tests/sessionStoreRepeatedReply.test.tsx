@@ -120,4 +120,24 @@ describe('a reply followed by a tool call', () => {
     await store.refresh();
     assert.deepEqual(store.shownIds(), ['server-1', 'server-2', 'server-3', 'live-1']);
   });
+
+  it('stays until the transcript holds it, although the same words came earlier in this turn', async () => {
+    const store = await renderStore();
+    store.receive(
+      prompt('local_1', 0, 'List it'),
+      reply('live-1', 3.4, 'Checking.'),
+      toolCall(3.4),
+      reply('live-2', 6.2, 'Checking.'),
+    );
+
+    // The transcript is behind: of the two replies it holds the first only.
+    const savedSoFar = [prompt('server-1', 0, 'List it'), reply('server-2', 2, 'Checking.'), toolCall(2)];
+    serve(savedSoFar);
+    await store.refresh();
+    assert.deepEqual(store.shownIds(), ['server-1', 'server-2', 'tool-1', 'live-2']);
+
+    serve([...savedSoFar, reply('server-3', 5, 'Checking.')]);
+    await store.refresh();
+    assert.deepEqual(store.shownIds(), ['server-1', 'server-2', 'tool-1', 'server-3']);
+  });
 });

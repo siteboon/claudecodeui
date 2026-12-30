@@ -6,7 +6,7 @@ const LOCAL_ATTACHMENT_ONLY_DEDUPE_WINDOW_MS = 30_000;
 
 type UserTurnFingerprint = {
   text: string;
-  /** What was typed, where the provider stored the prompt as a command's arguments. */
+  /** What was typed, where the provider stored the prompt as the arguments of a command (Antigravity's `/plan`). */
   commandArgs?: string;
   imageCount: number;
   fileCount: number;
@@ -20,7 +20,9 @@ function userTurnFingerprint(message: NormalizedMessage): UserTurnFingerprint | 
   const fileCount = Array.isArray(message.files) ? message.files.length : 0;
   if (!text && imageCount === 0 && fileCount === 0) return null;
 
-  return { text, commandArgs: message.commandArgs?.trim(), imageCount, fileCount };
+  // A command the CLI ran itself (Claude's `/model haiku`) is a turn of its own, not a rewritten prompt.
+  const commandArgs = message.isLocalCommand ? undefined : message.commandArgs?.trim();
+  return { text, commandArgs, imageCount, fileCount };
 }
 
 function userTurnFingerprintsMatch(

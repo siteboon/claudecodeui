@@ -118,3 +118,16 @@ test('replaces a prompt the provider stored as a command of its own', () => {
   const otherPrompt = createUserMessage('local_other', sentAt, { content: 'Add a logout page' });
   assert.deepEqual(removeOptimisticUserEchoes([persisted], [otherPrompt]), [otherPrompt]);
 });
+
+test('keeps a prompt that only repeats the argument of a command the CLI ran itself', () => {
+  // Claude Code answers `/model haiku` itself; a prompt "haiku" sent next is a turn of its own.
+  const ranByTheCli = createUserMessage('claude_command', '2026-07-28T20:30:19.000Z', {
+    content: '/model haiku',
+    commandName: '/model',
+    commandArgs: 'haiku',
+    isLocalCommand: true,
+  });
+  const prompt = createUserMessage('local_prompt', '2026-07-28T20:30:21.000Z', { content: 'haiku' });
+
+  assert.deepEqual(removeOptimisticUserEchoes([ranByTheCli], [prompt]), [prompt]);
+});

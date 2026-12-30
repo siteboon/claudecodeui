@@ -234,28 +234,35 @@ function findServerTurnRangeByOrdinal(
   return { start, end };
 }
 
-function isAssistantTextEchoedInSameTurnOnServer(
+/**
+ * The saved reply of the same turn that a live reply repeats, if the transcript
+ * holds one that no other live reply has taken. An agent can say the same words
+ * twice in a turn, and the transcript may hold only the first of them yet.
+ */
+function findAssistantEchoInSameTurnOnServer(
   message: NormalizedMessage,
   serverMessages: NormalizedMessage[],
   realtimeMessages: NormalizedMessage[],
+  claimedServerIds: ReadonlySet<string>,
   isEcho: (serverText: string, assistantText: string) => boolean = (serverText, assistantText) => serverText === assistantText,
-): boolean {
+): NormalizedMessage | undefined {
   const assistantText = (message.content || '').trim();
   if (!assistantText) {
-    return false;
+    return undefined;
   }
 
   const turnOrdinal = getUserTurnOrdinalBefore(message, serverMessages, realtimeMessages);
   const turnRange = findServerTurnRangeByOrdinal(serverMessages, turnOrdinal);
   if (!turnRange) {
-    return false;
+    return undefined;
   }
 
   return serverMessages
     .slice(turnRange.start + 1, turnRange.end)
-    .some((serverMessage) =>
+    .find((serverMessage) =>
       serverMessage.kind === 'text'
       && serverMessage.role === 'assistant'
+      && !claimedServerIds.has(serverMessage.id)
       && isEcho((serverMessage.content || '').trim(), assistantText),
     );
 }
@@ -343,6 +350,21 @@ function pruneRealtimeSupersededByServer(
   // Turns are counted without the prompt's own optimistic echo: the transcript
   // has replaced it by now, and it would otherwise count as a turn of its own.
   const reconciledRealtimeMessages = removeOptimisticUserEchoes(serverMessages, realtimeMessages);
+  // A saved reply takes the place of one live reply. Those saved under the id
+  // of their live row are taken from the start.
+  const claimedServerIds = new Set(
+    reconciledRealtimeMessages.map((message) => message.id).filter((id) => serverIds.has(id)),
+  );
+  const isReplySavedInItsTurn = (
+    message: NormalizedMessage,
+    isEcho?: (serverText: string, assistantText: string) => boolean,
+  ): boolean => {
+    const savedReply = findAssistantEchoInSameTurnOnServer(
+      message, serverMessages, reconciledRealtimeMessages, claimedServerIds, isEcho,
+    );
+    if (savedReply) claimedServerIds.add(savedReply.id);
+    return Boolean(savedReply);
+  };
 
   return reconciledRealtimeMessages.filter((message) => {
     if (serverIds.has(message.id)) {
@@ -353,22 +375,11 @@ function pruneRealtimeSupersededByServer(
       // The beginning is enough: a connection lost while the reply was written
       // leaves only that here. Should the reply still be going on, its next
       // piece puts the row back.
-      if (isAssistantTextEchoedInSameTurnOnServer(
-        message,
-        serverMessages,
-        reconciledRealtimeMessages,
-        (serverText, streamedText) => serverText.startsWith(streamedText),
-      )) {
-        return false;
-      }
-      return true;
+      return !isReplySavedInItsTurn(message, (serverText, streamedText) => serverText.startsWith(streamedText));
     }
 
     if (message.kind === 'text' && message.role === 'assistant') {
-      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, reconciledRealtimeMessages)) {
-        return false;
-      }
-      return true;
+      return !isReplySavedInItsTurn(message);
     }
 
     if (message.kind === 'text' && message.role === 'user') {
