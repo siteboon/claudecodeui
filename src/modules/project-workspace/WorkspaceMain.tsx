@@ -593,6 +593,7 @@ function WorkspaceMain({
           onToggleExpand={handleTogglePanelExpand}
           onClose={handleClosePanel}
           onResizeStart={handleResizeStart}
+          isResizing={dragWidth !== null}
           onResizeBy={handleResizePanelBy}
           toolContent={toolViews}
         />

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import '@/modules/i18n';
@@ -1100,6 +1100,27 @@ describe('the size of the side panel', () => {
 
     expect(isOnScreen(chat())).toBe(true);
     expect(mainView('Chat').getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('marks its handle for as long as it is dragged, so the handle stays lit when the pointer runs ahead of it', async () => {
+    render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    const handle = within(openPanel()).getByRole('separator', { name: 'Resize side panel' });
+    // jsdom has no PointerEvent: a mouse event under the pointer event's name carries what the drag reads.
+    const pointer = (type: string, target: Element | Document, clientX = 0) => {
+      fireEvent(target, new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX }));
+    };
+
+    expect(handle.hasAttribute('data-resizing')).toBe(false);
+
+    pointer('pointerdown', handle);
+    pointer('pointermove', document, 500);
+
+    await waitFor(() => expect(handle.hasAttribute('data-resizing')).toBe(true));
+
+    pointer('pointerup', document);
+
+    expect(handle.hasAttribute('data-resizing')).toBe(false);
   });
 
   it('tells assistive technology how wide it is and how wide it can be', () => {

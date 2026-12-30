@@ -55,6 +55,8 @@ type WorkspaceSidePanelProps = {
   onToggleExpand: () => void;
   onClose: () => void;
   onResizeStart: (event: PointerEvent<HTMLElement>) => void;
+  /** True while the handle is dragged: the pointer can run ahead of the handle, which must stay lit. */
+  isResizing: boolean;
   /** Makes the panel wider (positive) or narrower by that many pixels, for the handle's arrow keys. */
   onResizeBy: (pixels: number) => void;
   toolContent: ReactNode;
@@ -95,6 +97,7 @@ export default function WorkspaceSidePanel({
   onToggleExpand,
   onClose,
   onResizeStart,
+  isResizing,
   onResizeBy,
   toolContent,
 }: WorkspaceSidePanelProps) {
@@ -205,13 +208,21 @@ export default function WorkspaceSidePanel({
           aria-valuemax={Math.round(Number.isFinite(maxWidth) ? maxWidth : Math.max(width, minWidth))}
           title={resizeLabel}
           tabIndex={0}
+          data-resizing={isResizing ? '' : undefined}
           onPointerDown={onResizeStart}
           onKeyDown={handleResizeKeyDown}
+          // At rest the handle is a hairline, the same as the other edges of the workspace. It is
+          // raised over its neighbours so that the strip to grab reaches into both of them.
           // `touch-none` keeps a finger on the handle a drag of it, not a scroll of the page.
-          className="group relative w-1 shrink-0 cursor-col-resize touch-none bg-border/60 outline-none transition-colors hover:bg-primary focus-visible:bg-primary"
+          className="group relative z-20 w-px shrink-0 cursor-col-resize touch-none bg-border/60 outline-none"
         >
           {/* A wider strip to grab than the line that shows. */}
           <div className="absolute inset-y-0 -left-1 -right-1" />
+          {/* The accent line shows only while the handle is pointed at, focused or dragged. */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 -left-px w-[3px] bg-primary opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 group-data-[resizing]:opacity-100"
+          />
         </div>
       )}
 
