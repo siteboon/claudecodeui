@@ -78,7 +78,16 @@ export default function ActivityIndicator({ activity, onAbort, isInputFocused = 
     return () => clearInterval(timer);
   }, [startedAt]);
 
-  if (!renderedActivity) return null;
+  // Mount an empty live region before the first retry. Clear it immediately
+  // when the turn ends, independently of the visible tab's exit animation.
+  const announcement = (
+    <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+      {!activity?.background && activity?.statusText
+        ? `${activity.statusText.replace(/\.+$/, '')}…${activity.statusDetail ? ` ${activity.statusDetail}` : ''}`
+        : ''}
+    </span>
+  );
+  if (!renderedActivity) return <>{announcement}</>;
 
   const isBackground = Boolean(renderedActivity.background);
   const actionWords = ACTION_KEYS.map((key, i) => t(key, { defaultValue: DEFAULT_ACTION_WORDS[i] }));
@@ -86,8 +95,13 @@ export default function ActivityIndicator({ activity, onAbort, isInputFocused = 
     ? t('claudeStatus.backgroundWork', 'Background work')
     : (renderedActivity.statusText || actionWords[Math.floor(elapsedSeconds / 4) % actionWords.length])
       .replace(/\.+$/, '');
-  const detail = isBackground ? describeBackgroundTasks(renderedActivity.tasks ?? [], t) : '';
+  const detail = isBackground
+    ? describeBackgroundTasks(renderedActivity.tasks ?? [], t)
+    : renderedActivity.statusDetail ?? '';
 
+  // Only explicit activity updates belong in the live region. The fallback
+  // action words rotate every four seconds even when nothing has changed.
+  const announceStatus = !isBackground && Boolean(renderedActivity.statusText);
   const minutes = Math.floor(elapsedSeconds / 60);
   const seconds = elapsedSeconds % 60;
   const elapsedLabel = minutes < 1
@@ -100,7 +114,7 @@ export default function ActivityIndicator({ activity, onAbort, isInputFocused = 
       : 'border-border/50 shadow-[0_-1px_1px_hsl(var(--foreground)/0.04),1px_0_1px_hsl(var(--foreground)/0.03),-1px_0_1px_hsl(var(--foreground)/0.03)]',
   ].join(' ');
 
-  return (
+  const tab = (
     <div
       className={`pointer-events-none bg-transparent ${
         isExiting ? 'chat-activity-exit' : 'chat-activity-enter'
@@ -114,9 +128,11 @@ export default function ActivityIndicator({ activity, onAbort, isInputFocused = 
             }`}
             aria-hidden
           />
-          <Shimmer className="shrink-0 font-medium">{`${label}…`}</Shimmer>
+          <span aria-hidden={announceStatus} className="shrink-0 font-medium">
+            <Shimmer>{`${label}…`}</Shimmer>
+          </span>
           {detail && (
-            <span className="min-w-0 truncate text-muted-foreground" title={detail}>{detail}</span>
+            <span aria-hidden={announceStatus} className="pointer-events-auto min-w-0 truncate text-muted-foreground" title={detail}>{detail}</span>
           )}
           <span className="shrink-0 tabular-nums text-muted-foreground/60">{elapsedLabel}</span>
         </div>
@@ -140,4 +156,6 @@ export default function ActivityIndicator({ activity, onAbort, isInputFocused = 
       </div>
     </div>
   );
+
+  return <>{announcement}{tab}</>;
 }
