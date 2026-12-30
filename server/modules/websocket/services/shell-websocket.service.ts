@@ -20,6 +20,7 @@ type ShellIncomingMessage = {
   initialCommand?: string;
   isPlainShell?: boolean;
   forceRestart?: boolean;
+  terminalId?: string;
   bypassPermissions?: boolean;
   colorScheme?: string;
 };
@@ -37,6 +38,8 @@ type PtySessionEntry = {
   lastActivityAt: number;
   projectPath: string;
   sessionId: string | null;
+  // The terminal that started this pty, as the client names it.
+  terminalId: string | null;
   // The app theme a Claude CLI in this pty was launched for; null for any other
   // program. A running CLI keeps its launch-time colours, so a reattaching
   // client needs this, not its own current theme, to know if they differ.
@@ -618,6 +621,7 @@ export function handleShellConnection(
         const provider = readString(data.provider, 'claude');
         const initialCommand = readString(data.initialCommand);
         const forceRestart = readBoolean(data.forceRestart);
+        const terminalId = readString(data.terminalId) || null;
         const colorScheme = readColorScheme(data.colorScheme);
         const isPlainShell =
           readBoolean(data.isPlainShell) ||
@@ -639,7 +643,14 @@ export function handleShellConnection(
             : '';
         ptySessionKey = `${projectPath}_${sessionId ?? 'default'}${commandSuffix}`;
 
-        if (isLoginCommand || forceRestart) {
+        // Opening a sign-in starts it afresh, but a terminal that lost its
+        // connection meanwhile (a phone does, when the user switches to the
+        // browser to approve) gets the one it was showing back. Another
+        // terminal with the same command shares the key, but not the id.
+        const isSameTerminal =
+          terminalId !== null && ptySessionsMap.get(ptySessionKey)?.terminalId === terminalId;
+        const startsAfresh = forceRestart || (isLoginCommand && !isSameTerminal);
+        if (startsAfresh) {
           const oldSession = ptySessionsMap.get(ptySessionKey);
           if (oldSession) {
             if (oldSession.timeoutId) {
@@ -650,8 +661,7 @@ export function handleShellConnection(
           }
         }
 
-        const existingSession =
-          isLoginCommand || forceRestart ? null : ptySessionsMap.get(ptySessionKey);
+        const existingSession = startsAfresh ? null : ptySessionsMap.get(ptySessionKey);
         if (existingSession) {
           shellProcess = existingSession.pty;
           if (existingSession.timeoutId) {
@@ -739,6 +749,7 @@ export function handleShellConnection(
           lastActivityAt: Date.now(),
           projectPath,
           sessionId,
+          terminalId,
           claudeColorScheme,
         });
 
