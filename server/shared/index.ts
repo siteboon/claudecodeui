@@ -28,6 +28,7 @@ export {
   normalizeSessionName,
   readFileTimestamps,
   readJsonRecord,
+  readNewlineDelimitedLines,
   readObjectRecord,
   readOptionalString,
   unwrapJsonStringLiteral,

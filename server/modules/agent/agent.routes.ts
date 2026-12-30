@@ -668,19 +668,21 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                        which is the first custom model while "Use only my models" is on. Cursor
    *                        without that setting leaves the choice to its CLI.
    *
-   *                        Claude models: 'default', 'sonnet', 'opus', 'haiku', 'sonnet[1m]', 'opus[1m]', 'fable',
-   *                                       or a pinned version such as 'claude-opus-5-6', 'claude-sonnet-5-6',
-   *                                       'claude-fable-5-2', 'claude-haiku-5-5' (full list in the catalog)
+   *                        Claude and Codex list the models their CLI offers the account signed in,
+   *                        so the catalog is the place to read them (GET /api/providers/:provider/models).
+   *                        Claude models: 'default' (default), 'opus', 'fable', 'sonnet', 'haiku', or an exact
+   *                                       version such as 'claude-opus-5-5' (full list in the catalog)
    *                        Cursor models: 'gpt-5' (default), 'gpt-5.2', 'gpt-5.2-high', 'sonnet-4.5', 'opus-4.5',
    *                                       'composer-1', 'auto', 'gpt-5.1', 'gpt-5.1-high',
    *                                       'gpt-5.1-codex', 'gpt-5.1-codex-high', 'gpt-5.1-codex-max',
    *                                       'gpt-5.1-codex-max-high', 'opus-4.1', 'grok', and thinking variants
-   *                        Codex models: 'gpt-5.6-sol' (default), 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-astra',
-   *                                      'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5'
+   *                        Codex models: such as 'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6-luna'. The default is
+   *                                      the model set in ~/.codex/config.toml when the account is offered
+   *                                      it, else the first model the CLI lists
    *
    * @param {string} effort - (Optional) Reasoning effort for providers/models that support it.
    *                          Claude supports: 'low', 'medium', 'high', 'xhigh', 'max' depending on model.
-   *                          Codex supports: 'low', 'medium', 'high', 'xhigh', 'max', 'ultra' depending on model.
+   *                          Codex supports: 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent' depending on model.
    *                          'default' or omission lets the provider decide.
    *
    * @param {string} permissionMode - (Optional) How the run's tool calls are approved. Default: "bypassPermissions".

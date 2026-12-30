@@ -57,6 +57,25 @@ function readNonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+/**
+ * The reason Codex recorded for a turn that failed. Current CLIs write
+ * `{ message }`; older ones wrote the API's JSON error body as one string.
+ */
+function readCodexTurnError(value: unknown): string | undefined {
+  const text = readNonEmptyString(readObjectRecord(value)?.message ?? value);
+  if (!text || !text.startsWith('{')) {
+    return text;
+  }
+  try {
+    const body = readObjectRecord(JSON.parse(text));
+    return readNonEmptyString(readObjectRecord(body?.error)?.message)
+      ?? readNonEmptyString(body?.message)
+      ?? text;
+  } catch {
+    return text;
+  }
+}
+
 function isVisibleCodexUserMessage(payload: AnyRecord | null | undefined): boolean {
   if (!payload || payload.type !== 'user_message') {
     return false;
@@ -1328,6 +1347,8 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
   const turns = createCodexTurnTracker();
   /** Turns whose prompt already carries the anchor, so only the first does. */
   const anchoredTurnIds = new Set<string>();
+  /** Turns whose failure already has its row, so one failure is one row. */
+  const failedTurnIds = new Set<string>();
 
   /** Emits a tool_result row unless the call already produced one. */
   const pushToolResult = (callId: string, timestamp: string, output: string, isError: boolean) => {
@@ -1421,6 +1442,26 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
             success: payload.success !== false,
             failure: String(payload.stderr || payload.stdout || ''),
           });
+        }
+        continue;
+      }
+
+      // A turn that fails before the model answers (a model the account is
+      // not offered, a rate limit, an expired sign-in) leaves no assistant
+      // row. Codex records why: current CLIs on the closing `task_complete`,
+      // older ones as an `error` event just before it. The live run shows the
+      // error once; without this row a reloaded chat, and every API reader,
+      // sees the prompt and then nothing.
+      if (payload.type === 'error' || payload.type === 'task_complete') {
+        const failure = readCodexTurnError(payload.type === 'error' ? payload.message : payload.error);
+        if (failure) {
+          const turnId = readNonEmptyString(payload.turn_id) ?? turns.getCurrentTurnId();
+          if (!turnId || !failedTurnIds.has(turnId)) {
+            if (turnId) {
+              failedTurnIds.add(turnId);
+            }
+            messages.push({ type: 'turn_failed', timestamp, error: { message: failure } });
+          }
         }
         continue;
       }
@@ -2049,6 +2090,18 @@ export class CodexSessionsProvider implements IProviderSessions {
         kind: 'task_notification',
         summary: raw.content,
         status: 'info',
+      })];
+    }
+
+    // Same row the live run sends for a failed turn, so a reload shows it too.
+    if (raw.type === 'turn_failed') {
+      return [createNormalizedMessage({
+        id: baseId,
+        sessionId,
+        timestamp: ts,
+        provider: PROVIDER,
+        kind: 'error',
+        content: raw.error?.message || 'Turn failed',
       })];
     }
 

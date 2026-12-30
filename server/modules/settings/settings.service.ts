@@ -33,6 +33,7 @@ type SettingsDependencies = {
   pushSubscriptions: {
     save(userId: number, endpoint: string, p256dh: string, auth: string): void;
     remove(endpoint: string): void;
+    count(userId: number): number;
   };
   getVapidPublicKey(): string | null;
 };
@@ -142,9 +143,17 @@ export function createSettingsService(dependencies: SettingsDependencies) {
       return { success: true, preferences: dependencies.notifications.getPreferences(userId) };
     },
     updateNotificationPreferences(userId: number, preferences: NotificationPreferences) {
+      // The Web Push channel follows the user's subscriptions, not the copy of
+      // the flag a Settings page happens to hold: a page that switched its own
+      // browser off, or loaded before another device subscribed, would
+      // otherwise save `webPush: false` and silence every other subscriber.
+      const webPush = dependencies.pushSubscriptions.count(userId) > 0;
       return {
         success: true,
-        preferences: dependencies.notifications.updatePreferences(userId, preferences),
+        preferences: dependencies.notifications.updatePreferences(userId, {
+          ...preferences,
+          channels: { ...preferences?.channels, webPush },
+        }),
       };
     },
     getVapidPublicKey() {
@@ -173,6 +182,12 @@ export function createSettingsService(dependencies: SettingsDependencies) {
     unsubscribeFromPush(userId: number, endpointInput: unknown) {
       const endpoint = requiredString(endpointInput, 'Endpoint', 'PUSH_ENDPOINT_REQUIRED');
       dependencies.pushSubscriptions.remove(endpoint);
+      // The Web Push channel is shared by every subscription of the user.
+      // Removing one browser must not silence the others (a second browser,
+      // a phone), so the channel only goes off with the last subscription.
+      if (dependencies.pushSubscriptions.count(userId) > 0) {
+        return { success: true };
+      }
       const currentPreferences = dependencies.notifications.getPreferences(userId);
       if (currentPreferences?.channels?.webPush) {
         dependencies.notifications.updatePreferences(userId, {
