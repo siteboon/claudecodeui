@@ -4,6 +4,7 @@ import { ArrowDownIcon } from 'lucide-react';
 
 import { useTasksSettings } from '@/modules/task-master';
 import { usePaletteOpsRegister } from '@/modules/command-palette';
+import { StarPromptRow } from '@/modules/star-prompt';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
 import PermissionContext from '@/modules/chat/context/PermissionContext';
 import { MarkdownWorkspaceContext } from '@/modules/chat/context/MarkdownWorkspaceContext';
@@ -593,6 +594,12 @@ function ChatInterface({
   // overlapping the last message.
   const hasActivityIndicator = Boolean(sessionActivity && pendingPermissionRequests.length === 0);
 
+  // The star prompt takes its space from the transcript, so a transcript that
+  // is following along has to follow that too.
+  const keepLatestMessageInView = useCallback(() => {
+    if (!isUserScrolledUp) scrollToBottom();
+  }, [isUserScrolledUp, scrollToBottom]);
+
   const selectedProviderLabel =
     provider === 'cursor'
       ? t('messageTypes.cursor')
@@ -703,6 +710,14 @@ function ChatInterface({
           )}
 
           <ChatComposer
+          notice={(
+            <StarPromptRow
+              sessionId={scheduledSessionId}
+              isBusy={Boolean(sessionActivity) || pendingPermissionRequests.length > 0}
+              subscribe={subscribe}
+              onShown={keepLatestMessageInView}
+            />
+          )}
           pendingPermissionRequests={pendingPermissionRequests}
           handlePermissionDecision={handlePermissionDecision}
           handleGrantToolPermission={handleGrantToolPermission}

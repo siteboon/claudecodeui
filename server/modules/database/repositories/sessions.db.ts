@@ -910,6 +910,26 @@ export const sessionsDb = {
     return Number(row?.count ?? 0);
   },
 
+  /**
+   * Counts the conversations started in CloudCLI, forks included, optionally
+   * only those created after `since` (an ISO timestamp).
+   *
+   * A session found on disk carries the provider's id in both columns, and one
+   * that never ran has no provider id yet, so neither is counted. Used by the
+   * star prompt to tell how much this install is used.
+   */
+  countAppStartedSessions(since?: string): number {
+    const db = getConnection();
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM sessions
+         WHERE session_id <> provider_session_id
+           AND (? IS NULL OR julianday(created_at) > julianday(?))`
+      )
+      .get(since ?? null, since ?? null) as { count: number };
+    return row.count;
+  },
+
   deleteSessionsByProjectPath(projectPath: string): void {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);

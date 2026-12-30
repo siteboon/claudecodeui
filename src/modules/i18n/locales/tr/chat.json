@@ -487,5 +487,15 @@
     "customModelsOnlyHint": "Yerleşik {{provider}} modellerini tüm model seçicilerde gizler ve ilk modelinizi varsayılan yapar. Bir model ekleyene kadar yerleşik modeller listede kalır.",
     "builtInModelsHidden": "“Yalnızca kendi modellerimi kullan” açıkken model seçicilerde gizlenir.",
     "customModelsOnlyFailed": "Bu ayar değiştirilemedi."
+  },
+  "starPrompt": {
+    "question": "CloudCLI'yi beğendiniz mi?",
+    "message": "GitHub'daki bir yıldız, başkalarının onu bulmasına yardımcı olur.",
+    "starAs": "@{{account}} olarak yıldızla",
+    "openGitHub": "GitHub'ı aç",
+    "starring": "Yıldız veriliyor…",
+    "thanks": "Yıldız için teşekkürler!",
+    "failed": "İşlem tamamlanamadı. Yıldızı GitHub'da verebilirsiniz.",
+    "close": "Kapat"
   }
 }

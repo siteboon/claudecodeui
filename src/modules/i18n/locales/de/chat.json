@@ -364,5 +364,15 @@
     "customModelsOnlyHint": "Blendet die integrierten {{provider}}-Modelle in allen Modellauswahlen aus und macht dein erstes Modell zum Standard. Die integrierten Modelle bleiben sichtbar, bis du ein Modell hinzufügst.",
     "builtInModelsHidden": "In den Modellauswahlen ausgeblendet, solange „Nur meine Modelle verwenden“ aktiv ist.",
     "customModelsOnlyFailed": "Diese Einstellung konnte nicht geändert werden."
+  },
+  "starPrompt": {
+    "question": "Gefällt dir CloudCLI?",
+    "message": "Ein Stern auf GitHub hilft anderen, es zu finden.",
+    "starAs": "Stern als @{{account}}",
+    "openGitHub": "GitHub öffnen",
+    "starring": "Stern wird vergeben…",
+    "thanks": "Danke für den Stern!",
+    "failed": "Das hat nicht geklappt. Der Stern lässt sich weiterhin auf GitHub vergeben.",
+    "close": "Schließen"
   }
 }

@@ -401,5 +401,15 @@
     "customModelsOnlyHint": "Sembunyikan model bawaan {{provider}} dari semua pemilih model dan jadikan model pertama Anda sebagai default. Model bawaan tetap ditampilkan sampai Anda menambahkan model.",
     "builtInModelsHidden": "Disembunyikan dari pemilih model selama “Gunakan hanya model saya” aktif.",
     "customModelsOnlyFailed": "Pengaturan ini tidak dapat diubah."
+  },
+  "starPrompt": {
+    "question": "Suka CloudCLI?",
+    "message": "Bintang di GitHub membantu orang lain menemukannya.",
+    "starAs": "Beri bintang sebagai @{{account}}",
+    "openGitHub": "Buka GitHub",
+    "starring": "Memberi bintang…",
+    "thanks": "Terima kasih atas bintangnya!",
+    "failed": "Tidak berhasil. Anda tetap bisa memberi bintang di GitHub.",
+    "close": "Tutup"
   }
 }
