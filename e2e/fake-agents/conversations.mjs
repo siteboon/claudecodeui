@@ -25,6 +25,11 @@ export const conversations = {
     prompt: 'Suggest a name for this project',
     reply: 'How about "Lighthouse"? It is short and easy to say.',
   },
+  // Carries the second session on. One journey has Claude take it in a terminal, outside the app.
+  moreNames: {
+    prompt: 'Suggest two more names',
+    reply: 'Then "Beacon" or "Harbour". Both are easy to spell.',
+  },
   // Claude asks for permission to write a file. `tool.input.file_path` is
   // relative to the project. `replyWhenDenied` is what it says after a refusal.
   createFile: {
@@ -32,6 +37,12 @@ export const conversations = {
     tool: { name: 'Write', input: { file_path: 'notes.md', content: '# Notes\n\nWritten during an end-to-end test.\n' } },
     reply: 'Done. The notes are in notes.md.',
     replyWhenDenied: 'Understood, I left the project as it was.',
+  },
+  // Slow enough to leave the session while it is being written, short enough to wait for its end.
+  oneSentence: {
+    prompt: 'Describe this project in one sentence',
+    reply: 'It is a small repository that exists so that the end-to-end tests have a project to open.',
+    delayBetweenWordsMs: 200,
   },
   // Slow enough to press Stop while it is still being written.
   longAnswer: {
