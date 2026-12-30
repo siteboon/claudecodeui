@@ -72,6 +72,14 @@ describe('ViewHost', () => {
     assert.deepEqual(opened, ['https://github.com/siteboon/claudecodeui', 'http://192.168.1.20:5173/']);
   });
 
+  it('does not hand the empty tab a page opens before it has a link to the browser', () => {
+    const { webContents } = host.getOrCreateTabView('local', { kind: 'local', name: 'Local CloudCLI', url: 'http://127.0.0.1:3001' });
+
+    assert.deepEqual(webContents.windowOpenHandler({ url: 'about:blank' }), { action: 'deny' });
+    assert.deepEqual(webContents.windowOpenHandler({ url: 'http://127.0.0.1:3001/viewer' }), { action: 'deny' });
+    assert.deepEqual(opened, ['http://127.0.0.1:3001/viewer']);
+  });
+
   it('opens only http(s) window.open targets of a server tab, always outside the app', () => {
     const { webContents } = host.getOrCreateTabView('server:home', serverTarget);
     const urls = [

@@ -60,7 +60,7 @@
 - **Integriertes Shell-Terminal** – Direkter Zugriff auf die CLIs der Agents über ein eingebautes Terminal, mit einem Tastenkürzel-Panel für das Smartphone
 - **Datei-Explorer** – Interaktiver Dateibaum mit Suche und Uploads sowie ein Editor mit Syntaxhervorhebung, Live-Bearbeitung und Vorschau für Markdown, Bilder, PDFs, Video und Audio
 - **Git-Explorer** – Änderungen anzeigen, stagen und committen, Fetch, Pull und Push ausführen, Branches wechseln und vergleichen, Commits durchsehen und Sitzungen parallel in Git-Worktrees laufen lassen
-- **Browser-Nutzung** – Agents öffnen Browser-Sitzungen für Web-Recherche und Tests. Im Tab „Browser“ siehst du ihnen zu und kannst selbst klicken oder tippen. Standardmäßig aus; aktiviere sie unter Einstellungen → Browser
+- **Browser-Nutzung** – Agents öffnen Browser-Sitzungen für Web-Recherche und Tests, und im Tab „Browser“ siehst du ihnen zu. Zwei Engines: Playwright für automatische Prüfungen und Co-browse, ein sichtbarer Browser, den du übernehmen kannst, um dich anzumelden oder einen Schritt freizugeben. Standardmäßig aus; aktiviere sie unter Einstellungen → Browser
 - **Befehlspalette** – Mit `Strg+K` / `⌘K` springst du zu Aktionen, Dateien, Sitzungen, Commits und Branches
 
 **Erweitern und automatisieren**
