@@ -60,16 +60,14 @@ function start(commandArguments) {
 }
 
 /**
- * Runs one turn of a chat over ACP with the requests CloudCLI's client sends,
- * in its order: the session, its model and mode, the prompt, then the close.
- * `stopAfterPieces` cancels the turn early, as the Stop button does.
+ * Starts the fake as CloudCLI's client starts it for a chat over ACP. `request`
+ * sends one request and gives back its result, or fails with the refusal.
+ * `onUpdate` gets what the fake reports about a turn while it runs.
  */
-async function chatOverAcp(prompt, { resume, model, mode = 'default', stopAfterPieces } = {}) {
+function openAcp(onUpdate = () => {}) {
   const { child, ended, lines } = start(['acp', '--dangerously-skip-permissions=false']);
-  const seen = { session: null, sessionId: resume ?? null, replyText: '', replySteps: new Set(), result: null, refusal: null };
   const waiting = new Map();
   let requests = 0;
-  let pieces = 0;
   const sendLine = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
   const request = (method, params) => new Promise((resolve, reject) => {
     requests += 1;
@@ -81,17 +79,7 @@ async function chatOverAcp(prompt, { resume, model, mode = 'default', stopAfterP
     const message = JSON.parse(line);
     assert.equal(message.jsonrpc, '2.0');
     if (message.method === 'session/update') {
-      const { update } = message.params;
-      assert.equal(message.params.sessionId, seen.sessionId);
-      assert.equal(update.sessionUpdate, 'agent_message_chunk');
-      // The two fields CloudCLI reads a piece of the reply from.
-      seen.replyText += update.content.text;
-      seen.replySteps.add(update.messageId);
-      pieces += 1;
-      if (pieces === stopAfterPieces) {
-        sendLine({ method: 'session/cancel', params: { sessionId: seen.sessionId } });
-        child.stdin.end();
-      }
+      onUpdate(message.params);
       return;
     }
     const pending = waiting.get(message.id);
@@ -103,30 +91,64 @@ async function chatOverAcp(prompt, { resume, model, mode = 'default', stopAfterP
     }
   });
 
-  try {
+  /** Opens a new session, or the saved one named by `resume`, as CloudCLI's client does. */
+  const openSession = async (resume) => {
     const initialized = await request('initialize', { protocolVersion: 1, clientCapabilities: {} });
     assert.equal(initialized.protocolVersion, 1);
     // Without these CloudCLI neither resumes a conversation over ACP nor closes the session.
     assert.deepEqual(Object.keys(initialized.agentCapabilities.sessionCapabilities).sort(), ['close', 'resume']);
 
     const sessionParameters = { cwd: projectDirectory, mcpServers: [] };
-    seen.session = resume
-      ? await request('session/resume', { ...sessionParameters, sessionId: resume })
-      : await request('session/new', sessionParameters);
+    return resume
+      ? request('session/resume', { ...sessionParameters, sessionId: resume })
+      : request('session/new', sessionParameters);
+  };
+
+  /** Closes the input, which ends the fake, and gives back how it ended. */
+  const end = () => {
+    child.stdin.end();
+    return ended;
+  };
+
+  return { request, sendLine, openSession, end };
+}
+
+/**
+ * Runs one turn of a chat over ACP with the requests CloudCLI's client sends,
+ * in its order: the session, its model and mode, the prompt, then the close.
+ * `stopAfterPieces` cancels the turn early, as the Stop button does.
+ */
+async function chatOverAcp(prompt, { resume, model, mode = 'default', stopAfterPieces } = {}) {
+  const seen = { session: null, sessionId: resume ?? null, replyText: '', replySteps: new Set(), result: null, refusal: null };
+  let pieces = 0;
+  const acp = openAcp(({ sessionId, update }) => {
+    assert.equal(sessionId, seen.sessionId);
+    assert.equal(update.sessionUpdate, 'agent_message_chunk');
+    // The two fields CloudCLI reads a piece of the reply from.
+    seen.replyText += update.content.text;
+    seen.replySteps.add(update.messageId);
+    pieces += 1;
+    if (pieces === stopAfterPieces) {
+      acp.sendLine({ method: 'session/cancel', params: { sessionId: seen.sessionId } });
+      acp.end();
+    }
+  });
+
+  try {
+    seen.session = await acp.openSession(resume);
     seen.sessionId = resume ?? seen.session.sessionId;
     if (model) {
-      await request('session/set_config_option', { sessionId: seen.sessionId, configId: 'model', value: model });
+      await acp.request('session/set_config_option', { sessionId: seen.sessionId, configId: 'model', value: model });
     }
-    await request('session/set_mode', { sessionId: seen.sessionId, modeId: mode });
-    seen.result = await request('session/prompt', { sessionId: seen.sessionId, prompt: [{ type: 'text', text: prompt }] });
+    await acp.request('session/set_mode', { sessionId: seen.sessionId, modeId: mode });
+    seen.result = await acp.request('session/prompt', { sessionId: seen.sessionId, prompt: [{ type: 'text', text: prompt }] });
     if (!stopAfterPieces) {
-      await request('session/close', { sessionId: seen.sessionId });
+      await acp.request('session/close', { sessionId: seen.sessionId });
     }
   } catch (error) {
     seen.refusal = error;
   }
-  child.stdin.end();
-  const ending = await ended;
+  const ending = await acp.end();
   return { ...seen, ...ending };
 }
 
@@ -236,15 +258,30 @@ test('a prompt sent over ACP gets its reply and is saved to the transcript', wit
 });
 
 test('an ACP session starts on the first model and takes the model and mode a chat chooses', withTimeout, async () => {
-  const seen = await chatOverAcp(antigravityConversations.greeting.prompt, { model: 'fake-antigravity', mode: 'plan' });
+  const acp = openAcp();
+  const session = await acp.openSession();
+  const chooseModel = (value) => acp.request('session/set_config_option', { sessionId: session.sessionId, configId: 'model', value });
 
-  assert.equal(seen.refusal, null);
-  const [models] = seen.session.configOptions;
+  const [models] = session.configOptions;
   assert.equal(models.category, 'model');
   assert.equal(models.currentValue, 'fake-antigravity-lite');
   assert.deepEqual(models.options.map((option) => option.value), ['fake-antigravity-lite', 'fake-antigravity']);
   // No Auto: CloudCLI then asks for approval in that chat and says so once.
-  assert.deepEqual(seen.session.modes.availableModes.map((mode) => mode.id), ['default', 'accept-edits', 'plan']);
+  assert.deepEqual(session.modes.availableModes.map((mode) => mode.id), ['default', 'accept-edits', 'plan']);
+  assert.equal(session.modes.currentModeId, 'default');
+
+  // CloudCLI reads the session's options again from this answer.
+  const withModel = await chooseModel('fake-antigravity');
+  assert.equal(withModel.configOptions[0].currentValue, 'fake-antigravity');
+  assert.equal(withModel.modes.currentModeId, 'default');
+
+  assert.deepEqual(await acp.request('session/set_mode', { sessionId: session.sessionId, modeId: 'plan' }), {});
+  // That answer is empty, so the session is described once more to see the mode it is in.
+  const withMode = await chooseModel('fake-antigravity');
+  assert.equal(withMode.modes.currentModeId, 'plan');
+  assert.equal(withMode.configOptions[0].currentValue, 'fake-antigravity');
+
+  assert.equal((await acp.end()).exitCode, 0);
 });
 
 test('a model the account does not have is refused, in a way CloudCLI does not take for a CLI without ACP', withTimeout, async () => {
