@@ -37,6 +37,7 @@ import notificationRoutes from './modules/notifications/notifications.routes.js'
 import { userRoutes } from './modules/user/index.js';
 import { starPromptRoutes } from './modules/star-prompt/index.js';
 import {
+    buildPluginIdentityHeaders,
     getPluginPort,
     pluginsRoutes,
     startEnabledPluginServers,
@@ -126,6 +127,8 @@ createWebSocketServer(server, {
         },
     },
     getPluginPort,
+    // Plugin websocket upgrades carry the same signed user identity as HTTP RPC.
+    buildPluginIdentityHeaders,
 });
 
 app.use(cors({ exposedHeaders: ['X-Refreshed-Token', 'X-Auth-Error'] }));

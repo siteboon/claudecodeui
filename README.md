@@ -218,6 +218,8 @@ The server installs and updates plugins with `git clone` and `git pull`, using t
 
 Without credentials, an `https://` install fails with a message saying that the repository is private or does not exist. Most git hosts, GitHub included, answer the same way for both. If the host rejects the credentials (wrong, expired or revoked), or ssh cannot log in for a `git@` URL, the message says so.
 
+**[User Identity for Plugins →](docs/plugins/identity.md)** — plugin servers receive the authenticated user as HMAC-signed `x-plugin-user-*` headers they can verify with `PLUGIN_IDENTITY_KEY`, without ever seeing the host's JWT secret.
+
 ---
 ## FAQ
 
