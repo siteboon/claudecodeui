@@ -143,6 +143,63 @@ describe('a reply followed by a tool call', () => {
     await store.refresh();
     assert.deepEqual(store.shownIds(), ['server-1', 'server-2', 'tool-1', 'server-3']);
   });
+
+  describe('when the same words come again after a refresh in the middle of the turn', () => {
+    const savedSoFar = [prompt('server-1', 0, 'List it'), reply('server-2', 2, 'Checking.'), toolCall(2)];
+
+    /** The first reply has arrived and the refresh has put its saved row in its place. */
+    const renderStoreAfterTheFirstReply = async () => {
+      const store = await renderStore();
+      store.receive(prompt('local_1', 0, 'List it'), reply('live-1', 3.4, 'Checking.'), toolCall(3.4));
+      serve(savedSoFar);
+      await store.refresh();
+      assert.deepEqual(store.shownIds(), ['server-1', 'server-2', 'tool-1']);
+      return store;
+    };
+
+    it('stays until the transcript holds it', async () => {
+      const store = await renderStoreAfterTheFirstReply();
+      store.receive(reply('live-2', 6.2, 'Checking.'));
+
+      // Read twice, as a chat that is opened again reads it, with nothing new saved.
+      for (let read = 0; read < 2; read++) {
+        await store.refresh();
+        assert.deepEqual(store.shownIds(), ['server-1', 'server-2', 'tool-1', 'live-2']);
+      }
+
+      serve([...savedSoFar, reply('server-3', 5, 'Checking.')]);
+      await store.refresh();
+      assert.deepEqual(store.shownIds(), ['server-1', 'server-2', 'tool-1', 'server-3']);
+    });
+
+    it('stays after a refresh that found nothing live', async () => {
+      const store = await renderStoreAfterTheFirstReply();
+      await store.refresh();
+      store.receive(reply('live-2', 6.2, 'Checking.'));
+
+      await store.refresh();
+      assert.deepEqual(store.shownIds(), ['server-1', 'server-2', 'tool-1', 'live-2']);
+    });
+
+    it('stays while it is still being written', async () => {
+      const store = await renderStoreAfterTheFirstReply();
+      // Streamed text is dated by the clock, so the clock is put after the tool call.
+      vi.useFakeTimers({ now: Date.UTC(2026, 11, 30, 0, 11, 6), toFake: ['Date'] });
+      store.stream('Check');
+      vi.useRealTimers();
+
+      await store.refresh();
+      assert.deepEqual(store.shownIds(), ['server-1', 'server-2', 'tool-1', '__streaming_session-1']);
+    });
+
+    it('is shown once when the first reply is sent again', async () => {
+      const store = await renderStoreAfterTheFirstReply();
+      store.receive(reply('live-1', 3.4, 'Checking.'), reply('live-2', 6.2, 'Checking.'));
+
+      await store.refresh();
+      assert.deepEqual(store.shownIds(), ['server-1', 'server-2', 'tool-1', 'live-2']);
+    });
+  });
 });
 
 it('shows a reply once when the transcript was read while it was still being written', async () => {

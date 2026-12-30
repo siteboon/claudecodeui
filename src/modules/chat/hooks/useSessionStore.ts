@@ -35,8 +35,14 @@ export type SessionSlot = {
   serverMessages: NormalizedMessage[];
   realtimeMessages: NormalizedMessage[];
   merged: NormalizedMessage[];
-  /** Saved replies already paired while other live rows still await persistence. */
-  claimedReplyIds: Set<string>;
+  /**
+   * The saved replies that took the place of a live reply, each with the id of
+   * the live row it replaced. A refresh in the middle of a turn can return the
+   * same transcript again, and an agent can say the same words twice in a turn:
+   * without this, the second live reply would be taken for the saved first one
+   * and leave the chat until the transcript held it too.
+   */
+  replyClaims: Map<string, string>;
   /** @internal Cache-invalidation refs for computeMerged */
   _lastServerRef: NormalizedMessage[];
   _lastRealtimeRef: NormalizedMessage[];
@@ -61,7 +67,7 @@ function createEmptySlot(): SessionSlot {
     serverMessages: EMPTY,
     realtimeMessages: EMPTY,
     merged: EMPTY,
-    claimedReplyIds: new Set(),
+    replyClaims: new Map(),
     _lastServerRef: EMPTY,
     _lastRealtimeRef: EMPTY,
     status: 'idle',
@@ -228,12 +234,13 @@ function findServerTurnRangeByOrdinal(
  * The saved reply of the same turn that a live reply repeats, if the transcript
  * holds one that no other live reply has taken. An agent can say the same words
  * twice in a turn, and the transcript may hold only the first of them yet.
+ * `replyClaims` names, for each saved reply already taken, the live row that took it.
  */
 function findAssistantEchoInSameTurnOnServer(
   message: NormalizedMessage,
   serverMessages: NormalizedMessage[],
   realtimeMessages: NormalizedMessage[],
-  claimedServerIds: ReadonlySet<string>,
+  replyClaims: ReadonlyMap<string, string>,
   isEcho: (serverText: string, assistantText: string) => boolean = (serverText, assistantText) => serverText === assistantText,
 ): NormalizedMessage | undefined {
   const assistantText = (message.content || '').trim();
@@ -252,7 +259,8 @@ function findAssistantEchoInSameTurnOnServer(
     .find((serverMessage) =>
       serverMessage.kind === 'text'
       && serverMessage.role === 'assistant'
-      && !claimedServerIds.has(serverMessage.id)
+      // Its own saved reply still counts: a live row can be sent a second time.
+      && (replyClaims.get(serverMessage.id) ?? message.id) === message.id
       && isEcho((serverMessage.content || '').trim(), assistantText),
     );
 }
@@ -329,40 +337,41 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
  * flashes the empty "Continue your conversation" state.
  */
 function pruneRealtimeSupersededByServer(slot: SessionSlot): NormalizedMessage[] {
-  const { serverMessages, realtimeMessages, claimedReplyIds } = slot;
+  const { serverMessages, realtimeMessages, replyClaims } = slot;
+  const serverIds = new Set(serverMessages.map((message) => message.id));
+  // A claim lasts as long as the transcript read here holds its saved reply. It
+  // is not dropped when no live reply is left: the turn may go on, and the next
+  // refresh may return the same transcript. It cannot reach another turn,
+  // because a live reply is only compared with the saved replies of its own.
+  for (const savedReplyId of replyClaims.keys()) {
+    if (!serverIds.has(savedReplyId)) replyClaims.delete(savedReplyId);
+  }
   if (realtimeMessages.length === 0) {
-    claimedReplyIds.clear();
     return realtimeMessages;
   }
 
-  const serverIds = new Set(serverMessages.map((message) => message.id));
   // Turns are counted in these, without the prompt's own optimistic echo: the
   // transcript has replaced it by now and it would count as a turn of its own.
   const reconciledRealtimeMessages = removeOptimisticUserEchoes(serverMessages, realtimeMessages);
   // A saved reply takes the place of one live reply. Those saved under the id
   // of their live row are taken from the start.
-  // A second refresh may return the same partial transcript after the first
-  // matching live row has already been removed.
-  for (const id of claimedReplyIds) {
-    if (!serverIds.has(id)) claimedReplyIds.delete(id);
-  }
   for (const message of reconciledRealtimeMessages) {
-    if (message.role === 'assistant' && serverIds.has(message.id)) claimedReplyIds.add(message.id);
+    if (message.role === 'assistant' && serverIds.has(message.id)) replyClaims.set(message.id, message.id);
   }
   // What this refresh has paired so far, on top of what earlier ones did.
-  const pairedReplyIds = new Set(claimedReplyIds);
+  const pairedReplies = new Map(replyClaims);
   const findSavedReplyInItsTurn = (
     message: NormalizedMessage,
     isEcho?: (serverText: string, assistantText: string) => boolean,
   ): NormalizedMessage | undefined => {
     const savedReply = findAssistantEchoInSameTurnOnServer(
-      message, serverMessages, reconciledRealtimeMessages, pairedReplyIds, isEcho,
+      message, serverMessages, reconciledRealtimeMessages, pairedReplies, isEcho,
     );
-    if (savedReply) pairedReplyIds.add(savedReply.id);
+    if (savedReply) pairedReplies.set(savedReply.id, message.id);
     return savedReply;
   };
 
-  const remaining = reconciledRealtimeMessages.filter((message) => {
+  return reconciledRealtimeMessages.filter((message) => {
     if (serverIds.has(message.id)) {
       return false;
     }
@@ -377,7 +386,7 @@ function pruneRealtimeSupersededByServer(slot: SessionSlot): NormalizedMessage[]
 
     if (message.kind === 'text' && message.role === 'assistant') {
       const savedReply = findSavedReplyInItsTurn(message);
-      if (savedReply) claimedReplyIds.add(savedReply.id);
+      if (savedReply) replyClaims.set(savedReply.id, message.id);
       return !savedReply;
     }
 
@@ -397,10 +406,6 @@ function pruneRealtimeSupersededByServer(slot: SessionSlot): NormalizedMessage[]
 
     return true;
   });
-  if (!remaining.some((message) => message.kind === 'stream_delta' || message.role === 'assistant')) {
-    claimedReplyIds.clear();
-  }
-  return remaining;
 }
 
 function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[]): NormalizedMessage[] {
@@ -771,7 +776,7 @@ export function useSessionStore() {
     if (cutIndex < 0) return;
 
     slot.serverMessages = slot.serverMessages.slice(0, cutIndex);
-    slot.claimedReplyIds.clear();
+    slot.replyClaims.clear();
     // Anything already streamed belonged to the turn being replaced — except
     // the replacement itself. The client that made the edit appends its
     // optimistic echo before the server acknowledges, so clearing live rows
