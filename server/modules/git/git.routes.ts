@@ -1038,9 +1038,10 @@ router.get('/commit-diff', async (req, res) => {
     // Validate commit reference (defense-in-depth)
     validateCommitRef(commit);
 
-    // Get diff for the commit
+    // Get diff for the commit. Without core.quotepath=false git writes non-ASCII
+    // paths as quoted octal escapes, which the client cannot match to a file.
     const { stdout } = await spawnAsync(
-      'git', ['show', commit],
+      'git', ['-c', 'core.quotepath=false', 'show', commit],
       { cwd: projectPath }
     );
 
