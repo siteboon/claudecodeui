@@ -81,6 +81,16 @@ type ProjectSessionPage = Pick<Project, 'sessions' | 'sessionMeta'>;
 
 const DEFAULT_PROVIDER: LLMProvider = 'claude';
 
+/** The time an event field names, in milliseconds, or null when it holds no readable time. */
+const readEventTime = (value: unknown): number | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+
+  const time = Date.parse(value);
+  return Number.isNaN(time) ? null : time;
+};
+
 const serialize = (value: unknown) => JSON.stringify(value ?? null);
 
 const getSessionProvider = (session: ProjectSession): LLMProvider => {
@@ -481,6 +491,25 @@ export function useProjectsState({
     return () => setProjectsForSpokenNames([]);
   }, [projects]);
 
+  /**
+   * How far each session's conversation had got in what the server has sent
+   * this page so far, by session id: the time of the newest event of a run's
+   * stream received for it, or the `lastActivity` of the newest
+   * `session_upserted`, whichever is later. Both are times of the server's
+   * machine.
+   *
+   * It tells a `session_upserted` that reports something new from the echo of
+   * what this page was already sent. The watcher announces a transcript a few
+   * seconds after the run that wrote it has ended, so without this every reply
+   * the user had just read marked its session as soon as they left it.
+   *
+   * A ref, not state: only the websocket handler reads it and nothing renders
+   * from it. The project list is left out on purpose. A row loaded over REST
+   * can already hold a change whose `session_upserted` is still on its way,
+   * and that event must mark the session.
+   */
+  const sentSessionActivityRef = useRef<Map<string, number>>(new Map());
+
   /** URL session id whose backend lookup already ran (or is in flight) — one attempt per id. */
   const sessionLookupRef = useRef<string | null>(null);
   /**
@@ -496,6 +525,19 @@ export function useProjectsState({
   useEffect(() => {
     sessionLookupRef.current = null;
   }, [sessionId]);
+
+  /** Moves a session's entry in `sentSessionActivityRef` forward to `activityAt`, never back. */
+  const noteSentSessionActivity = useCallback((targetSessionId: string, activityAt: number | null) => {
+    if (activityAt === null) {
+      return;
+    }
+
+    const sentActivity = sentSessionActivityRef.current;
+    const previousActivityAt = sentActivity.get(targetSessionId);
+    if (previousActivityAt === undefined || activityAt > previousActivityAt) {
+      sentActivity.set(targetSessionId, activityAt);
+    }
+  }, []);
 
   const markSessionAttention = useCallback((targetSessionId?: string | null) => {
     if (!targetSessionId) {
@@ -781,6 +823,14 @@ export function useProjectsState({
         : null;
       const viewedSessionId = selectedSessionRef.current?.id ?? sessionId ?? null;
 
+      // An event of a run's stream, which is what carries a `seq`: this page
+      // has been sent the run up to here, whether or not the session is in
+      // view. The server's other events about a session (a prompt received, a
+      // side question) say nothing of how far its conversation has got.
+      if (eventSessionId && typeof event.seq === 'number') {
+        noteSentSessionActivity(eventSessionId, readEventTime(event.timestamp));
+      }
+
       if (
         eventSessionId
         && eventSessionId !== viewedSessionId
@@ -807,6 +857,18 @@ export function useProjectsState({
         return;
       }
 
+      // The event says how far the conversation has got on disk. That is new
+      // only when it is past everything this page was sent for the session:
+      // a run on another device, the agent's CLI in a terminal and a scheduled
+      // message all move it there, and the echo of a run this page received
+      // does not. A time that cannot be read counts as new.
+      const upsertActivityAt = readEventTime(upsert.session.lastActivity);
+      const sentActivityAt = sentSessionActivityRef.current.get(upsert.sessionId);
+      const reportsNewActivity = upsertActivityAt === null
+        || sentActivityAt === undefined
+        || upsertActivityAt > sentActivityAt;
+      noteSentSessionActivity(upsert.sessionId, upsertActivityAt);
+
       // The transcript of the currently viewed session changed on disk while
       // no run is active here (e.g. edited from another client or the CLI):
       // signal the chat view to reload its messages.
@@ -817,7 +879,7 @@ export function useProjectsState({
         && !isSessionProcessing(upsert.sessionId)
       ) {
         setExternalMessageUpdate((prev) => prev + 1);
-      } else {
+      } else if (reportsNewActivity) {
         markSessionAttention(upsert.sessionId);
       }
 
@@ -902,7 +964,7 @@ export function useProjectsState({
     };
 
     return subscribe(handleEvent);
-  }, [isSessionProcessing, markSessionAttention, navigate, refreshProjectsSilently, sessionId, subscribe]);
+  }, [isSessionProcessing, markSessionAttention, navigate, noteSentSessionActivity, refreshProjectsSilently, sessionId, subscribe]);
 
   useEffect(() => {
     return () => {
