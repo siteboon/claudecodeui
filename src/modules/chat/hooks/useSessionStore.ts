@@ -35,6 +35,8 @@ export type SessionSlot = {
   serverMessages: NormalizedMessage[];
   realtimeMessages: NormalizedMessage[];
   merged: NormalizedMessage[];
+  /** Saved replies already paired while other live rows still await persistence. */
+  claimedReplyIds: Set<string>;
   /** @internal Cache-invalidation refs for computeMerged */
   _lastServerRef: NormalizedMessage[];
   _lastRealtimeRef: NormalizedMessage[];
@@ -59,6 +61,7 @@ function createEmptySlot(): SessionSlot {
     serverMessages: EMPTY,
     realtimeMessages: EMPTY,
     merged: EMPTY,
+    claimedReplyIds: new Set(),
     _lastServerRef: EMPTY,
     _lastRealtimeRef: EMPTY,
     status: 'idle',
@@ -138,15 +141,6 @@ function readMessageTime(m: NormalizedMessage): number | null {
   return Number.isFinite(time) ? time : null;
 }
 
-function compareMessagesChronologically(a: NormalizedMessage, b: NormalizedMessage): number {
-  const timeA = readMessageTime(a) ?? 0;
-  const timeB = readMessageTime(b) ?? 0;
-  if (timeA !== timeB) {
-    return timeA - timeB;
-  }
-  return 0;
-}
-
 /**
  * The time a row sorts by, which is its own except for one case.
  *
@@ -166,6 +160,20 @@ function readSortTime(message: NormalizedMessage, replacementFloor: number): num
   return message.replacesAnchorId ? Math.max(time, replacementFloor) : time;
 }
 
+/** Use the same turn order for matching replies and displaying them. */
+function orderSessionRows(server: NormalizedMessage[], realtime: NormalizedMessage[]): NormalizedMessage[] {
+  const rows = [...server, ...realtime];
+  // Cursor numbers its stored blobs but dates them at read time. The saved
+  // prefix therefore looks newer than the live tail, even after a reload.
+  if (server[0]?.provider === 'cursor') return rows;
+
+  const newestServerTime = server.reduce(
+    (newest, message) => Math.max(newest, readMessageTime(message) ?? 0),
+    0,
+  );
+  return rows.sort((a, b) => readSortTime(a, newestServerTime) - readSortTime(b, newestServerTime));
+}
+
 /**
  * Count how many user turns precede `message` in a chronologically merged view
  * of server + realtime rows. Used to match a realtime row to the correct turn
@@ -176,23 +184,9 @@ function getUserTurnOrdinalBefore(
   serverMessages: NormalizedMessage[],
   realtimeMessages: NormalizedMessage[],
 ): number {
-  const messageTime = readMessageTime(message);
   let userCount = 0;
-
-  for (const candidate of [...serverMessages, ...realtimeMessages].sort(compareMessagesChronologically)) {
-    if (candidate.id === message.id) {
-      break;
-    }
-
-    const candidateTime = readMessageTime(candidate);
-    if (
-      messageTime !== null
-      && candidateTime !== null
-      && candidateTime > messageTime
-    ) {
-      break;
-    }
-
+  for (const candidate of orderSessionRows(serverMessages, realtimeMessages)) {
+    if (candidate.id === message.id) break;
     if (candidate.kind === 'text' && candidate.role === 'user') {
       userCount++;
     }
@@ -338,11 +332,10 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
  * JSONL indexing lags) stays in `realtimeMessages` so the chat pane never
  * flashes the empty "Continue your conversation" state.
  */
-function pruneRealtimeSupersededByServer(
-  serverMessages: NormalizedMessage[],
-  realtimeMessages: NormalizedMessage[],
-): NormalizedMessage[] {
+function pruneRealtimeSupersededByServer(slot: SessionSlot): NormalizedMessage[] {
+  const { serverMessages, realtimeMessages, claimedReplyIds } = slot;
   if (realtimeMessages.length === 0) {
+    claimedReplyIds.clear();
     return realtimeMessages;
   }
 
@@ -352,21 +345,26 @@ function pruneRealtimeSupersededByServer(
   const reconciledRealtimeMessages = removeOptimisticUserEchoes(serverMessages, realtimeMessages);
   // A saved reply takes the place of one live reply. Those saved under the id
   // of their live row are taken from the start.
-  const claimedServerIds = new Set(
-    reconciledRealtimeMessages.map((message) => message.id).filter((id) => serverIds.has(id)),
-  );
+  // A second refresh may return the same partial transcript after the first
+  // matching live row has already been removed.
+  for (const id of claimedReplyIds) {
+    if (!serverIds.has(id)) claimedReplyIds.delete(id);
+  }
+  for (const message of reconciledRealtimeMessages) {
+    if (message.role === 'assistant' && serverIds.has(message.id)) claimedReplyIds.add(message.id);
+  }
   const isReplySavedInItsTurn = (
     message: NormalizedMessage,
     isEcho?: (serverText: string, assistantText: string) => boolean,
   ): boolean => {
     const savedReply = findAssistantEchoInSameTurnOnServer(
-      message, serverMessages, reconciledRealtimeMessages, claimedServerIds, isEcho,
+      message, serverMessages, reconciledRealtimeMessages, claimedReplyIds, isEcho,
     );
-    if (savedReply) claimedServerIds.add(savedReply.id);
+    if (savedReply) claimedReplyIds.add(savedReply.id);
     return Boolean(savedReply);
   };
 
-  return reconciledRealtimeMessages.filter((message) => {
+  const remaining = reconciledRealtimeMessages.filter((message) => {
     if (serverIds.has(message.id)) {
       return false;
     }
@@ -398,6 +396,10 @@ function pruneRealtimeSupersededByServer(
 
     return true;
   });
+  if (!remaining.some((message) => message.kind === 'stream_delta' || message.role === 'assistant')) {
+    claimedReplyIds.clear();
+  }
+  return remaining;
 }
 
 function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[]): NormalizedMessage[] {
@@ -421,19 +423,7 @@ function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[
     return dedupeAdjacentAssistantEchoes(server);
   }
 
-  // Interleave by timestamp so live rows stay with their turn instead of
-  // piling up at the bottom after every refresh. Sorting is stable and the
-  // live rows come second, so a replacement that ties with the newest server
-  // row still lands after it.
-  const newestServerTime = server.reduce(
-    (newest, message) => Math.max(newest, readMessageTime(message) ?? 0),
-    0,
-  );
-  return dedupeAdjacentAssistantEchoes(
-    [...server, ...extra].sort(
-      (a, b) => readSortTime(a, newestServerTime) - readSortTime(b, newestServerTime),
-    ),
-  );
+  return dedupeAdjacentAssistantEchoes(orderSessionRows(server, extra));
 }
 
 /**
@@ -594,10 +584,7 @@ async function refreshLatestSlotFromServer(
   slot.offset = nextServerMessages.length;
   slot.hasMore = nextHasMore;
   slot.fetchedAt = Date.now();
-  slot.realtimeMessages = pruneRealtimeSupersededByServer(
-    slot.serverMessages,
-    slot.realtimeMessages,
-  );
+  slot.realtimeMessages = pruneRealtimeSupersededByServer(slot);
   recomputeMergedIfNeeded(slot);
 
   return { applied: true, changed: true, deferred: false };
@@ -671,10 +658,7 @@ export function useSessionStore() {
         slot.offset = (requestOptions.offset ?? 0) + data.messages.length;
         slot.fetchedAt = Date.now();
         slot.status = 'idle';
-        slot.realtimeMessages = pruneRealtimeSupersededByServer(
-          slot.serverMessages,
-          slot.realtimeMessages,
-        );
+        slot.realtimeMessages = pruneRealtimeSupersededByServer(slot);
         recomputeMergedIfNeeded(slot);
         if (data.tokenUsage !== undefined) {
           slot.tokenUsage = data.tokenUsage;
@@ -786,6 +770,7 @@ export function useSessionStore() {
     if (cutIndex < 0) return;
 
     slot.serverMessages = slot.serverMessages.slice(0, cutIndex);
+    slot.claimedReplyIds.clear();
     // Anything already streamed belonged to the turn being replaced — except
     // the replacement itself. The client that made the edit appends its
     // optimistic echo before the server acknowledges, so clearing live rows

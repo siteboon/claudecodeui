@@ -58,11 +58,7 @@ for (const { agent, conversations } of OTHER_AGENTS) {
   });
 }
 
-// Cursor is not in this list yet: after a second prompt in a Cursor session the
-// app shows the reply twice until the page is reloaded.
-const AGENTS_THAT_CARRY_A_SESSION_ON = OTHER_AGENTS.filter(({ agent }) => agent !== 'cursor');
-
-for (const { agent, conversations } of AGENTS_THAT_CARRY_A_SESSION_ON) {
+for (const { agent, conversations } of OTHER_AGENTS) {
   const { name } = AGENTS[agent];
 
   test(`a session with ${name} is carried on after a reload, in the same session`, async ({ page }) => {

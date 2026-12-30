@@ -215,7 +215,7 @@ Pratikte bu ne demek:
 <details>
 <summary>AI aboneliği için ayrıca ödeme yapmam gerekiyor mu?</summary>
 
-Evet. CloudCLI AI'yi değil, ortamı sağlar. Kendi Claude, Cursor, Codex veya Antigravity aboneliğini getirirsin. CloudCLI Cloud, barındırılan ortam için aylık 7 €'dan başlar — bunun üzerine eklenir.
+Planına bağlı. Kendi Claude, Cursor, Codex veya Antigravity hesabını kullanırsın. Örneğin [Antigravity’nin ücretsiz bireysel planı](https://antigravity.google/pricing/) belirli bir kota dahilinde CLI erişimi sunar. CloudCLI Cloud barındırma hizmeti ayrı ücretlendirilir ve aylık 7 €’dan başlar.
 
 </details>
 

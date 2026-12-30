@@ -20,8 +20,10 @@ function userTurnFingerprint(message: NormalizedMessage): UserTurnFingerprint | 
   const fileCount = Array.isArray(message.files) ? message.files.length : 0;
   if (!text && imageCount === 0 && fileCount === 0) return null;
 
-  // A command the CLI ran itself (Claude's `/model haiku`) is a turn of its own, not a rewritten prompt.
-  const commandArgs = message.isLocalCommand ? undefined : message.commandArgs?.trim();
+  // Only Antigravity rewrites an ordinary prompt as the arguments of /plan.
+  const commandArgs = message.provider === 'antigravity' && message.commandName === '/plan' && !message.isLocalCommand
+    ? message.commandArgs?.trim()
+    : undefined;
   return { text, commandArgs, imageCount, fileCount };
 }
 

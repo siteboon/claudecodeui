@@ -216,7 +216,7 @@ CloudCLI UI и CloudCLI Cloud расширяют Claude Code, а не работ
 <details>
 <summary>Нужно ли отдельно платить за AI-подписку?</summary>
 
-Да. CloudCLI предоставляет среду, а не сам AI. Вы приносите свою подписку Claude, Cursor, Codex или Antigravity. CloudCLI Cloud начинается от €7/месяц за хостируемую среду поверх этого.
+Это зависит от тарифа. Вы используете свою учётную запись Claude, Cursor, Codex или Antigravity. Например, [бесплатный тариф Antigravity для частных лиц](https://antigravity.google/pricing/) включает доступ к CLI с лимитом использования. Хостинг CloudCLI Cloud оплачивается отдельно и стоит от 7 € в месяц.
 
 </details>
 

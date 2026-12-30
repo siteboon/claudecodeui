@@ -241,7 +241,7 @@ Here's what that means in practice:
 <details>
 <summary>Do I need to pay for an AI subscription separately?</summary>
 
-Yes. CloudCLI provides the environment, not the AI. You bring your own Claude, Cursor, Codex, or Antigravity subscription. CloudCLI Cloud starts at €7/month for the hosted environment on top of that.
+It depends on your plan. You use your own Claude, Cursor, Codex, or Antigravity account. For example, [Antigravity's free individual plan](https://antigravity.google/pricing/) includes CLI access with a usage quota. CloudCLI Cloud hosting is billed separately and starts at €7/month.
 
 </details>
 

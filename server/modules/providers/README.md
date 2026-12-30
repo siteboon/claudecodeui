@@ -55,7 +55,7 @@ Antigravity has no SDK, so its adapter depends on what the `agy` CLI offers:
   [headless stream](https://antigravity.google/docs/cli/headless/) instead,
   which cannot ask. Bypass mode and the Agent API run it with
   `--dangerously-skip-permissions`, so nothing there waits for an approval.
-  In any other mode it denies whatever would need one.
+  In protected headless runs, the CLI denies actions that require approval.
 - Auto is the exception: the CLI offers it only to personal accounts, where its
   own sandbox works. Elsewhere the chat stays on `agy acp`, asks for approvals
   and says so once.

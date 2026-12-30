@@ -103,13 +103,14 @@ test('a replacement echo survives a kept turn that repeats its text', () => {
 test('replaces a prompt the provider stored as a command of its own', () => {
   // Antigravity keeps a prompt sent in plan mode as `/plan <prompt>`.
   const persisted = createUserMessage('agy_plan', '2026-07-28T20:30:22.000Z', {
+    provider: 'antigravity',
     content: '/plan Add a login page',
     commandName: '/plan',
     commandArgs: 'Add a login page',
   });
   const sentAt = '2026-07-28T20:30:21.000Z';
 
-  const sentInPlanMode = createUserMessage('local_mode', sentAt, { content: 'Add a login page' });
+  const sentInPlanMode = createUserMessage('local_mode', sentAt, { provider: 'antigravity', content: 'Add a login page' });
   assert.deepEqual(removeOptimisticUserEchoes([persisted], [sentInPlanMode]), []);
 
   const typedByHand = createUserMessage('local_typed', sentAt, { content: '/plan Add a login page' });
@@ -130,4 +131,14 @@ test('keeps a prompt that only repeats the argument of a command the CLI ran its
   const prompt = createUserMessage('local_prompt', '2026-07-28T20:30:21.000Z', { content: 'haiku' });
 
   assert.deepEqual(removeOptimisticUserEchoes([ranByTheCli], [prompt]), [prompt]);
+});
+
+test('a new prompt survives a recent command with the same arguments outside Antigravity plan mode', () => {
+  for (const provider of ['claude', 'antigravity'] as const) {
+    const command = createUserMessage('saved', '2026-07-28T20:30:20.000Z', {
+      provider, content: '/model haiku', commandName: '/model', commandArgs: 'haiku',
+    });
+    const prompt = createUserMessage('local_2', '2026-07-28T20:30:22.000Z', { provider, content: 'haiku' });
+    assert.deepEqual(removeOptimisticUserEchoes([command], [prompt]), [prompt]);
+  }
 });

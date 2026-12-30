@@ -211,7 +211,7 @@ CloudCLI UI 与 CloudCLI Cloud 是对 Claude Code 的扩展，而非旁观 — M
 <details>
 <summary>需要额外购买 AI 订阅吗？</summary>
 
-需要。CloudCLI 只提供环境。你仍需自行获取 Claude、Cursor、Codex 或 Antigravity 订阅。CloudCLI Cloud 从 €7/月起提供托管环境。
+取决于你选择的方案。你需要使用自己的 Claude、Cursor、Codex 或 Antigravity 账号。例如，[Antigravity 的免费个人方案](https://antigravity.google/pricing/)允许你在配额内使用 CLI。CloudCLI Cloud 托管服务单独收费，每月 €7 起。
 
 </details>
 

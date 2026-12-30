@@ -141,3 +141,38 @@ describe('a reply followed by a tool call', () => {
     assert.deepEqual(store.shownIds(), ['server-1', 'server-2', 'tool-1', 'server-3']);
   });
 });
+
+it('uses each saved reply only once even across repeated partial history refreshes', async () => {
+  const store = await renderStore();
+  store.receive(prompt('local_1', 0, 'List it'), reply('live-1', 2, ANSWER), toolCall(3), reply('live-2', 5, ANSWER));
+  const partial = [prompt('saved', 0, 'List it'), reply('saved-1', 1, ANSWER), toolCall(3)];
+  serve(partial);
+  for (let i = 0; i < 2; i++) {
+    await store.refresh();
+    assert.deepEqual(store.shownIds(), ['saved', 'saved-1', 'tool-1', 'live-2']);
+  }
+  serve([...partial, reply('saved-2', 4, ANSWER)]);
+  await store.refresh();
+  assert.deepEqual(store.shownIds(), ['saved', 'saved-1', 'tool-1', 'saved-2']);
+});
+
+it('keeps Cursor replies in transcript order when the saved timestamps come from a later read', async () => {
+  const store = await renderStore();
+  const cursor = (message: NormalizedMessage): NormalizedMessage => ({ ...message, provider: 'cursor' });
+  const first = [cursor(prompt('p1', 20, 'Start')), cursor(reply('r1', 21, 'Stopped early'))];
+  serve(first);
+  await store.refresh();
+  store.receive(cursor(prompt('local_2', 22, 'Continue')), cursor(reply('live-2', 23, ANSWER)));
+
+  // Cursor dates every row at read time, even the ones already on screen.
+  const partial = [...first, cursor(prompt('p2', 24, 'Continue'))].map((message, index) => ({
+    ...message, timestamp: row('read', 30 + index, {}).timestamp, sequence: index + 1,
+  }));
+  serve(partial);
+  await store.refresh();
+  assert.deepEqual(store.shownIds(), ['p1', 'r1', 'p2', 'live-2']);
+
+  serve([...partial, cursor(reply('r2', 33, ANSWER))]);
+  await store.refresh();
+  assert.deepEqual(store.shownIds(), ['p1', 'r1', 'p2', 'r2']);
+});
