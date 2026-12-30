@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ChatInterface } from '@/modules/chat';
@@ -24,7 +24,7 @@ import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
 import { useFileOpenResolver } from '@/modules/project-workspace/hooks/useFileOpenResolver';
 import { useFinishedRunCount } from '@/modules/project-workspace/hooks/useFinishedRunCount';
 import { useSidePanelResize } from '@/modules/project-workspace/hooks/useSidePanelResize';
-import { EditorSidebar, useEditorSidebar } from '@/modules/code-editor';
+import { EditorPane, useOpenFiles } from '@/modules/code-editor';
 import WorkspaceHeader from '@/modules/project-workspace/WorkspaceHeader';
 import WorkspaceSessionNav from '@/modules/project-workspace/WorkspaceSessionNav';
 import WorkspaceSidePanel from '@/modules/project-workspace/WorkspaceSidePanel';
@@ -73,7 +73,7 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
 /**
  * Rendered by ProjectMainRegion as the selected project's workspace: the header, the main view
  * (the session as its chat, or as its provider's CLI in a shell) and, beside it, the side panel
- * that Files, Source Control, the Browser, Tasks, plugins and an open file show in.
+ * that Files, Source Control, the Browser, Tasks, plugins and the open files show in.
  */
 function WorkspaceMain({
   selectedProject,
@@ -102,11 +102,13 @@ function WorkspaceMain({
     mainView,
     tool,
     panelFront,
+    filesStowed,
     panelWidth,
     panelExpanded,
     showView,
     toggleTool,
     closeTool,
+    closePanel,
     setPanelFront,
     setPanelWidth,
     setPanelExpanded,
@@ -129,9 +131,6 @@ function WorkspaceMain({
   // The width of that row, which decides whether the panel fits beside the main view and how
   // wide it may be dragged. Null until it is measured.
   const [rowWidth, setRowWidth] = useState<number | null>(null);
-  // Whether the editor left the panel for its floating window (its own pop-out button), which
-  // gives the panel's place back to the tool.
-  const [isEditorPoppedOut, setIsEditorPoppedOut] = useState(false);
   // The whole workspace, to find the header's control that takes the keyboard when the panel closes.
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   // Which header control gets the keyboard once the panel has closed: the closed tool's button,
@@ -142,19 +141,22 @@ function WorkspaceMain({
   const shouldShowBrowserTab = browserUseEnabled === true;
 
   const {
-    editingFile,
-    editorWidth,
-    hasManualWidth,
-    resizeHandleRef,
-    handleFileOpen,
-    handleCloseEditor,
-    handleRequestCloseEditor,
-    handleResizeStart: handleEditorResizeStart,
-    handleUnsavedChangesChange,
-  } = useEditorSidebar({
-    selectedProject,
-    isMobile,
-  });
+    openFiles,
+    projectFiles,
+    frontKey,
+    poppedOutKey,
+    unsavedKeys,
+    openFile: openEditorFile,
+    closeFile,
+    requestCloseFile,
+    closeProjectFiles,
+    selectFile,
+    popOutFile,
+    setFileUnsaved,
+  } = useOpenFiles({ selectedProject });
+  const projectId = selectedProject?.projectId ?? null;
+  // The project that was in view at the last render that looked, to tell when it changes.
+  const lastProjectIdRef = useRef(projectId);
 
   // Measured before the browser paints, so a narrow window never shows the side-by-side layout
   // for a frame first.
@@ -178,14 +180,35 @@ function WorkspaceMain({
   const hasNoRoomBeside = isMobile || isTooNarrow;
   // Until the row is measured it is not known whether a saved tool covers the main view. The
   // terminal waits for that: mounted for the one render before, it would open a connection to
-  // the shell only to drop it.
-  const isLayoutKnown = isMobile || rowWidth !== null;
-  // A file opens as a tab of the panel where the panel fits beside the main view. Elsewhere,
-  // and when popped out, the editor floats over the page as it always did.
-  const isFileDocked = editingFile !== null && !hasNoRoomBeside && !isEditorPoppedOut;
-  const isPanelOpen = tool !== null || isFileDocked;
+  // the shell only to drop it. A width of zero is the row out of sight, while no project is
+  // selected, and says as little.
+  const isLayoutKnown = isMobile || (rowWidth !== null && rowWidth > 0);
+  // Files are tabs of the panel where the panel fits beside the main view. Elsewhere, and when
+  // popped out, a file floats over the page as it always did. Only the files of the project in
+  // view are shown; the others wait, mounted, for their project.
+  const poppedOutFile = projectFiles.find((openFile) => openFile.key === poppedOutKey) ?? null;
+  const dockedFiles = useMemo(
+    () => (hasNoRoomBeside ? [] : projectFiles.filter((openFile) => openFile.key !== poppedOutKey)),
+    [hasNoRoomBeside, poppedOutKey, projectFiles],
+  );
+  const hasFileTabs = dockedFiles.length > 0 && !filesStowed;
+  const isPanelOpen = tool !== null || hasFileTabs;
   const isPanelCovering = isPanelOpen && (hasNoRoomBeside || panelExpanded);
-  const frontInPanel = isFileDocked && (panelFront === 'file' || tool === null) ? 'file' : 'tool';
+  const frontInPanel = hasFileTabs && (panelFront === 'file' || tool === null) ? 'file' : 'tool';
+  // The file tab in front of the others. The one last brought to the front may have popped out:
+  // the tab beside it then takes its place, the same one that does when that file closes.
+  let frontDockedKey: string | null = null;
+  if (dockedFiles.some((openFile) => openFile.key === frontKey)) {
+    frontDockedKey = frontKey;
+  } else if (dockedFiles.length > 0) {
+    const frontIndex = projectFiles.findIndex((openFile) => openFile.key === frontKey);
+    const neighbour = projectFiles[frontIndex + 1] ?? projectFiles[frontIndex - 1];
+    frontDockedKey = dockedFiles.find((openFile) => openFile.key === neighbour?.key)?.key ?? dockedFiles.at(-1)?.key ?? null;
+  }
+  // At most one file floats: the popped-out one, or, without room to dock, the file in front.
+  let floatingKey: string | null = null;
+  if (poppedOutFile) floatingKey = poppedOutFile.key;
+  else if (hasNoRoomBeside && !filesStowed && panelFront === 'file') floatingKey = frontKey;
   const isToolInView = tool !== null && frontInPanel === 'tool';
   // What the header marks as on screen: the tool while its panel is over the main view.
   const frontView: AppTab = isPanelCovering && tool !== null ? tool : mainView;
@@ -259,12 +282,12 @@ function WorkspaceMain({
     diffInfo: CodeEditorDiffInfo | null = null,
     line: number | null = null,
   ): boolean => {
-    const wasOpened = handleFileOpen(filePath, diffInfo, line);
+    const wasOpened = openEditorFile(filePath, diffInfo, line);
     if (wasOpened) {
       setPanelFront('file');
     }
     return wasOpened;
-  }, [handleFileOpen, setPanelFront]);
+  }, [openEditorFile, setPanelFront]);
 
   // Resolves bare/partial file references (e.g. links inside chat messages) to
   // real project files before opening them in the in-app editor.
@@ -276,11 +299,11 @@ function WorkspaceMain({
 
   // Opens the file with the Files tool behind it, so the tree is one tab away.
   const openFile = useCallback((filePath: string) => {
-    if (handleFileOpen(filePath)) {
+    if (openEditorFile(filePath)) {
       showView('files');
       setPanelFront('file');
     }
-  }, [handleFileOpen, setPanelFront, showView]);
+  }, [openEditorFile, setPanelFront, showView]);
 
   // Opens the file in the panel and leaves the open tool, if any, as it is.
   const openFileInEditor = useCallback((filePath: string, line?: number | null) => {
@@ -297,8 +320,8 @@ function WorkspaceMain({
   // rewriting the whole palette registry on every render.
   usePaletteOpsRegister({ openFile, openFileInEditor, openDirectory });
 
-  // The header's icon of the open tool closes it, except while a file is in front of it: then
-  // the icon brings the tool back to the front, which is what a click on it asks for there.
+  // The header's icon of the open tool closes the panel, except while a file is in front of the
+  // tool: then the icon brings the tool back to the front, which is what a click on it asks for.
   const handleToggleTool = useCallback((nextTool: WorkspaceTool) => {
     if (tool === nextTool && frontInPanel === 'file') {
       setPanelFront('tool');
@@ -307,25 +330,84 @@ function WorkspaceMain({
     toggleTool(nextTool);
   }, [frontInPanel, setPanelFront, toggleTool, tool]);
 
-  // The editor closed itself (its own X or Escape, which ask about unsaved text first).
-  const handleEditorClosed = useCallback(() => {
-    handleCloseEditor();
+  const handleSelectToolTab = useCallback(() => {
     setPanelFront('tool');
-  }, [handleCloseEditor, setPanelFront]);
+  }, [setPanelFront]);
 
-  // The panel's own close button closes what is in it: the tool and the docked file. A file
-  // with unsaved text asks first, and the panel stays when the user keeps the file.
-  const handleClosePanel = useCallback(() => {
-    if (isFileDocked && !handleRequestCloseEditor()) {
+  const handleSelectFileTab = useCallback((fileKey: string) => {
+    selectFile(fileKey);
+    setPanelFront('file');
+  }, [selectFile, setPanelFront]);
+
+  // Without room to dock there are no tabs, and one file at most floats over the page. Called
+  // when the file on screen is gone, or another project came into view. A file with unsaved
+  // text floats next, because behind the tool nothing would lead to it. Saved ones do not jump
+  // over the page by themselves: they go behind the tool until one is asked for.
+  const settleFilesWhereTheyFloat = useCallback((closedKey: string | null) => {
+    if (!hasNoRoomBeside) {
       return;
     }
+    const unsavedFile = projectFiles.find((openFile) => openFile.key !== closedKey && unsavedKeys.has(openFile.key));
+    if (unsavedFile) {
+      selectFile(unsavedFile.key);
+      setPanelFront('file');
+    } else {
+      setPanelFront('tool');
+    }
+  }, [hasNoRoomBeside, projectFiles, selectFile, setPanelFront, unsavedKeys]);
+
+  // The last tab of a panel with no tool takes the panel with it. When the keyboard was in the
+  // panel it then goes to the main view's tab, as it does when the panel is closed by its button.
+  const handBackKeyboardIfPanelCloses = useCallback((closingKey: string) => {
+    const closesPanel = tool === null && dockedFiles.length === 1 && dockedFiles[0].key === closingKey;
+    const focused = document.activeElement;
+    if (closesPanel && focused instanceof HTMLElement && focused.closest('[data-workspace-side-panel]') !== null) {
+      focusAfterCloseRef.current = 'main';
+    }
+  }, [dockedFiles, tool]);
+
+  // The close button of a file's tab. Unsaved text asks first.
+  const handleCloseFileTab = useCallback((fileKey: string) => {
+    if (!requestCloseFile(fileKey)) {
+      return;
+    }
+    handBackKeyboardIfPanelCloses(fileKey);
+    settleFilesWhereTheyFloat(fileKey);
+  }, [handBackKeyboardIfPanelCloses, requestCloseFile, settleFilesWhereTheyFloat]);
+
+  // The editor closed itself (its own X or Escape, which ask about unsaved text first).
+  const handleEditorClosed = useCallback((fileKey: string) => {
+    handBackKeyboardIfPanelCloses(fileKey);
+    closeFile(fileKey);
+    settleFilesWhereTheyFloat(fileKey);
+  }, [closeFile, handBackKeyboardIfPanelCloses, settleFilesWhereTheyFloat]);
+
+  // Another project came into view.
+  useEffect(() => {
+    const previousProjectId = lastProjectIdRef.current;
+    if (previousProjectId === projectId) {
+      return;
+    }
+    lastProjectIdRef.current = projectId;
+    if (projectId === null) {
+      // No project is selected after the one in view was deleted. Its saved files go with it.
+      if (previousProjectId !== null) {
+        closeProjectFiles(previousProjectId);
+      }
+      return;
+    }
+    settleFilesWhereTheyFloat(null);
+  }, [closeProjectFiles, projectId, settleFilesWhereTheyFloat]);
+
+  // The panel's own close button. The open files are not closed with it: they are tabs again
+  // the next time a tool or a file is opened, so nothing unsaved is at stake here.
+  const handleClosePanel = useCallback(() => {
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && focused.closest('[data-workspace-side-panel]') !== null) {
       focusAfterCloseRef.current = tool ?? 'main';
     }
-    setPanelFront('tool');
-    closeTool();
-  }, [closeTool, handleRequestCloseEditor, isFileDocked, setPanelFront, tool]);
+    closePanel();
+  }, [closePanel, tool]);
 
   const handleTogglePanelExpand = useCallback(() => {
     setPanelExpanded(!panelExpanded);
@@ -335,12 +417,9 @@ function WorkspaceMain({
     setPanelWidth(clamp(shownPanelWidth + pixels, MIN_PANEL_WIDTH, maxPanelWidth));
   }, [maxPanelWidth, setPanelWidth, shownPanelWidth]);
 
+  // Only before the first list of projects has arrived, so before any file can be open.
   if (isLoading) {
     return <WorkspaceStateView mode="loading" isMobile={isMobile} onMenuClick={onMenuClick} />;
-  }
-
-  if (!selectedProject) {
-    return <WorkspaceStateView mode="empty" isMobile={isMobile} onMenuClick={onMenuClick} />;
   }
 
   let toolLabel: string | null = null;
@@ -353,63 +432,144 @@ function WorkspaceMain({
 
   const isChatInView = mainView === 'chat' && !isPanelCovering;
 
+  // Two open files of the same name are told apart by their folder.
+  const panelFiles = dockedFiles.map((openFile) => {
+    const { name, path } = openFile.file;
+    const sharesName = dockedFiles.some((other) => other.file.name === name && other.file.path !== path);
+    const folder = path.replace(/\\/g, '/').split('/').at(-2);
+    return {
+      key: openFile.key,
+      label: sharesName && folder ? `${folder}/${name}` : name,
+      path,
+      isDiff: openFile.isDiff,
+      isUnsaved: unsavedKeys.has(openFile.key),
+    };
+  });
+
+  // Every open file keeps its editor mounted, the files of other projects too, so that what
+  // was typed into them is still there when their tab, or their project, comes back.
+  const editors = openFiles.map((openFile) => {
+    const isFloating = openFile.key === floatingKey;
+    const isFront = !isFloating
+      && selectedProject !== null
+      && isPanelOpen
+      && frontInPanel === 'file'
+      && openFile.key === frontDockedKey;
+    let placement: 'front' | 'floating' | 'hidden' = 'hidden';
+    if (isFloating) placement = 'floating';
+    else if (isFront) placement = 'front';
+    return {
+      key: openFile.key,
+      placement,
+      content: (
+        <EditorPane
+          openFile={openFile}
+          isFloating={isFloating}
+          // A floating file is a window over the page: while one is up, the keys are its own,
+          // and not also those of the tab that shows behind it.
+          isInView={isFront && floatingKey === null}
+          isExpanded={panelExpanded}
+          onClose={handleEditorClosed}
+          onPopOut={popOutFile}
+          onToggleExpand={handleTogglePanelExpand}
+          onUnsavedChangesChange={setFileUnsaved}
+        />
+      ),
+    };
+  });
+
+  // Without a project there is nothing to show but the empty state. Only the side panel's
+  // editors stay, out of sight: see the row below.
+  const header = selectedProject !== null && (
+    <WorkspaceHeader
+      activeTab={frontView}
+      setActiveTab={showView}
+      openTool={tool}
+      onToggleTool={handleToggleTool}
+      isMainViewCovered={isPanelCovering}
+      selectedProject={selectedProject}
+      selectedSession={selectedSession}
+      shouldShowTasksTab={shouldShowTasksTab}
+      shouldShowBrowserTab={shouldShowBrowserTab}
+      isMobile={isMobile}
+      onMenuClick={onMenuClick}
+      onRenameSession={onRenameSession}
+      sessionNav={<WorkspaceSessionNav isMobile={isMobile} />}
+    />
+  );
+
+  const mainArea = selectedProject !== null && (
+    <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', isPanelCovering && 'hidden')}>
+      <div className={`h-full ${mainView === 'chat' ? 'block' : 'hidden'}`}>
+        <WorkspaceErrorBoundary showDetails>
+          <ChatInterface
+            isActive={isChatInView}
+            selectedProject={selectedProject}
+            selectedSession={selectedSession}
+            routeSessionId={routeSessionId}
+            ws={ws}
+            sendMessage={sendMessage}
+            onFileOpen={openFileInPanel}
+            onNavigateToSession={onNavigateToSession}
+            onStartNewSession={onNewSession}
+            onSessionEstablished={onSessionEstablished}
+            onShowSettings={onShowSettings}
+            showRawParameters={showRawParameters}
+            showThinking={showThinking}
+            sendByCtrlEnter={sendByCtrlEnter}
+            externalMessageUpdate={externalMessageUpdate}
+            newSessionTrigger={newSessionTrigger}
+            onShowAllTasks={tasksEnabled ? showAllTasks : null}
+          />
+        </WorkspaceErrorBoundary>
+      </div>
+
+      {/* The terminal lives only while it is on screen, as it did as a tab of its own: a
+          hidden one cannot size itself, and the session it shows runs on the server. */}
+      {mainView === 'shell' && !isPanelCovering && isLayoutKnown && (
+        <div className="h-full w-full overflow-hidden">
+          <StandaloneShell
+            project={selectedProject}
+            session={selectedSession}
+            showHeader={false}
+            isActive
+          />
+        </div>
+      )}
+    </div>
+  );
+
+  const toolViews = selectedProject !== null && (
+    <WorkspaceToolViews
+      tool={tool}
+      isToolInView={isToolInView}
+      selectedProject={selectedProject}
+      selectedSession={selectedSession}
+      isMobile={isMobile}
+      shouldShowTasksTab={shouldShowTasksTab}
+      shouldShowBrowserTab={shouldShowBrowserTab}
+      revealDirectory={revealDirectory}
+      filesChangedSignal={filesChangedSignal}
+      onFileOpen={openFileInPanel}
+      onProjectSelect={onProjectSelect}
+      onProjectsRefresh={onProjectsRefresh}
+      onShowSettings={onShowSettings}
+    />
+  );
+
   return (
     <div ref={workspaceRef} className="flex h-full flex-col">
-      <WorkspaceHeader
-        activeTab={frontView}
-        setActiveTab={showView}
-        openTool={tool}
-        onToggleTool={handleToggleTool}
-        isMainViewCovered={isPanelCovering}
-        selectedProject={selectedProject}
-        selectedSession={selectedSession}
-        shouldShowTasksTab={shouldShowTasksTab}
-        shouldShowBrowserTab={shouldShowBrowserTab}
-        isMobile={isMobile}
-        onMenuClick={onMenuClick}
-        onRenameSession={onRenameSession}
-        sessionNav={<WorkspaceSessionNav isMobile={isMobile} />}
-      />
-
-      <div ref={setRow} className="flex min-h-0 flex-1 overflow-hidden">
-        <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', isPanelCovering && 'hidden')}>
-          <div className={`h-full ${mainView === 'chat' ? 'block' : 'hidden'}`}>
-            <WorkspaceErrorBoundary showDetails>
-              <ChatInterface
-                isActive={isChatInView}
-                selectedProject={selectedProject}
-                selectedSession={selectedSession}
-                routeSessionId={routeSessionId}
-                ws={ws}
-                sendMessage={sendMessage}
-                onFileOpen={openFileInPanel}
-                onNavigateToSession={onNavigateToSession}
-                onStartNewSession={onNewSession}
-                onSessionEstablished={onSessionEstablished}
-                onShowSettings={onShowSettings}
-                showRawParameters={showRawParameters}
-                showThinking={showThinking}
-                sendByCtrlEnter={sendByCtrlEnter}
-                externalMessageUpdate={externalMessageUpdate}
-                newSessionTrigger={newSessionTrigger}
-                onShowAllTasks={tasksEnabled ? showAllTasks : null}
-              />
-            </WorkspaceErrorBoundary>
-          </div>
-
-          {/* The terminal lives only while it is on screen, as it did as a tab of its own: a
-              hidden one cannot size itself, and the session it shows runs on the server. */}
-          {mainView === 'shell' && !isPanelCovering && isLayoutKnown && (
-            <div className="h-full w-full overflow-hidden">
-              <StandaloneShell
-                project={selectedProject}
-                session={selectedSession}
-                showHeader={false}
-                isActive
-              />
-            </div>
-          )}
+      {selectedProject === null && (
+        <div className="min-h-0 flex-1">
+          <WorkspaceStateView mode="empty" isMobile={isMobile} onMenuClick={onMenuClick} />
         </div>
+      )}
+      {header}
+
+      {/* The row stays in the page, out of sight, while no project is selected: the editors in
+          its panel hold the unsaved text of the other projects' files. */}
+      <div ref={setRow} className={selectedProject === null ? 'hidden' : 'flex min-h-0 flex-1 overflow-hidden'}>
+        {mainArea}
 
         <WorkspaceSidePanel
           isOpen={isPanelOpen}
@@ -420,52 +580,18 @@ function WorkspaceMain({
           minWidth={MIN_PANEL_WIDTH}
           maxWidth={maxPanelWidth}
           toolLabel={toolLabel}
-          file={isFileDocked && editingFile ? { name: editingFile.name, path: editingFile.path } : null}
+          files={panelFiles}
           front={frontInPanel}
-          isFileFloating={editingFile !== null && !isFileDocked}
-          onFrontChange={setPanelFront}
+          frontFileKey={frontDockedKey}
+          editors={editors}
+          onSelectTool={handleSelectToolTab}
+          onSelectFile={handleSelectFileTab}
+          onCloseFile={handleCloseFileTab}
           onToggleExpand={handleTogglePanelExpand}
           onClose={handleClosePanel}
           onResizeStart={handleResizeStart}
           onResizeBy={handleResizePanelBy}
-          toolContent={(
-            <WorkspaceToolViews
-              tool={tool}
-              isToolInView={isToolInView}
-              selectedProject={selectedProject}
-              selectedSession={selectedSession}
-              isMobile={isMobile}
-              shouldShowTasksTab={shouldShowTasksTab}
-              shouldShowBrowserTab={shouldShowBrowserTab}
-              revealDirectory={revealDirectory}
-              filesChangedSignal={filesChangedSignal}
-              onFileOpen={openFileInPanel}
-              onProjectSelect={onProjectSelect}
-              onProjectsRefresh={onProjectsRefresh}
-              onShowSettings={onShowSettings}
-            />
-          )}
-          fileContent={(
-            <EditorSidebar
-              editingFile={editingFile}
-              // No room to dock means the floating editor, which is what `isMobile` asks for.
-              isMobile={hasNoRoomBeside}
-              editorExpanded={panelExpanded}
-              // The panel owns the width and the handle; these four are the editor's own,
-              // which it only uses when it is docked by itself.
-              editorWidth={editorWidth}
-              hasManualWidth={hasManualWidth}
-              resizeHandleRef={resizeHandleRef}
-              onResizeStart={handleEditorResizeStart}
-              onCloseEditor={handleEditorClosed}
-              onToggleEditorExpand={handleTogglePanelExpand}
-              onUnsavedChangesChange={handleUnsavedChangesChange}
-              projectPath={selectedProject.path}
-              embedded
-              isInView={isPanelOpen && frontInPanel === 'file'}
-              onPoppedOutChange={setIsEditorPoppedOut}
-            />
-          )}
+          toolContent={toolViews}
         />
       </div>
     </div>

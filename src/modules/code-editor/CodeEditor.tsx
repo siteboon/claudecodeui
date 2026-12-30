@@ -36,7 +36,7 @@ type CodeEditorProps = {
   shortcutsEnabled?: boolean;
 };
 
-/** Rendered by the code-editor module's own EditorSidebar, and re-exported on the module barrel, as the full CodeMirror editor for one open file. */
+/** Rendered by the code-editor module's own EditorPane as the full CodeMirror editor for one open file. */
 export default function CodeEditor({
   file,
   onClose,
@@ -114,7 +114,7 @@ export default function CodeEditor({
     return () => window.removeEventListener('beforeunload', warnBeforeUnload);
   }, [hasUnsavedChanges]);
 
-  // Keyed on the file object rather than on the line number: `useEditorSidebar`
+  // Keyed on the file object rather than on the line number: `useOpenFiles`
   // builds a new one per open, so clicking the same `path:line` reference again
   // jumps again, while editing the open file never re-triggers the jump.
   const gotoTarget = useMemo<CodeEditorGotoTarget | null>(

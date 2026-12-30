@@ -1,28 +1,32 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import '@/modules/i18n';
-import type { CodeEditorFile, Plugin, Project, ProjectSession } from '@/shared/types';
+import type { CodeEditorDiffInfo, OpenEditorFile, Plugin, Project, ProjectSession } from '@/shared/types';
+import type * as CodeEditorModule from '@/modules/code-editor';
 
 /**
  * The workspace under the header. The main area is the open session, as its
  * chat or as its provider's CLI in a shell: one or the other. Files, Source
  * Control, the Browser, Tasks and plugins open in a panel beside it, one at a
- * time, and an open file is a tab of that same panel. Where there is no room
- * for both (a phone, a narrow window) an open tool takes the whole width and
- * the file floats over the page.
+ * time, and every open file is a tab of that same panel, with an editor of
+ * its own. Where there is no room for both (a phone, a narrow window) an open
+ * tool takes the whole width and the file in front floats over the page.
  *
  * Every other module is a stand-in here: what is under test is which of them
  * is on screen, which stays mounted out of sight, and what they are told.
  */
 
-type FileOpen = (filePath: string) => void;
+type FileOpen = (filePath: string, diffInfo?: CodeEditorDiffInfo | null) => void;
 
 vi.mock('@/modules/chat', () => ({
   ChatInterface: ({ isActive, onFileOpen }: { isActive: boolean; onFileOpen: FileOpen }) => (
     <div data-testid="chat" data-active={String(isActive)}>
       <button type="button" onClick={() => onFileOpen('/repo/src/app.ts')}>app.ts in the chat</button>
+      <button type="button" onClick={() => onFileOpen('/repo/src/app.ts', { old_string: 'a', new_string: 'b' })}>
+        the edit of app.ts in the chat
+      </button>
     </div>
   ),
 }));
@@ -44,6 +48,8 @@ vi.mock('@/modules/file-tree', () => ({
       {/* Uncontrolled: what was typed is only still there if the tree was never unmounted. */}
       <input aria-label="Search files" />
       <button type="button" onClick={() => onFileOpen('/repo/README.md')}>README.md in the tree</button>
+      <button type="button" onClick={() => onFileOpen('/repo/docs/README.md')}>docs/README.md in the tree</button>
+      <button type="button" onClick={() => onFileOpen('/repo/package.json')}>package.json in the tree</button>
     </div>
   ),
 }));
@@ -91,64 +97,43 @@ vi.mock('@/modules/command-palette', () => ({
   usePaletteOpsRegister: (ops: PaletteOps) => { paletteOps = ops; },
 }));
 
-// Whether the open file has text that was not saved, which closing it asks about.
-let fileHasUnsavedText = false;
-vi.mock('@/modules/code-editor', () => {
-  type EditorProps = {
-    editingFile: CodeEditorFile | null;
-    isMobile: boolean;
-    embedded: boolean;
-    editorExpanded: boolean;
+// The real list of open files, with a stand-in for the editor of each.
+vi.mock('@/modules/code-editor', async () => {
+  const { useOpenFiles } = await vi.importActual<typeof CodeEditorModule>('@/modules/code-editor');
+
+  type EditorPaneProps = {
+    openFile: OpenEditorFile;
+    isFloating: boolean;
     isInView: boolean;
-    onCloseEditor: () => void;
-    onPoppedOutChange: (poppedOut: boolean) => void;
+    isExpanded: boolean;
+    onClose: (key: string) => void;
+    onPopOut: (key: string) => void;
+    onUnsavedChangesChange: (key: string, hasUnsavedChanges: boolean) => void;
   };
 
-  function EditorSidebar({ editingFile, isMobile, embedded, editorExpanded, isInView, onCloseEditor, onPoppedOutChange }: EditorProps) {
-    if (!editingFile) return null;
+  function EditorPane({ openFile, isFloating, isInView, isExpanded, onClose, onPopOut, onUnsavedChangesChange }: EditorPaneProps) {
+    const name = `${openFile.file.name}${openFile.isDiff ? ' (diff)' : ''}`;
     return (
       <div
         data-testid="editor"
-        data-file={editingFile.name}
-        data-floating={String(isMobile)}
-        data-embedded={String(embedded)}
-        data-expanded={String(editorExpanded)}
+        data-file={name}
+        data-path={openFile.file.path}
+        data-project={openFile.file.projectId}
+        data-floating={String(isFloating)}
+        data-expanded={String(isExpanded)}
         data-in-view={String(isInView)}
       >
-        {/* Uncontrolled: the text is only still there if the editor was never unmounted. */}
-        <textarea aria-label="File text" />
-        <button type="button" onClick={onCloseEditor}>Close file</button>
-        <button type="button" onClick={() => onPoppedOutChange(true)}>Pop out</button>
+        {/* Uncontrolled: the text is only still there if the editor was never unmounted. Typing
+            makes the file unsaved, which the real editor reports the same way. */}
+        <textarea aria-label={`Text of ${name}`} onChange={() => onUnsavedChangesChange(openFile.key, true)} />
+        {/* The editor's own X, which has asked about unsaved text by the time it reports. */}
+        <button type="button" onClick={() => onClose(openFile.key)}>{`Close the editor of ${name}`}</button>
+        <button type="button" onClick={() => onPopOut(openFile.key)}>{`Pop out ${name}`}</button>
       </div>
     );
   }
 
-  function useEditorSidebar() {
-    const [editingFile, setEditingFile] = useState<CodeEditorFile | null>(null);
-    const handleFileOpen = useCallback((path: string) => {
-      setEditingFile({ name: path.split('/').pop() ?? path, path, projectId: 'project-1' });
-      return true;
-    }, []);
-    const handleCloseEditor = useCallback(() => setEditingFile(null), []);
-    const handleRequestCloseEditor = useCallback(() => {
-      if (fileHasUnsavedText && !window.confirm('Discard unsaved changes?')) return false;
-      setEditingFile(null);
-      return true;
-    }, []);
-    return {
-      editingFile,
-      editorWidth: 600,
-      hasManualWidth: false,
-      resizeHandleRef: { current: null },
-      handleFileOpen,
-      handleCloseEditor,
-      handleRequestCloseEditor,
-      handleResizeStart: () => undefined,
-      handleUnsavedChangesChange: () => undefined,
-    };
-  }
-
-  return { EditorSidebar, useEditorSidebar };
+  return { EditorPane, useOpenFiles };
 });
 
 vi.mock('@/shared/context/UiPreferencesContext', () => ({
@@ -176,7 +161,7 @@ const plugin = (name: string, displayName: string): Plugin => ({
 });
 
 /** The workspace with its layout held by the real hook, as the app holds it. */
-function Workspace({ isMobile = false, selectedProject = project('project-1') }: { isMobile?: boolean; selectedProject?: Project }) {
+function Workspace({ isMobile = false, selectedProject = project('project-1') }: { isMobile?: boolean; selectedProject?: Project | null }) {
   const views = useWorkspaceViews();
   return (
     <WorkspaceMain
@@ -220,10 +205,34 @@ const mainView = (name: string) => within(screen.getByRole('tablist', { name: 'W
 const tool = (name: string) => within(screen.getByRole('toolbar', { name: 'Side panel' })).getByRole('button', { name });
 const panel = () => screen.queryByRole('complementary', { name: 'Side panel' });
 const openPanel = () => screen.getByRole('complementary', { name: 'Side panel' });
-const panelTabs = () => within(openPanel()).getAllByRole('tab').map((tab) => tab.textContent);
+/** What a tab reads, without the words that mark a file as unsaved for a screen reader. */
+const tabText = (tab: HTMLElement) => (tab.textContent ?? '').replace(/Unsaved changes$/, '');
+const panelTabs = () => within(openPanel()).getAllByRole('tab').map(tabText);
 const panelTab = (name: string) => within(openPanel()).getByRole('tab', { name });
-const frontPanelTab = () => within(openPanel()).getByRole('tab', { selected: true }).textContent;
+const frontPanelTab = () => tabText(within(openPanel()).getByRole('tab', { selected: true }));
 const chat = () => screen.getByTestId('chat');
+/** The editor of an open file, on screen or not. A diff is named `app.ts (diff)`. */
+const editorOf = (name: string, projectId?: string) => {
+  const found = screen.getAllByTestId('editor').filter((editor) => (
+    editor.dataset.file === name && (projectId === undefined || editor.dataset.project === projectId)
+  ));
+  if (found.length !== 1) throw new Error(`${found.length} editors of ${name}`);
+  return found[0];
+};
+const openEditors = () => screen.queryAllByTestId('editor').map((editor) => editor.dataset.file);
+const textOf = (name: string) => screen.getByLabelText<HTMLTextAreaElement>(`Text of ${name}`);
+const typeIn = (name: string, text: string) => fireEvent.change(textOf(name), { target: { value: text } });
+const openFromTree = (name: string) => fireEvent.click(screen.getByRole('button', { name: `${name} in the tree` }));
+const openFromChat = () => fireEvent.click(screen.getByRole('button', { name: 'app.ts in the chat' }));
+/** The close button on a file's tab, found through the tab it sits beside. */
+const closeButtonOf = (tabName: string) => {
+  const button = panelTab(tabName).parentElement?.querySelector<HTMLElement>('button[aria-label="Close file"]');
+  if (!button) throw new Error(`no close button on the tab of ${tabName}`);
+  return button;
+};
+const closePanelButton = () => within(openPanel()).getByRole('button', { name: 'Close side panel' });
+/** What assistive technology calls the tab of a file that has unsaved text. */
+const unsaved = (name: string) => `${name} Unsaved changes`;
 
 beforeEach(() => {
   localStorage.clear();
@@ -235,7 +244,6 @@ beforeEach(() => {
   taskMasterInstalled = true;
   busySessionIds = new Set();
   shellMounts = 0;
-  fileHasUnsavedText = false;
   paletteOps = null;
   reportRowResize = () => undefined;
   vi.stubGlobal('ResizeObserver', class {
@@ -250,6 +258,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('the main area', () => {
@@ -525,48 +534,47 @@ describe('a file in the side panel', () => {
     render(<Workspace />);
     fireEvent.click(tool('Files'));
 
-    fireEvent.click(screen.getByRole('button', { name: 'README.md in the tree' }));
+    openFromTree('README.md');
 
     expect(panelTabs()).toEqual(['Files', 'README.md']);
     expect(frontPanelTab()).toBe('README.md');
-    expect(isOnScreen(screen.getByTestId('editor'))).toBe(true);
-    expect(screen.getByTestId('editor').dataset.embedded).toBe('true');
-    expect(screen.getByTestId('editor').dataset.floating).toBe('false');
+    expect(isOnScreen(editorOf('README.md'))).toBe(true);
+    expect(editorOf('README.md').dataset.floating).toBe('false');
     expect(isOnScreen(screen.getByTestId('files'))).toBe(false);
     expect(isOnScreen(chat())).toBe(true);
 
-    fireEvent.change(screen.getByLabelText('File text'), { target: { value: 'edited' } });
+    typeIn('README.md', 'edited');
     fireEvent.click(panelTab('Files'));
 
     expect(isOnScreen(screen.getByTestId('files'))).toBe(true);
-    expect(isOnScreen(screen.getByTestId('editor'))).toBe(false);
+    expect(isOnScreen(editorOf('README.md'))).toBe(false);
 
-    fireEvent.click(panelTab('README.md'));
+    fireEvent.click(panelTab(unsaved('README.md')));
 
     // The editor was hidden, not unmounted: the text typed into it is still there.
-    expect(screen.getByLabelText<HTMLTextAreaElement>('File text').value).toBe('edited');
+    expect(textOf('README.md').value).toBe('edited');
   });
 
   it('only takes Escape and the save key while it is the tab in front', () => {
     render(<Workspace />);
     fireEvent.click(tool('Files'));
-    fireEvent.click(screen.getByRole('button', { name: 'README.md in the tree' }));
-    expect(screen.getByTestId('editor').dataset.inView).toBe('true');
+    openFromTree('README.md');
+    expect(editorOf('README.md').dataset.inView).toBe('true');
 
     fireEvent.click(panelTab('Files'));
 
     // Behind the tree the editor is still mounted, and a key pressed in the tree is not for it.
-    expect(screen.getByTestId('editor').dataset.inView).toBe('false');
+    expect(editorOf('README.md').dataset.inView).toBe('false');
 
     fireEvent.click(panelTab('README.md'));
 
-    expect(screen.getByTestId('editor').dataset.inView).toBe('true');
+    expect(editorOf('README.md').dataset.inView).toBe('true');
   });
 
   it('moves between its tab and the tool\'s with the arrow keys', () => {
     render(<Workspace />);
     fireEvent.click(tool('Files'));
-    fireEvent.click(screen.getByRole('button', { name: 'README.md in the tree' }));
+    openFromTree('README.md');
 
     fireEvent.keyDown(panelTab('README.md'), { key: 'ArrowLeft' });
 
@@ -584,11 +592,10 @@ describe('a file in the side panel', () => {
 
   it('hands the keyboard to the main view\'s tab when the panel that only held it is closed', () => {
     render(<Workspace />);
-    fireEvent.click(screen.getByRole('button', { name: 'app.ts in the chat' }));
-    const closeButton = within(openPanel()).getByRole('button', { name: 'Close side panel' });
-    closeButton.focus();
+    openFromChat();
+    closePanelButton().focus();
 
-    fireEvent.click(closeButton);
+    fireEvent.click(closePanelButton());
 
     expect(document.activeElement).toBe(mainView('Chat'));
   });
@@ -596,21 +603,22 @@ describe('a file in the side panel', () => {
   it('opens from the chat in a panel of its own when no tool is open, and the panel goes when the file closes', () => {
     render(<Workspace />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'app.ts in the chat' }));
+    openFromChat();
 
     expect(panelTabs()).toEqual(['app.ts']);
-    expect(isOnScreen(screen.getByTestId('editor'))).toBe(true);
+    expect(isOnScreen(editorOf('app.ts'))).toBe(true);
     expect(isOnScreen(chat())).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Close file' }));
 
     expect(panel()).toBeNull();
+    expect(openEditors()).toEqual([]);
   });
 
-  it('goes behind the tool when the tool\'s icon in the header is clicked, instead of the tool closing', () => {
+  it('goes behind the tool when the tool\'s icon in the header is clicked, and only the next click closes the panel', () => {
     render(<Workspace />);
     fireEvent.click(tool('Files'));
-    fireEvent.click(screen.getByRole('button', { name: 'README.md in the tree' }));
+    openFromTree('README.md');
 
     fireEvent.click(tool('Files'));
 
@@ -619,50 +627,117 @@ describe('a file in the side panel', () => {
 
     fireEvent.click(tool('Files'));
 
-    expect(panelTabs()).toEqual(['README.md']);
-  });
-
-  it('closes with the panel, tool and all', () => {
-    render(<Workspace />);
-    fireEvent.click(tool('Files'));
-    fireEvent.click(screen.getByRole('button', { name: 'README.md in the tree' }));
-
-    fireEvent.click(within(openPanel()).getByRole('button', { name: 'Close side panel' }));
-
+    // The icon of the tool on screen closes the panel, with everything in it.
     expect(panel()).toBeNull();
-    expect(screen.queryByTestId('editor')).toBeNull();
   });
 
-  it('keeps the panel open when it has unsaved text and the user chooses to keep it', () => {
-    fileHasUnsavedText = true;
+  it('stays open, out of sight, when the panel is closed, and is a tab again when a tool is opened', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(<Workspace />);
     fireEvent.click(tool('Files'));
-    fireEvent.click(screen.getByRole('button', { name: 'README.md in the tree' }));
+    openFromTree('README.md');
+    typeIn('README.md', 'edited');
 
-    fireEvent.click(within(openPanel()).getByRole('button', { name: 'Close side panel' }));
-
-    expect(confirm).toHaveBeenCalledTimes(1);
-    expect(panelTabs()).toEqual(['Files', 'README.md']);
-
-    confirm.mockReturnValue(true);
-    fireEvent.click(within(openPanel()).getByRole('button', { name: 'Close side panel' }));
+    fireEvent.click(closePanelButton());
 
     expect(panel()).toBeNull();
+    // Nothing is lost by closing the panel, so there is nothing to ask.
+    expect(confirm).not.toHaveBeenCalled();
+    expect(isOnScreen(editorOf('README.md'))).toBe(false);
+    expect(editorOf('README.md').dataset.inView).toBe('false');
+
+    fireEvent.click(tool('Source Control'));
+
+    // The tool that was asked for is in front; the file is one tab away, as it was left.
+    expect(panelTabs()).toEqual(['Source Control', 'README.md']);
+    expect(frontPanelTab()).toBe('Source Control');
+
+    fireEvent.click(panelTab(unsaved('README.md')));
+
+    expect(textOf('README.md').value).toBe('edited');
+  });
+
+  it('comes back with the others when another file is opened after the panel was closed', () => {
+    render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    fireEvent.click(closePanelButton());
+
+    openFromChat();
+
+    expect(panelTabs()).toEqual(['README.md', 'app.ts']);
+    expect(frontPanelTab()).toBe('app.ts');
   });
 
   it('gives its place back to the tool when it is popped out into its own window', () => {
     render(<Workspace />);
     fireEvent.click(tool('Files'));
-    fireEvent.click(screen.getByRole('button', { name: 'README.md in the tree' }));
+    openFromTree('README.md');
+    typeIn('README.md', 'edited');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Pop out' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pop out README.md' }));
 
     expect(panelTabs()).toEqual(['Files']);
     expect(isOnScreen(screen.getByTestId('files'))).toBe(true);
-    expect(screen.getByTestId('editor').dataset.floating).toBe('false');
+    expect(editorOf('README.md').dataset.floating).toBe('true');
     // Floating, the editor draws itself over the page: nothing around it may hide it.
-    expect(isOnScreen(screen.getByTestId('editor'))).toBe(true);
+    expect(isOnScreen(editorOf('README.md'))).toBe(true);
+    expect(textOf('README.md').value).toBe('edited');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close the editor of README.md' }));
+
+    expect(openEditors()).toEqual([]);
+    expect(panelTabs()).toEqual(['Files']);
+  });
+
+  it('leaves Escape and the save key to the popped-out file, not to the tab behind it', () => {
+    render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    fireEvent.click(panelTab('Files'));
+    openFromTree('package.json');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pop out package.json' }));
+
+    // The tab behind the window shows, and a key pressed in the window is not for it: it would
+    // be saved or closed along with the file the user is in.
+    expect(frontPanelTab()).toBe('README.md');
+    expect(isOnScreen(editorOf('README.md'))).toBe(true);
+    expect(editorOf('README.md').dataset.inView).toBe('false');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close the editor of package.json' }));
+
+    expect(editorOf('README.md').dataset.inView).toBe('true');
+  });
+
+  it('gives its place to the tab beside it when popped out, the one that stays in front when it then closes', () => {
+    render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    fireEvent.click(panelTab('Files'));
+    openFromTree('package.json');
+    openFromChat();
+    fireEvent.click(panelTab('README.md'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pop out README.md' }));
+
+    expect(panelTabs()).toEqual(['Files', 'package.json', 'app.ts']);
+    expect(frontPanelTab()).toBe('package.json');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close the editor of README.md' }));
+
+    expect(frontPanelTab()).toBe('package.json');
+  });
+
+  it('floats by itself when popped out of a panel that held nothing else', () => {
+    render(<Workspace />);
+    openFromChat();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pop out app.ts' }));
+
+    expect(panel()).toBeNull();
+    expect(editorOf('app.ts').dataset.floating).toBe('true');
+    expect(isOnScreen(editorOf('app.ts'))).toBe(true);
   });
 
   it('opens with Files behind it when the command palette opens a file, and Files alone for a folder', () => {
@@ -679,6 +754,270 @@ describe('a file in the side panel', () => {
     act(() => paletteOps?.openDirectory('/repo/src'));
 
     expect(panelTabs()).toEqual(['Files']);
+  });
+});
+
+describe('several files in the side panel', () => {
+  it('each get a tab, in the order they were opened, and keep their own text behind the others', () => {
+    render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    typeIn('README.md', 'readme edited');
+    fireEvent.click(panelTab('Files'));
+    openFromTree('package.json');
+    openFromChat();
+
+    expect(panelTabs()).toEqual(['Files', 'README.md', 'package.json', 'app.ts']);
+    expect(frontPanelTab()).toBe('app.ts');
+    // One editor on screen, and only that one takes the keys.
+    expect(openEditors().filter((name) => isOnScreen(editorOf(name as string)))).toEqual(['app.ts']);
+    expect(editorOf('README.md').dataset.inView).toBe('false');
+    expect(editorOf('app.ts').dataset.inView).toBe('true');
+
+    fireEvent.click(panelTab(unsaved('README.md')));
+
+    expect(frontPanelTab()).toBe('README.md');
+    expect(isOnScreen(editorOf('README.md'))).toBe(true);
+    expect(isOnScreen(editorOf('app.ts'))).toBe(false);
+    expect(textOf('README.md').value).toBe('readme edited');
+  });
+
+  it('do not get a second tab for a file that is open: its tab comes to the front', () => {
+    render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    typeIn('README.md', 'edited');
+    fireEvent.click(panelTab('Files'));
+    openFromTree('package.json');
+    fireEvent.click(panelTab('Files'));
+
+    openFromTree('README.md');
+
+    expect(panelTabs()).toEqual(['Files', 'README.md', 'package.json']);
+    expect(frontPanelTab()).toBe('README.md');
+    expect(textOf('README.md').value).toBe('edited');
+  });
+
+  it('show an edit of a file as a tab of its own, marked as a diff, beside the file', () => {
+    render(<Workspace />);
+    openFromChat();
+
+    fireEvent.click(screen.getByRole('button', { name: 'the edit of app.ts in the chat' }));
+
+    expect(within(openPanel()).getAllByRole('tab').map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'true']);
+    expect(panelTab('app.ts diff')).toBeTruthy();
+    expect(openEditors()).toEqual(['app.ts', 'app.ts (diff)']);
+    expect(isOnScreen(editorOf('app.ts (diff)'))).toBe(true);
+  });
+
+  it('are told apart by their folder when they share a name', () => {
+    render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    expect(panelTabs()).toEqual(['Files', 'README.md']);
+    fireEvent.click(panelTab('Files'));
+
+    openFromTree('docs/README.md');
+
+    expect(panelTabs()).toEqual(['Files', 'repo/README.md', 'docs/README.md']);
+    // The whole path is on the tab for the pointer.
+    expect(panelTab('docs/README.md').title).toBe('/repo/docs/README.md');
+  });
+
+  it('close one at a time from the button on the tab, and the tab beside it comes to the front', () => {
+    render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    fireEvent.click(panelTab('Files'));
+    openFromTree('package.json');
+    openFromChat();
+    fireEvent.click(panelTab('package.json'));
+
+    fireEvent.click(closeButtonOf('package.json'));
+
+    expect(panelTabs()).toEqual(['Files', 'README.md', 'app.ts']);
+    expect(frontPanelTab()).toBe('app.ts');
+    expect(openEditors()).toEqual(['README.md', 'app.ts']);
+
+    // A tab behind the others closes without changing what is on screen.
+    fireEvent.click(closeButtonOf('README.md'));
+
+    expect(panelTabs()).toEqual(['Files', 'app.ts']);
+    expect(isOnScreen(editorOf('app.ts'))).toBe(true);
+
+    fireEvent.click(closeButtonOf('app.ts'));
+
+    // No file left: the tool is what the panel shows.
+    expect(panelTabs()).toEqual(['Files']);
+    expect(isOnScreen(screen.getByTestId('files'))).toBe(true);
+  });
+
+  it('close with the Delete key on a tab and with a middle click on it', () => {
+    render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    fireEvent.click(panelTab('Files'));
+    openFromTree('package.json');
+
+    fireEvent.keyDown(panelTab('package.json'), { key: 'Delete' });
+
+    expect(panelTabs()).toEqual(['Files', 'README.md']);
+
+    fireEvent(panelTab('README.md'), new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
+
+    expect(panelTabs()).toEqual(['Files']);
+
+    // Delete on the tool's tab closes nothing.
+    fireEvent.keyDown(panelTab('Files'), { key: 'Delete' });
+
+    expect(panelTabs()).toEqual(['Files']);
+  });
+
+  it('leave the keyboard on the tab that takes the place of the one closed with it', () => {
+    render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    fireEvent.click(panelTab('Files'));
+    openFromTree('package.json');
+    panelTab('package.json').focus();
+
+    fireEvent.keyDown(panelTab('package.json'), { key: 'Delete' });
+
+    expect(document.activeElement).toBe(panelTab('README.md'));
+
+    closeButtonOf('README.md').focus();
+    fireEvent.click(closeButtonOf('README.md'));
+
+    expect(document.activeElement).toBe(panelTab('Files'));
+  });
+
+  it('hand the keyboard to the main view\'s tab when the last one closes a panel with no tool', () => {
+    render(<Workspace />);
+    openFromChat();
+    closeButtonOf('app.ts').focus();
+
+    fireEvent.click(closeButtonOf('app.ts'));
+
+    expect(panel()).toBeNull();
+    expect(document.activeElement).toBe(mainView('Chat'));
+  });
+
+  it('leave the keyboard on the tab in front when a file is closed from inside its editor', () => {
+    render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    fireEvent.click(panelTab('Files'));
+    openFromTree('package.json');
+    textOf('package.json').focus();
+
+    // The editor's own X, or Escape in it.
+    fireEvent.click(screen.getByRole('button', { name: 'Close the editor of package.json' }));
+
+    expect(document.activeElement).toBe(panelTab('README.md'));
+  });
+
+  it('hand the keyboard to the main view\'s tab when the last one is closed from inside its editor', () => {
+    render(<Workspace />);
+    openFromChat();
+    textOf('app.ts').focus();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close the editor of app.ts' }));
+
+    expect(panel()).toBeNull();
+    expect(document.activeElement).toBe(mainView('Chat'));
+  });
+
+  it('do not take the keyboard from where it is when a file closes', () => {
+    render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    mainView('Shell').focus();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close the editor of README.md' }));
+
+    expect(document.activeElement).toBe(mainView('Shell'));
+  });
+
+  it('mark the tab of a file with unsaved text, and ask before its tab closes it', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    fireEvent.click(panelTab('Files'));
+    openFromTree('package.json');
+    expect(within(openPanel()).queryByText('Unsaved changes')).toBeNull();
+
+    typeIn('package.json', 'edited');
+
+    // Part of the tab's name, and a dot for the eye; the file beside it has neither.
+    expect(panelTab(unsaved('package.json')).querySelector('[title="Unsaved changes"]')).not.toBeNull();
+    expect(panelTab('README.md').querySelector('[title="Unsaved changes"]')).toBeNull();
+
+    fireEvent.click(closeButtonOf(unsaved('package.json')));
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(panelTabs()).toHaveLength(3);
+    expect(textOf('package.json').value).toBe('edited');
+
+    // The file beside it has nothing to lose, and closes without a question.
+    fireEvent.click(closeButtonOf('README.md'));
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(panelTabs()).toHaveLength(2);
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(closeButtonOf(unsaved('package.json')));
+
+    expect(panelTabs()).toEqual(['Files']);
+  });
+
+  it('are the tabs of their own project, and are there with their text when that project is back in view', () => {
+    const { rerender } = render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    typeIn('README.md', 'edited');
+
+    rerender(<Workspace selectedProject={project('project-2')} />);
+
+    expect(panelTabs()).toEqual(['Files']);
+    // Still mounted, for its text, and out of sight.
+    expect(isOnScreen(editorOf('README.md'))).toBe(false);
+    expect(editorOf('README.md').dataset.inView).toBe('false');
+
+    openFromTree('package.json');
+
+    expect(panelTabs()).toEqual(['Files', 'package.json']);
+    expect(editorOf('package.json').dataset.project).toBe('project-2');
+
+    rerender(<Workspace />);
+
+    expect(panelTabs()).toEqual(['Files', 'README.md']);
+    expect(frontPanelTab()).toBe('README.md');
+    expect(isOnScreen(editorOf('README.md'))).toBe(true);
+    expect(isOnScreen(editorOf('package.json'))).toBe(false);
+    expect(textOf('README.md').value).toBe('edited');
+  });
+
+  it('keep their text when the project in view is deleted, and the saved files of that project close with it', () => {
+    const { rerender } = render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    typeIn('README.md', 'edited');
+    rerender(<Workspace selectedProject={project('project-2')} />);
+    openFromTree('package.json');
+    expect(openEditors()).toEqual(['README.md', 'package.json']);
+
+    // Deleting the project in view leaves no project selected.
+    rerender(<Workspace selectedProject={null} />);
+
+    expect(screen.queryByTestId('chat')).toBeNull();
+    expect(openEditors()).toEqual(['README.md']);
+    expect(isOnScreen(editorOf('README.md'))).toBe(false);
+
+    rerender(<Workspace />);
+
+    expect(panelTabs()).toEqual(['Files', 'README.md']);
+    expect(textOf('README.md').value).toBe('edited');
   });
 });
 
@@ -732,7 +1071,7 @@ describe('the size of the side panel', () => {
 
   it('marks neither Chat nor Shell while a panel that only holds a file is expanded over them', () => {
     render(<Workspace />);
-    fireEvent.click(screen.getByRole('button', { name: 'app.ts in the chat' }));
+    openFromChat();
 
     fireEvent.click(within(openPanel()).getByRole('button', { name: 'Expand to full width' }));
 
@@ -825,11 +1164,17 @@ describe('where there is no room for the panel beside the main view', () => {
   it('on a phone floats an open file over the page, and opens no panel for it', () => {
     render(<Workspace isMobile />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'app.ts in the chat' }));
+    openFromChat();
 
     expect(panel()).toBeNull();
-    expect(screen.getByTestId('editor').dataset.floating).toBe('true');
-    expect(isOnScreen(screen.getByTestId('editor'))).toBe(true);
+    expect(editorOf('app.ts').dataset.floating).toBe('true');
+    expect(isOnScreen(editorOf('app.ts'))).toBe(true);
+    expect(editorOf('app.ts').dataset.inView).toBe('false');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close the editor of app.ts' }));
+
+    expect(openEditors()).toEqual([]);
+    expect(isOnScreen(chat())).toBe(true);
   });
 
   it('in a narrow desktop window does the same as on a phone', () => {
@@ -841,10 +1186,10 @@ describe('where there is no room for the panel beside the main view', () => {
     expect(isOnScreen(chat())).toBe(false);
     expect(within(openPanel()).queryByRole('separator')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'README.md in the tree' }));
+    openFromTree('README.md');
 
     expect(panelTabs()).toEqual(['Files']);
-    expect(screen.getByTestId('editor').dataset.floating).toBe('true');
+    expect(editorOf('README.md').dataset.floating).toBe('true');
 
     fireEvent.click(mainView('Chat'));
 
@@ -855,22 +1200,99 @@ describe('where there is no room for the panel beside the main view', () => {
   it('keeps what was typed in a file when the window is narrowed past the point of no room, and widened again', () => {
     render(<Workspace />);
     fireEvent.click(tool('Files'));
-    fireEvent.click(screen.getByRole('button', { name: 'README.md in the tree' }));
-    fireEvent.change(screen.getByLabelText('File text'), { target: { value: 'edited' } });
+    openFromTree('README.md');
+    typeIn('README.md', 'edited');
 
     resizeRowTo(600);
 
     // No room beside the session: the file floats over the page and its tab is gone.
-    expect(screen.getByTestId('editor').dataset.floating).toBe('true');
-    expect(isOnScreen(screen.getByTestId('editor'))).toBe(true);
+    expect(editorOf('README.md').dataset.floating).toBe('true');
+    expect(isOnScreen(editorOf('README.md'))).toBe(true);
     expect(panelTabs()).toEqual(['Files']);
-    expect(screen.getByLabelText<HTMLTextAreaElement>('File text').value).toBe('edited');
+    expect(textOf('README.md').value).toBe('edited');
 
     resizeRowTo(1200);
 
-    expect(screen.getByTestId('editor').dataset.floating).toBe('false');
+    expect(editorOf('README.md').dataset.floating).toBe('false');
     expect(panelTabs()).toEqual(['Files', 'README.md']);
-    expect(screen.getByLabelText<HTMLTextAreaElement>('File text').value).toBe('edited');
+    expect(textOf('README.md').value).toBe('edited');
+  });
+
+  it('floats only the file in front, and no other one in its place when that one is closed', () => {
+    render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    fireEvent.click(panelTab('Files'));
+    openFromTree('package.json');
+
+    resizeRowTo(600);
+
+    expect(editorOf('package.json').dataset.floating).toBe('true');
+    expect(editorOf('README.md').dataset.floating).toBe('false');
+    expect(isOnScreen(editorOf('README.md'))).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close the editor of package.json' }));
+
+    // The other file does not jump over the page by itself: the tool is back on screen.
+    expect(editorOf('README.md').dataset.floating).toBe('false');
+    expect(isOnScreen(editorOf('README.md'))).toBe(false);
+    expect(isOnScreen(screen.getByTestId('files'))).toBe(true);
+
+    resizeRowTo(1200);
+
+    // With room again it is a tab.
+    expect(panelTabs()).toEqual(['Files', 'README.md']);
+  });
+
+  it('floats a file with unsaved text next, so that text is never left where nothing leads to it', () => {
+    render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    typeIn('README.md', 'edited');
+    fireEvent.click(panelTab('Files'));
+    openFromTree('package.json');
+    resizeRowTo(600);
+    expect(editorOf('package.json').dataset.floating).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close the editor of package.json' }));
+
+    // There are no tabs here: behind the tool, the unsaved file could not be reached.
+    expect(editorOf('README.md').dataset.floating).toBe('true');
+    expect(isOnScreen(editorOf('README.md'))).toBe(true);
+    expect(textOf('README.md').value).toBe('edited');
+  });
+
+  it('does not float a saved file just because its project comes into view', () => {
+    const { rerender } = render(<Workspace />);
+    fireEvent.click(tool('Files'));
+    openFromTree('README.md');
+    rerender(<Workspace selectedProject={project('project-2')} />);
+    resizeRowTo(600);
+
+    rerender(<Workspace />);
+
+    expect(editorOf('README.md').dataset.floating).toBe('false');
+    expect(isOnScreen(editorOf('README.md'))).toBe(false);
+    expect(isOnScreen(screen.getByTestId('files'))).toBe(true);
+  });
+
+  it('on a phone puts an unsaved file back on screen when its project is, whatever was closed in between', () => {
+    const { rerender } = render(<Workspace isMobile />);
+    openFromChat();
+    typeIn('app.ts', 'edited');
+
+    // The browser's Back button lands on a session of another project.
+    rerender(<Workspace isMobile selectedProject={project('project-2')} />);
+
+    expect(isOnScreen(editorOf('app.ts', 'project-1'))).toBe(false);
+
+    openFromChat();
+    fireEvent.click(within(editorOf('app.ts', 'project-2')).getByRole('button', { name: 'Close the editor of app.ts' }));
+    rerender(<Workspace isMobile />);
+
+    expect(editorOf('app.ts', 'project-1').dataset.floating).toBe('true');
+    expect(isOnScreen(editorOf('app.ts', 'project-1'))).toBe(true);
+    expect(within(editorOf('app.ts', 'project-1')).getByLabelText<HTMLTextAreaElement>('Text of app.ts').value).toBe('edited');
   });
 
   it('in a narrow desktop window never starts the terminal that a saved tool covers', () => {

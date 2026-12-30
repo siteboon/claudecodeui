@@ -135,7 +135,10 @@
     "expandPanel": "Expand to full width",
     "restorePanel": "Show beside the session",
     "closePanel": "Close side panel",
-    "resizePanel": "Resize side panel"
+    "resizePanel": "Resize side panel",
+    "closeFile": "Close file",
+    "diffTab": "diff",
+    "unsavedFile": "Unsaved changes"
   },
   "fileTree": {
     "loading": "Loading files...",

@@ -11,7 +11,7 @@ const PANEL_EXPANDED_KEY = 'workspace-side-panel-expanded';
 const BUILT_IN_TOOLS: ReadonlySet<string> = new Set(['files', 'git', 'tasks', 'browser']);
 
 /** The part of the layout that is state; the rest of `WorkspaceViews` is the ways to change it. */
-type ViewsState = Pick<WorkspaceViews, 'mainView' | 'tool' | 'panelFront' | 'panelWidth' | 'panelExpanded'>;
+type ViewsState = Pick<WorkspaceViews, 'mainView' | 'tool' | 'panelFront' | 'filesStowed' | 'panelWidth' | 'panelExpanded'>;
 
 const isMainView = (view: string | null): view is WorkspaceMainView => view === 'chat' || view === 'shell';
 
@@ -20,7 +20,9 @@ const isTool = (view: string | null): view is WorkspaceTool => (
 );
 
 const readStoredViews = (): ViewsState => {
-  const views: ViewsState = { mainView: 'chat', tool: null, panelFront: 'tool', panelWidth: null, panelExpanded: false };
+  const views: ViewsState = {
+    mainView: 'chat', tool: null, panelFront: 'tool', filesStowed: false, panelWidth: null, panelExpanded: false,
+  };
   try {
     const mainView = localStorage.getItem(MAIN_VIEW_KEY);
     const tool = localStorage.getItem(TOOL_KEY);
@@ -49,9 +51,15 @@ const storeViews = (views: ViewsState) => {
   }
 };
 
+/** A tool opens in front of the files, and brings stowed files back as tabs behind it. */
+const withToolOpen = (current: ViewsState, tool: WorkspaceTool): ViewsState => (
+  { ...current, tool, panelFront: 'tool', filesStowed: false }
+);
+
 /**
  * The layout of the workspace: Chat or Shell in the main area, and at most one
- * tool (Files, Source Control, Browser, Tasks, a plugin) in a panel beside it.
+ * tool (Files, Source Control, Browser, Tasks, a plugin) in a panel beside it,
+ * which also holds the open files as tabs.
  * Called once, by useProjectsState, which hands it to the header and the layout.
  */
 export function useWorkspaceViews(): WorkspaceViews {
@@ -81,18 +89,18 @@ export function useWorkspaceViews(): WorkspaceViews {
       if (isMainView(view)) {
         return withMainInSight(current, view);
       }
-      if (current.tool === view && current.panelFront === 'tool') {
+      if (current.tool === view && current.panelFront === 'tool' && !current.filesStowed) {
         return current;
       }
-      return { ...current, tool: view, panelFront: 'tool' };
+      return withToolOpen(current, view);
     });
   }, [withMainInSight]);
 
   const toggleTool = useCallback((tool: WorkspaceTool) => {
     setViews((current) => (
       current.tool === tool
-        ? { ...current, tool: null }
-        : { ...current, tool, panelFront: 'tool' }
+        ? { ...current, tool: null, filesStowed: true }
+        : withToolOpen(current, tool)
     ));
   }, []);
 
@@ -100,12 +108,24 @@ export function useWorkspaceViews(): WorkspaceViews {
     setViews((current) => (current.tool === null ? current : { ...current, tool: null }));
   }, []);
 
+  const closePanel = useCallback(() => {
+    setViews((current) => (
+      current.tool === null && current.filesStowed ? current : { ...current, tool: null, filesStowed: true }
+    ));
+  }, []);
+
   const revealMain = useCallback(() => {
     setViews((current) => withMainInSight(current, current.mainView));
   }, [withMainInSight]);
 
   const setPanelFront = useCallback((panelFront: WorkspacePanelFront) => {
-    setViews((current) => (current.panelFront === panelFront ? current : { ...current, panelFront }));
+    setViews((current) => {
+      const filesStowed = panelFront === 'file' ? false : current.filesStowed;
+      if (current.panelFront === panelFront && current.filesStowed === filesStowed) {
+        return current;
+      }
+      return { ...current, panelFront, filesStowed };
+    });
   }, []);
 
   const setPanelWidth = useCallback((panelWidth: number) => {
@@ -126,12 +146,13 @@ export function useWorkspaceViews(): WorkspaceViews {
       showView,
       toggleTool,
       closeTool,
+      closePanel,
       revealMain,
       setPanelFront,
       setPanelWidth,
       setPanelExpanded,
       setToolCoversMain,
     }),
-    [views, showView, toggleTool, closeTool, revealMain, setPanelFront, setPanelWidth, setPanelExpanded, setToolCoversMain],
+    [views, showView, toggleTool, closeTool, closePanel, revealMain, setPanelFront, setPanelWidth, setPanelExpanded, setToolCoversMain],
   );
 }
