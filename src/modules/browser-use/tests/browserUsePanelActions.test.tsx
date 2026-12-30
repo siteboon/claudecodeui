@@ -8,14 +8,14 @@ import type * as SharedApi from '@/shared/api';
 
 const statusRequest = vi.hoisted(() => vi.fn());
 const sessionsRequest = vi.hoisted(() => vi.fn());
+// One object for all renders, because the panel refreshes again when `t` changes.
+const translation = vi.hoisted(() => ({ t: (key: string) => key, i18n: { language: 'en' } }));
 
 vi.mock('@/shared/api', async (importOriginal) => ({
   ...await importOriginal<typeof SharedApi>(),
   api: { browserUse: { status: statusRequest, sessions: sessionsRequest } },
 }));
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
-}));
+vi.mock('react-i18next', () => ({ useTranslation: () => translation }));
 
 const answer = (data: unknown) => new Response(JSON.stringify({ success: true, data }));
 const status = {
@@ -71,4 +71,6 @@ test('a session is resumed or deleted only once the running refresh is done', as
 
   finishRefresh(answer({ sessions: [session] }));
   await waitFor(() => assert.deepEqual(buttons.map((button) => button.disabled), buttons.map(() => false)));
+  // One request for each time the panel opened, so no other refresh is about to block them again.
+  assert.equal(sessionsRequest.mock.calls.length, 2);
 });
