@@ -128,7 +128,10 @@ type RetainedTranscript = {
   mtimeMs: number;
   /** Where the next read starts: the byte after the last whole line that was read. */
   parsedBytes: number;
-  /** The bytes before `parsedBytes` as they were read, to tell an append from a rewrite. */
+  /**
+   * The bytes before `parsedBytes`, to tell an append from a rewrite. They are
+   * the ones the rows were read from, not the file's as it was a moment later.
+   */
   endBytes: Buffer;
   rows: AnyRecord[];
   /**
@@ -208,6 +211,20 @@ async function endsAsWhenRead(filePath: string, transcript: RetainedTranscript):
 }
 
 /**
+ * The last `END_CHECK_BYTES` of `before` followed by `added`, in a buffer of
+ * their own: `added` is part of a chunk hundreds of times as large, which must
+ * not be kept for them.
+ */
+function endBytesOf(before: Buffer, added: Buffer): Buffer {
+  if (added.length >= END_CHECK_BYTES) {
+    return Buffer.from(added.subarray(added.length - END_CHECK_BYTES));
+  }
+
+  const keptOfBefore = Math.min(before.length, END_CHECK_BYTES - added.length);
+  return Buffer.concat([before.subarray(before.length - keptOfBefore), added]);
+}
+
+/**
  * Reads the file from `transcript.parsedBytes` to its end, adding the rows of
  * every whole line to the transcript.
  *
@@ -228,8 +245,9 @@ async function readAppendedRows(
 
   // The parts of the line being read, one per chunk it has arrived in so far.
   let pieces: Buffer[] = [];
-  // Where in the file the chunk being read starts.
+  // Where in the file the chunk being read starts, and the bytes before it.
   let chunkStart = transcript.parsedBytes;
+  let endBeforeChunk = transcript.endBytes;
 
   const keepRowOf = (line: Buffer): void => {
     const row = readHistoryLine(line, providerSessionId);
@@ -259,6 +277,14 @@ async function readAppendedRows(
     if (lineStart < chunk.length) {
       pieces.push(lineStart === 0 ? chunk : chunk.subarray(lineStart));
     }
+    if (lineStart > 0) {
+      // Lines ended in this chunk, so `parsedBytes` moved on. The bytes before
+      // it are taken from what was read: read from the file afterwards, they
+      // could be those of a file written anew since, and the rows kept here
+      // would pass for rows of that file.
+      transcript.endBytes = endBytesOf(endBeforeChunk, chunk.subarray(0, lineStart));
+    }
+    endBeforeChunk = endBytesOf(endBeforeChunk, chunk);
     chunkStart += chunk.length;
   }
 
@@ -267,11 +293,6 @@ async function readAppendedRows(
   transcript.unfinishedRow = pieces.length > 0
     ? readHistoryLine(Buffer.concat(pieces), providerSessionId)
     : null;
-
-  const endLength = Math.min(END_CHECK_BYTES, transcript.parsedBytes);
-  transcript.endBytes = endLength > 0
-    ? await readBytesBefore(filePath, transcript.parsedBytes, endLength)
-    : Buffer.alloc(0);
 }
 
 async function readRows(key: string, filePath: string, providerSessionId: string): Promise<AnyRecord[]> {

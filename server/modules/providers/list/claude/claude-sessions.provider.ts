@@ -78,6 +78,8 @@ type ClaudeSubagentTranscript = {
   model?: string;
   /** When the agent's first row was written: the moment it was spawned. */
   startedAt?: string;
+  /** False when the file could not be read to its end: the steps are then only some of them. */
+  readToEnd: boolean;
 };
 
 /**
@@ -89,7 +91,7 @@ type ClaudeSubagentTranscript = {
  */
 async function readClaudeSubagentTranscript(filePath: string): Promise<ClaudeSubagentTranscript> {
   const activity: SubagentActivity[] = [];
-  const transcript: ClaudeSubagentTranscript = { activity };
+  const transcript: ClaudeSubagentTranscript = { activity, readToEnd: false };
   const toolsById = new Map<string, SubagentActivity>();
 
   try {
@@ -165,6 +167,7 @@ async function readClaudeSubagentTranscript(filePath: string): Promise<ClaudeSub
         // Skip malformed lines that can happen during concurrent writes.
       }
     }
+    transcript.readToEnd = true;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.warn(`Error parsing agent file ${filePath}:`, message);
@@ -277,7 +280,10 @@ async function readClaudeSubagentTimeline(transcriptPath: string): Promise<Claud
           model: transcript.model,
         };
 
-        if (stat) {
+        // A read that failed part-way gives the steps it got to, or none.
+        // Kept, they would be shown for as long as the file stays as it is,
+        // which for a finished agent is for good.
+        if (stat && transcript.readToEnd) {
           // Under the size and time from before the read: steps written while
           // it ran change them, and the next request reads the file again.
           keptSubagentTimelines.delete(transcriptPath);

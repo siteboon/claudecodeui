@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import nodeFs from 'node:fs';
-import { appendFile, copyFile, mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -270,6 +270,50 @@ test('an agent transcript is read once, and again when the agent has done more',
   });
 });
 
+test('an agent transcript that could not be read is read again, not remembered as empty', async () => {
+  await withTranscriptFolder(async (directory) => {
+    const sessionId = 'agent-read-failed';
+    const transcript = createTranscript(directory, sessionId);
+    await transcript.write(transcript.agentTurn('agent-a'));
+    const agentPath = await writeAgentTranscript(directory, sessionId, 'agent-a');
+    const provider = new ClaudeSessionsProvider();
+    const readPage = () => provider.fetchHistory(sessionId, {
+      providerSessionId: sessionId,
+      transcriptPath: transcript.transcriptPath,
+      limit: 20,
+      offset: 0,
+    });
+
+    // The disk gives an error for the agent's file, this once.
+    const createReadStream = nodeFs.createReadStream;
+    (nodeFs as { createReadStream: unknown }).createReadStream = (
+      filePath: nodeFs.PathLike,
+      options?: Parameters<typeof createReadStream>[1],
+    ) => {
+      const stream = createReadStream(filePath, options);
+      if (String(filePath) === agentPath) {
+        stream.destroy(Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' }));
+      }
+      return stream;
+    };
+    let failed;
+    try {
+      failed = await readPage();
+    } finally {
+      nodeFs.createReadStream = createReadStream;
+    }
+
+    // The page still comes, with a card that has no steps to show.
+    assert.deepEqual(contents(failed.messages), ['card of agent-a']);
+    assert.equal(timelineOf(failed.messages[0]), undefined);
+
+    // The file has not changed, and it is read all the same.
+    const retried = await watchFileReads(readPage);
+    assert.deepEqual(timelineOf(retried.result.messages[0]), ['agent-a step 1']);
+    assert.deepEqual(baseNames(retried.reads), ['agent-agent-a.jsonl']);
+  });
+});
+
 test('rows added to a transcript are read without reading the rest of it again', async () => {
   await withTranscriptFolder(async (directory) => {
     const sessionId = 'rows-added';
@@ -305,6 +349,62 @@ test('rows added to a transcript are read without reading the rest of it again',
   });
 });
 
+test('an append and a rewrite are told apart in a transcript that takes several reads', async () => {
+  await withTranscriptFolder(async (directory) => {
+    // The file is read 256 KB at a time. What tells an append from a rewrite
+    // is the last 4 KB before the end of the last whole row, and in this test
+    // that row ends a hundred bytes into a read, so the 4 KB lie in two reads.
+    const READ_BYTES = 256 * 1024;
+    const bytesOf = (lines: string[]): number =>
+      lines.reduce((total, line) => total + Buffer.byteLength(line) + 1, 0);
+
+    const sessionId = 'rows-added-across-reads';
+    const transcript = createTranscript(directory, sessionId);
+    const provider = new ClaudeSessionsProvider();
+    const options = { providerSessionId: sessionId, transcriptPath: transcript.transcriptPath };
+    const readNewest = () => watchFileReads(() => provider.fetchHistory(sessionId, { ...options, limit: 2, offset: 0 }));
+    const sizeNow = async () => (await stat(transcript.transcriptPath)).size;
+
+    // Two rows, the first ending within the first read and the second just
+    // after it.
+    const emptyTurnBytes = bytesOf(createTranscript(directory, sessionId).textTurn(''));
+    await transcript.write(transcript.textTurn('x'.repeat(Math.ceil((READ_BYTES + 100 - emptyTurnBytes) / 2))));
+    const firstSize = await sizeNow();
+    assert.ok(firstSize >= READ_BYTES + 100 && firstSize <= READ_BYTES + 101, `the file is ${firstSize} bytes`);
+    assert.equal((await provider.fetchHistory(sessionId, options)).total, 2);
+
+    // One row is added, as long. The first read of it has no end of a row in
+    // it at all.
+    const shortRow = transcript.linkedRow('long-row', {
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'text', text: 'LONG' }] },
+    });
+    const longRow = shortRow.replace('LONG', 'y'.repeat(READ_BYTES + 100 - bytesOf([shortRow]) + 4));
+    await transcript.append([longRow]);
+    const secondSize = await sizeNow();
+    assert.equal(secondSize, firstSize + READ_BYTES + 100);
+
+    const afterLongRow = await readNewest();
+    assert.equal(afterLongRow.result.total, 3);
+    assert.equal(afterLongRow.reads.length, 1);
+    assert.equal(afterLongRow.reads[0].start, firstSize, 'the read starts where the first one ended');
+
+    // The file is written anew with one letter changed, 2,000 bytes before
+    // the end of the long row and so in the read before the one the row ends
+    // in, and with a turn after it. That is not an append.
+    const written = await readFile(transcript.transcriptPath);
+    written[secondSize - 2000] = 'Y'.charCodeAt(0);
+    const turnAfter = transcript.textTurn('one more').map((line) => `${line}\n`).join('');
+    await writeFile(transcript.transcriptPath, Buffer.concat([written, Buffer.from(turnAfter)]));
+
+    const afterRewrite = await watchFileReads(() => provider.fetchHistory(sessionId, options));
+    assert.deepEqual(contents(afterRewrite.result.messages.slice(-2)), ['one more', 'reply to one more']);
+    assert.equal(afterRewrite.result.total, 5);
+    assert.ok(String(afterRewrite.result.messages[2].content).includes('Y'), 'the row is the one in the file now');
+    assert.deepEqual(afterRewrite.reads.map((read) => read.start), [0]);
+  });
+});
+
 test('a transcript that was written anew is read from its start', async () => {
   await withTranscriptFolder(async (directory) => {
     const sessionId = 'written-anew';
@@ -334,6 +434,44 @@ test('a transcript that was written anew is read from its start', async () => {
     const shorter = createTranscript(directory, sessionId);
     await shorter.write(shorter.textTurn('short'));
     assert.deepEqual(await readContents(), ['short', 'reply to short']);
+  });
+});
+
+test('a transcript written anew just as its read ends is not taken for one that only grew', async () => {
+  await withTranscriptFolder(async (directory) => {
+    const sessionId = 'written-anew-at-read-end';
+    const provider = new ClaudeSessionsProvider();
+    const transcript = createTranscript(directory, sessionId);
+    const options = { providerSessionId: sessionId, transcriptPath: transcript.transcriptPath };
+    const readContents = async () => contents((await provider.fetchHistory(sessionId, options)).messages);
+    await transcript.write(transcript.textTurn('old words'));
+
+    // Other text of the same length in the rows that were read, and a turn after them.
+    const anew = createTranscript(directory, sessionId);
+    const linesAnew = [...anew.textTurn('NEW WORDS'), ...anew.textTurn('added')];
+
+    // The file is written anew when the read has taken its last byte, before
+    // the reader has done anything else with the file.
+    const createReadStream = nodeFs.createReadStream;
+    (nodeFs as { createReadStream: unknown }).createReadStream = (
+      filePath: nodeFs.PathLike,
+      streamOptions?: Parameters<typeof createReadStream>[1],
+    ) => {
+      const stream = createReadStream(filePath, streamOptions);
+      if (String(filePath) === transcript.transcriptPath) {
+        stream.once('end', () => {
+          nodeFs.writeFileSync(transcript.transcriptPath, linesAnew.map((line) => `${line}\n`).join(''), 'utf8');
+        });
+      }
+      return stream;
+    };
+    try {
+      assert.deepEqual(await readContents(), ['old words', 'reply to old words']);
+    } finally {
+      nodeFs.createReadStream = createReadStream;
+    }
+
+    assert.deepEqual(await readContents(), ['NEW WORDS', 'reply to NEW WORDS', 'added', 'reply to added']);
   });
 });
 
