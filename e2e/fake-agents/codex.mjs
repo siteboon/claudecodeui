@@ -2,9 +2,9 @@
 // A fake Codex CLI for CloudCLI's end-to-end tests.
 //
 // CloudCLI runs Codex through @openai/codex-sdk
-// (server/modules/providers/list/codex). For every turn the SDK starts
-// `codex exec --experimental-json`, writes the prompt to its stdin and reads
-// JSON lines from its stdout. CloudCLI uses the first `codex` on the PATH when
+// (server/modules/providers/list/codex). The SDK uses App Server JSON-RPC
+// over stdin/stdout, including turn/steer. The legacy exec fixture is kept
+// for its direct regression tests. CloudCLI uses the first `codex` on the PATH when
 // its version is at least that of the one it bundles, so the tests put this
 // file there under that name (e2e/support/start-app.ts) and it reports a
 // version no release has.
@@ -21,7 +21,7 @@
 //   - stopping a turn, for which CloudCLI ends the process
 //
 // Replies come from conversations.mjs. Anything else the CLI does (tools,
-// `codex` in a terminal, `codex app-server`, `login`, `update`) is not
+// `codex` in a terminal, `login`, `update`) is not
 // imitated yet and ends with an error that says so: add it here when a
 // journey needs it.
 //
@@ -32,6 +32,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 
 import { codexConversations, findConversation, unscriptedReply } from './conversations.mjs';
 
@@ -71,6 +72,8 @@ if (commandLine[0] === '--version') {
 } else if (commandLine[0] === 'exec' && commandLine[1] === '--help') {
   // The SDK reads this to find out how to pass the reasoning effort.
   process.stdout.write('Usage: codex exec [OPTIONS] [PROMPT]\n\nOptions:\n      --effort <EFFORT>\n');
+} else if (commandLine.includes('app-server')) {
+  await runAppServer();
 } else if (commandLine[0] === 'exec') {
   await runTurn(readExecLaunch(commandLine.slice(1)));
 } else {
@@ -237,4 +240,106 @@ function findSessionFile(threadId) {
     .readdirSync(SESSIONS_DIRECTORY, { recursive: true })
     .find((entry) => entry.endsWith(`-${threadId}.jsonl`));
   return fileName ? path.join(SESSIONS_DIRECTORY, fileName) : null;
+}
+
+// The same saved-session contract as the exec fixture, with actual JSON-RPC
+// turn identities. Keep reading stdin while a reply is in flight.
+async function runAppServer() {
+  let threadId;
+  let sessionFile;
+  let workingDirectory = process.cwd();
+  let active;
+  const result = (id, value) => send({ id, result: value });
+  const fail = (id, message) => send({ id, error: { code: -32602, message } });
+  const notify = (method, params) => send({ method, params });
+  const thread = () => ({ id: threadId, cwd: workingDirectory, model: MODEL_ID, modelProvider: 'openai', turns: [] });
+  const turn = (run, status) => ({ id: run.id, status, items: [], error: null });
+  const item = (run, value) => notify('item/completed', { threadId, turnId: run.id, item: value, completedAtMs: Date.now() });
+  function user(run, input) {
+    const prompt = input.filter((entry) => entry.type === 'text').map((entry) => entry.text).join('\n');
+    fs.appendFileSync(sessionFile, sessionRow('event_msg', { type: 'user_message', message: prompt }));
+    item(run, { id: randomUUID(), type: 'userMessage', clientId: null, content: input });
+    return prompt;
+  }
+  async function reply(run, prompt) {
+    const conversation = findConversation(prompt, codexConversations);
+    const answer = conversation?.reply ?? unscriptedReply(prompt, 'Codex');
+    const delay = conversation?.delayBetweenWordsMs ?? DELAY_BETWEEN_WORDS_MS;
+    const messages = conversation?.delayBetweenWordsMs ? answer.match(/[^.]+\.\s*/g).map((text) => text.trim()) : [answer];
+    for (const text of messages) {
+      await pause(delay * text.split(/\s+/).length);
+      if (active !== run) return;
+      fs.appendFileSync(sessionFile, sessionRow('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }));
+      item(run, { id: randomUUID(), type: 'agentMessage', text, phase: null, moderation: null });
+    }
+    const total = { inputTokens: prompt.split(/\s+/).length, cachedInputTokens: 0, outputTokens: answer.split(/\s+/).length, reasoningOutputTokens: 0 };
+    notify('thread/tokenUsage/updated', { threadId, turnId: run.id, tokenUsage: { total } });
+    active = undefined;
+    notify('turn/completed', { threadId, turn: turn(run, 'completed') });
+  }
+  function stop() {
+    if (!active) return;
+    const run = active;
+    active = undefined;
+    logForTests({ stopped: 'interrupt' });
+    notify('turn/completed', { threadId, turn: turn(run, 'interrupted') });
+  }
+  process.on('SIGTERM', () => { stop(); process.exit(143); });
+  const lines = createInterface({ input: process.stdin });
+  for await (const line of lines) {
+    const { id, method, params = {} } = JSON.parse(line);
+    switch (method) {
+      case 'initialize':
+        result(id, { userAgent: 'codex-cli/' + CLI_VERSION, codexHome: path.join(os.homedir(), '.codex'), platformFamily: 'unix', platformOs: process.platform });
+        break;
+      case 'initialized': break;
+      case 'config/read':
+        result(id, { config: {}, origins: {}, layers: [] });
+        break;
+      case 'thread/read':
+        threadId = params.threadId;
+        sessionFile = findSessionFile(threadId);
+        if (!sessionFile) { fail(id, 'Unknown thread'); break; }
+        workingDirectory = JSON.parse(fs.readFileSync(sessionFile, 'utf8').split('\n')[0]).payload.cwd;
+        result(id, { thread: thread() });
+        break;
+      case 'thread/start':
+      case 'thread/resume':
+        workingDirectory = params.cwd ?? workingDirectory;
+        threadId = params.threadId ?? randomUUID();
+        sessionFile = params.threadId ? findSessionFile(threadId) : newSessionFile(threadId);
+        if (!sessionFile) { fail(id, 'Unknown thread'); break; }
+        if (!params.threadId) {
+          fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
+          fs.writeFileSync(sessionFile, sessionRow('session_meta', { id: threadId, cwd: workingDirectory, cli_version: CLI_VERSION }));
+        }
+        result(id, { thread: thread(), cwd: workingDirectory, model: MODEL_ID, sandbox: { type: 'workspaceWrite', networkAccess: false }, runtimeWorkspaceRoots: [workingDirectory], dynamicToolRegistrations: [] });
+        break;
+      case 'turn/start': {
+        const run = { id: randomUUID() };
+        active = run;
+        result(id, { turn: turn(run, 'inProgress') });
+        notify('turn/started', { threadId, turn: turn(run, 'inProgress') });
+        const prompt = user(run, params.input);
+        logForTests({ prompt, threadId });
+        void reply(run, prompt).catch((error) => { process.stderr.write(String(error)); process.exit(1); });
+        break;
+      }
+      case 'turn/steer':
+        if (!active || params.threadId !== threadId || params.expectedTurnId !== active.id) {
+          fail(id, 'Turn is no longer active'); break;
+        }
+        result(id, { turnId: active.id });
+        logForTests({ steer: user(active, params.input), threadId, turnId: active.id });
+        break;
+      case 'turn/interrupt':
+        result(id, {});
+        stop();
+        break;
+      case 'thread/unsubscribe': result(id, { status: 'unsubscribed' }); break;
+      default:
+        if (id !== undefined) fail(id, 'Not imitated: ' + method);
+        break;
+    }
+  }
 }

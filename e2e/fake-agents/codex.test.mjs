@@ -82,6 +82,8 @@ async function runTurn(prompt, { threadId, stopAfterMessages, options = {} } = {
     }
   } catch (error) {
     seen.error = error;
+  } finally {
+    await thread.close();
   }
   return seen;
 }
@@ -158,7 +160,7 @@ test('a resumed thread carries on in the same session file', withTimeout, async 
 test('a thread that does not exist cannot be resumed', withTimeout, async () => {
   const seen = await runTurn(codexConversations.greeting.prompt, { threadId: '00000000-0000-4000-8000-000000000000' });
 
-  assert.match(seen.error?.message ?? '', /exited with code 1: No saved session found/);
+  assert.match(seen.error?.message ?? '', /thread\/read: Unknown thread/);
 });
 
 test('a prompt nobody scripted still gets an answer', withTimeout, async () => {
@@ -196,8 +198,37 @@ test('a slow reply arrives in several messages, and stopping it keeps what was s
 });
 
 test('a command it does not imitate fails with a message that says so', () => {
-  const run = spawnSync(fakeCodex, ['app-server'], { encoding: 'utf8', env: environment });
+  const run = spawnSync(fakeCodex, ['login'], { encoding: 'utf8', env: environment });
 
   assert.equal(run.status, 2);
-  assert.match(run.stderr, /does not imitate `codex app-server`/);
+  assert.match(run.stderr, /does not imitate `codex login`/);
+});
+
+test('the SDK sends a steering message into the same active turn and saves it once', withTimeout, async () => {
+  const thread = codex.startThread(threadOptions);
+  const correction = 'steered correction';
+  const userItems = [];
+  let activeTurn;
+  let acknowledgement;
+  try {
+    const { events } = await thread.runStreamed(codexConversations.steering.prompt, {
+      preserveInputOrder: true,
+      onTurnStarted: (turn) => { activeTurn = turn; },
+      onNotification: (notification) => {
+        if (notification.method !== 'item/completed' || notification.params.item.type !== 'userMessage') return;
+        userItems.push(notification.params);
+        if (userItems.length === 1) acknowledgement = activeTurn.steer(correction);
+      },
+    });
+    for await (const event of events) { /* drain the stream */ }
+    assert.ok(acknowledgement);
+    await acknowledgement;
+    assert.equal(userItems.length, 2);
+    assert.equal(userItems[0].turnId, userItems[1].turnId);
+    assert.equal(userItems[1].turnId, activeTurn.turnId);
+    assert.deepEqual(userMessagesIn(readSessionFile(thread.id)), [codexConversations.steering.prompt, correction]);
+    await assert.rejects(activeTurn.steer('too late'));
+  } finally {
+    await thread.close();
+  }
 });

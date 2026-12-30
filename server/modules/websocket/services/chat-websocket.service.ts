@@ -725,13 +725,20 @@ async function handleChatSteer(
   }
 
   const run = chatRunRegistry.getRun(sessionId);
-  const steered = run?.status === 'running'
-    ? await dependencies.runtime.steer(provider, sessionId, content, {
-      images: attachments.filter(isImageAttachmentDescriptor),
-      files: attachments.filter((descriptor) => !isImageAttachmentDescriptor(descriptor)),
-      messageId,
-    })
-    : false;
+  let steered: boolean;
+  try {
+    steered = run?.status === 'running'
+      ? await dependencies.runtime.steer(provider, sessionId, content, {
+        images: attachments.filter(isImageAttachmentDescriptor),
+        files: attachments.filter((descriptor) => !isImageAttachmentDescriptor(descriptor)),
+        messageId,
+      })
+      : false;
+  } catch {
+    sendProtocolError(ws, 'STEER_DELIVERY_UNKNOWN',
+      'The agent may have received this message. Check the conversation before resending.', sessionId, { messageId });
+    return;
+  }
 
   if (!steered) {
     sendProtocolError(

@@ -92,3 +92,65 @@ for (const command of ['', '  \n\t']) {
     ]);
   });
 }
+
+test('Codex steers the active SDK turn, echoes only observed user items, and releases it on completion', async (t) => {
+  let markReady!: () => void;
+  let end!: () => void;
+  const ready = new Promise<void>((resolve) => { markReady = resolve; });
+  const finish = new Promise<void>((resolve) => { end = resolve; });
+  const inputs: unknown[] = [];
+  const messages: any[] = [];
+  let callbacks: any;
+  let closed = false;
+  const thread = {
+    id: 'native-steer',
+    async runStreamed(_input: unknown, options: unknown) {
+      callbacks = options;
+      return { events: (async function* () {
+        yield { type: 'thread.started', thread_id: 'native-steer' };
+        callbacks.onTurnStarted({
+          threadId: 'native-steer', turnId: 'turn-1',
+          steer: async (input: unknown) => { inputs.push(input); },
+        });
+        callbacks.onNotification({
+          method: 'item/completed',
+          params: { threadId: 'native-steer', turnId: 'turn-1', item: { id: 'first', type: 'userMessage', content: [{ type: 'text', text: 'initial' }] } },
+        });
+        markReady();
+        await finish;
+        callbacks.onNotification({ method: 'turn/completed', params: { turn: { id: 'turn-1' } } });
+        yield { type: 'turn.completed', usage: {} };
+      })() };
+    },
+    close: async () => { closed = true; },
+  } as unknown as Thread;
+  t.mock.method(Codex.prototype, 'startThread', () => thread);
+  const context: ProviderRuntimeContext = {
+    resolveProviderSessionId: () => null,
+    resolveResumeModel: async () => 'test-model',
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'test-model' }),
+    normalizeMessage: () => [],
+    isProviderInstalled: async () => true,
+  };
+  const writer = { isWebSocketWriter: true, send: (msg: unknown) => messages.push(msg) };
+  assert.equal(await codexRuntime.steer('steer-test', 'before', { messageId: 'before' }), false);
+  const running = codexRuntime.run('initial', { sessionId: 'steer-test' }, writer, context);
+  await ready;
+  try {
+    assert.equal(await codexRuntime.steer('another-session', 'wrong', { messageId: 'wrong' }), false);
+    assert.equal(await codexRuntime.steer('steer-test', 'correction', { messageId: 'correction-id' }), true);
+    assert.equal(await codexRuntime.steer('steer-test', 'correction', { messageId: 'correction-id' }), true);
+    assert.deepEqual(inputs, ['correction']);
+    assert.equal(messages.filter((msg) => msg.role === 'user').length, 0);
+    const observed = { method: 'item/completed', params: { threadId: 'native-steer', turnId: 'turn-1', item: { id: 'observed', type: 'userMessage', content: [{ type: 'text', text: 'correction' }] } } };
+    callbacks.onNotification({ ...observed, params: { ...observed.params, turnId: 'another-turn', item: { ...observed.params.item, id: 'other' } } });
+    callbacks.onNotification(observed);
+    callbacks.onNotification(observed);
+    assert.deepEqual(messages.filter((msg) => msg.role === 'user').map((msg) => [msg.id, msg.content]), [['correction-id', 'correction']]);
+  } finally {
+    end();
+    await running;
+  }
+  assert.equal(closed, true);
+  assert.equal(await codexRuntime.steer('steer-test', 'after', { messageId: 'after' }), false);
+});

@@ -1134,9 +1134,9 @@ export function useChatComposerState({
       if (!steer) {
         return;
       }
-      if (outcome === 'accepted') {
+      if (outcome === 'accepted' || outcome === 'unknown') {
         updatePendingSteers((current) => current.map((candidate) => (
-          candidate.messageId === messageId ? { ...candidate, status: 'accepted' } : candidate
+          candidate.messageId === messageId ? { ...candidate, status: outcome } : candidate
         )));
         return;
       }
@@ -1159,15 +1159,12 @@ export function useChatComposerState({
   // read — the user stopped the run, or it failed. Nothing will send it now,
   // so it goes back into the composer (ahead of anything typed since) rather
   // than vanishing or being sent behind the user's back after a stop.
-  const wasLoadingRef = useRef(isLoading);
   useEffect(() => {
-    const wasLoading = wasLoadingRef.current;
-    wasLoadingRef.current = isLoading;
-    if (!wasLoading || isLoading || !sessionKey) {
+    if (isLoading || !sessionKey) {
       return;
     }
     const unread = pendingSteersRef.current.filter(
-      (steer) => steer.sessionKey === sessionKey && steer.status === 'accepted',
+      (steer) => steer.sessionKey === sessionKey && (steer.status === 'accepted' || steer.status === 'unknown'),
     );
     if (unread.length === 0) {
       return;
@@ -1180,7 +1177,7 @@ export function useChatComposerState({
     inputValueRef.current = restored;
     setAttachedFiles((current) => [...unread.flatMap((steer) => steer.attachments), ...current]);
     writeDraftText(sessionKey, restored);
-  }, [isLoading, sessionKey, setInput, updatePendingSteers]);
+  }, [isLoading, pendingSteers, sessionKey, setInput, updatePendingSteers]);
 
   // Cards belong to the session they were sent into; switching away drops
   // them (the messages themselves are already the run's, on the server).

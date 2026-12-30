@@ -12,7 +12,7 @@
  */
 
 import { Codex } from '@openai/codex-sdk';
-import type { ModelReasoningEffort, Thread, ThreadOptions } from '@openai/codex-sdk';
+import type { ActiveTurn, Input, ModelReasoningEffort, Thread, ThreadOptions, TurnNotification } from '@openai/codex-sdk';
 
 import {
   appendFilesInputTag,
@@ -36,6 +36,9 @@ type ActiveCodexSession = {
   status: 'running' | 'aborted' | 'completed';
   abortController: AbortController;
   startedAt: string;
+  workingDirectory: string;
+  turn?: ActiveTurn;
+  pending: Map<string, { turnId: string; input: Input; content: string; images: unknown; files: unknown; delivered: boolean }>;
 };
 
 const activeCodexSessions = new Map<string, ActiveCodexSession>();
@@ -296,7 +299,8 @@ async function queryCodex(
     : undefined;
 
   let codex: Codex;
-  let thread: Thread;
+  let thread: Thread | undefined;
+  let activeSession: ActiveCodexSession | undefined;
   // Provider-native thread id (starts as the resume id, or is captured from
   // the stream for brand-new sessions).
   let capturedSessionId = providerSessionId;
@@ -351,31 +355,53 @@ async function queryCodex(
       if (!id) {
         return;
       }
-      activeCodexSessions.set(id, {
-        thread,
-        codex,
-        status: 'running',
-        abortController,
-        startedAt: new Date().toISOString()
-      });
+      if (activeSession) activeCodexSessions.set(id, activeSession);
     };
 
+    activeSession = { thread, codex, status: 'running', abortController, startedAt: new Date().toISOString(), workingDirectory, pending: new Map() };
+    const run = activeSession;
     if (sessionKey()) {
       registerSession(sessionKey());
     }
 
     // Execute with streaming. Turns with image attachments send structured
     // input items so Codex reads the images from their local asset paths.
-    const promptWithFiles = appendFilesInputTag(command, files);
-    const normalizedImages = normalizeImageDescriptors(images);
-    const promptWithImageFallback = !promptWithFiles.trim() && normalizedImages.length > 0
-      ? CODEX_IMAGE_ONLY_PROMPT
-      : promptWithFiles;
-    const turnInput = normalizedImages.length > 0
-      ? buildCodexInputItems(promptWithImageFallback, normalizedImages, workingDirectory)
-      : promptWithFiles;
+    const turnInput = buildTurnInput(command, images, files, workingDirectory);
+    const seenInitialUser = new Set<string>();
+    const seenUserItems = new Set<string>();
     const streamedTurn = await thread.runStreamed(turnInput, {
-      signal: abortController.signal
+      signal: abortController.signal,
+      preserveInputOrder: true,
+      onTurnStarted: (turn) => {
+        if (run.status === 'running' && !abortController.signal.aborted) run.turn = turn;
+      },
+      onNotification: (notification) => {
+        if (notification.method === 'turn/completed') {
+          if (run.turn?.turnId === notification.params.turn.id) run.turn = undefined;
+          return;
+        }
+        if (notification.method !== 'item/completed') return;
+        const { item, turnId, threadId } = notification.params;
+        if (item.type !== 'userMessage' || seenUserItems.has(item.id)) return;
+        seenUserItems.add(item.id);
+        // The initial prompt already has an optimistic transcript row. Goal
+        // continuations may have no user prompt, so skip only the initial one.
+        if (!seenInitialUser.size) {
+          seenInitialUser.add(turnId);
+          return;
+        }
+        const key = notificationInputKey(item.content);
+        for (const [messageId, pending] of run.pending) {
+          if (pending.delivered || pending.turnId !== turnId || inputKey(pending.input) !== key) continue;
+          pending.delivered = true;
+          sendMessage(ws, createNormalizedMessage({
+            kind: 'text', role: 'user', id: messageId, provider: 'codex',
+            sessionId: capturedSessionId || sessionId || threadId,
+            content: pending.content, images: pending.images, files: pending.files,
+          }));
+          break;
+        }
+      },
     });
 
     for await (const event of streamedTurn.events) {
@@ -462,7 +488,7 @@ async function queryCodex(
       sendMessage(ws, createCompleteMessage({
         provider: 'codex',
         sessionId: capturedSessionId || sessionId || null,
-        actualSessionId: capturedSessionId || thread.id || sessionId || null,
+        actualSessionId: capturedSessionId || thread?.id || sessionId || null,
         exitCode: terminalFailure ? 1 : 0,
       }));
       if (!terminalFailure) {
@@ -520,13 +546,58 @@ async function queryCodex(
     }
 
   } finally {
-    // Update session status
-    if (sessionKey()) {
-      const session = activeCodexSessions.get(sessionKey() || '');
-      if (session) {
-        session.status = session.status === 'aborted' ? 'aborted' : 'completed';
-      }
+    if (activeSession) {
+      activeSession.status = activeSession.status === 'aborted' ? 'aborted' : 'completed';
+      activeSession.turn = undefined;
+      activeSession.pending.clear();
+      const key = sessionKey();
+      if (key && activeCodexSessions.get(key) === activeSession) activeCodexSessions.delete(key);
     }
+    // App Server may keep the process alive between turns. We resume via
+    // native thread IDs, so release the connection after every run.
+    await thread?.close?.().catch((error) => console.warn('[Codex] Failed to close thread:', error));
+  }
+}
+
+function buildTurnInput(command: string, images: unknown, files: unknown, cwd: string): Input {
+  const prompt = appendFilesInputTag(command, files);
+  const normalizedImages = normalizeImageDescriptors(images);
+  return normalizedImages.length
+    ? buildCodexInputItems(prompt.trim() ? prompt : CODEX_IMAGE_ONLY_PROMPT, normalizedImages, cwd)
+    : prompt;
+}
+
+function inputKey(input: Input): string {
+  const items: Exclude<Input, string> = typeof input === 'string' ? [{ type: 'text', text: input }] : input;
+  return JSON.stringify(items.map((item) => item.type === 'text' ? ['text', item.text] : ['image', item.path]));
+}
+
+type UserMessageNotification = Extract<TurnNotification, { method: 'item/completed' }>;
+type UserMessageItem = Extract<UserMessageNotification['params']['item'], { type: 'userMessage' }>;
+
+function notificationInputKey(content: UserMessageItem['content']): string {
+  return JSON.stringify(content.map((item) => item.type === 'text' ? ['text', item.text]
+    : item.type === 'localImage' ? ['image', item.path] : [item.type]));
+}
+
+async function steerCodexSession(sessionId: string, command: string, options: AnyRecord = {}): Promise<boolean> {
+  const session = activeCodexSessions.get(sessionId);
+  const turn = session?.turn;
+  if (!session || !turn || session.status !== 'running' || session.abortController.signal.aborted) return false;
+  const messageId = typeof options.messageId === 'string' ? options.messageId : '';
+  if (!messageId) return false;
+  if (session.pending.has(messageId)) return true;
+  const input = buildTurnInput(command, options.images, options.files, session.workingDirectory);
+  const pending = { turnId: turn.turnId, input, content: command, images: normalizeImageDescriptors(options.images), files: options.files, delivered: false };
+  session.pending.set(messageId, pending);
+  try {
+    await turn.steer(input);
+    return true;
+  } catch (error) {
+    // A lost acknowledgement cannot prove that the agent did not receive
+    // the message. Never automatically replay an attempted steer.
+    if (pending.delivered) return true;
+    throw error;
   }
 }
 
@@ -592,6 +663,7 @@ async function askCodexSideQuestion(
 export const codexRuntime = {
   run: queryCodex,
   abort: abortCodexSession,
+  steer: steerCodexSession,
   askSideQuestion: askCodexSideQuestion,
 };
 

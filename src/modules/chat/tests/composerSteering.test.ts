@@ -240,3 +240,14 @@ test('Steer chosen just as the turn ended sends the message as the next turn', a
   assert.equal(steerFrames(sent).length, 0);
   assert.equal(sent.filter((frame) => frame.type === 'chat.send').length, 1);
 });
+
+test('an uncertain steer is restored for review, never automatically queued', async () => {
+  const { view, sent } = render();
+  await steer(view, 'check delivery');
+  const messageId = String(steerFrames(sent)[0].messageId);
+  act(() => view.result.current.handleSteerOutcome('session-1', messageId, 'unknown'));
+  assert.equal(view.result.current.pendingSteers[0]?.status, 'unknown');
+  view.rerender({ isLoading: false, supportsSteering: true });
+  assert.equal(view.result.current.input, 'check delivery');
+  assert.equal(queued.size, 0);
+});
