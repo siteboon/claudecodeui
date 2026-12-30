@@ -21,6 +21,8 @@ type WorkspaceTabsProps = {
   onToggleTool: (tool: WorkspaceTool) => void;
   shouldShowTasksTab: boolean;
   shouldShowBrowserTab: boolean;
+  /** True when the visible co-browse engine is selected; the Browser tool is then labelled Co-browse. */
+  shouldLabelBrowserTabAsCobrowse?: boolean;
   /** On a phone every control is a 44px touch target. */
   isMobile?: boolean;
 };
@@ -80,6 +82,7 @@ export default function WorkspaceTabs({
   onToggleTool,
   shouldShowTasksTab,
   shouldShowBrowserTab,
+  shouldLabelBrowserTabAsCobrowse = false,
   isMobile = false,
 }: WorkspaceTabsProps) {
   const { t, i18n } = useTranslation(['common', 'settings']);
@@ -134,7 +137,14 @@ export default function WorkspaceTabs({
 
   const renderTool = (tool: BuiltInTool | PluginTool) => {
     const isOpen = tool.id === openTool;
-    const label = tool.kind === 'builtin' ? t(tool.labelKey) : tool.label;
+    let label: string;
+    if (tool.kind === 'plugin') {
+      label = tool.label;
+    } else if (tool.id === 'browser' && shouldLabelBrowserTabAsCobrowse) {
+      label = t('tabs.coBrowse', { defaultValue: 'Co-browse' });
+    } else {
+      label = t(tool.labelKey);
+    }
 
     return (
       <Tooltip key={tool.id} content={label} position="bottom">

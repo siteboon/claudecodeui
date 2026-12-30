@@ -60,7 +60,7 @@
 - **Integrated Shell Terminal** - Direct access to the Agents CLI through a built-in terminal, with a shortcut-key panel for phones
 - **File Explorer** - Interactive file tree with search and uploads, and an editor with syntax highlighting, live editing, and previews of Markdown, images, PDFs, video and audio
 - **Git Explorer** - View, stage and commit your changes, fetch, pull and push, switch and compare branches, browse commits, and run sessions side by side in Git worktrees
-- **Browser Use** - Agents open browser sessions for web research and testing. Watch them in the Browser tab and click or type yourself. Off by default; turn it on in Settings → Browser
+- **Browser Use** - Agents open browser sessions for web research and testing, and you watch them in the Browser tab. Two engines: Playwright for automated checks, and Co-browse, a visible browser you can take over to sign in or approve a step. Off by default; turn it on in Settings → Browser
 - **Command Palette** - Press `Ctrl+K` / `⌘K` to jump to actions, files, sessions, commits and branches
 
 **Extend and automate**

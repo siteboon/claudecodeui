@@ -24,29 +24,29 @@ describe('whether Browser Use is enabled', () => {
 
     const { result } = renderHook(() => useBrowserUseEnabled());
 
-    expect(result.current).toBeNull();
-    await waitFor(() => expect(result.current).toBe(true));
+    expect(result.current.browserUseEnabled).toBeNull();
+    await waitFor(() => expect(result.current.browserUseEnabled).toBe(true));
   });
 
   it('is off when the server says so, and when the server cannot be asked', async () => {
     answer = async () => ({ ok: true, json: async () => ({ data: { settings: { enabled: false } } }) });
     const off = renderHook(() => useBrowserUseEnabled());
-    await waitFor(() => expect(off.result.current).toBe(false));
+    await waitFor(() => expect(off.result.current.browserUseEnabled).toBe(false));
 
     answer = async () => { throw new Error('offline'); };
     const failed = renderHook(() => useBrowserUseEnabled());
-    await waitFor(() => expect(failed.result.current).toBe(false));
+    await waitFor(() => expect(failed.result.current.browserUseEnabled).toBe(false));
   });
 
   it('asks again when the settings are changed', async () => {
     answer = async () => ({ ok: true, json: async () => ({ data: { settings: { enabled: false } } }) });
     const { result } = renderHook(() => useBrowserUseEnabled());
-    await waitFor(() => expect(result.current).toBe(false));
+    await waitFor(() => expect(result.current.browserUseEnabled).toBe(false));
 
     answer = async () => ({ ok: true, json: async () => ({ data: { settings: { enabled: true } } }) });
     window.dispatchEvent(new Event('browserUseSettingsChanged'));
 
-    await waitFor(() => expect(result.current).toBe(true));
+    await waitFor(() => expect(result.current.browserUseEnabled).toBe(true));
     expect(settings).toHaveBeenCalledTimes(2);
   });
 });

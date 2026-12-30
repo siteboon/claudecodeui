@@ -71,8 +71,10 @@ vi.mock('@/modules/plugins', () => ({
 
 // Null until the server has said whether Browser Use is on.
 let browserEnabled: boolean | null = false;
+// Whether the engine of the Browser is the one the user shares with the agent.
+let browserIsCoBrowse = false;
 vi.mock('@/modules/browser-use', () => ({
-  useBrowserUseEnabled: () => browserEnabled,
+  useBrowserUseEnabled: () => ({ browserUseEnabled: browserEnabled, isCoBrowse: browserIsCoBrowse }),
   BrowserUsePanel: ({ isVisible }: { isVisible: boolean }) => <div data-testid="browser" data-visible={String(isVisible)} />,
 }));
 
@@ -240,6 +242,7 @@ beforeEach(() => {
   installedPlugins = [];
   pluginsLoading = false;
   browserEnabled = false;
+  browserIsCoBrowse = false;
   tasksEnabled = false;
   taskMasterInstalled = true;
   busySessionIds = new Set();
@@ -422,6 +425,20 @@ describe('a tool in the side panel', () => {
     browserView.rerender(<Workspace />);
 
     expect(panelTabs()).toEqual(['Browser']);
+    expect(screen.getByTestId('browser').dataset.visible).toBe('true');
+  });
+
+  it('is called Co-browse, on its button and on its tab, while the Browser runs the engine shared with the agent', () => {
+    browserEnabled = true;
+    const { rerender } = render(<Workspace />);
+    fireEvent.click(tool('Browser'));
+    expect(panelTabs()).toEqual(['Browser']);
+
+    browserIsCoBrowse = true;
+    rerender(<Workspace />);
+
+    expect(panelTabs()).toEqual(['Co-browse']);
+    expect(tool('Co-browse').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('browser').dataset.visible).toBe('true');
   });
 

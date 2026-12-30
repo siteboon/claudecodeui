@@ -116,7 +116,7 @@ function WorkspaceMain({
   } = views;
 
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
-  const browserUseEnabled = useBrowserUseEnabled();
+  const { browserUseEnabled, isCoBrowse: shouldLabelBrowserTabAsCobrowse } = useBrowserUseEnabled();
   const { plugins, loading: isLoadingPlugins, pluginsError } = usePlugins();
   // Files and Source Control beside the chat show the project as an agent's run left it.
   const filesChangedSignal = useFinishedRunCount();
@@ -426,6 +426,8 @@ function WorkspaceMain({
   if (openPluginName !== null) {
     const plugin = plugins.find((candidate) => candidate.name === openPluginName);
     toolLabel = plugin ? getLocalizedPluginText(plugin, i18n).name : openPluginName;
+  } else if (tool === 'browser' && shouldLabelBrowserTabAsCobrowse) {
+    toolLabel = t('tabs.coBrowse', { defaultValue: 'Co-browse' });
   } else if (tool !== null) {
     toolLabel = t(`tabs.${tool}`);
   }
@@ -491,6 +493,7 @@ function WorkspaceMain({
       selectedSession={selectedSession}
       shouldShowTasksTab={shouldShowTasksTab}
       shouldShowBrowserTab={shouldShowBrowserTab}
+      shouldLabelBrowserTabAsCobrowse={shouldLabelBrowserTabAsCobrowse}
       isMobile={isMobile}
       onMenuClick={onMenuClick}
       onRenameSession={onRenameSession}
