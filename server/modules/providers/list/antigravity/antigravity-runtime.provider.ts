@@ -685,17 +685,17 @@ export function createAntigravityRuntime(overrides: Partial<AntigravityRuntimeDe
     },
     permissions,
     abort: (sessionId) => {
+      // Also when a process is found: it can be the one of a stopped run that
+      // is still ending, while the run to stop has not started its own yet.
+      const startup = startups.get(sessionId);
+      if (startup) startup.aborted = true;
       const child = activeProcesses.get(sessionId);
       if (child) {
         child.aborted = true;
         if (child.cancelAcp) child.cancelAcp();
         else terminateAntigravityProcess(child, dependencies.abortTimeoutMs);
-        return true;
       }
-      const startup = startups.get(sessionId);
-      if (!startup) return false;
-      startup.aborted = true;
-      return true;
+      return Boolean(child || startup);
     },
   };
 }

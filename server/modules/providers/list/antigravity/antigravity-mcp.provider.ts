@@ -94,9 +94,13 @@ export class AntigravityMcpProvider extends McpProvider {
     const config = await readConfig(filePath);
     const storedServers = readObjectRecord(config.mcpServers) ?? {};
     config.mcpServers = Object.fromEntries(Object.entries(servers).map(([name, server]) => {
-      const cliFields = Object.entries(readObjectRecord(storedServers[name]) ?? {})
-        .filter(([field]) => !EDITED_FIELDS.has(field));
-      return [name, { ...Object.fromEntries(cliFields), ...readObjectRecord(server) }];
+      const stored = readObjectRecord(storedServers[name]) ?? {};
+      const edited = readObjectRecord(server) ?? {};
+      const cliFields = Object.entries(stored).filter(([field]) => !EDITED_FIELDS.has(field));
+      // The form has no working-directory field, so an edit that names none
+      // leaves the one in the file with its command.
+      const keepsCwd = edited.command !== undefined && edited.cwd === undefined && stored.cwd !== undefined;
+      return [name, { ...Object.fromEntries(cliFields), ...edited, ...(keepsCwd ? { cwd: stored.cwd } : {}) }];
     }));
     await writeJsonConfig(filePath, config);
   }

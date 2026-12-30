@@ -246,11 +246,18 @@ test('full AGY snapshots reject a database that advanced beyond the copied trans
 });
 
 
-test('AGY rejects linked artifacts without retaining a fork or modifying the source', async () => {
+test('AGY rejects linked artifacts without retaining a fork or modifying the source', async (t) => {
   await fixture(async (input, root) => {
     const brain = path.join(root, 'brain', SOURCE);
     await mkdir(path.join(brain, 'nested'));
-    await symlink(path.join(brain, 'plan.md'), path.join(brain, 'nested', 'linked.md'));
+    try {
+      await symlink(path.join(brain, 'plan.md'), path.join(brain, 'nested', 'linked.md'));
+    } catch (error) {
+      // Windows lets an account create links only with a privilege or Developer Mode.
+      if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+      t.skip('this account may not create symbolic links');
+      return;
+    }
     await assert.rejects(new AntigravityForkProvider().forkSession(input), { code: 'FORK_SOURCE_INVALID' });
     assert.deepEqual(await readdir(path.join(root, 'conversations')), [`${SOURCE}.db`]);
     assert.deepEqual(await readdir(path.join(root, 'brain')), [SOURCE]);
@@ -301,6 +308,36 @@ test('AGY app persistence failure rolls back its native fork', async () => {
   });
 });
 
+
+test('a fork that cannot be saved reports that, also when its files cannot be removed', async () => {
+  await fixture(async () => {
+    const create = sessionsDb.createForkedSession;
+    const forkSession = AntigravityForkProvider.prototype.forkSession;
+    sessionsDb.createForkedSession = () => { throw new Error('injected app persistence failure'); };
+    AntigravityForkProvider.prototype.forkSession = async function forkWithFailingCleanup(input) {
+      const fork = await forkSession.call(this, input);
+      return { ...fork, dispose: async () => { await fork.dispose?.(); throw new Error('injected cleanup failure'); } };
+    };
+    try {
+      await assert.rejects(sessionsService.forkSessionById(APP), /injected app persistence failure/);
+    } finally {
+      sessionsDb.createForkedSession = create;
+      AntigravityForkProvider.prototype.forkSession = forkSession;
+    }
+  });
+});
+
+test('an AGY edit that cannot be saved leaves no copy of the conversation behind', async () => {
+  await fixture(async (_input, root) => {
+    const repoint = sessionsDb.repointSessionToProviderSession;
+    sessionsDb.repointSessionToProviderSession = () => { throw new Error('injected app persistence failure'); };
+    try {
+      await assert.rejects(new AntigravitySessionsProvider().rewindSession(APP, '1'), /injected app persistence failure/);
+      assert.deepEqual(await readdir(path.join(root, 'conversations')), [`${SOURCE}.db`]);
+      assert.deepEqual(await readdir(path.join(root, 'brain')), [SOURCE]);
+    } finally { sessionsDb.repointSessionToProviderSession = repoint; }
+  });
+});
 
 test('AGY rejects executor references encoded as bytes instead of protobuf integers', async () => {
   await fixture(async (input, root) => {

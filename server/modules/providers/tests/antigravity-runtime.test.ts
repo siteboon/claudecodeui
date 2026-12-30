@@ -558,6 +558,28 @@ test('abort during model lookup prevents a subprocess starting', async () => {
   assert.equal(await runtime.abort('startup'), true); resolveModel(undefined); await run;
 });
 
+test('a stop reaches a run that is starting while the stopped one before it is still ending', async () => {
+  const stubborn = createFakeProcess(false); let spawned = 0;
+  let resolveModel!: (value: undefined) => void;
+  const runtime = createAntigravityRuntime({
+    spawnProcess: () => {
+      spawned += 1;
+      if (spawned > 1) throw new Error('the stopped run must not start a process');
+      return stubborn as never;
+    },
+    abortTimeoutMs: 1000,
+  });
+  const oldRun = runtime.run('old', { sessionId: 'same' }, createWriter().writer, createRuntimeContext());
+  await tick(); assert.equal(await runtime.abort('same'), true);
+  const newRun = runtime.run('new', { sessionId: 'same' }, createWriter().writer, createRuntimeContext({
+    resolveResumeModel: () => new Promise((resolve) => { resolveModel = resolve; }),
+  }));
+  await tick(); assert.equal(await runtime.abort('same'), true);
+  resolveModel(undefined); await newRun;
+  assert.equal(spawned, 1);
+  stubborn.emit('exit', null, 'SIGTERM'); stubborn.emit('close', null, 'SIGTERM'); await oldRun;
+});
+
 for (const failure of ['model', 'spawn', 'error', 'probe']) {
   test(`AGY reports one terminal lifecycle and recovers after ${failure} failure`, async () => {
     let fail = true;

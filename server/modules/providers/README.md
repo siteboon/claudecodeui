@@ -53,7 +53,9 @@ Antigravity has no SDK, so its adapter depends on what the `agy` CLI offers:
   Bypass mode, runs without a browser (Agent API) and a CLI that lacks the
   chosen mode or thinking level use the
   [headless stream](https://antigravity.google/docs/cli/headless/) instead,
-  which denies whatever would need an approval.
+  which cannot ask. Bypass mode and the Agent API run it with
+  `--dangerously-skip-permissions`, so nothing there waits for an approval.
+  In any other mode it denies whatever would need one.
 - Auto is the exception: the CLI offers it only to personal accounts, where its
   own sandbox works. Elsewhere the chat stays on `agy acp`, asks for approvals
   and says so once.
@@ -266,7 +268,7 @@ Current session sync roots are:
 | Codex | `~/.codex/sessions/**/*.jsonl` | Uses `~/.codex/session_index.jsonl` for title lookup and the last `task_complete` message for a fallback title. |
 | Cursor | `~/.cursor/projects/**/*.jsonl` | Uses sibling `worker.log` to recover `workspacePath`, then derives the session title from the first user prompt. |
 | OpenCode | `~/.local/share/opencode/opencode.db` | Reads active sessions/messages/parts from OpenCode's shared SQLite database and stores `jsonl_path` as `null` so deleting one app session cannot remove the shared DB. |
-| Antigravity | `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl` | Uses `~/.gemini/antigravity-cli/history.jsonl` for workspace and title metadata. |
+| Antigravity | `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl` | Uses `~/.gemini/antigravity-cli/history.jsonl` for workspace and title metadata. When an entry there does not name its conversation, the workspace comes from `conversation_summaries.db` beside it. |
 
 9. Register the provider.
 

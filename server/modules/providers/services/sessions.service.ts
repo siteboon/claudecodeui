@@ -637,7 +637,12 @@ export const sessionsService = {
         permissionMode: source.permission_mode,
       });
     } catch (error) {
-      await forked.dispose?.();
+      // The caller is told why the fork was not saved, also when its files cannot be removed.
+      try {
+        await forked.dispose?.();
+      } catch (cleanupError) {
+        console.error('[sessions] A fork that was not saved could not be removed:', cleanupError);
+      }
       throw error;
     }
 

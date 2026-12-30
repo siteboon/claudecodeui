@@ -372,6 +372,37 @@ test('providerMcpService handles antigravity MCP JSON config formats', { concurr
 });
 
 /**
+ * The MCP form has no working-directory field for Antigravity, so an edit sends
+ * none. The one a server's entry has in the config file stays with its command.
+ */
+test('editing an antigravity server keeps the working directory its config file sets', { concurrency: false }, async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-mcp-antigravity-cwd-'));
+  const userConfigPath = path.join(tempRoot, '.gemini', 'config', 'mcp_config.json');
+  await fs.mkdir(path.dirname(userConfigPath), { recursive: true });
+  await fs.writeFile(userConfigPath, JSON.stringify({
+    mcpServers: { local: { command: 'node', args: ['old.js'], cwd: '/srv/tools' } },
+  }), 'utf8');
+  const readLocal = async () => ((await readJson(userConfigPath)).mcpServers as Record<string, unknown>).local;
+
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  try {
+    await providerMcpService.upsertProviderMcpServer('antigravity', {
+      name: 'local', scope: 'user', transport: 'stdio', command: 'node', args: ['new.js'],
+    });
+    assert.deepEqual(await readLocal(), { command: 'node', args: ['new.js'], env: {}, cwd: '/srv/tools' });
+
+    // An address is not started in a folder.
+    await providerMcpService.upsertProviderMcpServer('antigravity', {
+      name: 'local', scope: 'user', transport: 'http', url: 'https://example.com/mcp',
+    });
+    assert.deepEqual(await readLocal(), { serverUrl: 'https://example.com/mcp', headers: {} });
+  } finally {
+    restoreHomeDir();
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+/**
  * `agy acp` does not start a project's own servers, so a chat is handed them:
  * those of the workspace and of the folders above it, up to the repository.
  */

@@ -241,11 +241,21 @@ export class AntigravitySessionsProvider implements IProviderSessions {
       providerSessionId: session.provider_session_id, jsonlPath: session.jsonl_path,
       projectPath: session.project_path ?? process.cwd(), upToAnchorId: keepThroughId,
     });
-    sessionsDb.markProviderSessionSuperseded({
-      provider: PROVIDER, providerSessionId: session.provider_session_id, sessionId, jsonlPath: session.jsonl_path,
-    });
-    if (fork) sessionsDb.repointSessionToProviderSession(sessionId, fork);
-    else sessionsDb.detachProviderSession(sessionId);
+    try {
+      sessionsDb.markProviderSessionSuperseded({
+        provider: PROVIDER, providerSessionId: session.provider_session_id, sessionId, jsonlPath: session.jsonl_path,
+      });
+      if (fork) sessionsDb.repointSessionToProviderSession(sessionId, fork);
+      else sessionsDb.detachProviderSession(sessionId);
+    } catch (error) {
+      // No session points to the copy, so it would stay on disk for good.
+      try {
+        await fork?.dispose();
+      } catch (cleanupError) {
+        console.error('[Antigravity] The copy of an edit that was not saved could not be removed:', cleanupError);
+      }
+      throw error;
+    }
   }
 
   /** Normalizes a live AGY output chunk for websocket and SSE consumers. */
