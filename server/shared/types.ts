@@ -985,6 +985,14 @@ export type ProviderRunFunction = (
  * row points at. It is how an earlier part of a conversation — one its context
  * was cleared off — is read back, and must be paired with that part's own
  * `providerSessionId`. Only readers that parse a per-session file honour it.
+ *
+ * `deferSubagentTimelines` returns each spawned agent's card without what is
+ * read from the agent's own transcript. The caller must then pass the rows it
+ * sends through the provider's `attachSubagentTimelines`. It is for a caller
+ * that keeps the whole history and sends a page of it: a long session spawns
+ * hundreds of agents, and reading all their transcripts to send twenty rows
+ * was most of the time a session took to open. A reader with no such step
+ * ignores it.
  */
 export type FetchHistoryOptions = {
   projectPath?: string;
@@ -992,6 +1000,23 @@ export type FetchHistoryOptions = {
   offset?: number;
   providerSessionId?: string;
   transcriptPath?: string;
+  deferSubagentTimelines?: boolean;
+};
+
+/**
+ * Which transcript a page of history rows was read from, for the provider's
+ * `attachSubagentTimelines` to find the spawned agents' own transcripts
+ * beside it.
+ *
+ * `sessionId` is the app-facing id and `providerSessionId` the provider's own,
+ * as in `FetchHistoryOptions`. `transcriptPath` names the file when it is not
+ * the one the session row points at: an earlier part of a conversation whose
+ * context was cleared.
+ */
+export type SubagentTimelineSource = {
+  sessionId: string;
+  providerSessionId: string;
+  transcriptPath?: string | null;
 };
 
 /**

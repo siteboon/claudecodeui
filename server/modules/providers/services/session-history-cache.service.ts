@@ -121,6 +121,10 @@ export function createSessionHistoryCache(
         return pending;
       }
 
+      // The history of the file as it was is of no use any more. It is let go
+      // before the new one is read, so the two are never held at once.
+      entries.delete(sessionId);
+
       const load = loadFull().then((full) => {
         entries.delete(sessionId);
         entries.set(sessionId, {

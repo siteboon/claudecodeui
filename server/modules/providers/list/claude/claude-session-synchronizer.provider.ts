@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { createReadStream } from 'node:fs';
-import { open, readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import {
@@ -465,22 +465,22 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     sessionId: string
   ): Promise<string | undefined> {
     try {
-      const content = await readFile(filePath, 'utf8');
-      const lines = content.split(/\r?\n/);
-
       let foundCustomTitle: string | undefined;
       let foundAiTitle: string | undefined;
       let foundLastPrompt: string | undefined;
 
-      for (let index = 0; index < lines.length; index += 1) {
-        const line = lines[index]?.trim();
-        if (!line) {
+      // Row by row, and never the file as one string: a transcript runs to
+      // hundreds of megabytes, and held whole with its lines beside it that
+      // is several times as much memory, for every session that is named.
+      for await (const row of readNewlineDelimitedLines(createReadStream(filePath))) {
+        // Cheap filter: almost every row is a message, and those are not parsed.
+        if (!row.includes('-title"') && !row.includes('"last-prompt"')) {
           continue;
         }
 
         let parsed: unknown;
         try {
-          parsed = JSON.parse(line);
+          parsed = JSON.parse(row);
         } catch {
           continue;
         }

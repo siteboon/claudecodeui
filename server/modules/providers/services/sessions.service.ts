@@ -16,6 +16,7 @@ import type {
   FetchHistoryResult,
   LLMProvider,
   NormalizedMessage,
+  SubagentTimelineSource,
   WorkflowAgentActivity,
 } from '@/shared/index.js';
 import { AppError, createNormalizedMessage, sliceTailPage } from '@/shared/index.js';
@@ -239,6 +240,9 @@ function resolveProjectDisplayName(
  * to the session's live transcript. Its rows lose their transcript anchors:
  * an anchor is what "edit this message" and "fork from here" address, and
  * neither can reach a transcript the session no longer runs on.
+ *
+ * The rows come without their agents' timelines: the caller attaches those to
+ * the rows it sends, see `attachSubagentTimelines`.
  */
 async function readClearedContextSegment(
   sessionId: string,
@@ -253,6 +257,7 @@ async function readClearedContextSegment(
     projectPath,
     providerSessionId: segment.providerSessionId,
     transcriptPath: segment.jsonlPath ?? undefined,
+    deferSubagentTimelines: true,
   });
 
   // A reader that parses a per-session file cannot find this part without its
@@ -285,14 +290,35 @@ async function readClearedContextSegment(
 }
 
 /**
+ * Adds to history rows that are about to be sent what their provider reads
+ * only for those: each spawned agent's timeline. The whole history is read
+ * and kept without them, because a long session spawns hundreds of agents and
+ * a page shows a handful. Rows of a provider with no such step are returned
+ * as they are.
+ */
+async function attachSubagentTimelines(
+  provider: LLMProvider,
+  messages: NormalizedMessage[],
+  source: SubagentTimelineSource,
+): Promise<NormalizedMessage[]> {
+  const providerSessions = providerRegistry.resolveProvider(provider).sessions;
+  return await providerSessions.attachSubagentTimelines?.(messages, source) ?? messages;
+}
+
+/**
  * Reads a page of the transcript a session is running on now — its whole
  * history, unless its context was cleared, in which case only what has run
  * since the last clear.
+ *
+ * With `deferSubagentTimelines` the rows come without their agents'
+ * timelines, for a caller that sends only some of them and attaches the
+ * timelines to those.
  */
 async function readCurrentContextHistory(
   session: { session_id: string; provider: string; provider_session_id: string | null; project_path: string | null; jsonl_path: string | null },
   requestedLimit: number | null,
   requestedOffset: number,
+  { deferSubagentTimelines = false }: Pick<FetchHistoryOptions, 'deferSubagentTimelines'> = {},
 ): Promise<FetchHistoryResult> {
   const sessionId = session.session_id;
 
@@ -330,6 +356,7 @@ async function readCurrentContextHistory(
       offset: 0,
       projectPath,
       providerSessionId,
+      deferSubagentTimelines: true,
     }),
   });
 
@@ -340,7 +367,11 @@ async function readCurrentContextHistory(
     const { page, hasMore } = sliceTailPage(fullHistory.messages, requestedLimit, Math.max(0, requestedOffset));
     result = {
       ...fullHistory,
-      messages: page,
+      // The cached history holds no agent timelines. They are read here, for
+      // the rows of this page only.
+      messages: deferSubagentTimelines
+        ? page
+        : await attachSubagentTimelines(provider, page, { sessionId, providerSessionId }),
       hasMore,
       offset: requestedOffset,
       limit: requestedLimit,
@@ -351,6 +382,7 @@ async function readCurrentContextHistory(
       offset: requestedOffset,
       projectPath,
       providerSessionId,
+      deferSubagentTimelines,
     });
   }
 
@@ -837,8 +869,25 @@ export const sessionsService = {
     const clearedSegments = sessionsDb.getClearedContextSegments(sessionId);
     if (clearedSegments.length > 0) {
       const messages: NormalizedMessage[] = [];
+      // Which transcript each row that shows an agent was read from. Every
+      // part is read without its agents' timelines; they are attached below,
+      // to the rows of the page, from the transcript of the part a row is in.
+      const timelineSources = new Map<NormalizedMessage, SubagentTimelineSource>();
+      const addPart = (part: NormalizedMessage[], source: SubagentTimelineSource) => {
+        for (const message of part) {
+          messages.push(message);
+          if (message.subagent) {
+            timelineSources.set(message, source);
+          }
+        }
+      };
+
       for (const segment of clearedSegments) {
-        messages.push(...await readClearedContextSegment(sessionId, provider, projectPath, segment));
+        addPart(await readClearedContextSegment(sessionId, provider, projectPath, segment), {
+          sessionId,
+          providerSessionId: segment.providerSessionId,
+          transcriptPath: segment.jsonlPath,
+        });
       }
 
       // Nothing has run since the last clear until the next run announces its
@@ -846,12 +895,19 @@ export const sessionsService = {
       // would let the client keep showing the cleared context's numbers.
       let tokenUsage: unknown = null;
       if (session.provider_session_id) {
-        const current = await readCurrentContextHistory(session, null, 0);
-        messages.push(...current.messages);
+        const current = await readCurrentContextHistory(session, null, 0, { deferSubagentTimelines: true });
+        addPart(current.messages, { sessionId, providerSessionId: session.provider_session_id });
         tokenUsage = current.tokenUsage;
       }
 
       const { page, hasMore } = sliceTailPage(messages, requestedLimit, Math.max(0, requestedOffset));
+      for (let index = 0; index < page.length; index += 1) {
+        const source = timelineSources.get(page[index]);
+        if (source) {
+          [page[index]] = await attachSubagentTimelines(provider, [page[index]], source);
+        }
+      }
+
       return {
         messages: page.map((message) => ({ ...message, sessionId })),
         total: messages.length,

@@ -22,6 +22,7 @@ import type {
   SideQuestionOutcome,
   SideQuestionRequest,
   SideQuestionSink,
+  SubagentTimelineSource,
   UpsertProviderMcpServerInput,
   WorkflowAgentActivity,
 } from '@/shared/types.js';
@@ -262,6 +263,21 @@ export interface IProviderMcp {
 export interface IProviderSessions {
   normalizeMessage(raw: unknown, sessionId: string | null): NormalizedMessage[];
   fetchHistory(sessionId: string, options?: FetchHistoryOptions): Promise<FetchHistoryResult>;
+
+  /**
+   * Adds each spawned agent's timeline to the history rows that show one.
+   * Returns the rows in the order given, one for one, and leaves the rows it
+   * was given unchanged.
+   *
+   * It completes rows that `fetchHistory` returned with
+   * `deferSubagentTimelines`, and is called with only the rows that are sent.
+   * Implemented by providers that read an agent's timeline from a transcript
+   * of its own; its absence means history rows are complete as returned.
+   */
+  attachSubagentTimelines?(
+    messages: NormalizedMessage[],
+    source: SubagentTimelineSource,
+  ): Promise<NormalizedMessage[]>;
 
   /**
    * Resolves where a conversation must resume from so that the turn identified
