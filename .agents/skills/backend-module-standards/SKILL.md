@@ -53,7 +53,7 @@ Apply these rules after the repository's basic scaffolding is in place. Limit th
 
 Follow "How To Add A Provider" in `server/modules/providers/README.md`; it lists the files. These rules decide whether the result is complete:
 
-- **List models from the CLI.** When the provider's CLI or API can report its models, the catalog is that report, as for Claude, Codex, OpenCode and Antigravity. Read it through `CliModelListing` with `createCliModelListingStore('<provider>')`, and implement `refreshSupportedModels()`. Do not write another cache, timeout or fallback for it.
+- **List models from the CLI.** When the provider's CLI or API can report its models, the catalog is that report, as for Claude, Codex, OpenCode and Antigravity. Read it through `CliModelListing` with `createCliModelListingStore('<provider>')`, and implement `refreshSupportedModels()`. Give the listing command itself a time limit, as the other adapters do, because a command that hangs keeps every later refresh waiting. Do not write another cache or fallback for the listing.
   - Throw when the command fails or lists nothing, so the last good listing stays.
   - Mark listed rows `fromCli: true`, so a user's own model with the same id wins.
   - Take effort levels from the listing. Set a default level only when the CLI reports it.
