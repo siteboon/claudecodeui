@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 
 import { cn, formatMinutes } from '@/shared/utils';
-import { Badge, Button, Input, Tooltip } from '@/shared/ui';
+import { Badge, Button, Input } from '@/shared/ui';
 import { api, getApiErrorKey, readApiJson } from '@/shared/api';
 import { BROWSER_USE_GUIDE_URL } from '@/shared/constants';
 import type { BrowserUseBackend, BrowserUseStatus, SettingsMainTab } from '@/shared/types';
@@ -819,18 +819,12 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
                 </div>
                 <div className="flex items-center justify-between gap-3">
                   <span className="shrink-0">{t('browserUse.lastAction')}</span>
-                  <div className="min-w-0 max-w-[70%] text-right">
-                    <Tooltip
-                      content={formatAction(selectedSession?.lastAction || null, t)}
-                      position="left"
-                      delay={200}
-                      className="max-w-sm whitespace-normal break-all text-left leading-relaxed"
-                    >
-                      <span className="block truncate font-medium text-foreground">
-                        {formatAction(selectedSession?.lastAction || null, t)}
-                      </span>
-                    </Tooltip>
-                  </div>
+                  <span
+                    className="truncate font-medium text-foreground"
+                    title={formatAction(selectedSession?.lastAction || null, t)}
+                  >
+                    {formatAction(selectedSession?.lastAction || null, t)}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between gap-3">
                   <span>{t('browserUse.profileLabel')}</span>
