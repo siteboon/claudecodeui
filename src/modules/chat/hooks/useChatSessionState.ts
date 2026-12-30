@@ -237,6 +237,14 @@ export function useChatSessionState({
 }: UseChatSessionStateArgs) {
   const { t } = useTranslation('chat');
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(selectedSession?.id || null);
+  // Remember which New Session click owns the fallback id. Clear it before commit
+  // so immediate input cannot be saved or sent to the chat we just left.
+  const [sessionTrigger, setSessionTrigger] = useState(newSessionTrigger ?? 0);
+  if (sessionTrigger !== (newSessionTrigger ?? 0)) {
+    setSessionTrigger(newSessionTrigger ?? 0);
+    setCurrentSessionId(null);
+  }
+
   const [isLoadingSessionMessages, setIsLoadingSessionMessages] = useState(false);
   const [isLoadingMoreMessages, setIsLoadingMoreMessages] = useState(false);
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
@@ -314,7 +322,6 @@ export function useChatSessionState({
      * - No coupling to unrelated external update signals.
      */
     resetStreamingState();
-    setCurrentSessionId(null);
     setPendingUserMessage(null);
     messagesOffsetRef.current = 0;
     setHasMoreMessages(false);

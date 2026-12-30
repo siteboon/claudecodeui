@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 
+import { startTransition } from 'react';
+import { flushSync } from 'react-dom';
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, test, vi } from 'vitest';
 
@@ -159,4 +161,24 @@ test('clearing the composer clears that session\'s stored draft', async () => {
   });
 
   assert.equal(readDraftText('session-a'), '');
+});
+
+test('a deferred draft restore cannot replace the text a new chat will submit', async () => {
+  const view = renderComposer(null);
+  const scope = `project:${PROJECT.projectId}`;
+
+  await act(async () => {
+    // The draft store notifies all subscribers. A keystroke may commit before
+    // React finishes processing the pending notifications.
+    startTransition(() => {
+      writeDraftText(scope, 'earlier draft');
+      writeDraftText(scope, '');
+    });
+    flushSync(() => view.result.current.setInput('new message'));
+  });
+
+  assert.equal(view.result.current.input, 'new message');
+  const submit = vi.fn(async () => false);
+  await view.result.current.submitDraftAction(submit);
+  assert.deepEqual(submit.mock.calls, [['new message']]);
 });
