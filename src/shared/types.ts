@@ -596,6 +596,14 @@ export type NormalizedMessage = {
    * when the cut was made, so this is where those rows begin.
    */
   replacesAfterRowCount?: number;
+  /**
+   * Set only on the client-side optimistic echo of a sent message: the last
+   * user message that was saved when it was sent. Never sent by the backend.
+   *
+   * The saved copy of the echo can only come after it. Without this, a message
+   * sent twice in a few seconds is taken for the first one, which is saved.
+   */
+  sentAfterSavedPrompt?: NormalizedMessage;
   sessionId: string;
   timestamp: string;
   provider: LLMProvider;

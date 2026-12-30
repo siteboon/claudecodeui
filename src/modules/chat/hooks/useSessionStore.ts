@@ -340,8 +340,8 @@ function pruneRealtimeSupersededByServer(slot: SessionSlot): NormalizedMessage[]
   }
 
   const serverIds = new Set(serverMessages.map((message) => message.id));
-  // Turns are counted without the prompt's own optimistic echo: the transcript
-  // has replaced it by now, and it would otherwise count as a turn of its own.
+  // Turns are counted in these, without the prompt's own optimistic echo: the
+  // transcript has replaced it by now and it would count as a turn of its own.
   const reconciledRealtimeMessages = removeOptimisticUserEchoes(serverMessages, realtimeMessages);
   // A saved reply takes the place of one live reply. Those saved under the id
   // of their live row are taken from the start.
@@ -803,10 +803,13 @@ export function useSessionStore() {
 
   const appendRealtime = useCallback((sessionId: string, msg: NormalizedMessage) => {
     const slot = getSlot(sessionId);
-    const normalizedMessage =
-      msg.sessionId === sessionId
-        ? msg
-        : { ...msg, sessionId };
+    const normalizedMessage: NormalizedMessage = { ...msg, sessionId };
+    if (msg.id.startsWith('local_') && msg.kind === 'text' && msg.role === 'user') {
+      // Only known now: any later read of the saved chat can hold its copy.
+      normalizedMessage.sentAfterSavedPrompt = slot.serverMessages
+        .filter((message) => message.kind === 'text' && message.role === 'user')
+        .pop();
+    }
     let updated = [...slot.realtimeMessages, normalizedMessage];
     if (updated.length > MAX_REALTIME_MESSAGES) {
       updated = updated.slice(-MAX_REALTIME_MESSAGES);
