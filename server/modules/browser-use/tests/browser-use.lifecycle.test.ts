@@ -263,6 +263,33 @@ test('a session whose browser crashed counts as ended and can be resumed', async
   assert.equal((await browserUseService.resumeSession(id)).status, 'ready');
 });
 
+test('a session whose browser crashed goes on at its last address, also when the tabs are gone', async () => {
+  const { id } = await browserUseService.createAgentSession();
+  await browserUseService.agentNavigate(id, 'https://example.com/form');
+  contexts[0].openPages = [];
+  contexts[0].emit('close');
+
+  assert.equal((await browserUseService.resumeSession(id)).url, 'https://example.com/form');
+});
+
+test('a new browser that does not start leaves no files behind', async (t) => {
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  writeSettings({ ...await browserUseService.getSettings(), browserBackend: 'co-browse' });
+  const { id } = await browserUseService.createAgentSession();
+  await browserUseService.agentStopSession(id);
+  const keptFolders = fs.readdirSync(path.join(testRoot, 'sessions'));
+  t.mock.method(fakePlaywright.firefox, 'launchPersistentContext', async () => {
+    throw new Error('no display');
+  });
+
+  await assert.rejects(browserUseService.createAgentSession(), /no display/);
+  // The files of an ended session stay, so the user can try to resume it again.
+  await assert.rejects(browserUseService.resumeSession(id), /no display/);
+
+  assert.equal(keptFolders.length, 1);
+  assert.deepEqual(fs.readdirSync(path.join(testRoot, 'sessions')), keptFolders);
+});
+
 test('a session stays open for as long as the agent asked, within the allowed range', async () => {
   await assert.rejects(browserUseService.createAgentSession({ keepOpenMinutes: 2 }), /between 5 and 1440/);
 
@@ -333,4 +360,23 @@ test('the ten sessions that ended last stay in the list', async (t) => {
 
   const listed = (await browserUseService.listSessions()).map((session) => session.id);
   assert.deepEqual([...listed].sort(), ids.slice(2).sort());
+});
+
+test('sessions that never started do not push an ended session out of the list', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const { id } = await browserUseService.createAgentSession();
+  await browserUseService.agentStopSession(id);
+  writeSettings({ ...await browserUseService.getSettings(), browserBackend: 'co-browse' });
+  // On Linux co-browse needs the programs of the live view, and none are found here.
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  process.env.PATH = path.join(testRoot, 'missing');
+  t.after(() => { process.env.PATH = originalEnvironment.PATH; });
+  for (let count = 0; count < 12; count += 1) {
+    t.mock.timers.tick(1_000);
+    assert.equal((await browserUseService.createAgentSession()).status, 'unavailable');
+  }
+
+  const listed = await browserUseService.listSessions();
+  assert.equal(listed.filter((session) => session.status === 'unavailable').length, 10);
+  assert.deepEqual(listed.filter((session) => session.status === 'stopped').map((session) => session.id), [id]);
 });

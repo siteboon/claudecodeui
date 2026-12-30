@@ -183,6 +183,8 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
     [selectedSessionId, sessions],
   );
 
+  // An action refreshes the list when it is done, which does nothing while another refresh runs.
+  const isActionBlocked = isBusy || isRefreshing;
   const activeSessions = sessions.filter((session) => session.status === 'ready');
   const isInitialLoading = isRefreshing && !hasLoadedOnce && sessions.length === 0;
   const isBackgroundRefreshing = isRefreshing && !isInitialLoading;
@@ -747,7 +749,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
                       size="sm"
                       className="h-8"
                       onClick={resumeSession}
-                      disabled={isBusy}
+                      disabled={isActionBlocked}
                       title={t('browserUse.resumeTitle')}
                     >
                       {isResuming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
@@ -765,10 +767,10 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
                   <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={() => setIsFullscreen(true)} disabled={!selectedSession?.screenshotDataUrl} title={t('browserUse.fullScreen')} aria-label={t('browserUse.fullScreen')}>
                     <Expand className="h-4 w-4" />
                   </Button>
-                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0 lg:hidden" onClick={stopSession} disabled={isBusy || !selectedSession || selectedSession.status !== 'ready'} title={t('browserUse.stopSession')} aria-label={t('browserUse.stopSession')}>
+                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0 lg:hidden" onClick={stopSession} disabled={isActionBlocked || !selectedSession || selectedSession.status !== 'ready'} title={t('browserUse.stopSession')} aria-label={t('browserUse.stopSession')}>
                     <Square className="h-4 w-4" />
                   </Button>
-                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0 lg:hidden" onClick={deleteSession} disabled={isBusy || !selectedSession} title={t('browserUse.deleteSession')} aria-label={t('browserUse.deleteSession')}>
+                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0 lg:hidden" onClick={deleteSession} disabled={isActionBlocked || !selectedSession} title={t('browserUse.deleteSession')} aria-label={t('browserUse.deleteSession')}>
                     <Trash2 className="h-4 w-4" />
                   </Button>
                 </div>
@@ -842,11 +844,11 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
                 )}
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2">
-                <Button variant="outline" size="sm" onClick={stopSession} disabled={isBusy || !selectedSession || selectedSession.status !== 'ready'}>
+                <Button variant="outline" size="sm" onClick={stopSession} disabled={isActionBlocked || !selectedSession || selectedSession.status !== 'ready'}>
                   <Square className="h-4 w-4" />
                   {t('browserUse.stop')}
                 </Button>
-                <Button variant="outline" size="sm" onClick={deleteSession} disabled={isBusy || !selectedSession}>
+                <Button variant="outline" size="sm" onClick={deleteSession} disabled={isActionBlocked || !selectedSession}>
                   <Trash2 className="h-4 w-4" />
                   {t('browserUse.delete')}
                 </Button>

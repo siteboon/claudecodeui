@@ -66,7 +66,10 @@ import {
 const require = createRequire(import.meta.url);
 const __dirname = getModuleDirectory(import.meta.url);
 const MAX_SESSIONS_PER_OWNER = Number.parseInt(process.env.CLOUDCLI_BROWSER_USE_MAX_SESSIONS_PER_OWNER || '3', 10);
-/** Ended sessions stay in the list, and can be resumed, until this many newer ones have ended. */
+/**
+ * Ended sessions stay in the list, and can be resumed, until this many newer ones have ended.
+ * As many sessions that never started are kept.
+ */
 const MAX_ENDED_SESSIONS = 10;
 const EXPIRY_CHECK_INTERVAL_MS = 30_000;
 /** How long ending a session may wait for a page that does not answer. */
@@ -673,8 +676,10 @@ async function endSession(session: BrowserUseSession, lastAction: string, messag
   }
 
   const pages: any[] = handle.context.pages();
+  const lastAddress = session.url ? [session.url] : [];
   const resumeState: BrowserUseResumeState = {
-    tabs: pages.map((page) => page.url()),
+    // A browser that closed unexpectedly can have lost its pages already.
+    tabs: pages.length > 0 ? pages.map((page) => page.url()) : lastAddress,
     activeTab: Math.max(0, pages.indexOf(handle.page)),
   };
   await withTimeout(captureSession(session, handle.page), END_CAPTURE_TIMEOUT_MS);
@@ -736,11 +741,14 @@ async function expireStaleSessions(now = Date.now()): Promise<void> {
     ));
   }));
 
-  [...sessions.values()]
-    .filter((session) => session.status !== 'ready' && !sessionLocks.has(session.id))
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-    .slice(MAX_ENDED_SESSIONS)
-    .forEach((session) => forgetSession(session.id));
+  // Counted apart, so sessions that never started do not push out one that can be resumed.
+  for (const status of ['stopped', 'unavailable']) {
+    [...sessions.values()]
+      .filter((session) => session.status === status && !sessionLocks.has(session.id))
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      .slice(MAX_ENDED_SESSIONS)
+      .forEach((session) => forgetSession(session.id));
+  }
 }
 
 function startExpiryTimer(): void {
@@ -866,6 +874,10 @@ async function openBrowser(session: BrowserUseSession, playwright: any, resumeSt
     session.message = message;
   } catch (error) {
     await closeBrowser(session.id, handle);
+    if (!resumeState) {
+      // Only an ended session still needs its files, to be resumed later.
+      removeSessionData(session.id);
+    }
     throw error;
   } finally {
     openingSessions.delete(session.id);
@@ -1133,8 +1145,7 @@ export const browserUseService = {
         if (!isBackendReady(session.backend, readiness)) {
           throw new Error(getSetupMessage({ ...readSettings(), browserBackend: session.backend }, readiness));
         }
-        const resumeState = resumeStates.get(sessionId) ?? { tabs: session.url ? [session.url] : [], activeTab: 0 };
-        await openBrowser(session, readiness.playwright, resumeState);
+        await openBrowser(session, readiness.playwright, resumeStates.get(sessionId));
       }
 
       session.keepOpenMinutes = keepOpenMinutes ?? session.keepOpenMinutes;

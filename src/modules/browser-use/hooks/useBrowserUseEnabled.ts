@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
 
@@ -11,15 +11,21 @@ export function useBrowserUseEnabled() {
   // The Browser tab is labelled Co-browse only while that engine is selected.
   const [isCoBrowse, setIsCoBrowse] = useState(false);
 
+  // Two requests can overlap, and only the answer to the last one counts.
+  const settingsRequestIdRef = useRef(0);
+
   const loadBrowserUseSettings = useCallback(async () => {
+    const requestId = (settingsRequestIdRef.current += 1);
     try {
       const response = await api.browserUse.settings();
       const data = await response.json();
+      if (settingsRequestIdRef.current !== requestId) return;
       const settings = data?.data?.settings;
       const enabled = Boolean(response.ok && data?.success !== false && settings?.enabled);
       setBrowserUseEnabled(enabled);
       setIsCoBrowse(enabled && settings?.browserBackend === 'co-browse');
     } catch {
+      if (settingsRequestIdRef.current !== requestId) return;
       setBrowserUseEnabled(false);
       setIsCoBrowse(false);
     }
