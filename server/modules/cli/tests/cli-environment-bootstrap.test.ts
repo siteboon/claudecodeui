@@ -131,12 +131,13 @@ export function createCliApplication() {
     const childEnvironment = { ...process.env };
     delete childEnvironment.VITE_IS_PLATFORM;
     delete childEnvironment.DATABASE_PATH;
+    // Use the same loader as the test runner without the tsx CLI's IPC server.
+    childEnvironment.TSX_TSCONFIG_PATH = path.join(applicationRoot, 'server', 'tsconfig.json');
     const stdout = execFileSync(
       process.execPath,
       [
-        path.join(applicationRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs'),
-        '--tsconfig',
-        path.join(applicationRoot, 'server', 'tsconfig.json'),
+        '--import',
+        'tsx',
         path.join(fixtureCliDirectory, 'cli.ts'),
         'status',
       ],

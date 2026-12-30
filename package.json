@@ -52,7 +52,7 @@
     "postbuild:server": "node scripts/promote-dist-server.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p server/tsconfig.json && tsc --noEmit -p e2e/tsconfig.json",
-    "test": "tsx --tsconfig server/tsconfig.json --test \"server/**/*.test.ts\" \"server/**/*.test.js\"",
+    "test": "cross-env TSX_TSCONFIG_PATH=server/tsconfig.json node --import tsx --test \"server/**/*.test.ts\" \"server/**/*.test.js\"",
     "test:client": "vitest run",
     "test:desktop": "node --test --experimental-test-module-mocks \"electron/**/*.test.js\"",
     "test:e2e": "node --import tsx --test \"e2e/fake-agents/*.test.mjs\" \"e2e/support/*.test.ts\" && playwright test --config e2e/playwright.config.ts",
