@@ -22,7 +22,7 @@ const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly stri
   // Superset used only before the model catalog loads. Per-model metadata
   // narrows this once available; including the GPT-5.6 tiers here prevents a
   // valid Max/Ultra selection from being reset during catalog hydration.
-  codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
   opencode: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
 };
 
@@ -33,10 +33,10 @@ const toProviderEffortOptions = (
 const FALLBACK_DEFAULT_MODEL: Record<LLMProvider, string> = {
   claude: 'default',
   cursor: 'gpt-5.3-codex',
-  // The server catalog's DEFAULT. A new browser keeps this model for as long
-  // as the catalog lists it, so it must be one the bundled Codex CLI knows;
-  // any other model runs on the CLI's fallback metadata.
-  codex: 'gpt-5.6-sol',
+  // The DEFAULT of the server's fallback catalog. It only shows until the
+  // server's catalog arrives: a model that catalog does not list is replaced by
+  // the catalog's own DEFAULT, which follows the account signed in to Codex.
+  codex: 'gpt-6.3-astra',
   opencode: 'anthropic/claude-sonnet-4-5',
 };
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
 import type { FileOpenHandler, GitApiErrorResponse, GitCommitSummary, GitDiffMap, GitFileDiffResponse, GitOperationResponse, GitPanelView, GitRemoteStatus, GitStatusResponse, Project } from '@/shared/types';
-import { getAllChangedFiles } from '@/modules/git-panel/utils/gitPanelUtils';
+import { getAllChangedFiles, omitPath } from '@/modules/git-panel/utils/gitPanelUtils';
 import { useSelectedProvider } from '@/shared/hooks/useSelectedProvider';
 
 const DEFAULT_BRANCH = 'main';
@@ -18,6 +18,8 @@ type UseGitPanelControllerOptions = {
 type GitPanelController = {
   gitStatus: GitStatusResponse | null;
   gitDiff: GitDiffMap;
+  /** Why a file's diff could not be loaded, keyed by path. */
+  gitDiffErrors: Record<string, string>;
   isLoading: boolean;
   isLoadingCommits: boolean;
   currentBranch: string;
@@ -39,6 +41,8 @@ type GitPanelController = {
   operationError: string | null;
   clearOperationError: () => void;
   refreshAll: () => void;
+  /** Loads one file's diff into `gitDiff`; status refreshes then keep it current. */
+  loadFileDiff: (filePath: string) => Promise<void>;
   switchBranch: (branchName: string) => Promise<boolean>;
   createBranch: (branchName: string) => Promise<boolean>;
   deleteBranch: (branchName: string, force?: boolean) => Promise<boolean>;
@@ -105,6 +109,8 @@ export function useGitPanelController({
 }: UseGitPanelControllerOptions): GitPanelController {
   const [gitStatus, setGitStatus] = useState<GitStatusResponse | null>(null);
   const [gitDiff, setGitDiff] = useState<GitDiffMap>({});
+  // Lets an opened row explain a failed load instead of showing a spinner forever.
+  const [gitDiffErrors, setGitDiffErrors] = useState<Record<string, string>>({});
   const [isLoading, setIsLoading] = useState(false);
   const [currentBranch, setCurrentBranch] = useState('');
   const [branches, setBranches] = useState<string[]>([]);
@@ -134,9 +140,21 @@ export function useGitPanelController({
   // Tracks the DB projectId so async requests can detect stale responses when
   // the user switches projects mid-flight.
   const selectedProjectIdRef = useRef<string | null>(selectedProject?.projectId ?? null);
+  // Files whose diff the user opened, so a status refresh reloads those instead
+  // of requesting one diff per changed file.
+  const openedDiffPathsRef = useRef<Set<string>>(new Set());
+  // The newest diff request per file. Only its response is shown, so a slow
+  // older one cannot overwrite it; cleared together with `gitDiff`.
+  const latestDiffRequestsRef = useRef<Map<string, symbol>>(new Map());
 
   useEffect(() => {
-    selectedProjectIdRef.current = selectedProject?.projectId ?? null;
+    const projectId = selectedProject?.projectId ?? null;
+    // Compared by id: the project object is also replaced when the sidebar
+    // re-syncs, and rows opened in the same project stay open through that.
+    if (selectedProjectIdRef.current !== projectId) {
+      openedDiffPathsRef.current.clear();
+    }
+    selectedProjectIdRef.current = projectId;
   }, [selectedProject]);
 
   const provider = useSelectedProvider();
@@ -147,35 +165,51 @@ export function useGitPanelController({
         return;
       }
 
-      // Git endpoints receive the DB projectId via the `project` query param.
-      const projectId = selectedProject.projectId;
+      const request = Symbol(filePath);
+      latestDiffRequestsRef.current.set(filePath, request);
+      const isSuperseded = () => signal?.aborted || latestDiffRequestsRef.current.get(filePath) !== request;
+      // An outdated diff would hide the error, so a failure takes its place.
+      const recordFailure = (message: string) => {
+        setGitDiff((previous) => omitPath(previous, filePath));
+        setGitDiffErrors((previous) => ({ ...previous, [filePath]: message }));
+      };
+
+      // A retry shows the spinner again instead of the old error.
+      setGitDiffErrors((previous) => (filePath in previous ? omitPath(previous, filePath) : previous));
 
       try {
-        const response = await api.git.diff(projectId, filePath, { signal });
+        // Git endpoints receive the DB projectId via the `project` query param.
+        const response = await api.git.diff(selectedProject.projectId, filePath, { signal });
         const data = await readJson<GitFileDiffResponse>(response, signal);
 
-        if (
-          signal?.aborted ||
-          selectedProjectIdRef.current !== projectId
-        ) {
+        if (isSuperseded()) {
           return;
         }
 
-        if (!data.error && data.diff) {
-          setGitDiff((previous) => ({
-            ...previous,
-            [filePath]: data.diff as string,
-          }));
+        if (data.error) {
+          recordFailure(data.error);
+          return;
         }
+
+        setGitDiff((previous) => ({ ...previous, [filePath]: data.diff ?? '' }));
       } catch (error) {
-        if (signal?.aborted || isAbortError(error)) {
+        if (isSuperseded() || isAbortError(error)) {
           return;
         }
 
         console.error('Error fetching file diff:', error);
+        recordFailure(String(error));
       }
     },
     [selectedProject],
+  );
+
+  const loadFileDiff = useCallback(
+    (filePath: string) => {
+      openedDiffPathsRef.current.add(filePath);
+      return fetchFileDiff(filePath);
+    },
+    [fetchFileDiff],
   );
 
   const fetchGitStatus = useCallback(async (signal?: AbortSignal) => {
@@ -215,10 +249,11 @@ export function useGitPanelController({
       setGitStatus(data);
       setCurrentBranch(data.branch || DEFAULT_BRANCH);
 
-      const changedFiles = getAllChangedFiles(data);
-      changedFiles.forEach((filePath) => {
-        void fetchFileDiff(filePath, signal);
-      });
+      getAllChangedFiles(data)
+        .filter((filePath) => openedDiffPathsRef.current.has(filePath))
+        .forEach((filePath) => {
+          void fetchFileDiff(filePath, signal);
+        });
     } catch (error) {
       if (signal?.aborted || isAbortError(error)) {
         return;
@@ -466,50 +501,43 @@ export function useGitPanelController({
     }
   }, [currentBranch, fetchGitStatus, fetchRemoteStatus, selectedProject]);
 
-  const discardChanges = useCallback(
-    async (filePath: string) => {
+  // Shared by discard and delete, which differ only in the request they send.
+  const removeChanges = useCallback(
+    async (sendRequest: (projectId: string) => Promise<Response>, fallbackError: string) => {
       if (!selectedProject) {
         return;
       }
 
-      try {
-        const response = await api.git.discard(selectedProject.projectId, filePath);
-
-        const data = await readJson<GitOperationResponse>(response);
-        if (data.success) {
-          void fetchGitStatus();
-          return;
+      const { projectId } = selectedProject;
+      // A late refusal must not appear in a project opened since.
+      const showError = (message: string) => {
+        if (selectedProjectIdRef.current === projectId) {
+          setOperationError(message);
         }
+      };
 
-        console.error('Discard failed:', data.error);
+      try {
+        const data = await readJson<GitOperationResponse>(await sendRequest(projectId));
+        if (!data.success) {
+          showError(data.error ?? fallbackError);
+        }
+        // Also after a refusal: its usual cause is a file that changed after it was listed.
+        void fetchGitStatus();
       } catch (error) {
-        console.error('Error discarding changes:', error);
+        showError(error instanceof Error ? error.message : fallbackError);
       }
     },
     [fetchGitStatus, selectedProject],
   );
 
+  const discardChanges = useCallback(
+    (filePath: string) => removeChanges((projectId) => api.git.discard(projectId, filePath), 'Discard failed'),
+    [removeChanges],
+  );
+
   const deleteUntrackedFile = useCallback(
-    async (filePath: string) => {
-      if (!selectedProject) {
-        return;
-      }
-
-      try {
-        const response = await api.git.deleteUntracked(selectedProject.projectId, filePath);
-
-        const data = await readJson<GitOperationResponse>(response);
-        if (data.success) {
-          void fetchGitStatus();
-          return;
-        }
-
-        console.error('Delete failed:', data.error);
-      } catch (error) {
-        console.error('Error deleting untracked file:', error);
-      }
-    },
-    [fetchGitStatus, selectedProject],
+    (filePath: string) => removeChanges((projectId) => api.git.deleteUntracked(projectId, filePath), 'Delete failed'),
+    [removeChanges],
   );
 
   const stageFiles = useCallback(
@@ -778,6 +806,8 @@ export function useGitPanelController({
     setGitStatus(null);
     setRemoteStatus(null);
     setGitDiff({});
+    setGitDiffErrors({});
+    latestDiffRequestsRef.current.clear();
     setRecentCommits([]);
     setCommitDiffs({});
     setIsLoading(false);
@@ -810,6 +840,7 @@ export function useGitPanelController({
   return {
     gitStatus,
     gitDiff,
+    gitDiffErrors,
     isLoading,
     // History is "loading" until the first commits response for this project
     // lands, so an empty list never renders before the data exists.
@@ -832,6 +863,7 @@ export function useGitPanelController({
     operationError,
     clearOperationError,
     refreshAll,
+    loadFileDiff,
     switchBranch,
     createBranch,
     deleteBranch,

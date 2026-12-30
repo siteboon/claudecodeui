@@ -311,3 +311,52 @@ test('startRun rejects a second concurrent run for the same session', async () =
     assert.ok(third);
   });
 });
+
+test('a replay brings a finished message once, without the pieces it was streamed in', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('app-run-stream', 'claude', '/workspace/demo');
+    const run = chatRunRegistry.startRun({
+      appSessionId: 'app-run-stream', provider: 'claude', providerSessionId: null, connection: new FakeConnection(), userId: 'user-1',
+    });
+    assert.ok(run);
+    const send = (fields: Record<string, unknown>) => run.writer.send({ provider: 'claude', sessionId: 'native', ...fields } as never);
+
+    send({ kind: 'stream_delta', content: 'Let me ' });
+    send({ kind: 'stream_delta', content: 'check.' });
+    send({ kind: 'text', role: 'assistant', content: 'Let me check.', replacesStreamedText: true });
+    send({ kind: 'stream_delta', content: 'Still being ' });
+
+    const replayed = (afterSeq: number) => chatRunRegistry.replayEvents('app-run-stream', afterSeq).map((event) => `${event.seq} ${event.kind} ${event.content}`);
+    // The message being written has only its pieces so far, so those stay.
+    assert.deepEqual(replayed(0), ['3 text Let me check.', '4 stream_delta Still being ']);
+    // A client that left in the middle of the first message gets it whole.
+    assert.deepEqual(replayed(1), ['3 text Let me check.', '4 stream_delta Still being ']);
+  });
+});
+
+test('a reply streamed for very long does not push earlier events out of the replay', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('app-run-long', 'claude', '/workspace/demo');
+    const run = chatRunRegistry.startRun({
+      appSessionId: 'app-run-long', provider: 'claude', providerSessionId: null, connection: new FakeConnection(), userId: 'user-1',
+    });
+    assert.ok(run);
+    const send = (fields: Record<string, unknown>) => run.writer.send({ provider: 'claude', sessionId: 'native', ...fields } as never);
+    const replayed = () => chatRunRegistry.replayEvents('app-run-long', 0);
+
+    send({ kind: 'tool_use', toolName: 'Read', toolId: 'call-1' });
+    for (let piece = 0; piece < 5_100; piece += 1) send({ kind: 'stream_delta', content: `${piece} ` });
+    assert.equal(replayed().length, 5_000, 'still bounded');
+    assert.equal(replayed()[0].kind, 'tool_use');
+    assert.equal(replayed().at(-1)?.content, '5099 ', 'the newest text is kept');
+
+    send({ kind: 'text', role: 'assistant', content: 'whole', replacesStreamedText: true });
+    assert.deepEqual(replayed().map((event) => event.kind), ['tool_use', 'text']);
+
+    // Full of finished events, it drops the oldest and still takes new text.
+    for (let call = 0; call < 5_000; call += 1) send({ kind: 'tool_use', toolName: 'Read', toolId: `later-${call}` });
+    send({ kind: 'stream_delta', content: 'new' });
+    assert.equal(replayed().length, 5_000);
+    assert.equal(replayed().at(-1)?.content, 'new');
+  });
+});

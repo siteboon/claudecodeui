@@ -44,21 +44,53 @@
 
 ## 功能
 
-- **响应式设计** - 在桌面、平板和移动设备上无缝运行，让您随时随地使用 Agents
-- **交互聊天界面** - 内置聊天 UI，轻松与 Agents 交流
-- **集成 Shell 终端** - 通过内置 shell 功能直接访问 Agents CLI
-- **文件浏览器** - 交互式文件树，支持语法高亮与实时编辑
-- **Git 浏览器** - 查看、暂存并提交更改，还可切换分支
-- **会话管理** - 恢复对话、管理多个会话并跟踪历史记录
+**Agent 与聊天**
+
+- **四个 Agent，一个界面** - 支持 Claude Code、Cursor CLI、Codex 和 OpenCode，各自使用你自己的账号登录。在它们的 CLI 中开始的会话会被自动发现
+- **交互聊天界面** - 回复边生成边显示，工具调用、差异和子 Agent 直接在对话中呈现。可在输入框中选择模型和权限模式。Claude Code 和 OpenCode 会在聊天中请求你批准工具调用
+- **Agent 工作时继续输入** - 可以让下一条消息排队发送，或定时发送。对于支持该功能的 Agent，还可以向正在进行的这一轮追加指令，或发起不计入会话的临时提问
+- **会话管理** - 恢复、重命名、置顶和归档对话，全文搜索所有对话，并可将对话导出为 HTML、Markdown 或 JSON。Claude Code 和 Codex 的会话可以从任意一条消息派生
+- **模型兼容性** - 模型选择器会显示 Claude Code、Codex 和 OpenCode CLI 列出的模型，在 Bedrock 上运行 Claude Code 或 Codex 时的 Amazon Bedrock 模型，以及你自己的自定义模型；模型支持时还可调整推理强度（完整支持列表可通过 `GET /api/providers/:provider/models` 接口获取）
+- **语音** *(可选)* - 通过 OpenAI、Groq 或本地服务器等兼容 OpenAI 的音频后端，用语音输入消息并朗读回复
+
+**工作区**
+
+- **集成 Shell 终端** - 通过内置终端直接访问各 Agent 的 CLI，并为手机提供快捷键面板
+- **文件浏览器** - 交互式文件树，支持搜索与上传；编辑器支持语法高亮、实时编辑，以及 Markdown、图片、PDF、视频和音频预览
+- **Git 浏览器** - 查看、暂存并提交更改，执行 fetch、pull 和 push，切换和比较分支，浏览提交记录，并在 Git 工作树中并行运行多个会话
+- **浏览器使用** - Agent 可打开浏览器会话进行网页调研和测试。你可以在“浏览器”标签页中查看，并亲自点击或输入。默认关闭，可在“设置 → 浏览器”中开启
+- **命令面板** - 按 `Ctrl+K` / `⌘K` 快速跳转到操作、文件、会话、提交和分支
+
+**扩展与自动化**
+
+- **MCP 服务器与技能** - 在设置中管理每个 Agent 的 MCP 服务器和技能，读写的都是该 Agent 自己的配置
 - **插件系统** - 通过自定义选项卡、后端服务与集成扩展 CloudCLI。 [开始构建 →](https://github.com/cloudcli-ai/cloudcli-plugin-starter)
+- **REST API** - 使用 API 密钥从你自己的工具中发起新的 Agent 运行，并可继续已有会话（`/api/agent`）
+- **通知** - 当运行停止、失败或需要你处理时，通过浏览器推送、桌面应用通知、提示音或发送到你自己端点的 Webhook 提醒你
 - **TaskMaster AI 集成** *(可选)* - 结合 AI 任务规划、PRD 分析与工作流自动化，实现高级项目管理
-- **模型兼容性** - 支持 Claude、GPT 模型家族（完整支持列表可通过 `GET /api/providers/:provider/models` 接口获取）
+
+**随处访问**
+
+- **响应式设计** - 在桌面、平板和移动设备上无缝运行，让你随时随地使用 Agent，并可作为 PWA 安装到主屏幕
+- **桌面应用** - 适用于 macOS、Windows 和 Linux 的可选菜单栏/托盘配套应用，可打开本地、远程和云端工作区
+- **15 种语言** - 界面已翻译，聊天消息中会自动识别从右到左书写的文字
+
+以上所有功能都属于开源 UI，无论自托管还是使用 CloudCLI Cloud 都可使用。
 
 ## 快速开始
 
 ### CloudCLI Cloud（推荐）
 
 无需本地设置即可快速启动。提供可通过[网络浏览器、移动应用、API 或喜欢的 IDE](https://cloudcli.ai/cross-device) 访问的[完全集装式托管开发环境](https://cloudcli.ai/cloud-environments)。
+
+它运行同一套开源 UI，并补上了自托管服务器自身无法提供的能力：
+
+- **始终在线的环境** - 每个项目一个持久、隔离的容器，预装 Claude Code、Cursor CLI、Codex 和 OpenCode。合上笔记本电脑后，Agent 仍会继续工作
+- **任意设备与 IDE** - 浏览器、[Android 应用](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile)、从控制台直接打开的 VS Code 和 Cursor，或通过任意终端及 JetBrains Gateway 等 IDE 进行 SSH 连接
+- **云端 REST API** - 通过脚本和 CI 创建、启动和停止环境，在其中运行 Agent，并查看或继续其会话。[API 文档 →](https://developer.cloudcli.ai/)
+- **托管 MCP 服务器** - 让 Claude 或其他 MCP 客户端[管理你的环境并在其中运行编码 Agent](https://cloudcli.ai/docs/mcp-servers/connect-cloudcli-to-ai-clients)
+- **n8n 节点** - [经过验证的 n8n 节点](https://cloudcli.ai/integrations)，附带可从 Jira、Linear 或 GitHub issue 启动 Agent 的模板
+- **团队** - [与队友共享环境](https://cloudcli.ai/teams)，为整个组织一次性配置 MCP 服务器和技能，并通过角色和统一账单管理成员
 
 **[立即开始 CloudCLI Cloud](https://cloudcli.ai)**
 
@@ -102,7 +134,7 @@ CloudCLI UI 是 CloudCLI Cloud 的[开源 UI 层](https://cloudcli.ai/open-sourc
 | | CloudCLI UI（自托管） | CloudCLI Cloud |
 |---|---|---|
 | **适合对象** | 需要为本地代理会话提供完整 UI 的开发者 | 需要部署在云端，随时从任何地方访问代理的[团队](https://cloudcli.ai/teams)与开发者 |
-| **访问方式** | 通过 `[yourip]:port` 在浏览器中访问 | 浏览器、任意 IDE、[REST API、n8n](https://cloudcli.ai/integrations) |
+| **访问方式** | 通过 `[yourip]:port` 在浏览器中访问 | 浏览器、任意 IDE、[REST API、n8n](https://cloudcli.ai/integrations)、MCP 客户端 |
 | **设置** | `npx @cloudcli-ai/cloudcli` | 无需设置 |
 | **机器需保持开机吗** | 是 | 否 |
 | **移动端访问** | 网络内任意浏览器 | 任意设备（另有 Android 应用） |
@@ -111,7 +143,7 @@ CloudCLI UI 是 CloudCLI Cloud 的[开源 UI 层](https://cloudcli.ai/open-sourc
 | **文件浏览与 Git** | 内置于 UI | 内置于 UI |
 | **MCP 配置** | UI 管理，与本地 `~/.claude` 配置同步 | UI 管理 |
 | **IDE 访问** | 本地 IDE | 任何连接到云环境的 IDE |
-| **REST API** | 是 | 是 |
+| **REST API** | 是，可运行 Agent | 是，可运行 Agent 并管理环境 |
 | **n8n 节点** | 否 | 是 |
 | **团队共享** | 否 | 是 |
 | **平台费用** | 免费开源 | [起价 €7/月](https://cloudcli.ai/pricing) |

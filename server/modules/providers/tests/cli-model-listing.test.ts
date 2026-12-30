@@ -21,10 +21,10 @@ import { ClaudeProvider } from '@/modules/providers/list/claude/claude.provider.
 import { CodexProvider } from '@/modules/providers/list/codex/codex.provider.js';
 import { CliModelListing, createCliModelListingStore } from '@/modules/providers/shared/models/cli-model-listing.js';
 
-// Claude Code and Codex report the models they offer this install. Their
-// adapters add what the built-in catalogs lack, so a new release reaches the
-// picker without a CloudCLI release. These tests replace the CLIs with canned
-// answers.
+// Claude Code and Codex report the models they offer this install. That list
+// is the catalog the picker shows, with the CLI's names, descriptions and effort
+// levels; the built-in catalogs stand in only until a listing has succeeded.
+// These tests replace the CLIs with canned answers.
 
 const ids = (options: { value: string }[]) => options.map((option) => option.value);
 
@@ -194,17 +194,19 @@ test('a first listing that fails serves nothing until the retry delay has passed
   assert.equal(calls, 2);
 });
 
-// What Claude Code 2.1 reported on a Claude Max account, plus releases this
-// CloudCLI version does not know yet.
+// What Claude Code 2.1 reports on a Claude Max account: the aliases under the
+// name of the release each one runs, then older releases under their own ids.
 const CLAUDE_LISTED: ClaudeListedModel[] = [
-  { value: 'default', resolvedModel: 'claude-opus-5-7', displayName: 'Default (recommended)', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  { value: 'opus', resolvedModel: 'claude-opus-5-7', displayName: 'Opus 5.7', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  { value: 'claude-fable-5-2', resolvedModel: 'claude-fable-5-2', displayName: 'Fable 5.2', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  { value: 'sonnet', resolvedModel: 'claude-sonnet-5-6', displayName: 'Sonnet 5.6', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  { value: 'haiku', resolvedModel: 'claude-haiku-6', displayName: 'Haiku 6', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  { value: 'claude-opus-5-6', resolvedModel: 'claude-opus-5-6', displayName: 'Opus 5.6', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { value: 'default', resolvedModel: 'claude-opus-5-7', displayName: 'Default (recommended)', description: 'Opus 5.7 · For complex work and everyday tasks', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { value: 'opus', resolvedModel: 'claude-opus-5-7', displayName: 'Opus 5.7', description: 'For complex work and everyday tasks', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { value: 'fable', resolvedModel: 'claude-fable-5-2', displayName: 'Fable 5.2', description: 'For your toughest challenges', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { value: 'haiku', resolvedModel: 'claude-haiku-6', displayName: 'Haiku 6', description: 'Fastest for quick answers', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { value: 'claude-opus-5-6', resolvedModel: 'claude-opus-5-6', displayName: 'Opus 5.6', description: 'For complex work and everyday tasks', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { value: 'claude-opus-4-6', resolvedModel: 'claude-opus-4-6', displayName: 'Opus 4.6', description: 'For complex work and everyday tasks', supportedEffortLevels: ['low', 'medium', 'high', 'max'] },
+  // Stored by a version that kept no description; one without effort levels.
   { value: 'claude-nova-1', displayName: 'Nova 1' },
-  { value: 'not a model id!', displayName: 'Junk' },
+  { value: 'opus', displayName: 'Listed twice' },
+  { value: 'not a model id!', displayName: 'Junk', description: 'Junk' },
 ];
 
 const claudeModels = (listCliModels: () => Promise<ClaudeListedModel[]>) => new ClaudeProviderModels({
@@ -213,48 +215,65 @@ const claudeModels = (listCliModels: () => Promise<ClaudeListedModel[]>) => new 
   listCliModels,
 });
 
-test('Claude adds the releases Claude Code reports that the built-in catalog lacks, first among the pinned versions', async () => {
+test('Claude lists the models Claude Code reports, in its order, and none of the built-in rows it does not report', async () => {
   const catalog = await claudeModels(async () => CLAUDE_LISTED).getSupportedModels();
 
-  const firstPinned = ids(CLAUDE_PREDEFINED_MODELS.OPTIONS).indexOf('claude-fable-5-2');
   assert.deepEqual(ids(catalog.OPTIONS), [
-    ...ids(CLAUDE_PREDEFINED_MODELS.OPTIONS).slice(0, firstPinned),
-    // `opus` resolves to a release with no row yet; `haiku` too; a release listed
-    // under its own id; one listed without effort levels.
-    'claude-opus-5-7',
-    'claude-haiku-6',
-    'claude-nova-1',
-    ...ids(CLAUDE_PREDEFINED_MODELS.OPTIONS).slice(firstPinned),
+    'default', 'opus', 'fable', 'haiku', 'claude-opus-5-6', 'claude-opus-4-6', 'claude-nova-1',
   ]);
-  assert.equal(catalog.DEFAULT, CLAUDE_PREDEFINED_MODELS.DEFAULT);
-
-  // Built-in rows are left exactly as they are.
-  for (const option of CLAUDE_PREDEFINED_MODELS.OPTIONS) {
-    assert.equal(catalog.OPTIONS.find((row) => row.value === option.value), option);
-  }
+  assert.equal(catalog.DEFAULT, 'default');
 });
 
-test('Claude offers a new release with the CLI effort levels, ultracode where the built-in rows have it, and no effort default', async () => {
+test('Claude keeps an alias as the value and shows the name and description Claude Code gives it', async () => {
   const catalog = await claudeModels(async () => CLAUDE_LISTED).getSupportedModels();
   const find = (id: string) => catalog.OPTIONS.find((option) => option.value === id);
 
-  const opus = find('claude-opus-5-7');
-  assert.equal(opus?.label, 'Opus 5.7');
+  // `fable` follows new releases; the label names the release it runs today.
+  const fable = find('fable');
+  assert.equal(fable?.label, 'Fable 5.2');
+  assert.equal(fable?.description, 'For your toughest challenges');
   // Lets a custom model with this id win over the row.
-  assert.equal(opus?.fromCli, true);
-  assert.equal(opus?.description, 'Pinned to Opus 5.7.');
-  assert.equal(opus?.effort?.default, undefined);
-  assert.deepEqual(effortValues(opus), ['low', 'medium', 'high', 'xhigh', 'max', CLAUDE_ULTRACODE_EFFORT]);
+  assert.equal(fable?.fromCli, true);
 
-  assert.deepEqual(effortValues(find('claude-haiku-6')), ['low', 'medium', 'high', 'xhigh', 'max']);
-  assert.equal(find('claude-nova-1')?.effort, undefined);
+  assert.equal(find('opus')?.label, 'Opus 5.7');
+  assert.equal(find('default')?.label, 'Default (recommended)');
+  assert.equal(find('default')?.description, 'Opus 5.7 · For complex work and everyday tasks');
+  assert.equal(find('claude-nova-1')?.label, 'Nova 1');
+  assert.equal(find('claude-nova-1')?.description, undefined);
   assert.equal(find('not a model id!'), undefined);
 });
 
-test('Claude serves the built-in catalog itself when the CLI reports nothing new, fails, or is not installed', async () => {
-  const known = CLAUDE_LISTED.filter((model) => ['claude-fable-5-2', 'claude-opus-5-6'].includes(model.value));
-  assert.equal(await claudeModels(async () => known).getSupportedModels(), CLAUDE_PREDEFINED_MODELS);
+test('Claude offers the CLI effort levels without a default, and ultracode on xhigh-capable models outside Haiku', async () => {
+  const catalog = await claudeModels(async () => CLAUDE_LISTED).getSupportedModels();
+  const find = (id: string) => catalog.OPTIONS.find((option) => option.value === id);
+
+  const opus = find('opus');
+  assert.equal(opus?.effort?.default, undefined);
+  assert.deepEqual(effortValues(opus), ['low', 'medium', 'high', 'xhigh', 'max', CLAUDE_ULTRACODE_EFFORT]);
+
+  assert.deepEqual(effortValues(find('haiku')), ['low', 'medium', 'high', 'xhigh', 'max']);
+  assert.deepEqual(effortValues(find('claude-opus-4-6')), ['low', 'medium', 'high', 'max']);
+  assert.equal(find('claude-nova-1')?.effort, undefined);
+
+  // A chat on `default` may run the model set in the user's settings, so the
+  // row keeps the levels every model takes, not the account default's.
+  const builtInDefault = CLAUDE_PREDEFINED_MODELS.OPTIONS.find((option) => option.value === 'default');
+  assert.deepEqual(find('default')?.effort, builtInDefault?.effort);
+  assert.notEqual(find('default')?.effort, builtInDefault?.effort);
+});
+
+test('Claude defaults to the first listed model when the CLI lists no default row', async () => {
+  const withoutDefault = CLAUDE_LISTED.filter((model) => model.value !== 'default');
+  const catalog = await claudeModels(async () => withoutDefault).getSupportedModels();
+  assert.equal(catalog.DEFAULT, 'opus');
+});
+
+test('Claude serves the built-in catalog itself when the CLI lists no model, fails, or is not installed', async () => {
   assert.equal(await claudeModels(async () => []).getSupportedModels(), CLAUDE_PREDEFINED_MODELS);
+  assert.equal(
+    await claudeModels(async () => [{ value: 'not a model id!', displayName: 'Junk' }]).getSupportedModels(),
+    CLAUDE_PREDEFINED_MODELS,
+  );
   assert.equal(
     await claudeModels(async () => { throw new Error('not signed in'); }).getSupportedModels(),
     CLAUDE_PREDEFINED_MODELS,
@@ -268,7 +287,7 @@ test('Claude lists again on an explicit refresh', async () => {
 
   listed = CLAUDE_LISTED;
   const refreshed = await models.refreshSupportedModels();
-  assert.ok(ids(refreshed.OPTIONS).includes('claude-opus-5-7'));
+  assert.deepEqual(ids(refreshed.OPTIONS).slice(0, 3), ['default', 'opus', 'fable']);
 });
 
 /** Stands in for the Agent SDK's `query`: records how the CLI is started and whether it is ended. */
@@ -312,7 +331,7 @@ test('Claude is asked for its models without a chat, a transcript, settings or M
   assert.equal(run.closed, false);
 
   answer.resolve(CLAUDE_LISTED);
-  assert.ok(ids((await pending).OPTIONS).includes('claude-opus-5-7'));
+  assert.ok(ids((await pending).OPTIONS).includes('claude-opus-5-6'));
   await flush();
   assert.deepEqual([run.messages, run.promptEnded, run.closed], [0, true, true]);
   assert.equal(options?.abortController?.signal.aborted, true);
@@ -350,53 +369,55 @@ const codexModel = (slug: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-// `codex debug models` signed in to ChatGPT: OpenAI's catalog for the account,
-// newest first, with models the bundled CLI does not know.
+// `codex debug models` signed in to ChatGPT: OpenAI's catalog for the account.
+// Its picker shows the models in `priority` order, which is not always the
+// order they are printed in, and leaves the hidden ones out.
 const CODEX_CLI_CATALOG = {
   models: [
+    codexModel('gpt-6.2-sol', { display_name: 'GPT-6.2-Sol', priority: 3, default_reasoning_level: 'none-of-these' }),
     codexModel('gpt-6.3-astra', {
       display_name: 'GPT-6.3-Astra',
-      description: 'Latest frontier model.',
+      description: 'Our most capable and intuitive model.',
+      priority: 1,
       default_reasoning_level: 'medium',
       supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }, { effort: 'high' }, { effort: 'ultra' }],
     }),
-    codexModel('gpt-6.2-sol', { display_name: 'GPT-6.2-Sol', default_reasoning_level: 'none-of-these' }),
-    codexModel('gpt-6.1-terra'),
-    codexModel('gpt-6.1-sol'),
-    codexModel('gpt-6-astra'),
-    codexModel('codex-auto-review', { visibility: 'hide' }),
-    codexModel('gpt-6-sol'),
+    codexModel('gpt-reserve', { visibility: 'hide', priority: 2 }),
+    codexModel('gpt-6-luna', {
+      display_name: 'GPT-6-Luna',
+      description: 'Fast and affordable model for easier tasks.',
+      priority: 9,
+    }),
+    codexModel('gpt-6.3-astra', { display_name: 'Listed twice', priority: 10 }),
     codexModel('gpt-5.4-mini'),
+    codexModel('not a model id!', { priority: 0 }),
   ],
 };
 
-const codexModels = (readCliCatalog: () => Promise<unknown>) => new CodexProviderModels({
+const codexModels = (
+  readCliCatalog: () => Promise<unknown>,
+  configuredModel?: string,
+) => new CodexProviderModels({
   readBedrockTarget: async () => null,
   readCliCatalog,
+  readConfiguredModel: async () => configuredModel,
 });
 
-test('Codex adds the models the CLI lists that the built-in catalog lacks, where the CLI lists them', async () => {
+test('Codex lists the models the CLI lists, in its picker order, and none of the built-in rows it does not list', async () => {
   const catalog = await codexModels(async () => CODEX_CLI_CATALOG).getSupportedModels();
-  const builtIn = ids(CODEX_PREDEFINED_MODELS.OPTIONS);
 
-  // The models the CLI lists first stay first; one it lists after every
-  // built-in model goes last. Hidden models are left out.
-  assert.deepEqual(ids(catalog.OPTIONS), ['gpt-6.3-astra', 'gpt-6.2-sol', ...builtIn, 'gpt-5.4-mini']);
-  assert.equal(catalog.DEFAULT, CODEX_PREDEFINED_MODELS.DEFAULT);
-
-  for (const option of CODEX_PREDEFINED_MODELS.OPTIONS) {
-    assert.equal(catalog.OPTIONS.find((row) => row.value === option.value), option);
-  }
+  // A model without a priority goes last. Hidden models are left out.
+  assert.deepEqual(ids(catalog.OPTIONS), ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-5.4-mini']);
 });
 
-test('Codex offers a new model with the CLI label, description and effort levels', async () => {
+test('Codex shows a model with the CLI label, description and effort levels', async () => {
   const catalog = await codexModels(async () => CODEX_CLI_CATALOG).getSupportedModels();
   const astra = catalog.OPTIONS.find((option) => option.value === 'gpt-6.3-astra');
 
   assert.equal(astra?.label, 'GPT-6.3 Astra');
   // Lets a custom model with this id win over the row.
   assert.equal(astra?.fromCli, true);
-  assert.equal(astra?.description, 'Latest frontier model.');
+  assert.equal(astra?.description, 'Our most capable and intuitive model.');
   assert.deepEqual(astra?.effort, {
     default: 'medium',
     values: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'ultra' }],
@@ -405,15 +426,51 @@ test('Codex offers a new model with the CLI label, description and effort levels
   const sol = catalog.OPTIONS.find((option) => option.value === 'gpt-6.2-sol');
   assert.equal(sol?.label, 'GPT-6.2 Sol');
   assert.equal(sol?.effort, undefined);
+
+  // The built-in catalog describes this model too; the CLI's text is the one shown.
+  const luna = catalog.OPTIONS.find((option) => option.value === 'gpt-6-luna');
+  assert.equal(luna?.label, 'GPT-6 Luna');
+  assert.equal(luna?.effort, undefined);
 });
 
-test('Codex serves the built-in catalog itself when the CLI lists nothing new or cannot list', async () => {
-  const onlyKnown = { models: CODEX_CLI_CATALOG.models.filter((model) => model.slug === 'gpt-6-sol') };
-  assert.equal(await codexModels(async () => onlyKnown).getSupportedModels(), CODEX_PREDEFINED_MODELS);
+test('Codex defaults to the model set in config.toml when the CLI lists it, else to the first listed model', async () => {
+  const defaultFor = async (configuredModel?: string) => (
+    (await codexModels(async () => CODEX_CLI_CATALOG, configuredModel).getSupportedModels()).DEFAULT
+  );
+
+  assert.equal(await defaultFor('gpt-6-luna'), 'gpt-6-luna');
+  assert.equal(await defaultFor(), 'gpt-6.3-astra');
+  // Hidden, or not offered to this account: a chat on it would fail.
+  assert.equal(await defaultFor('gpt-reserve'), 'gpt-6.3-astra');
+  assert.equal(await defaultFor(CODEX_PREDEFINED_MODELS.OPTIONS.at(-1)?.value), 'gpt-6.3-astra');
+});
+
+test('Codex never defaults to a built-in model the account is not offered', async () => {
+  // An account that is offered two models, neither of them the built-in default.
+  const catalog = await codexModels(async () => ({
+    models: [
+      codexModel('gpt-5.6-luna', { priority: 10 }),
+      codexModel('gpt-6-luna', { priority: 9 }),
+      codexModel('gpt-5.6-terra', { visibility: 'hide', priority: 4 }),
+    ],
+  })).getSupportedModels();
+
+  assert.deepEqual(ids(catalog.OPTIONS), ['gpt-6-luna', 'gpt-5.6-luna']);
+  assert.equal(catalog.DEFAULT, 'gpt-6-luna');
+});
+
+test('Codex serves the built-in catalog itself when the CLI lists no model or cannot list', async () => {
+  const onlyHidden = { models: [codexModel('codex-auto-review', { visibility: 'hide' })] };
+  assert.equal(await codexModels(async () => onlyHidden).getSupportedModels(), CODEX_PREDEFINED_MODELS);
   assert.equal(await codexModels(async () => 'not json').getSupportedModels(), CODEX_PREDEFINED_MODELS);
   assert.equal(
     await codexModels(async () => { throw new Error('The Codex CLI is not installed.'); }).getSupportedModels(),
     CODEX_PREDEFINED_MODELS,
+  );
+  // The model set in config.toml does not become the default of a catalog that lacks it.
+  assert.equal(
+    (await codexModels(async () => 'not json', 'gpt-9').getSupportedModels()).DEFAULT,
+    CODEX_PREDEFINED_MODELS.DEFAULT,
   );
 });
 
@@ -433,6 +490,7 @@ test('Codex keeps its last good listing when the CLI prints a catalog without a 
   const models = new CodexProviderModels({
     readBedrockTarget: async () => null,
     readCliCatalog: async () => catalog,
+    readConfiguredModel: async () => undefined,
     listingStore: { load: () => null, save: () => { saves += 1; } },
   });
   const listed = await models.getSupportedModels();
@@ -443,7 +501,7 @@ test('Codex keeps its last good listing when the CLI prints a catalog without a 
   }
   assert.equal(saves, 1);
 
-  // An empty model list is an answer: the CLI offers nothing beyond the built-in models.
+  // An empty model list is an answer, and the built-in catalog stands in for it.
   catalog = { models: [] };
   assert.equal(await models.refreshSupportedModels(), CODEX_PREDEFINED_MODELS);
   assert.equal(saves, 2);
@@ -460,7 +518,11 @@ test('the Claude and Codex providers keep their listing in the database across a
   // The providers as the registry builds them, each with a canned CLI answer.
   const start = (provider: ClaudeProvider | CodexProvider, list: () => Promise<unknown>) => {
     const models = provider.models as unknown as { cliModels: object };
-    Object.assign(models, { readBedrockTarget: async () => null, readModelRestrictions: async () => null });
+    Object.assign(models, {
+      readBedrockTarget: async () => null,
+      readModelRestrictions: async () => null,
+      readConfiguredModel: async () => undefined,
+    });
     Object.assign(models.cliModels, { list });
     return provider.models.getSupportedModels();
   };
@@ -470,10 +532,8 @@ test('the Claude and Codex providers keep their listing in the database across a
     await start(new ClaudeProvider(), async () => [{ value: 'claude-nova-1', displayName: 'Nova 1' }]);
     await start(new CodexProvider(), async () => [{ value: 'gpt-9', label: 'GPT-9' }]);
 
-    const claude = ids((await start(new ClaudeProvider(), offline)).OPTIONS);
-    const codex = ids((await start(new CodexProvider(), offline)).OPTIONS);
-    assert.ok(claude.includes('claude-nova-1') && !claude.includes('gpt-9'));
-    assert.ok(codex.includes('gpt-9') && !codex.includes('claude-nova-1'));
+    assert.deepEqual(ids((await start(new ClaudeProvider(), offline)).OPTIONS), ['claude-nova-1']);
+    assert.deepEqual(ids((await start(new CodexProvider(), offline)).OPTIONS), ['gpt-9']);
 
     // Damaged rows are dropped instead of breaking every catalog read.
     appConfigDb.set('provider_models_cli_listing:codex', JSON.stringify([null, {}, { value: 7 }, { value: 'gpt-9' }]));
@@ -489,7 +549,7 @@ test('the Claude and Codex providers keep their listing in the database across a
   }
 });
 
-test('Codex still offers a model only the CLI knows, with its effort levels, when the first listing after a restart fails', async () => {
+test('Codex still serves the listed catalog, with its effort levels, when the first listing after a restart fails', async () => {
   let saved: string | null = null;
   const listingStore = {
     load: () => (saved ? JSON.parse(saved) : null),
@@ -498,6 +558,7 @@ test('Codex still offers a model only the CLI knows, with its effort levels, whe
   const start = (readCliCatalog: () => Promise<unknown>) => new CodexProviderModels({
     readBedrockTarget: async () => null,
     readCliCatalog,
+    readConfiguredModel: async () => undefined,
     listingStore,
   });
 
@@ -505,15 +566,4 @@ test('Codex still offers a model only the CLI knows, with its effort levels, whe
   const after = await start(async () => { throw new Error('offline'); }).getSupportedModels();
   assert.deepEqual(after, before);
   assert.ok(ids(after.OPTIONS).includes('gpt-6.3-astra'));
-});
-
-test('Codex puts a model the CLI lists between two built-in models in front of the later one', async () => {
-  const catalog = await codexModels(async () => ({
-    models: [codexModel('gpt-6-sol'), codexModel('gpt-6-sol-mini'), codexModel('gpt-6-luna')],
-  })).getSupportedModels();
-
-  const builtIn = ids(CODEX_PREDEFINED_MODELS.OPTIONS);
-  const expected = [...builtIn];
-  expected.splice(expected.indexOf('gpt-6-luna'), 0, 'gpt-6-sol-mini');
-  assert.deepEqual(ids(catalog.OPTIONS), expected);
 });
