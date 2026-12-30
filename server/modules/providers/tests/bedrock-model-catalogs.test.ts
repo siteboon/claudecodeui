@@ -19,6 +19,9 @@ import type { BedrockTarget } from '@/shared/types.js';
 // Bedrock's models. These tests run the adapters over the real Bedrock models
 // service, with Bedrock itself replaced by canned answers.
 
+// Keeps the Claude settings of the machine running the tests out of them.
+const noRestrictions = async () => null;
+
 const NOW = new Date('2026-12-03T00:00:00.000Z');
 
 type BedrockAnswers = {
@@ -123,8 +126,12 @@ const CLAUDE_ANSWERS: BedrockAnswers = {
 
 const CLAUDE_ALIASES = ['default', 'best', 'fable', 'sonnet', 'sonnet[1m]', 'opus', 'opus[1m]', 'haiku', 'opusplan'];
 
-test('Claude off Bedrock answers with the built-in catalog', async () => {
-  const models = new ClaudeProviderModels({ readBedrockTarget: async () => null });
+test('Claude off Bedrock answers with the built-in catalog when the CLI lists nothing new', async () => {
+  const models = new ClaudeProviderModels({
+    readBedrockTarget: async () => null,
+    readModelRestrictions: noRestrictions,
+    listCliModels: async () => [],
+  });
 
   assert.equal(await models.getSupportedModels(), CLAUDE_PREDEFINED_MODELS);
   assert.equal(await models.refreshSupportedModels(), CLAUDE_PREDEFINED_MODELS);
@@ -132,7 +139,11 @@ test('Claude off Bedrock answers with the built-in catalog', async () => {
 
 test('Claude on Bedrock lists the aliases, then one row per Anthropic inference profile whose model Bedrock lists', async () => {
   await withBedrock(CLAUDE_ANSWERS, async ({ loadCatalog }) => {
-    const models = new ClaudeProviderModels({ readBedrockTarget: async () => CLAUDE_TARGET, loadBedrockCatalog: loadCatalog });
+    const models = new ClaudeProviderModels({
+      readBedrockTarget: async () => CLAUDE_TARGET,
+      loadBedrockCatalog: loadCatalog,
+      readModelRestrictions: noRestrictions,
+    });
 
     const catalog = await models.getSupportedModels();
 
@@ -162,7 +173,11 @@ test('Claude on Bedrock lists the aliases, then one row per Anthropic inference 
 
 test('a Claude Bedrock row takes the effort control of the same release in the built-in catalog', async () => {
   await withBedrock(CLAUDE_ANSWERS, async ({ loadCatalog }) => {
-    const models = new ClaudeProviderModels({ readBedrockTarget: async () => CLAUDE_TARGET, loadBedrockCatalog: loadCatalog });
+    const models = new ClaudeProviderModels({
+      readBedrockTarget: async () => CLAUDE_TARGET,
+      loadBedrockCatalog: loadCatalog,
+      readModelRestrictions: noRestrictions,
+    });
 
     const catalog = await models.getSupportedModels();
     const row = (value: string) => catalog.OPTIONS.find((option) => option.value === value);
@@ -183,7 +198,11 @@ test('a Claude Bedrock row takes the effort control of the same release in the b
 
 test('Claude on Bedrock keeps the built-in catalog while Bedrock cannot be listed, and carries the reason', async () => {
   await withBedrock({ refuseWith: 403 }, async ({ loadCatalog }) => {
-    const models = new ClaudeProviderModels({ readBedrockTarget: async () => CLAUDE_TARGET, loadBedrockCatalog: loadCatalog });
+    const models = new ClaudeProviderModels({
+      readBedrockTarget: async () => CLAUDE_TARGET,
+      loadBedrockCatalog: loadCatalog,
+      readModelRestrictions: noRestrictions,
+    });
 
     const catalog = await models.getSupportedModels();
 
@@ -199,7 +218,11 @@ test('Claude on Bedrock keeps the built-in catalog while Bedrock cannot be liste
 
 test('Claude lists Bedrock once, answers later reads from the stored catalog, and lists again on a refresh', async () => {
   await withBedrock(CLAUDE_ANSWERS, async ({ loadCatalog, requests }) => {
-    const models = new ClaudeProviderModels({ readBedrockTarget: async () => CLAUDE_TARGET, loadBedrockCatalog: loadCatalog });
+    const models = new ClaudeProviderModels({
+      readBedrockTarget: async () => CLAUDE_TARGET,
+      loadBedrockCatalog: loadCatalog,
+      readModelRestrictions: noRestrictions,
+    });
 
     await models.getSupportedModels();
     await models.getSupportedModels();
@@ -252,8 +275,8 @@ const MANTLE_ANSWERS: BedrockAnswers = {
   ],
 };
 
-test('Codex off Bedrock answers with the built-in catalog', async () => {
-  const models = new CodexProviderModels({ readBedrockTarget: async () => null });
+test('Codex off Bedrock answers with the built-in catalog when the CLI lists no model', async () => {
+  const models = new CodexProviderModels({ readBedrockTarget: async () => null, readCliCatalog: async () => ({ models: [] }) });
 
   assert.equal(await models.getSupportedModels(), CODEX_PREDEFINED_MODELS);
   assert.equal(await models.refreshSupportedModels(), CODEX_PREDEFINED_MODELS);
@@ -272,17 +295,17 @@ test('Codex on amazon-bedrock lists the models the CLI knows for it and Mantle r
 
     assert.deepEqual(catalog.OPTIONS, [
       {
-        // The built-in catalog has no GPT-6.2 Sol: the CLI's name and description stand.
         value: 'openai.gpt-6.2-sol',
         label: 'GPT-6.2 Sol',
         description: 'GPT-6.2 Sol, as the CLI describes it.',
         effort: { default: 'medium', values: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }] },
       },
       {
-        // Label and description of the built-in `gpt-6-astra`, effort levels of the CLI.
+        // The CLI's name, written as the picker writes it, with the CLI's description
+        // and effort levels: the built-in catalog's text for `gpt-6-astra` is not used.
         value: 'openai.gpt-6-astra',
         label: 'GPT-6 Astra',
-        description: 'Our most capable model for complex, demanding work.',
+        description: 'GPT-6-Astra, as the CLI describes it.',
         effort: { default: 'medium', values: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
       },
     ]);

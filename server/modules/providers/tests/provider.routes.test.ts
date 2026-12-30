@@ -9,11 +9,24 @@ import test from 'node:test';
 import express, { type NextFunction, type Request, type Response } from 'express';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { ClaudeProviderModels } from '@/modules/providers/list/claude/claude-models.provider.js';
+import { CodexProviderModels } from '@/modules/providers/list/codex/codex-models.provider.js';
 import providerRouter from '@/modules/providers/provider.routes.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
-import type { IProvider } from '@/shared/interfaces.js';
+import type { IProvider, IProviderModels } from '@/shared/interfaces.js';
 import type { BackgroundTaskSummary, WorkflowAgentActivity } from '@/shared/types.js';
 import { AppError, IS_PLATFORM } from '@/shared/utils.js';
+
+// These tests read the built-in Claude and Codex catalogs. The real CLIs are
+// not asked which models they offer: that would start them on every run.
+(providerRegistry.resolveProvider('claude') as { models: IProviderModels }).models = new ClaudeProviderModels({
+  readBedrockTarget: async () => null,
+  listCliModels: async () => [],
+});
+(providerRegistry.resolveProvider('codex') as { models: IProviderModels }).models = new CodexProviderModels({
+  readBedrockTarget: async () => null,
+  readCliCatalog: async () => ({ models: [] }),
+});
 
 async function withProviderServer(
   run: (baseUrl: string, workspacePath: string) => Promise<void>,
@@ -682,5 +695,37 @@ test('the workflow agent route reads an agent\'s timeline and status from its ru
     const missing = await missingResponse.json() as { error: { code: string } };
     assert.equal(missingResponse.status, 404);
     assert.equal(missing.error.code, 'WORKFLOW_AGENT_NOT_FOUND');
+  });
+});
+
+test('a custom model id may contain spaces, but no other whitespace', async () => {
+  await withProviderServer(async (baseUrl) => {
+    const postModel = async (id: string) => {
+      const response = await fetch(`${baseUrl}/api/providers/claude/models`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'Gateway model', id }),
+      });
+      return {
+        status: response.status,
+        payload: await response.json() as { error?: { code: string } },
+      };
+    };
+
+    // The name an OpenAI-compatible gateway lists is the name it accepts.
+    const created = await postModel('Claude Sonnet 5.5');
+    assert.equal(created.status, 201);
+
+    const catalogResponse = await fetch(`${baseUrl}/api/providers/claude/models`);
+    const catalogPayload = await catalogResponse.json() as {
+      data: { models: { OPTIONS: Array<{ value: string }> } };
+    };
+    assert.ok(catalogPayload.data.models.OPTIONS.some((option) => option.value === 'Claude Sonnet 5.5'));
+
+    for (const brokenId of ['two\nlines', 'tab\tseparated', 'no\u00a0break']) {
+      const refused = await postModel(brokenId);
+      assert.equal(refused.status, 400, JSON.stringify(brokenId));
+      assert.equal(refused.payload.error?.code, 'INVALID_MODEL_ID');
+    }
   });
 });

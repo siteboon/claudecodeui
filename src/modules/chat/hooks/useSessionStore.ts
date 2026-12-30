@@ -13,6 +13,7 @@ import { api } from '@/shared/api';
 import type { LLMProvider, NormalizedMessage } from '@/shared/types';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
 import { removeOptimisticUserEchoes } from '@/modules/chat/utils/sessionMessageReconciliation';
+import { serverNowIso } from '@/shared/serverClock';
 import {
   hasReachedCachedTailTimeBoundary,
   mergeLatestServerPage,
@@ -237,6 +238,7 @@ function isAssistantTextEchoedInSameTurnOnServer(
   message: NormalizedMessage,
   serverMessages: NormalizedMessage[],
   realtimeMessages: NormalizedMessage[],
+  isEcho: (serverText: string, assistantText: string) => boolean = (serverText, assistantText) => serverText === assistantText,
 ): boolean {
   const assistantText = (message.content || '').trim();
   if (!assistantText) {
@@ -254,7 +256,35 @@ function isAssistantTextEchoedInSameTurnOnServer(
     .some((serverMessage) =>
       serverMessage.kind === 'text'
       && serverMessage.role === 'assistant'
-      && (serverMessage.content || '').trim() === assistantText,
+      && isEcho((serverMessage.content || '').trim(), assistantText),
+    );
+}
+
+/**
+ * A failed turn is reported live and, once the provider has recorded it, by the
+ * transcript as well, under another id. The live row gives way to the stored
+ * one of the same turn; an identical error from an earlier turn does not count.
+ */
+function isErrorEchoedInSameTurnOnServer(
+  message: NormalizedMessage,
+  serverMessages: NormalizedMessage[],
+  realtimeMessages: NormalizedMessage[],
+): boolean {
+  const errorText = (message.content || '').trim();
+  if (!errorText) {
+    return false;
+  }
+
+  const turnOrdinal = getUserTurnOrdinalBefore(message, serverMessages, realtimeMessages);
+  const turnRange = findServerTurnRangeByOrdinal(serverMessages, turnOrdinal);
+  if (!turnRange) {
+    return false;
+  }
+
+  return serverMessages
+    .slice(turnRange.start + 1, turnRange.end)
+    .some((serverMessage) =>
+      serverMessage.kind === 'error' && (serverMessage.content || '').trim() === errorText,
     );
 }
 
@@ -318,7 +348,15 @@ function pruneRealtimeSupersededByServer(
     }
 
     if (message.kind === 'stream_delta' || message.id === `__streaming_${message.sessionId}`) {
-      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, realtimeMessages)) {
+      // The beginning is enough: a connection lost while the reply was written
+      // leaves only that here. Should the reply still be going on, its next
+      // piece puts the row back.
+      if (isAssistantTextEchoedInSameTurnOnServer(
+        message,
+        serverMessages,
+        realtimeMessages,
+        (serverText, streamedText) => serverText.startsWith(streamedText),
+      )) {
         return false;
       }
       return true;
@@ -333,6 +371,12 @@ function pruneRealtimeSupersededByServer(
 
     if (message.kind === 'text' && message.role === 'user') {
       return true;
+    }
+
+    if (message.kind === 'error') {
+      // Counted without the prompt's own optimistic echo, which the transcript
+      // has replaced by now and would otherwise count as a turn of its own.
+      return !isErrorEchoedInSameTurnOnServer(message, serverMessages, reconciledRealtimeMessages);
     }
 
     if (message.kind === 'tool_use' && message.toolId) {
@@ -821,7 +865,8 @@ export function useSessionStore() {
     const msg: NormalizedMessage = {
       id: streamId,
       sessionId,
-      timestamp: new Date().toISOString(),
+      // On the server's timeline, like the saved rows it is sorted among.
+      timestamp: serverNowIso(),
       provider: msgProvider,
       kind: 'stream_delta',
       content: accumulatedText,
@@ -861,6 +906,19 @@ export function useSessionStore() {
   }, [notify]);
 
   /**
+   * Removes the row a session is streaming into. The finished message that
+   * holds its whole text is appended right after.
+   */
+  const discardStreaming = useCallback((sessionId: string) => {
+    const slot = storeRef.current.get(sessionId);
+    const streamId = `__streaming_${sessionId}`;
+    if (!slot?.realtimeMessages.some((message) => message.id === streamId)) return;
+    slot.realtimeMessages = slot.realtimeMessages.filter((message) => message.id !== streamId);
+    recomputeMergedIfNeeded(slot);
+    notify(sessionId);
+  }, [notify]);
+
+  /**
    * Get merged messages for a session (for rendering).
    */
   const getMessages = useCallback((sessionId: string): NormalizedMessage[] => {
@@ -884,11 +942,12 @@ export function useSessionStore() {
     isStale,
     updateStreaming,
     finalizeStreaming,
+    discardStreaming,
     getMessages,
     getSessionSlot,
   }), [
     fetchFromServer, fetchMore, appendRealtime, truncateAt, refreshLatestFromServer,
-    setActiveSession, isStale, updateStreaming, finalizeStreaming,
+    setActiveSession, isStale, updateStreaming, finalizeStreaming, discardStreaming,
     getMessages, getSessionSlot,
   ]);
 }

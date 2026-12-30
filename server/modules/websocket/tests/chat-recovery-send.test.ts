@@ -75,6 +75,21 @@ test('recovery admits the captured mapping and ordinary sends remain compatible'
   assert.equal(f.runs[1]?.command, 'ordinary turn');
 });
 
+test('recovery cannot consume a browser prompt receipt or suppress its first delivery', async (t) => {
+  const f = await fixture(t);
+  const clientRequestId = 'browser-prompt';
+  f.send({ clientRequestId });
+  await settle();
+  const prompt = { type: 'chat.send', clientRequestId, content: 'browser turn' };
+  f.send(prompt);
+  await settle();
+  f.send(prompt);
+  await settle();
+
+  assert.deepEqual(f.runs.map((run) => run.command), ['continue', 'browser turn']);
+  assert.equal(f.frames.filter((frame) => frame.kind === 'chat_send_received').length, 2);
+});
+
 test('recovery rejects a native mapping changed while an earlier session was processing', async (t) => {
   const f = await fixture(t);
   // Snapshot preflight has already passed. An edit of this later pending

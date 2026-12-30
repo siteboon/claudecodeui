@@ -30,6 +30,7 @@ import {
   CLAUDE_ULTRACODE_EFFORT
 } from '@/modules/providers/list/claude/claude-models.provider.js';
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
+import { readClaudeConfiguredModel } from '@/modules/providers/list/claude/claude-configured-model.provider.js';
 import { askClaudeSideQuestion } from '@/modules/providers/list/claude/claude-side-question.provider.js';
 import {
   createNotificationEvent,
@@ -436,10 +437,17 @@ export function mapCliOptionsToSDK(options: AnyRecord = {}) {
 
   sdkOptions.disallowedTools = settings.disallowedTools || [];
 
-  sdkOptions.model = options.model || CLAUDE_PREDEFINED_MODELS.DEFAULT;
+  // "Default" in the picker means the CLI's own default, and that is the model
+  // the user configured for it when there is one. Passing the alias itself
+  // would override that model with the account's default.
+  const selectedModel = options.model || CLAUDE_PREDEFINED_MODELS.DEFAULT;
+  sdkOptions.model = selectedModel === CLAUDE_PREDEFINED_MODELS.DEFAULT && options.configuredModel
+    ? options.configuredModel
+    : selectedModel;
 
+  // The effort levels are the picked option's: a configured model is not in the catalog.
   applyClaudeEffort(sdkOptions, resolveClaudeEffort(
-    sdkOptions.model,
+    selectedModel,
     effort,
     options.effortModels || CLAUDE_PREDEFINED_MODELS,
   ));
@@ -610,6 +618,71 @@ function getSession(sessionId: string) {
  */
 function getAllSessions() {
   return Array.from(activeSessions.keys());
+}
+
+// How long streamed text is gathered before it is sent. Claude writes in pieces
+// of a few characters; sending each on its own is a frame, and an entry in the
+// run's replay log, per word.
+const STREAMED_TEXT_FLUSH_MS = 50;
+
+/**
+ * Sends the text of a reply while Claude writes it.
+ *
+ * The SDK reports a text block twice: in pieces as it is written, then once
+ * more whole. The pieces go out as `stream_delta`, and the whole one is marked
+ * `replacesStreamedText` by the run loop, which asks `finishText` whether
+ * anything of it was streamed.
+ */
+function createTextStreamer(sendText: (text: string, isStart: boolean) => void) {
+  let pendingText = '';
+  // Text of a message that has not arrived whole yet has been read.
+  let isMidMessage = false;
+  // The next text begins a message instead of adding to one. Also so when the
+  // API broke off mid-message and the CLI begins it again. Said on the wire,
+  // because a client can hold text whose end it never saw.
+  let isStart = true;
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const drop = () => {
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    pendingText = '';
+  };
+
+  return {
+    /** Takes one raw stream event of the main thread. */
+    read(event: AnyRecord | undefined): void {
+      if (event?.type === 'message_start' && isMidMessage) {
+        drop();
+        isStart = true;
+        return;
+      }
+      if (event?.type !== 'content_block_delta' || event.delta?.type !== 'text_delta' || !event.delta.text) {
+        return;
+      }
+      isMidMessage = true;
+      pendingText += event.delta.text;
+      flushTimer ??= setTimeout(() => {
+        const text = pendingText;
+        const startsMessage = isStart;
+        drop();
+        isStart = false;
+        sendText(text, startsMessage);
+      }, STREAMED_TEXT_FLUSH_MS);
+    },
+    /** The block has arrived whole. Returns whether it was being streamed. */
+    finishText(): boolean {
+      const wasStreamed = isMidMessage;
+      drop();
+      isMidMessage = false;
+      isStart = true;
+      return wasStreamed;
+    },
+    /** Sends nothing more: the run is over. */
+    stop: drop,
+  };
 }
 
 /**
@@ -1297,6 +1370,21 @@ async function queryClaudeSDK(
   // still owns the activeSessions entry (or was superseded by a newer run).
   let queryInstance: ClaudeQuery | null = null;
 
+  const textStreamer = createTextStreamer((text, isStart) => {
+    // An aborted run has already told the client it is over, and a superseded
+    // one no longer speaks for the session.
+    if ((sessionKey() && abortedSessionIds.has(sessionKey()!)) || (queryInstance && supersededInstances.has(queryInstance))) {
+      return;
+    }
+    ws.send(createNormalizedMessage({
+      kind: 'stream_delta',
+      content: text,
+      ...(isStart ? { startsStreamedText: true } : {}),
+      sessionId: capturedSessionId || sessionId || null,
+      provider: 'claude',
+    }));
+  });
+
   // Delivers a message into this run while its turn is going. Priority `next`
   // makes the CLI read it at the next tool-call boundary, without stopping the
   // turn; a turn that ends before one runs it as a follow-up turn instead.
@@ -1334,6 +1422,7 @@ async function queryClaudeSDK(
       ...options,
       providerSessionId,
       model: resolvedModel || options.model,
+      configuredModel: await readClaudeConfiguredModel(options.cwd),
       effortModels,
     });
 
@@ -1347,6 +1436,10 @@ async function queryClaudeSDK(
     // whether — Claude actually took it in; the run loop below drops every
     // other echo, so nothing else changes on screen.
     sdkOptions.extraArgs = { ...(sdkOptions.extraArgs || {}), 'replay-user-messages': null };
+
+    if (options.streamsText) {
+      sdkOptions.includePartialMessages = true;
+    }
 
     // Every turn uses streaming input so stdin stays open past the turn's
     // `result`. The message list is reusable, but each query attempt needs its
@@ -1680,6 +1773,15 @@ async function queryClaudeSDK(
         continue;
       }
 
+      // Text as it is being written. A subagent's stays out: its card shows
+      // the messages it finished.
+      if (message.type === 'stream_event') {
+        if (!message.parent_tool_use_id) {
+          textStreamer.read(message.event);
+        }
+        continue;
+      }
+
       // Transform and normalize message via adapter
       const transformedMessage = transformMessage(message);
       const sid = capturedSessionId || sessionId || null;
@@ -1693,6 +1795,9 @@ async function queryClaudeSDK(
         }
         if (isSubagentPromptEcho(msg)) {
           continue;
+        }
+        if (msg.kind === 'text' && msg.role === 'assistant' && !msg.parentToolUseId && textStreamer.finishText()) {
+          msg.replacesStreamedText = true;
         }
         ws.send(msg);
       }
@@ -1866,6 +1971,7 @@ async function queryClaudeSDK(
       error
     });
   } finally {
+    textStreamer.stop();
     // Always close stdin — otherwise an aborted or failed run leaves the CLI
     // process (and its MCP servers) alive until the server exits.
     if (idleReleaseTimer) {

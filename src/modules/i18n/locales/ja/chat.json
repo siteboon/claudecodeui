@@ -94,7 +94,9 @@
     "needsInput": "{{agent}} が入力を求めています",
     "dismiss": "却下",
     "alwaysAllow": "常に許可",
-    "alwaysAllowCovers": "「常に許可」の対象"
+    "alwaysAllowCovers": "「常に許可」の対象",
+    "denyReason": "代わりに何をすべきかを{{agent}}に伝える（任意）",
+    "theAgent": "エージェント"
   },
   "mcpElicitation": {
     "asks": "{{server}} から入力のお願いがあります",
@@ -459,6 +461,7 @@
     "modelDeleteFailed": "このモデルを削除できません。",
     "cancelEditing": "編集をキャンセル",
     "userDeniedTool": "ユーザーがツールの使用を拒否しました",
+    "userDeniedToolAndSaid": "ユーザーがツールの使用を拒否し、次のように伝えました：{{reason}}",
     "showTokenUsage": "トークン使用量を表示",
     "fallbackCommands": {
       "models": "現在のプロバイダーで利用できるモデルを参照します。",
@@ -493,6 +496,7 @@
     "clearContextConfirm": "このセッションのコンテキストをクリアしますか？会話はここに残りますが、次のメッセージは最初からになります。",
     "clearContextEmpty": "コンテキストはすでにクリアされています。",
     "clearContextFailed": "コンテキストをクリアできませんでした：{{message}}",
+    "forkFailed": "このメッセージから分岐できませんでした：{{message}}",
     "clearContextUnsupported": "このプロバイダーではコンテキストのクリアを利用できません。",
     "compactionSummary": "全文の要約",
     "expandImage": "{{name}} を拡大",
@@ -509,5 +513,15 @@
     "customModelsOnlyHint": "{{provider}} の組み込みモデルをすべてのモデル選択から非表示にし、最初の自分のモデルをデフォルトにします。モデルを追加するまでは組み込みモデルが表示されます。",
     "builtInModelsHidden": "「自分のモデルのみを使用」がオンの間、モデル選択には表示されません。",
     "customModelsOnlyFailed": "この設定を変更できませんでした。"
+  },
+  "starPrompt": {
+    "question": "CloudCLI は気に入りましたか？",
+    "message": "GitHub のスターは、ほかの人が見つける助けになります。",
+    "starAs": "@{{account}} でスター",
+    "openGitHub": "GitHub を開く",
+    "starring": "スターを付けています…",
+    "thanks": "スターをありがとうございます！",
+    "failed": "スターを付けられませんでした。GitHub から直接付けられます。",
+    "close": "閉じる"
   }
 }

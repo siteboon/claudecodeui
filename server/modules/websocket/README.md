@@ -129,7 +129,7 @@ flowchart TD
   B -->|invalid| C[send kind:protocol_error]
   B -->|ok| D{data.type}
 
-  D -->|chat.send| E[resolve session row -> startRun -> providerRuntimeService.run]
+  D -->|chat.send| E[chat_send_received, for every arrival -> first arrival of the clientRequestId only: resolve session row -> startRun -> providerRuntimeService.run]
   D -->|chat.recover| E4[resolve session row -> compare captured mapping -> startRun -> providerRuntimeService.run]
   D -->|chat.edit-send| E2[history_truncated -> rewind or resume at the anchor -> same as chat.send]
   D -->|chat.steer| E3[providerRuntimeService.steer -> chat_steer_accepted, or protocol_error STEER_UNAVAILABLE]
@@ -146,6 +146,8 @@ reservation happen synchronously, so an edit cannot change the mapping between
 them. The expected ids constrain admission only; the provider runtime still
 resolves its ids from the database. An older server rejects the unknown frame
 instead of silently ignoring a recovery guard on an ordinary `chat.send`.
+Recovery uses the deployment worker's journal for retries and ignores the
+browser's `clientRequestId`.
 
 ### Chat Notes
 

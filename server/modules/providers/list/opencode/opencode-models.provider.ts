@@ -13,6 +13,10 @@ import {
   listConfiguredProviders,
   readOpenCodeConfigs,
 } from '@/modules/providers/list/opencode/opencode-config.js';
+import {
+  CliModelListing,
+  type CliModelListingStore,
+} from '@/modules/providers/shared/models/cli-model-listing.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
   ProviderCurrentActiveModel,
@@ -337,7 +341,8 @@ const OPENCODE_ENV_PROVIDER_IDS: Record<string, string> = {
 };
 
 /**
- * How long `opencode models` may take before the static catalog stands in.
+ * How long `opencode models` may take before the listing stored before the
+ * restart, or else the static catalog, stands in.
  *
  * Listing is CPU-bound: about 3 s with cores to spare, about 5 s on one core,
  * and from about 10 s to over 30 s on one core that other work also uses (a
@@ -345,13 +350,14 @@ const OPENCODE_ENV_PROVIDER_IDS: Record<string, string> = {
  * not only the first. A 5 s budget kept failing on such hosts, so the picker
  * stayed on the static catalog, which offers models this OpenCode refuses to
  * run (instead of the user's own) when the install's providers cannot be
- * read. When the first listing after a start takes longer than this, the
- * static catalog still stands in until a later background refresh finishes
- * in time. Only the
+ * read. When the first listing after a start takes longer than this, they
+ * still stand in until a later background refresh finishes in time. Only the
  * first catalog read after a start waits this long; later ones are served
  * from the cache.
  */
 const OPENCODE_MODELS_TIMEOUT_MS = 30_000;
+/** The first read waits for the CLI's own timeout, and the cleanup after it, to decide. */
+const OPENCODE_MODELS_FIRST_READ_WAIT_MS = OPENCODE_MODELS_TIMEOUT_MS + 5_000;
 /** How long a successful `opencode models` listing is served before it is refreshed. */
 const OPENCODE_MODELS_CACHE_TTL_MS = 5 * 60_000;
 /**
@@ -359,8 +365,17 @@ const OPENCODE_MODELS_CACHE_TTL_MS = 5 * 60_000;
  * transient failure does not pin the static fallback, or the previous listing
  * a failed refresh keeps in place.
  */
-const OPENCODE_MODELS_EMPTY_CACHE_TTL_MS = 30_000;
+const OPENCODE_MODELS_RETRY_MS = 30_000;
 const OPENCODE_MODEL_REFERENCE_PATTERN = /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._/:+-]*$/i;
+
+/**
+ * Whether a line `opencode models` printed, or a row of the stored listing, is
+ * a `<provider>/<model>` reference. Used by the OpenCode provider to check the
+ * stored listing.
+ */
+export const isOpenCodeModelReference = (value: unknown): value is string => (
+  typeof value === 'string' && OPENCODE_MODEL_REFERENCE_PATTERN.test(value)
+);
 
 /**
  * Reads model references from the local OpenCode CLI without invoking a shell.
@@ -414,7 +429,7 @@ const readInstalledOpenCodeModels = async (): Promise<string[]> => {
     const models = new Set<string>();
     for (const line of (await readFile(outputPath, 'utf8')).split(/\r?\n/)) {
       const model = line.trim();
-      if (OPENCODE_MODEL_REFERENCE_PATTERN.test(model)) {
+      if (isOpenCodeModelReference(model)) {
         models.add(model);
       }
     }
@@ -594,64 +609,55 @@ const parseOpenCodeSessionModelValue = (rawModel: unknown): string | null => {
   return modelId;
 };
 
+/** The neighbours this adapter reads its models through, replaceable in tests. */
+type OpenCodeProviderModelsDependencies = {
+  readModels?: () => Promise<string[]>;
+  now?: () => number;
+  /** Keeps the CLI's last good listing across restarts; without one it is only cached. */
+  listingStore?: CliModelListingStore<string[]>;
+};
+
 /** Provider registry model adapter for OpenCode predefined models and session metadata. */
 export class OpenCodeProviderModels implements IProviderModels {
-  /** Last `opencode models` listing and when it stops being fresh. */
-  private cachedModelReferences: { references: string[]; expiresAt: number } | null = null;
-
-  /** In-flight CLI read, shared so concurrent picker loads spawn one process. */
-  private pendingModelReferences: Promise<string[]> | null = null;
+  private readonly cliModels: CliModelListing<string[]>;
 
   /** Used by the provider registry and focused adapter tests to read local OpenCode models. */
-  constructor(
-    private readonly readModels = readInstalledOpenCodeModels,
-    private readonly now: () => number = Date.now,
-  ) {}
-
-  private refreshModelReferences(): Promise<string[]> {
-    this.pendingModelReferences ??= this.readModels()
-      // The picker remains available when a local CLI invocation fails.
-      .catch(() => [] as string[])
-      .then((listed) => {
-        // A failed refresh keeps the last good listing, retried on the short
-        // schedule, instead of putting the static catalog back in the picker.
-        const references = listed.length > 0
-          ? listed
-          : this.cachedModelReferences?.references ?? [];
-        const ttl = listed.length > 0
-          ? OPENCODE_MODELS_CACHE_TTL_MS
-          : OPENCODE_MODELS_EMPTY_CACHE_TTL_MS;
-        this.cachedModelReferences = { references, expiresAt: this.now() + ttl };
+  constructor(dependencies: OpenCodeProviderModelsDependencies = {}) {
+    const readModels = dependencies.readModels ?? readInstalledOpenCodeModels;
+    this.cliModels = new CliModelListing(
+      async () => {
+        const references = await readModels();
+        // An empty listing is a failed one: it must not replace the last good one.
+        if (references.length === 0) {
+          throw new Error('The OpenCode CLI listed no models.');
+        }
         return references;
-      })
-      .finally(() => {
-        this.pendingModelReferences = null;
-      });
-    return this.pendingModelReferences;
-  }
-
-  /**
-   * Serves the cached CLI listing, refreshing it in the background once stale.
-   *
-   * Spawning `opencode models` takes seconds and every picker load asks for
-   * the catalog, so only the first read after startup waits on the CLI.
-   */
-  private async readModelReferences(): Promise<string[]> {
-    if (!this.cachedModelReferences) {
-      return this.refreshModelReferences();
-    }
-    if (this.now() >= this.cachedModelReferences.expiresAt) {
-      void this.refreshModelReferences();
-    }
-    return this.cachedModelReferences.references;
+      },
+      {
+        ttlMs: OPENCODE_MODELS_CACHE_TTL_MS,
+        retryMs: OPENCODE_MODELS_RETRY_MS,
+        firstReadWaitMs: OPENCODE_MODELS_FIRST_READ_WAIT_MS,
+        now: dependencies.now,
+        store: dependencies.listingStore,
+      },
+    );
   }
 
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
+    return this.readCatalog(false);
+  }
+
+  /** Runs `opencode models` again and returns the catalog built from it. */
+  async refreshSupportedModels(): Promise<ProviderModelsDefinition> {
+    return this.readCatalog(true);
+  }
+
+  private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
     const [connectedProviderIds, modelReferences] = await Promise.all([
       readConnectedOpenCodeProviderIds(),
-      this.readModelReferences(),
+      refresh ? this.cliModels.refresh() : this.cliModels.read(),
     ]);
-    const discovered = createDiscoveredOpenCodeModels(modelReferences, connectedProviderIds);
+    const discovered = createDiscoveredOpenCodeModels(modelReferences ?? [], connectedProviderIds);
     if (discovered) {
       return discovered;
     }
