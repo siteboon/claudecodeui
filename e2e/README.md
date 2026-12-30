@@ -168,3 +168,15 @@ output, and `fake-claude.log`, `fake-codex.log`, `fake-cursor.log`,
 started that fake, what it sent to it and when it stopped it.
 
 The tests are run on Linux. macOS and Windows have not been tried.
+
+
+### Optional real Codex steering smoke
+
+With the bundled Codex CLI authenticated, run `npm run test:codex-live`
+on a host that supports the CLI's read-only sandbox. This is intentionally
+not part of the offline CI suite: it makes a real model request using the
+signed-in account, creates a saved Codex thread, and consumes model usage.
+The temporary project is removed afterwards. It checks the acknowledgement,
+the correction as a user message in the same turn, the corrected model reply,
+and rejection after completion. No credentials or response text are printed
+on success. Do not disable sandboxing to make this test pass.

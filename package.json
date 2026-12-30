@@ -55,6 +55,7 @@
     "test": "cross-env TSX_TSCONFIG_PATH=server/tsconfig.json node --import tsx --test \"server/**/*.test.ts\" \"server/**/*.test.js\"",
     "test:client": "vitest run",
     "test:desktop": "node --test --experimental-test-module-mocks \"electron/**/*.test.js\"",
+    "test:codex-live": "node e2e/live/codex-steering.mjs",
     "test:e2e": "node --import tsx --test \"e2e/fake-agents/*.test.mjs\" \"e2e/support/*.test.ts\" && playwright test --config e2e/playwright.config.ts",
     "lint": "oxlint src/ server/",
     "lint:server": "oxlint server/",
