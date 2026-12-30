@@ -149,7 +149,7 @@ describe('shell reconnects', () => {
     vi.unstubAllGlobals();
   });
 
-  it('says so after a lost connection, but not after a disconnect on purpose', () => {
+  it('keeps its terminal id after a lost connection, but not after a disconnect on purpose', () => {
     const { view, socket } = renderConnection();
     const readInit = () => {
       act(() => { vi.runAllTimers(); });
@@ -159,14 +159,15 @@ describe('shell reconnects', () => {
       act(() => { view.result.current.connectToShell(); });
       act(() => { FakeSocket.last?.onopen?.(); });
     };
-    expect(readInit().isReconnect).toBe(false);
+    const { terminalId } = readInit();
+    expect(terminalId).toBeTruthy();
 
     act(() => { socket.onclose?.(); });
     reconnect();
-    expect(readInit().isReconnect).toBe(true);
+    expect(readInit().terminalId).toBe(terminalId);
 
     act(() => { view.result.current.disconnectFromShell(); });
     reconnect();
-    expect(readInit().isReconnect).toBe(false);
+    expect(readInit().terminalId).not.toBe(terminalId);
   });
 });

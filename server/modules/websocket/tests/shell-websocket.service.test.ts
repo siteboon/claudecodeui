@@ -87,7 +87,7 @@ test('a stale socket close cannot detach the socket that replaced it', () => {
   pty.emitExit();
 });
 
-test('a sign-in survives a lost connection, and is started again when reopened', () => {
+test('a sign-in survives a lost connection, but only for the terminal that started it', () => {
   const ptys: ReturnType<typeof createFakePty>[] = [];
   const dependencies = {
     resolveProviderSessionId: () => null,
@@ -98,7 +98,7 @@ test('a sign-in survives a lost connection, and is started again when reopened',
     },
   };
   const sessionId = `login-${Date.now()}`;
-  const connect = (isReconnect: boolean) => {
+  const connect = (terminalId?: string) => {
     const socket = createFakeSocket();
     handleShellConnection(socket as never, dependencies);
     socket.emit('message', JSON.stringify({
@@ -109,26 +109,36 @@ test('a sign-in survives a lost connection, and is started again when reopened',
       provider: 'plain-shell',
       isPlainShell: true,
       initialCommand: 'claude auth login',
-      isReconnect,
+      terminalId,
     }));
     return socket;
   };
 
-  const first = connect(false);
+  const first = connect('first');
   ptys[0].emitData('Paste code here');
   first.emit('close');
 
-  const reconnected = connect(true);
+  const reconnected = connect('first');
   assert.equal(ptys.length, 1);
   assert.equal(ptys[0].killed, false);
   assert.ok(reconnected.frames.some((frame) => frame.includes('Paste code here')));
 
   reconnected.emit('close');
-  connect(false);
+  connect('second');
   assert.equal(ptys.length, 2);
   assert.equal(ptys[0].killed, true);
 
-  ptys[1].emitExit();
+  // The first terminal comes back: its sign-in is gone, and the second one's
+  // is not handed to it.
+  const returned = connect('first');
+  assert.equal(ptys.length, 3);
+  assert.ok(!returned.frames.some((frame) => frame.includes('Reconnected')));
+
+  // A client that names no terminal starts afresh, as before.
+  connect();
+  assert.equal(ptys.length, 4);
+
+  ptys[3].emitExit();
 });
 
 test('shell output detects and normalizes a wrapped authentication URL', () => {
