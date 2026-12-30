@@ -419,7 +419,7 @@ test('allowed effort levels come from the provider, not from the built-in models
   // weakest first, and an empty list where effort is unsupported.
   const expectedLevels: Record<LLMProvider, string[]> = {
     claude: ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'],
-    codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+    codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
     cursor: [],
     opencode: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'thinking'],
   };
@@ -467,6 +467,39 @@ test('a custom model whose id later became a built-in is listed once', async () 
   // Only the built-ins hide it: the row comes back with custom-models-only on.
   const customOnly = await service.setCustomModelsOnly('codex', true);
   assert.deepEqual(customOnly.OPTIONS.map((option) => option.value), ['codex-default', 'other-model']);
+});
+
+test('a custom model wins over a model only the CLI reported, and the marker stays out of the catalog', async () => {
+  const catalog = createCatalogStore();
+  const adapterModels = {
+    ...createModels('codex-default'),
+    OPTIONS: [
+      ...createModels('codex-default').OPTIONS,
+      { value: 'cli-model', label: 'CLI', fromCli: true, effort: { values: [{ value: 'ultra' }] } },
+      { value: 'cli-other', label: 'CLI other', fromCli: true },
+    ],
+  };
+  const service = createProviderModelsService({
+    catalog,
+    sessions: createSessionStore(),
+    settings: createSettingsStore(),
+    resolveProvider: () => ({
+      models: {
+        getSupportedModels: async () => adapterModels,
+        getCurrentActiveModel: async () => buildDefaultProviderCurrentActiveModel(adapterModels),
+      },
+    }),
+  });
+  // Added by hand before the CLI first reported the id.
+  catalog.createCustomProviderModel('codex', { model: 'Mine', id: 'cli-model', effort: { values: ['low'] } });
+
+  const { OPTIONS } = await service.getProviderModels('codex');
+  assert.deepEqual(
+    OPTIONS.map((option) => [option.value, option.label, option.isCustom]),
+    [['codex-default', 'codex-default', false], ['cli-other', 'CLI other', false], ['cli-model', 'Mine', true]],
+  );
+  assert.deepEqual(OPTIONS.at(-1)?.effort, { values: [{ value: 'low' }] });
+  assert.ok(OPTIONS.every((option) => !('fromCli' in option)));
 });
 
 test('a custom model whose id later became a built-in can still be renamed, but not moved onto', async () => {

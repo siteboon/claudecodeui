@@ -79,6 +79,12 @@ export type ProviderModelOption = {
   recordId?: number;
   /** True for user-created rows; false for immutable CloudCLI defaults. */
   isCustom?: boolean;
+  /**
+   * True for a row an adapter added because the provider's CLI reported it.
+   * The Providers service lets a custom model with the same id win over it, and
+   * leaves this out of merged catalogs.
+   */
+  fromCli?: boolean;
   effort?: {
     default?: string;
     values: {
@@ -333,6 +339,7 @@ export type MessageKind =
  */
 export type GatewayEventKind =
   | 'chat_subscribed'
+  | 'chat_send_received'
   | 'session_upserted'
   | 'loading_progress'
   | 'protocol_error'
@@ -598,6 +605,20 @@ export type NormalizedMessage = {
    * has to survive a reload — never a value this app synthesized.
    */
   transcriptAnchorId?: string;
+  /**
+   * On a finished assistant `text`: this is the whole of what the preceding
+   * `stream_delta` events showed as it was written, so it takes their place
+   * instead of following them. Set by a runtime that sends a message both
+   * ways (today: Claude); a provider that only streams never sets it.
+   */
+  replacesStreamedText?: boolean;
+  /**
+   * On a `stream_delta`: a message starts with this text, so what is still held
+   * of streamed text before it is void. That is an attempt the provider broke
+   * off and began again, or, for a client that was disconnected, a reply whose
+   * end it missed. Set by the runtimes that set `replacesStreamedText`.
+   */
+  startsStreamedText?: boolean;
   sessionId: string;
   timestamp: string;
   provider: LLMProvider;

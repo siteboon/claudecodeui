@@ -8,6 +8,7 @@ import {
   PROJECTS_TABLE_SCHEMA_SQL,
   PROVIDER_MODELS_TABLE_SCHEMA_SQL,
   PUSH_SUBSCRIPTIONS_TABLE_SCHEMA_SQL,
+  RECEIVED_PROMPTS_TABLE_SCHEMA_SQL,
   SESSION_DRAFTS_TABLE_SCHEMA_SQL,
   SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL,
   SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL,
@@ -498,6 +499,20 @@ const addSessionNameIsProvisionalColumn = (db: Database): void => {
 };
 
 /**
+ * Adds the `cli_title` column that holds the last title a session was given
+ * with the provider CLI's /rename.
+ *
+ * Existing rows get NULL: nobody has looked for that title yet, so the first
+ * one found may be older than the name the session has now.
+ */
+const addSessionCliTitleColumn = (db: Database): void => {
+  const sessionsTableInfo = getTableInfo(db, 'sessions');
+  const columnNames = sessionsTableInfo.map((column) => column.name);
+
+  addColumnToTableIfNotExists(db, 'sessions', columnNames, 'cli_title', 'TEXT');
+};
+
+/**
  * Adds the reasoning-effort metadata columns to the custom-model library.
  *
  * Existing rows stay NULL on purpose: no effort levels were ever declared for
@@ -561,6 +576,7 @@ export const runMigrations = (db: Database) => {
     db.exec(USER_PREFERENCES_TABLE_SCHEMA_SQL);
     db.exec(SESSION_DRAFTS_TABLE_SCHEMA_SQL);
     db.exec(SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL);
+    db.exec(RECEIVED_PROMPTS_TABLE_SCHEMA_SQL);
     addSupersededTranscriptPathColumn(db);
     addSupersededReasonColumn(db);
 
@@ -575,6 +591,7 @@ export const runMigrations = (db: Database) => {
     addSessionEffortColumn(db);
     addSessionPermissionModeColumn(db);
     addSessionNameIsProvisionalColumn(db);
+    addSessionCliTitleColumn(db);
     addForkedFromSessionIdColumn(db);
     // Create after legacy session-table repairs so the foreign key names the canonical app id.
     db.exec(SESSION_PINS_TABLE_SCHEMA_SQL);

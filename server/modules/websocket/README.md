@@ -129,7 +129,7 @@ flowchart TD
   B -->|invalid| C[send kind:protocol_error]
   B -->|ok| D{data.type}
 
-  D -->|chat.send| E[resolve session row -> startRun -> providerRuntimeService.run]
+  D -->|chat.send| E[chat_send_received, for every arrival -> first arrival of the clientRequestId only: resolve session row -> startRun -> providerRuntimeService.run]
   D -->|chat.edit-send| E2[history_truncated -> rewind or resume at the anchor -> same as chat.send]
   D -->|chat.steer| E3[providerRuntimeService.steer -> chat_steer_accepted, or protocol_error STEER_UNAVAILABLE]
   D -->|chat.abort| F[providerRuntimeService.abort + synthetic complete]

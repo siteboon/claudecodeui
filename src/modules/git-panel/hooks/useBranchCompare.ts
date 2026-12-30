@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
 import type { GitBranchDiffFile, GitBranchDiffResponse, GitDiffMap, GitFileDiffResponse, GitStatusResponse } from '@/shared/types';
-import { pickDefaultCompareBase } from '@/modules/git-panel/utils/gitPanelUtils';
+import { omitPath, pickDefaultCompareBase } from '@/modules/git-panel/utils/gitPanelUtils';
 
 type UseBranchCompareOptions = {
   projectId: string | null;
@@ -66,10 +66,6 @@ const EMPTY_ERRORS: Record<string, string> = {};
 
 function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError';
-}
-
-function omitPath(record: Record<string, string>, filePath: string): Record<string, string> {
-  return Object.fromEntries(Object.entries(record).filter(([path]) => path !== filePath));
 }
 
 function isSameRequest(left: CompareRequest | null, right: CompareRequest): boolean {

@@ -55,6 +55,9 @@ coverage/
 # nyc test coverage
 .nyc_output
 
+# What an end-to-end test run writes: the app's state, the client build, the report
+e2e/.run/
+
 # Dependency directories
 jspm_packages/
 

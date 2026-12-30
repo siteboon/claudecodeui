@@ -334,6 +334,14 @@ export const api = {
     cancel: (id: string) => del(`/api/scheduled-messages/${encodeURIComponent(id)}`),
   },
 
+  // GitHub star prompt. `claim` returns the prompt when it is due and uses up
+  // one of its asks, so call it only where the prompt can be shown.
+  starPrompt: {
+    claim: () => post('/api/star-prompt/claim'),
+    star: () => post('/api/star-prompt/star'),
+    repositoryOpened: () => post('/api/star-prompt/repository-opened'),
+  },
+
   // Workspace file tree
   readFile: (projectId: string, filePath: string) =>
     get(`/api/file-tree/projects/${projectId}/file${query({ filePath })}`),

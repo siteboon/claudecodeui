@@ -113,6 +113,9 @@ const readCustomModelEffortLevels = (provider: LLMProvider): string[] => (
  * hand, then an update shipped it) is left out while the built-ins are listed:
  * ids must stay unique in a picker, and lookups already found the built-in
  * first. The row is kept, so it returns if the built-in is ever removed.
+ * A model only the provider's CLI reported is the reverse: it can appear at any
+ * time without an update, so the user's own row, with its label and effort
+ * levels, stays in force.
  *
  * `customOptions` holds the custom models the provider's own restrictions
  * allow (see mergeCatalog).
@@ -124,12 +127,16 @@ const mergeProviderModels = (
   customModelsOnly: boolean,
 ): ProviderModelsDefinition => {
   const listOnlyCustomModels = customModelsOnly && customOptions.length > 0;
-  const builtInIds = new Set(predefined.OPTIONS.map((option) => option.value));
+  const customIds = new Set(customOptions.map((option) => option.value));
+  const builtInOptions = predefined.OPTIONS
+    .filter((option) => !(option.fromCli && customIds.has(option.value)))
+    .map(({ fromCli: _fromCli, ...option }) => ({ ...option, isCustom: false }));
+  const builtInIds = new Set(builtInOptions.map((option) => option.value));
   return {
     OPTIONS: listOnlyCustomModels
       ? customOptions
       : [
-        ...predefined.OPTIONS.map((option) => ({ ...option, isCustom: false })),
+        ...builtInOptions,
         ...customOptions.filter((option) => !builtInIds.has(option.value)),
       ],
     DEFAULT: listOnlyCustomModels ? customOptions[0].value : predefined.DEFAULT,
@@ -193,9 +200,10 @@ type AdapterCatalog = {
  * Creates the provider model application service used by Providers routes,
  * Commands, and provider runtimes.
  *
- * Curated adapter definitions stay source-controlled and are merged at read
- * time with custom SQLite rows. This deliberately has no predefined-model
- * persistence, memory cache, disk cache, TTL, or provider-native discovery.
+ * Each adapter answers with its source-controlled catalog, plus what its CLI
+ * reports where it asks (OpenCode, Claude and Codex do, each with its own
+ * short-lived cache), and that is merged at read time with custom SQLite rows.
+ * This service keeps no copy of the predefined models itself.
  * Tests inject a small custom-model store through the same boundary.
  */
 export const createProviderModelsService = (dependencies: ProviderModelsServiceDependencies = {}) => {
@@ -260,8 +268,8 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
 
   /**
    * Has the adapter list its models again where it lists them from outside
-   * the source tree (Claude and Codex on Amazon Bedrock), and returns the
-   * merged catalog. For every other adapter this reads the catalog as usual.
+   * the source tree (Claude, Codex and OpenCode, from their CLI or Amazon
+   * Bedrock), and returns the merged catalog. For every other adapter this reads the catalog as usual.
    */
   const refreshProviderModels = async (provider: LLMProvider): Promise<ProviderModelsDefinition> => {
     const models = resolveProvider(provider).models;

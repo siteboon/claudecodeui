@@ -36,6 +36,7 @@ import { createAgentModule } from './modules/agent/index.js';
 import projectModuleRoutes from './modules/projects/projects.routes.js';
 import notificationRoutes from './modules/notifications/notifications.routes.js';
 import { userRoutes } from './modules/user/index.js';
+import { starPromptRoutes } from './modules/star-prompt/index.js';
 import {
     getPluginPort,
     pluginsRoutes,
@@ -197,6 +198,9 @@ app.use('/api/notifications', authenticateToken, parseAuthenticatedBody, notific
 
 // User API Routes (protected)
 app.use('/api/user', authenticateToken, parseAuthenticatedBody, userRoutes);
+
+// GitHub star prompt (protected)
+app.use('/api/star-prompt', authenticateToken, parseAuthenticatedBody, starPromptRoutes);
 
 // Plugins API Routes (protected)
 app.use('/api/plugins', authenticateToken, parseAuthenticatedBody, pluginsRoutes);
