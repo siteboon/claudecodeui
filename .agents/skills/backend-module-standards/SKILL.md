@@ -61,6 +61,7 @@ Follow "How To Add A Provider" in `server/modules/providers/README.md`; it lists
 - **Try it on the real CLI.** Start it with every model and level the catalog offers, and once signed out. Canned answers do not show what the CLI refuses.
 - **Reuse what the facets share.** MCP and skills extend their base classes (`McpProvider`, `SkillsProvider`). The other facets implement their interfaces in `server/shared/interfaces.ts`. Search the other adapters before writing a helper. A capability the CLI lacks is declared in `provider-capabilities.service.ts`, not left to fail.
 - **Cover every surface in the same change.** Chat, the Agent API and its `/capabilities`, MCP servers, skills, sign-in, CLI version and update, the Shell tab, session search and deletion, notifications (run ended, run failed, approval needed), `public/api-docs.html`, translations, and the READMEs. To find what is missing, list the files that name an existing provider but not the new one, and give a reason for each one you leave.
+- **Give it a fake CLI and the agent journeys.** Add a fake of the CLI to `e2e/fake-agents`, with its own tests, and add the provider to `e2e/journeys/agents.test.ts`. A chat with it is then checked in a browser like every other provider's: a reply, a stop, a reload, a session carried on. `e2e/README.md` says what a fake covers.
 - **Report what is outside this repository.** CloudCLI Cloud installs and offers providers separately. Say in the pull request that it needs the new provider too.
 
 ## Test within the module

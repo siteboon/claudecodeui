@@ -301,6 +301,14 @@ If the provider is visible in the UI, update:
 - `src/modules/mcp/McpServers.tsx`
 - `src/modules/skills/ProviderSkills.tsx`
 
+11. Add the provider to the end-to-end tests.
+
+- Add a fake of its CLI to `e2e/fake-agents`, with tests that start it the way
+  the runtime does, and list it in `e2e/support/environment.ts`.
+- Add the provider to `AGENTS` in `e2e/support/app.ts` and to
+  `e2e/journeys/agents.test.ts`. A chat with it is then checked in a browser
+  like every other provider's. `e2e/README.md` describes the fakes.
+
 ## Minimal Wrapper Template
 
 ```ts
@@ -424,6 +432,7 @@ After adding or changing a provider, run the relevant checks:
 ```bash
 npx oxlint server/modules/providers server/shared
 npx tsc --noEmit -p server/tsconfig.json
+npm run test:e2e
 ```
 
 Useful tests in this repo:
