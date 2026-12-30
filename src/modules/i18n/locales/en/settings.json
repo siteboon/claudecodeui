@@ -282,6 +282,11 @@
       "label": "Keep projects expanded",
       "description": "Open several projects together and remember them after reloading."
     },
+    "sessionTabs": {
+      "section": "Session tabs",
+      "label": "Open session tabs",
+      "description": "How many sessions stay open as tabs. Opening one more closes the tab used longest ago, never one that is working or has unread activity."
+    },
     "chatFont": {
       "section": "Chat",
       "label": "Message font",

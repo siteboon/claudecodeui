@@ -119,6 +119,44 @@ export type ProjectSession = {
   [key: string]: unknown;
 };
 
+/**
+ * One session kept open as a tab in the workspace header. Stored per browser, with enough of the
+ * session's details to draw the tab while the session is outside every loaded project page.
+ */
+export type OpenSessionTab = {
+  /** The session's canonical app id, the same id the `/session/:id` route carries. */
+  id: string;
+  /** The title last seen for the session; the live title wins whenever the session is loaded. */
+  title: string;
+  provider?: LLMProvider;
+  /** DB id of the owning project; undefined for a session whose project was never resolved. */
+  projectId?: string;
+  /** The owning project's display name, shown where the tab belongs to another project. */
+  projectName?: string;
+  /** Client clock time the tab was last the active one; the oldest idle tab is closed first at the limit. */
+  lastActiveAt: number;
+};
+
+/** What a header session tab shows right now: the stored tab joined with the live session and its activity. */
+export type SessionTabView = {
+  id: string;
+  title: string;
+  provider?: LLMProvider;
+  projectId?: string;
+  projectName?: string;
+  isActive: boolean;
+  /** A response is being produced for the session. */
+  isWorking: boolean;
+  /** The session had activity the user has not looked at yet, the sidebar's amber dot. */
+  needsAttention: boolean;
+  /** The session belongs to another project than the selected one, so the tab names its project. */
+  isOtherProject: boolean;
+  /** The unsent new session: shown as a tab but not stored, because it has no id yet. */
+  isDraft: boolean;
+  /** False only for the unsent new session while it is the one tab: closing it would lead nowhere. */
+  canClose: boolean;
+};
+
 /** Pagination metadata returned alongside a project's session page. */
 type ProjectSessionMeta = {
   total?: number;

@@ -10,6 +10,7 @@ import type { ServerEvent,
   Project,
   ProjectSession,IsSessionProcessing } from '@/shared/types';
 import { mergeProjectSelectionMetadata } from '@/modules/project-workspace/utils/projectSelectionMetadata';
+import { closeSessionTab, closeSessionTabsOfProject } from '@/shared/hooks/useOpenSessionTabs';
 import { readSelectedProvider } from '@/shared/selectedProvider';
 
 type UseProjectsStateArgs = {
@@ -1087,6 +1088,26 @@ export function useProjectsState({
     [activeTab, clearSessionAttention, isMobile, navigate, selectedProject?.projectId],
   );
 
+  /**
+   * Opens a session of which only the id is known here, such as a header tab whose session is
+   * not on a loaded page of its project. Nothing is selected by hand: the route change makes
+   * the route sync above look the session up and select it together with the project it
+   * belongs to. Selecting a made-up session object instead would keep the project that
+   * happens to be in view, and the chat, Files and Shell would work on the wrong folder.
+   */
+  const handleSessionOpenById = useCallback(
+    (sessionIdToOpen: string) => {
+      clearSessionAttention(sessionIdToOpen);
+
+      if (activeTab === 'tasks' || activeTab === 'browser') {
+        setActiveTab('chat');
+      }
+
+      navigate(`/session/${sessionIdToOpen}`);
+    },
+    [activeTab, clearSessionAttention, navigate],
+  );
+
   const handleNewSession = useCallback(
     (project: Project) => {
       setSelectedProject(project);
@@ -1105,6 +1126,8 @@ export function useProjectsState({
   const handleSessionDelete = useCallback(
     (sessionIdToDelete: string) => {
       clearSessionAttention(sessionIdToDelete);
+      // A deleted session must not keep a tab in the header.
+      closeSessionTab(sessionIdToDelete);
 
       if (selectedSessionRef.current?.id === sessionIdToDelete) {
         setSelectedSession(null);
@@ -1273,6 +1296,8 @@ export function useProjectsState({
         navigate('/');
       }
 
+      // Its sessions go with it, so their header tabs do too.
+      closeSessionTabsOfProject(projectId);
       setProjects((prevProjects) => prevProjects.filter((project) => project.projectId !== projectId));
     },
     [navigate],
@@ -1341,6 +1366,7 @@ export function useProjectsState({
     sidebarSharedProps,
     handleProjectSelect,
     handleSessionSelect,
+    handleSessionOpenById,
     handleNewSession,
     handleSessionDelete,
     loadMoreProjectSessions,

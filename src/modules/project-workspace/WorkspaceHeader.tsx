@@ -1,9 +1,6 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { useTranslation } from 'react-i18next';
+import { useEffect, useRef, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 
 import type { AppTab, Project, ProjectSession } from '@/shared/types';
-import { cn } from '@/shared/utils';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
 import WorkspaceConnectionStatus from '@/modules/project-workspace/WorkspaceConnectionStatus';
 import WorkspaceTabs from '@/modules/project-workspace/WorkspaceTabs';
@@ -20,9 +17,19 @@ type WorkspaceHeaderProps = {
   onMenuClick: () => void;
   /** Persists a new title for a session; resolves false when the backend refuses it. */
   onRenameSession: (sessionId: string, summary: string) => Promise<boolean>;
+  /**
+   * The open sessions: on desktop the strip of session tabs, which takes the place of the title,
+   * and on a phone the button that lists them, which sits beside the title.
+   */
+  sessionNav?: ReactNode;
 };
 
-/** Rendered by WorkspaceMain to show the workspace title and chat connection status alongside the scrollable tab bar. */
+/**
+ * Rendered by WorkspaceMain as the one bar above every workspace view: which
+ * project is open, the open sessions, the chat connection status and the switch
+ * between the views. One row on desktop; on a phone the views get a row of
+ * their own under the title.
+ */
 export default function WorkspaceHeader({
   activeTab,
   setActiveTab,
@@ -33,34 +40,14 @@ export default function WorkspaceHeader({
   isMobile,
   onMenuClick,
   onRenameSession,
+  sessionNav,
 }: WorkspaceHeaderProps) {
-  const { t } = useTranslation();
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
-  const hasOverflow = canScrollLeft || canScrollRight;
+  const viewsScrollRef = useRef<HTMLDivElement>(null);
 
-  const updateScrollState = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    setCanScrollLeft(el.scrollLeft > 2);
-    setCanScrollRight(el.scrollLeft < el.scrollWidth - el.clientWidth - 2);
-  }, []);
-
+  // The views only scroll when the header is too narrow for them. A mouse wheel has no
+  // sideways axis, so its up and down moves the row.
   useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    updateScrollState();
-
-    const observer = new ResizeObserver(updateScrollState);
-    observer.observe(el);
-    if (el.firstElementChild) observer.observe(el.firstElementChild);
-
-    return () => observer.disconnect();
-  }, [updateScrollState]);
-
-  useEffect(() => {
-    const el = scrollRef.current;
+    const el = viewsScrollRef.current;
     if (!el) return;
 
     const handleWheel = (event: WheelEvent) => {
@@ -77,84 +64,78 @@ export default function WorkspaceHeader({
 
     el.addEventListener('wheel', handleWheel, { passive: false });
     return () => el.removeEventListener('wheel', handleWheel);
-  }, []);
+  }, [isMobile]);
 
+  // Keeps the open view's tab in sight when the row is scrolled.
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
-      const activeTabElement = scrollRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-      activeTabElement?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
-      updateScrollState();
+      const el = viewsScrollRef.current;
+      const activeTabElement = el?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+      if (el && activeTabElement && el.scrollWidth > el.clientWidth) {
+        activeTabElement.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      }
     });
 
     return () => window.cancelAnimationFrame(frame);
-  }, [activeTab, updateScrollState]);
+  }, [activeTab]);
 
-  const scrollTabs = (direction: -1 | 1) => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.scrollBy({ left: direction * Math.max(180, el.clientWidth * 0.65), behavior: 'smooth' });
-  };
+  const views = (
+    <WorkspaceTabs
+      activeTab={activeTab}
+      setActiveTab={setActiveTab}
+      shouldShowTasksTab={shouldShowTasksTab}
+      shouldShowBrowserTab={shouldShowBrowserTab}
+    />
+  );
+
+  if (isMobile) {
+    return (
+      <header className="pwa-header-safe flex-shrink-0 border-b border-border/60 bg-background/95 px-3 py-1.5 backdrop-blur-sm">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <MobileMenuButton onMenuClick={onMenuClick} />
+            <WorkspaceTitle
+              activeTab={activeTab}
+              selectedProject={selectedProject}
+              selectedSession={selectedSession}
+              shouldShowTasksTab={shouldShowTasksTab}
+              onRenameSession={onRenameSession}
+            />
+            <WorkspaceConnectionStatus />
+            {sessionNav && <div className="ml-auto flex shrink-0 items-center">{sessionNav}</div>}
+          </div>
+          <div
+            ref={viewsScrollRef}
+            className="scrollbar-hide -mx-3 overflow-x-auto overscroll-x-contain px-3 [-webkit-overflow-scrolling:touch]"
+          >
+            {views}
+          </div>
+        </div>
+      </header>
+    );
+  }
 
   return (
-    <header className="pwa-header-safe flex-shrink-0 border-b border-border/60 bg-background/95 px-3 py-1.5 backdrop-blur-sm sm:px-4 sm:py-2">
-      <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-        <div className="flex min-w-0 items-center gap-2 sm:max-w-[min(34%,24rem)] sm:flex-[1_1_18rem]">
-          {isMobile && <MobileMenuButton onMenuClick={onMenuClick} />}
-          <WorkspaceTitle
-            activeTab={activeTab}
-            selectedProject={selectedProject}
-            selectedSession={selectedSession}
-            shouldShowTasksTab={shouldShowTasksTab}
-            onRenameSession={onRenameSession}
-          />
-          <WorkspaceConnectionStatus />
-        </div>
+    <header className="pwa-header-safe flex-shrink-0 border-b border-border/60 bg-background/95 px-2 backdrop-blur-sm sm:px-3">
+      <div className="flex h-11 min-w-0 items-center gap-2">
+        {/* Files, Source Control and Shell work on this project whichever session tab is in view. */}
+        <span
+          title={selectedProject.displayName}
+          className="max-w-36 shrink-0 truncate text-[13px] font-medium text-muted-foreground"
+        >
+          {selectedProject.displayName}
+        </span>
+        <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
 
-        <div className="-mx-3 min-w-0 sm:mx-0 sm:flex-1">
-          <div className="relative ml-auto w-fit max-w-full">
-            {canScrollLeft && (
-              <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-12 bg-gradient-to-r from-background via-background/90 to-transparent" />
-            )}
-            <div
-              ref={scrollRef}
-              onScroll={updateScrollState}
-              className={cn(
-                'scrollbar-hide max-w-full scroll-smooth overflow-x-auto overscroll-x-contain px-3 [-webkit-overflow-scrolling:touch]',
-                hasOverflow ? 'sm:px-9' : 'sm:pl-3 sm:pr-0',
-              )}
-            >
-              <WorkspaceTabs
-                activeTab={activeTab}
-                setActiveTab={setActiveTab}
-                shouldShowTasksTab={shouldShowTasksTab}
-                shouldShowBrowserTab={shouldShowBrowserTab}
-              />
-            </div>
-            {canScrollRight && (
-              <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-12 bg-gradient-to-l from-background via-background/90 to-transparent" />
-            )}
+        <div className="flex min-w-40 flex-1 items-center">{sessionNav}</div>
 
-            {canScrollLeft && (
-              <button
-                type="button"
-                onClick={() => scrollTabs(-1)}
-                aria-label={t('navigation.scrollTabsLeft', { defaultValue: 'Scroll tabs left' })}
-                className="absolute left-1 top-1/2 z-20 hidden h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md border border-border/70 bg-background/95 text-muted-foreground shadow-sm outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/60 sm:flex"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-            )}
-            {canScrollRight && (
-              <button
-                type="button"
-                onClick={() => scrollTabs(1)}
-                aria-label={t('navigation.scrollTabsRight', { defaultValue: 'Scroll tabs right' })}
-                className="absolute right-1 top-1/2 z-20 hidden h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md border border-border/70 bg-background/95 text-muted-foreground shadow-sm outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/60 sm:flex"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            )}
-          </div>
+        <WorkspaceConnectionStatus />
+
+        <div
+          ref={viewsScrollRef}
+          className="scrollbar-hide min-w-0 shrink overflow-x-auto overscroll-x-contain"
+        >
+          {views}
         </div>
       </div>
     </header>
