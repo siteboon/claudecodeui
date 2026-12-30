@@ -2,20 +2,7 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 
 import { cn } from '@/shared/utils';
-
-type DialogContextValue = {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  triggerRef: React.MutableRefObject<HTMLElement | null>;
-};
-
-const DialogContext = React.createContext<DialogContextValue | null>(null);
-
-export function useDialog() {
-  const ctx = React.useContext(DialogContext);
-  if (!ctx) throw new Error('Dialog components must be used within <Dialog>');
-  return ctx;
-}
+import { DialogContext, useDialog } from '@/shared/ui/DialogBindings';
 
 type DialogProps = {
   open?: boolean;
@@ -89,6 +76,7 @@ export const DialogTrigger = React.forwardRef<HTMLButtonElement, React.ButtonHTM
     );
   }
 );
+
 DialogTrigger.displayName = 'DialogTrigger';
 
 type DialogContentProps = {
@@ -210,6 +198,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
     );
   }
 );
+
 DialogContent.displayName = 'DialogContent';
 
 /** Accessible title of Dialog, used by the chat, command-palette, sidebar and skills modules. */
@@ -218,5 +207,5 @@ export const DialogTitle = React.forwardRef<HTMLHeadingElement, React.HTMLAttrib
     <h2 ref={ref} className={cn('sr-only', className)} {...props} />
   )
 );
-DialogTitle.displayName = 'DialogTitle';
 
+DialogTitle.displayName = 'DialogTitle';

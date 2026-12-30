@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -38,13 +38,13 @@ const STATUS_OPTIONS = [
   { value: 'cancelled', label: 'Cancelled' },
 ];
 
-function getStatusIcon(status?: string) {
-  if (status === 'done') return CheckCircle;
-  if (status === 'in-progress') return Clock;
-  if (status === 'review') return AlertCircle;
-  if (status === 'deferred') return Pause;
-  if (status === 'cancelled') return X;
-  return Circle;
+function StatusIcon({ status }: { status?: string }) {
+  if (status === 'done') return <CheckCircle className="h-6 w-6 text-blue-600 dark:text-blue-400" />;
+  if (status === 'in-progress') return <Clock className="h-6 w-6 text-blue-600 dark:text-blue-400" />;
+  if (status === 'review') return <AlertCircle className="h-6 w-6 text-blue-600 dark:text-blue-400" />;
+  if (status === 'deferred') return <Pause className="h-6 w-6 text-blue-600 dark:text-blue-400" />;
+  if (status === 'cancelled') return <X className="h-6 w-6 text-blue-600 dark:text-blue-400" />;
+  return <Circle className="h-6 w-6 text-blue-600 dark:text-blue-400" />;
 }
 
 function getPriorityBadgeClass(priority?: string): string {
@@ -72,12 +72,13 @@ export default function TaskDetailModal({
   const [showTestStrategy, setShowTestStrategy] = useState(false);
   const [editableTask, setEditableTask] = useState<TaskMasterTask | null>(task);
 
-  useEffect(() => {
+  // Changing the selected task discards its unfinished edits.
+  const [previousTask, setPreviousTask] = useState(task);
+  if (previousTask !== task) {
+    setPreviousTask(task);
     setEditableTask(task);
     setIsEditMode(false);
-  }, [task]);
-
-  const StatusIcon = useMemo(() => getStatusIcon(task?.status), [task?.status]);
+  }
 
   if (!isOpen || !task || !editableTask) {
     return null;
@@ -156,7 +157,7 @@ export default function TaskDetailModal({
       >
         <div className="flex items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700 md:p-6">
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            <StatusIcon className="h-6 w-6 text-blue-600 dark:text-blue-400" />
+            <StatusIcon status={task.status} />
             <div className="min-w-0 flex-1">
               <button
                 onClick={() => copyTextToClipboard(String(task.id))}

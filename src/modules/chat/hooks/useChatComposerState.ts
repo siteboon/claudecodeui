@@ -323,12 +323,16 @@ export function useChatComposerState({
   // keyed by project alone, so every session in a project shared one draft.
   const draftScope = routeSessionId ?? sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}` : null);
   const draftScopeRef = useRef(draftScope);
-  draftScopeRef.current = draftScope;
+  useLayoutEffect(() => {
+    draftScopeRef.current = draftScope;
+  });
   // Edits made while a submit is in progress are counted per draft scope.
   const inputRevisionRef = useRef(new Map<string | null, number>());
   const readInputRevision = useCallback((scope = draftScopeRef.current) => inputRevisionRef.current.get(scope) ?? 0, []);
   const commandTargetRef = useRef({ routeSessionId, boundSessionId: sessionKey });
-  commandTargetRef.current = { routeSessionId, boundSessionId: sessionKey };
+  useLayoutEffect(() => {
+    commandTargetRef.current = { routeSessionId, boundSessionId: sessionKey };
+  });
   // Composition is tracked on `window` in the capture phase rather than on the textarea, so a
   // composition that starts in one field and ends after focus moves still closes cleanly.
   const isComposingRef = useRef(false);
@@ -382,7 +386,9 @@ export function useChatComposerState({
     }
   }, [readInputRevision, setInput]);
   const sessionKeyRef = useRef(sessionKey);
-  sessionKeyRef.current = sessionKey;
+  useLayoutEffect(() => {
+    sessionKeyRef.current = sessionKey;
+  });
 
   // Recall writes go through the same pair of stores a send reads: the state
   // (for the render) and inputValueRef (so an immediate Enter submits the
@@ -542,7 +548,7 @@ export function useChatComposerState({
         handleSubmitRef.current(createFakeSubmitEvent(), undefined, { skipCommandInterception: true });
       }
     }, 0);
-  }, [addMessage]);
+  }, [addMessage, setInput]);
 
   const executeCommand = useCallback(
     async (command: SlashCommand, rawInput?: string, options?: { preserveInput?: boolean }) => {
@@ -636,9 +642,10 @@ export function useChatComposerState({
       provider,
       refuseUnresolvedRouteSession,
       selectedProject,
-      selectedSession?.id,
+      selectedSession,
       addMessage,
       tokenBudget,
+      setInput,
     ],
   );
 
@@ -1566,6 +1573,7 @@ export function useChatComposerState({
       waitForPromptReceipts,
       refuseUnresolvedRouteSession,
       t,
+      setInput,
     ],
   );
 
@@ -1680,7 +1688,7 @@ export function useChatComposerState({
     inputValueRef.current = queuedDraft.content;
     setAttachedFiles(queuedDraft.attachments);
     textareaRef.current?.focus();
-  }, [queuedDraft]);
+  }, [queuedDraft, setInput]);
 
   const deleteQueuedDraft = useCallback(() => {
     if (queuedDraftSessionRef.current) {
@@ -1790,7 +1798,7 @@ export function useChatComposerState({
 
       handleCommandInputChange(newValue, cursorPos);
     },
-    [handleCommandInputChange, resetCommandMenuState, setCursorPosition],
+    [handleCommandInputChange, resetCommandMenuState, setCursorPosition, setInput],
   );
 
   const handleKeyDown = useCallback(
@@ -1893,7 +1901,7 @@ export function useChatComposerState({
       textareaRef.current.focus();
     }
     setIsTextareaExpanded(false);
-  }, [resetCommandMenuState]);
+  }, [resetCommandMenuState, setInput]);
 
   const handleAbortSession = useCallback(() => {
     if (!canAbortSession) {

@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useLayoutEffect, useCallback, useRef } from 'react';
 
 import { api, readApiErrorMessage } from '@/shared/api';
 import { useOptionalProjectActions } from '@/modules/project-workspace';
@@ -21,7 +21,9 @@ export function usePluginProjectActions():
   | null {
   const workspace = useOptionalProjectActions();
   const workspaceRef = useRef(workspace);
-  workspaceRef.current = workspace;
+  useLayoutEffect(() => {
+    workspaceRef.current = workspace;
+  });
 
   const run = useCallback(async (projectPath: string, action: 'archive' | 'delete'): Promise<PluginProjectActionResult> => {
     const current = workspaceRef.current;
@@ -64,7 +66,9 @@ export function usePluginSessionActions():
   | null {
   const workspace = useOptionalProjectActions();
   const workspaceRef = useRef(workspace);
-  workspaceRef.current = workspace;
+  useLayoutEffect(() => {
+    workspaceRef.current = workspace;
+  });
 
   const run = useCallback(async (sessionId: string, action: 'archive' | 'delete'): Promise<PluginProjectActionResult> => {
     const current = workspaceRef.current;

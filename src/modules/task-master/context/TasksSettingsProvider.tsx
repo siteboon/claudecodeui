@@ -1,56 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 
 import { api } from '@/shared/api';
-import {
-  readUserPreference,
-  subscribeToUserPreferences,
-  writeUserPreference,
-} from '@/shared/userSettings';
-
-type TaskMasterInstallationStatus = {
-  isReady?: boolean;
-  installation?: {
-    isInstalled?: boolean;
-    [key: string]: unknown;
-  };
-  [key: string]: unknown;
-};
-
-type TasksSettingsContextValue = {
-  tasksEnabled: boolean;
-  setTasksEnabled: Dispatch<SetStateAction<boolean>>;
-  toggleTasksEnabled: () => void;
-  isTaskMasterInstalled: boolean | null;
-  isTaskMasterReady: boolean | null;
-  installationStatus: TaskMasterInstallationStatus | null;
-  isCheckingInstallation: boolean;
-};
-
-/**
- * Tasks are off unless the user turns them on. The feature depends on an
- * external TaskMaster install, so defaulting it on put a Tasks tab and a chat
- * banner in front of everyone who had never heard of it.
- */
-const TASKS_ENABLED_DEFAULT = false;
-
-const TasksSettingsContext = createContext<TasksSettingsContextValue>({
-  tasksEnabled: TASKS_ENABLED_DEFAULT,
-  setTasksEnabled: () => {},
-  toggleTasksEnabled: () => {},
-  isTaskMasterInstalled: null,
-  isTaskMasterReady: null,
-  installationStatus: null,
-  isCheckingInstallation: true
-});
-
-export const useTasksSettings = () => {
-  const context = useContext(TasksSettingsContext);
-  if (!context) {
-    throw new Error('useTasksSettings must be used within a TasksSettingsProvider');
-  }
-  return context;
-};
+import { readUserPreference, subscribeToUserPreferences, writeUserPreference } from '@/shared/userSettings';
+import { TASKS_ENABLED_DEFAULT, TasksSettingsContext } from '@/modules/task-master/context/TasksSettingsContextBindings';
+import type { TaskMasterInstallationStatus, TasksSettingsContextValue } from '@/modules/task-master/context/TasksSettingsContextBindings';
 
 /** Mounted by App.tsx; supplies the tasks-enabled preference and TaskMaster installation status that the chat, sidebar, settings and project-workspace modules read through useTasksSettings. */
 export const TasksSettingsProvider = ({ children }: { children: ReactNode }) => {

@@ -90,7 +90,7 @@ This is the shared vocabulary every document uses. Both unions are declared in
 | `protocol_error` | gateway | The request was rejected or never started. No `complete` follows. |
 
 One more kind never crosses the wire: **`websocket_reconnected`** is synthesized inside
-`src/shared/context/WebSocketContext.tsx` when the socket re-opens, so features can catch
+`src/shared/context/WebSocketProvider.tsx` when the socket re-opens, so features can catch
 up on what they missed.
 
 ### Client → server: the `type` on every frame

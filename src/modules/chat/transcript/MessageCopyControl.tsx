@@ -107,10 +107,13 @@ const MessageCopyControl = ({
     return convertMarkdownToPlainText(content);
   }, [content, selectedFormat]);
 
-  useEffect(() => {
+  // A preference change resets the per-message override.
+  const [previousDefaultFormat, setPreviousDefaultFormat] = useState(defaultFormat);
+  if (previousDefaultFormat !== defaultFormat) {
+    setPreviousDefaultFormat(defaultFormat);
     setSelectedFormat(defaultFormat);
     setIsDropdownOpen(false);
-  }, [defaultFormat]);
+  }
 
   useEffect(() => {
     if (!isDropdownOpen) return;

@@ -508,11 +508,14 @@ export function useMcpServers({ selectedProvider, currentProjects }: UseMcpServe
     void refreshServers();
   }, [refreshServers]);
 
-  useEffect(() => {
+  // A form and its notices belong to the provider that opened it.
+  const [previousMcpProvider, setPreviousMcpProvider] = useState(selectedProvider);
+  if (previousMcpProvider !== selectedProvider) {
+    setPreviousMcpProvider(selectedProvider);
     setServerForm(null);
     setDeleteError(null);
     setSaveStatus(null);
-  }, [selectedProvider]);
+  }
 
   useEffect(() => {
     if (saveStatus === null) {

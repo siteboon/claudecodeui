@@ -340,9 +340,12 @@ export function useProviderSkills({ selectedProvider, currentProjects }: UseProv
     };
   }, [refreshSkills]);
 
-  useEffect(() => {
+  // A save notice belongs only to the provider that issued it.
+  const [previousSaveProvider, setPreviousSaveProvider] = useState(selectedProvider);
+  if (previousSaveProvider !== selectedProvider) {
+    setPreviousSaveProvider(selectedProvider);
     setSaveStatus(null);
-  }, [selectedProvider]);
+  }
 
   useEffect(() => {
     if (saveStatus === null) {

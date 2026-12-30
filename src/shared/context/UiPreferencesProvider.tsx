@@ -1,19 +1,10 @@
-import { createContext, useContext, useEffect, useMemo, useReducer, useRef } from 'react';
+import { useEffect, useMemo, useReducer, useRef } from 'react';
 import type { ReactNode } from 'react';
 
-import {
-  readStoredUiPreferences,
-  uiPreferencesReducer,
-} from '@/shared/uiPreferences';
-import type { UiPreferenceKey, UiPreferences } from '@/shared/uiPreferences';
+import { readStoredUiPreferences, uiPreferencesReducer } from '@/shared/uiPreferences';
 import { subscribeToUserPreferences, writeUserPreference } from '@/shared/userSettings';
-
-type UiPreferenceActions = {
-  setPreference: (key: UiPreferenceKey, value: boolean) => void;
-};
-
-const UiPreferencesStateContext = createContext<UiPreferences | null>(null);
-const UiPreferencesActionsContext = createContext<UiPreferenceActions | null>(null);
+import { UiPreferencesStateContext, UiPreferencesActionsContext } from '@/shared/context/UiPreferencesContextBindings';
+import type { UiPreferenceActions } from '@/shared/context/UiPreferencesContextBindings';
 
 /**
  * Mounted once by App; owns the boolean UI preferences that the sidebar, quick
@@ -70,25 +61,4 @@ export function UiPreferencesProvider({ children }: { children: ReactNode }) {
       </UiPreferencesStateContext.Provider>
     </UiPreferencesActionsContext.Provider>
   );
-}
-
-/**
- * Reads the UI preferences. Components that only write should use
- * useSetUiPreference instead, so a toggle does not re-render them.
- */
-export function useUiPreferences(): UiPreferences {
-  const preferences = useContext(UiPreferencesStateContext);
-  if (!preferences) {
-    throw new Error('useUiPreferences must be used within a UiPreferencesProvider');
-  }
-  return preferences;
-}
-
-/** Stable setter, so writers never re-render on a preference change. */
-export function useSetUiPreference(): UiPreferenceActions['setPreference'] {
-  const actions = useContext(UiPreferencesActionsContext);
-  if (!actions) {
-    throw new Error('useSetUiPreference must be used within a UiPreferencesProvider');
-  }
-  return actions.setPreference;
 }

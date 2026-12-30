@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 
+import { act, renderHook } from '@testing-library/react';
 import { test } from 'vitest';
 
 import {
   SIDEBAR_WIDTH_DEFAULT,
   SIDEBAR_WIDTH_MAX,
   SIDEBAR_WIDTH_MIN,
+  SIDEBAR_WIDTH_STORAGE_KEY,
   clampSidebarWidth,
   parseSidebarWidth,
+  useSidebarWidth,
 } from '@/shared/hooks/useSidebarWidth';
 
 test('the sidebar width is clamped to the supported range', () => {
@@ -31,4 +34,24 @@ test('a stored width is restored, and a broken one falls back to the default', (
 
 test('the default width matches the previous fixed sidebar', () => {
   assert.equal(SIDEBAR_WIDTH_DEFAULT, 288); // md:w-72
+});
+
+
+test('restores a saved width and persists only when requested', () => {
+  window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, '400');
+  const { result, unmount } = renderHook(() => useSidebarWidth());
+  try {
+    assert.equal(result.current.width, 400);
+    act(() => result.current.setWidth(450, false));
+    assert.equal(result.current.width, 450);
+    assert.equal(window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY), '400');
+    act(() => result.current.setWidth(450));
+    assert.equal(window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY), '450');
+    act(() => result.current.resetWidth());
+    assert.equal(result.current.width, SIDEBAR_WIDTH_DEFAULT);
+    assert.equal(window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY), String(SIDEBAR_WIDTH_DEFAULT));
+  } finally {
+    unmount();
+    window.localStorage.removeItem(SIDEBAR_WIDTH_STORAGE_KEY);
+  }
 });

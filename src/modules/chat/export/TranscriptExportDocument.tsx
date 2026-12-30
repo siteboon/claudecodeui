@@ -38,21 +38,23 @@ export function TranscriptExportDocument({
   // the on-screen toggle is about noise in a live conversation.
   const grouped = groupConsecutiveTools(messages, true);
   let previousMessage: ChatMessage | null = null;
+  const entries: Array<{ item: (typeof grouped)[number]; previous: ChatMessage | null }> = [];
+  for (const item of grouped) {
+    entries.push({ item, previous: previousMessage });
+    previousMessage = isToolGroupItem(item) ? item.messages[item.messages.length - 1] || previousMessage : item;
+  }
 
   return (
     <I18nextProvider i18n={i18n}>
       <TranscriptRenderContext.Provider value={{ isExporting: true }}>
         <div className="chat-export-transcript">
-          {grouped.map((item, index) => {
+          {entries.map(({ item, previous }, index) => {
             if (isToolGroupItem(item)) {
-              const groupPreviousMessage = previousMessage;
-              previousMessage = item.messages[item.messages.length - 1] || previousMessage;
-
               return (
                 <ToolGroupContainer
                   key={`group-${index}`}
                   group={item}
-                  prevMessage={groupPreviousMessage}
+                  prevMessage={previous}
                   createDiff={createDiff}
                   getMessageKey={(message: ChatMessage) => String(message.timestamp)}
                   showRawParameters={false}
@@ -63,14 +65,11 @@ export function TranscriptExportDocument({
               );
             }
 
-            const messagePreviousMessage = previousMessage;
-            previousMessage = item;
-
             return (
               <MessageComponent
                 key={`message-${index}`}
                 message={item}
-                prevMessage={messagePreviousMessage}
+                prevMessage={previous}
                 createDiff={createDiff}
                 showRawParameters={false}
                 showThinking

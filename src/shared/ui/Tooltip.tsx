@@ -144,11 +144,12 @@ export function Tooltip({
     return () => document.removeEventListener('pointerdown', handlePointerDown, true);
   }, [isVisible]);
 
+  if (!isVisible && tooltipStyle !== null) {
+    setTooltipStyle(null);
+  }
+
   useEffect(() => {
-    if (!isVisible) {
-      setTooltipStyle(null);
-      return;
-    }
+    if (!isVisible) return;
 
     const rafId = window.requestAnimationFrame(updateTooltipPosition);
     const handleViewportChange = () => updateTooltipPosition();

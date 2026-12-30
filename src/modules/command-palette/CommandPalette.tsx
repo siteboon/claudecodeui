@@ -83,12 +83,11 @@ function CommandPalette({
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  React.useEffect(() => {
-    if (!open) {
-      setSearch('');
-      setPages([]);
-    }
-  }, [open]);
+  // Clear navigation and search as the palette closes.
+  if (!open && (search !== '' || pages.length > 0)) {
+    setSearch('');
+    setPages([]);
+  }
 
   const projectId = selectedProject?.projectId;
 

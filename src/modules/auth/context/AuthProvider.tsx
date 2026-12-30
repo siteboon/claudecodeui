@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ReactNode } from 'react';
 
@@ -7,12 +7,8 @@ import { api, readApiErrorMessage } from '@/shared/api';
 import { AUTH_SESSION_EXPIRED_EVENT, AUTH_TOKEN_REFRESHED_EVENT, getAuthTokenRefreshDelay, isValidRefreshedToken, storeAuthToken } from '@/shared/authToken';
 import { hydrateChatDrafts, resetChatDrafts } from '@/shared/chatDrafts';
 import { hydrateUserPreferences, resetUserPreferences } from '@/shared/userSettings';
-/** The signed-in account held by AuthContext - a required `username` plus an optional id and any additional fields the auth API returns - and should be read through `useAuth()` rather than re-derived from raw auth responses. */
-type AuthUser = {
-  id?: number | string;
-  username: string;
-  [key: string]: unknown;
-};
+import { AuthContext } from '@/modules/auth/context/AuthContextBindings';
+import type { AuthUser, AuthContextValue } from '@/modules/auth/context/AuthContextBindings';
 
 const AUTH_TOKEN_STORAGE_KEY = 'auth-token';
 
@@ -23,8 +19,6 @@ const AUTH_ERROR_MESSAGES = {
   networkError: 'errors.networkError',
   sessionExpired: 'errors.sessionExpired',
 } as const;
-
-type AuthActionResult = { success: true } | { success: false; error: string };
 
 type AuthSessionPayload = {
   token?: string;
@@ -43,19 +37,6 @@ type OnboardingStatusPayload = {
   hasCompletedOnboarding?: boolean;
 };
 
-type AuthContextValue = {
-  user: AuthUser | null;
-  token: string | null;
-  isLoading: boolean;
-  needsSetup: boolean;
-  hasCompletedOnboarding: boolean;
-  error: string | null;
-  login: (username: string, password: string) => Promise<AuthActionResult>;
-  register: (username: string, password: string) => Promise<AuthActionResult>;
-  logout: () => void;
-  refreshOnboardingStatus: () => Promise<void>;
-};
-
 type AuthProviderProps = {
   children: ReactNode;
 };
@@ -68,8 +49,6 @@ async function parseJsonSafely<T>(response: Response): Promise<T | null> {
   }
 }
 
-const AuthContext = createContext<AuthContextValue | null>(null);
-
 const readStoredToken = (): string | null => localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
 
 const persistToken = (token: string) => {
@@ -79,15 +58,6 @@ const persistToken = (token: string) => {
 const clearStoredToken = () => {
   localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
 };
-
-export function useAuth(): AuthContextValue {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-
-  return context;
-}
 
 /** Used by App to expose the session, and its login/logout actions, to every module through useAuth. */
 export function AuthProvider({ children }: AuthProviderProps) {

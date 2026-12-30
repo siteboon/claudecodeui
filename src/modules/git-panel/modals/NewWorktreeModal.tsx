@@ -1,5 +1,5 @@
 import { GitFork, RefreshCw } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 type NewWorktreeModalProps = {
@@ -38,20 +38,20 @@ export default function NewWorktreeModal({
 }: NewWorktreeModalProps) {
   const { t } = useTranslation();
   const [branchName, setBranchName] = useState('');
-  const [selectedBaseBranch, setSelectedBaseBranch] = useState('');
+  const availableBaseBranch = baseBranch && localBranches.includes(baseBranch) ? baseBranch : localBranches[0] ?? '';
+  const [selectedBaseBranch, setSelectedBaseBranch] = useState(availableBaseBranch);
   const [openAfterCreate, setOpenAfterCreate] = useState(true);
-
-  useEffect(() => {
+  // Reset the branch choice when opening or when the available branches change.
+  const [previousInputs, setPreviousInputs] = useState({ isOpen, baseBranch, localBranches });
+  if (previousInputs.isOpen !== isOpen || previousInputs.baseBranch !== baseBranch || previousInputs.localBranches !== localBranches) {
+    setPreviousInputs({ isOpen, baseBranch, localBranches });
     if (!isOpen) {
       setBranchName('');
       setOpenAfterCreate(true);
     } else {
-      const availableBaseBranch = baseBranch && localBranches.includes(baseBranch)
-        ? baseBranch
-        : localBranches[0] ?? '';
       setSelectedBaseBranch(availableBaseBranch);
     }
-  }, [isOpen, baseBranch, localBranches]);
+  }
 
   const trimmedBranch = branchName.trim();
   const branchExists = localBranches.includes(trimmedBranch);

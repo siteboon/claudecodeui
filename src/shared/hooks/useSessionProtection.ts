@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useLayoutEffect, useCallback, useRef, useState } from 'react';
 
 import type { BackgroundTaskSummary, GetSessionActivity, IsSessionProcessing, MarkSessionBackground, MarkSessionIdle, MarkSessionProcessing, SessionActivity, SessionActivityMap, SessionActivitySnapshot, SyncProcessingSessions } from '@/shared/types';
 
@@ -61,7 +61,9 @@ export function useSessionProtection() {
     new Map(),
   );
   const processingSessionsRef = useRef<SessionActivityMap>(processingSessions);
-  processingSessionsRef.current = processingSessions;
+  useLayoutEffect(() => {
+    processingSessionsRef.current = processingSessions;
+  });
 
   const markSessionProcessing = useCallback<MarkSessionProcessing>((sessionId, activity) => {
     if (!sessionId) {

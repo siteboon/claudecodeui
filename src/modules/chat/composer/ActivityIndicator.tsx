@@ -48,27 +48,22 @@ function describeBackgroundTasks(allTasks: BackgroundTaskSummary[], t: TFunction
 export default function ActivityIndicator({ activity, onAbort, isInputFocused = false }: ActivityIndicatorProps) {
   const { t } = useTranslation('chat');
   const [renderedActivity, setRenderedActivity] = useState<SessionActivity | null>(activity);
-  const [isExiting, setIsExiting] = useState(false);
+  // Keep the last activity only during the exit animation.
+  const isExiting = !activity && renderedActivity !== null;
+  if (activity && activity !== renderedActivity) {
+    setRenderedActivity(activity);
+  }
   const startedAt = renderedActivity?.startedAt ?? null;
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   useEffect(() => {
-    if (activity) {
-      setRenderedActivity(activity);
-      setIsExiting(false);
-      return;
-    }
-
-    if (!renderedActivity) return;
-
-    setIsExiting(true);
+    if (!isExiting) return;
     const timer = setTimeout(() => {
       setRenderedActivity(null);
-      setIsExiting(false);
     }, EXIT_ANIMATION_MS);
 
     return () => clearTimeout(timer);
-  }, [activity, renderedActivity]);
+  }, [isExiting]);
 
   useEffect(() => {
     if (startedAt === null) return;

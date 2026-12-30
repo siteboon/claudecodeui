@@ -75,7 +75,7 @@ rendered messages is [the realtime stream](./02-realtime-stream.md).
 | `src/modules/chat/utils/sessionMessageReconciliation.ts` | `removeOptimisticUserEchoes` — retires local echoes against persisted rows |
 | `src/modules/chat/utils/messageHistoryRefreshCoordinator.ts` | Coalesces refresh signals; keeps hidden sessions dirty |
 | `src/modules/chat/utils/messageKeys.ts` | `getIntrinsicMessageKey` — stable React keys across re-fetches |
-| `src/shared/context/SessionProtectionContext.tsx`, `src/shared/hooks/useSessionProtection.ts` | The busy map: which sessions are producing a response |
+| `src/shared/context/SessionProtectionProvider.tsx`, `src/shared/hooks/useSessionProtection.ts` | The busy map: which sessions are producing a response |
 | `src/modules/project-workspace/hooks/useProjectsState.ts` | `registerOptimisticSession`, `upsertSessionIntoProject`, `handleNewSession` |
 
 ## The two ids and where they meet

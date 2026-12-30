@@ -84,7 +84,6 @@ export function useSlashCommands({
   onExecuteCommand,
 }: UseSlashCommandsOptions) {
   const { commands: projectCommands } = useProjectSlashCommands(selectedProject, provider);
-  const [filteredCommands, setFilteredCommands] = useState<SlashCommand[]>([]);
   const [showCommandMenu, setShowCommandMenu] = useState(false);
   const [commandQuery, setCommandQuery] = useState('');
   const [selectedCommandIndex, setSelectedCommandIndex] = useState(-1);
@@ -122,15 +121,10 @@ export function useSlashCommands({
     });
   }, [projectCommands, selectedProject]);
 
-  useEffect(() => {
-    if (!showCommandMenu) {
-      setSelectedCommandIndex(-1);
-    }
-  }, [showCommandMenu]);
-
-  useEffect(() => {
-    setFilteredCommands(filterSlashCommands(slashCommands, commandQuery));
-  }, [commandQuery, slashCommands]);
+  const filteredCommands = useMemo(() => filterSlashCommands(slashCommands, commandQuery), [commandQuery, slashCommands]);
+  if (!showCommandMenu && selectedCommandIndex !== -1) {
+    setSelectedCommandIndex(-1);
+  }
 
   const frequentCommands = useMemo(() => {
     if (!selectedProject || slashCommands.length === 0) {
@@ -249,12 +243,8 @@ export function useSlashCommands({
     setCommandQuery('');
     setSelectedCommandIndex(-1);
 
-    if (isOpening) {
-      setFilteredCommands(slashCommands);
-    }
-
     textareaRef.current?.focus();
-  }, [showCommandMenu, slashCommands, textareaRef]);
+  }, [showCommandMenu, textareaRef]);
 
   const handleCommandInputChange = useCallback(
     (newValue: string, cursorPos: number) => {

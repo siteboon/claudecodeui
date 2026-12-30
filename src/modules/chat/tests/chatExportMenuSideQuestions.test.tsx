@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, it, vi } from 'vitest';
+import type * as ReactI18nextModule from 'react-i18next';
 
 import ChatExportMenu from '@/modules/chat/transcript/ChatExportMenu';
 import type { ChatMessage } from '@/shared/types';
-import type * as ReactI18nextModule from 'react-i18next';
 import type * as ChatExportModule from '@/modules/chat/utils/chatExport';
 
 /**

@@ -66,10 +66,11 @@ export default function GitPanelHeader({
   useEffect(() => {
     if (showBranchDropdown) {
       branchSearchInputRef.current?.focus();
-    } else {
-      setBranchSearchQuery('');
     }
   }, [showBranchDropdown]);
+  if (!showBranchDropdown && branchSearchQuery !== '') {
+    setBranchSearchQuery('');
+  }
 
   const filteredBranches = useMemo(() => {
     const query = branchSearchQuery.trim().toLowerCase();

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+
 import { fireEvent, render } from '@testing-library/react';
 import React from 'react';
 import { test, vi } from 'vitest';
+
 import type { Project, SessionWithProvider, SidebarProjectListProps } from '@/shared/types';
 
 vi.mock('@/modules/sidebar/hooks/useCompactSidebar', () => ({ useCompactSidebar: () => false }));

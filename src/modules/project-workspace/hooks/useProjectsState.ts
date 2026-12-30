@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
 import { api } from '@/shared/api';
@@ -465,13 +465,21 @@ export function useProjectsState({
    * re-subscribing on every state change would risk missing events.
    */
   const selectedSessionRef = useRef(selectedSession);
-  selectedSessionRef.current = selectedSession;
+  useLayoutEffect(() => {
+    selectedSessionRef.current = selectedSession;
+  });
   const selectedProjectRef = useRef(selectedProject);
-  selectedProjectRef.current = selectedProject;
+  useLayoutEffect(() => {
+    selectedProjectRef.current = selectedProject;
+  });
   const projectsRef = useRef(projects);
-  projectsRef.current = projects;
+  useLayoutEffect(() => {
+    projectsRef.current = projects;
+  });
   const sessionIdRef = useRef(sessionId);
-  sessionIdRef.current = sessionId;
+  useLayoutEffect(() => {
+    sessionIdRef.current = sessionId;
+  });
 
   // Chat holds only the viewed session, so the spoken session names read this
   // list to name the run end of any loaded session. Withdrawn on unmount, so a

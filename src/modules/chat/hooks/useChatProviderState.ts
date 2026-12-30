@@ -505,11 +505,11 @@ export function useChatProviderState({
 
   // Permission prompts belong to a session, not to the transient provider
   // selection that is synchronized after navigation.
-  useEffect(() => {
-    setPendingPermissionRequests((previous) =>
-      previous.filter((request) => !request.sessionId || request.sessionId === selectedSession?.id),
-    );
-  }, [selectedSession?.id]);
+  const [permissionSessionId, setPermissionSessionId] = useState(selectedSession?.id);
+  if (permissionSessionId !== selectedSession?.id) {
+    setPermissionSessionId(selectedSession?.id);
+    setPendingPermissionRequests((previous) => previous.filter((request) => !request.sessionId || request.sessionId === selectedSession?.id));
+  }
 
   const availablePermissionModes = useMemo(
     () => getPermissionModesForProvider(provider),
@@ -544,7 +544,9 @@ export function useChatProviderState({
     ? getSessionSelectionKey(provider, selectedSessionId)
     : null;
   const selectedSessionKeyRef = useRef<string | null>(selectedSessionKey);
-  selectedSessionKeyRef.current = selectedSessionKey;
+  useLayoutEffect(() => {
+    selectedSessionKeyRef.current = selectedSessionKey;
+  });
 
   const activeSessionSelection = sessionSelection
     && selectedSessionId
