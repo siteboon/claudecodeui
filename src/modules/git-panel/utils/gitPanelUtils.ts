@@ -41,6 +41,11 @@ export function getStatusBadgeClass(status: FileStatusCode): string {
   return FILE_STATUS_BADGE_CLASSES[status] || FILE_STATUS_BADGE_CLASSES.U;
 }
 
+/** Used by useGitPanelController and useBranchCompare to drop one file from a map of diffs or errors keyed by path. */
+export function omitPath(record: Record<string, string>, filePath: string): Record<string, string> {
+  return Object.fromEntries(Object.entries(record).filter(([path]) => path !== filePath));
+}
+
 // Preferred compare bases, in order: the usual integration branches locally,
 // then their remote-tracking counterparts.
 const PREFERRED_LOCAL_COMPARE_BASES = ['main', 'master', 'develop'];
