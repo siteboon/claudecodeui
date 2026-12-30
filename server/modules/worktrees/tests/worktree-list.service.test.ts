@@ -4,6 +4,37 @@ import test from 'node:test';
 import { listWorktrees } from '@/modules/worktrees/services/worktree-list.service.js';
 import type { GitCommandResult } from '@/shared/types.js';
 
+test('listWorktrees lists linked checkouts of a bare repository', async () => {
+  const porcelain = [
+    'worktree /workspace/repo.git',
+    'bare',
+    '',
+    'worktree /workspace/checkout',
+    'HEAD 1111111111111111111111111111111111111111',
+    'branch refs/heads/main',
+  ].join('\n');
+
+  const runGit = async (args: string[], cwd: string): Promise<GitCommandResult> => {
+    if (args[0] === 'worktree') {
+      return { stdout: porcelain, stderr: '' };
+    }
+
+    assert.ok(cwd.endsWith('checkout'), 'only the checked-out directory can be inspected');
+    return { stdout: '', stderr: '' };
+  };
+
+  const result = await listWorktrees(
+    { projectPath: '/workspace/checkout' },
+    { runGit, getProjectByPath: () => null },
+  );
+
+  assert.ok(result.repositoryRoot.endsWith('repo.git'));
+  assert.equal(result.baseBranch, null);
+  assert.deepEqual(result.worktrees.map(({ branch, isMain, isCurrent }) => ({ branch, isMain, isCurrent })), [
+    { branch: 'main', isMain: false, isCurrent: true },
+  ]);
+});
+
 test('listWorktrees bounds concurrent per-worktree Git inspection and preserves ordering', async () => {
   const entryCount = 10;
   const porcelain = Array.from({ length: entryCount }, (_, index) => [

@@ -98,8 +98,8 @@ export async function listWorktrees(
   const { runGit, getProjectByPath } = dependencies;
   const entries = await listWorktreePorcelainEntries(input.projectPath, runGit);
 
-  // The first porcelain entry is always the main worktree; its checked-out
-  // branch is the merge target ("base branch") offered by the UI.
+  // Git lists the main worktree or bare repository first. A bare repository
+  // supplies the repository root but has no checked-out branch or status to inspect.
   const mainEntry = entries[0];
   const repositoryRoot = mainEntry.path;
   const baseBranch = mainEntry.branch;
@@ -109,12 +109,13 @@ export async function listWorktrees(
     process.platform === 'win32' ? value.toLowerCase() : value;
 
   const worktrees = await mapWithConcurrency(
-    entries,
+    entries.filter((entry) => !entry.isBare),
     WORKTREE_LIST_CONCURRENCY,
-    async (entry: WorktreePorcelainEntry, index: number): Promise<WorktreeDescriptor> => {
+    async (entry: WorktreePorcelainEntry): Promise<WorktreeDescriptor> => {
+      const isMain = entry === mainEntry;
       const [changedFileCount, aheadBehind, lastCommit] = await Promise.all([
         countChangedFiles(entry.path, runGit),
-        countAheadBehind(repositoryRoot, baseBranch, index === 0 ? null : entry.branch, runGit),
+        countAheadBehind(repositoryRoot, baseBranch, isMain ? null : entry.branch, runGit),
         readLastCommit(entry.path, runGit),
       ]);
 
@@ -124,7 +125,7 @@ export async function listWorktrees(
         path: entry.path,
         branch: entry.branch,
         headSha: entry.headSha,
-        isMain: index === 0,
+        isMain,
         isCurrent: comparable(entry.path) === comparable(requestedPath),
         isLocked: entry.isLocked,
         isDetached: entry.isDetached,

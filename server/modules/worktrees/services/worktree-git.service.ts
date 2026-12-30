@@ -125,6 +125,8 @@ export function parseWorktreeListPorcelain(output: string): WorktreePorcelainEnt
     } else if (line.startsWith('branch ')) {
       // Porcelain reports the full ref, e.g. "branch refs/heads/feature/x".
       current.branch = line.slice('branch '.length).replace(/^refs\/heads\//, '').trim() || null;
+    } else if (line === 'bare') {
+      current.isBare = true;
     } else if (line === 'detached') {
       current.isDetached = true;
     } else if (line === 'locked' || line.startsWith('locked ')) {
