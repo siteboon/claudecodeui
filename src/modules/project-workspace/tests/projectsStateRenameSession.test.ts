@@ -83,13 +83,23 @@ test('a confirmed rename updates the selected session and its sidebar row in pla
   renameSessionResponse.mockResolvedValue({ ok: true, json: async () => ({}) });
   const result = await renderWithSelectedSession();
   const untouchedProjectsBefore = result.current.projects;
+  const confirmed = vi.fn();
+  const begin = vi.fn(() => confirmed);
+  const unsubscribe = result.current.sidebarSharedProps.subscribeToWorkspaceTitleRenames(begin);
+  renameSessionResponse.mockImplementationOnce(async () => {
+    assert.deepEqual(begin.mock.calls, [['session-1', 'Renamed from header']]);
+    assert.equal(confirmed.mock.calls.length, 0);
+    return { ok: true };
+  });
 
   let renamed: boolean | undefined;
   await act(async () => {
     renamed = await result.current.renameSession('session-1', '  Renamed from header  ');
   });
 
+  unsubscribe();
   assert.equal(renamed, true);
+  assert.equal(confirmed.mock.calls.length, 1);
   assert.deepEqual(renameSessionResponse.mock.calls, [['session-1', 'Renamed from header']]);
   assert.equal(result.current.selectedSession?.summary, 'Renamed from header');
   assert.deepEqual(
@@ -107,13 +117,17 @@ test('a rename the backend refuses leaves both copies alone and reports false', 
   const result = await renderWithSelectedSession();
   const projectsBefore = result.current.projects;
   const selectedBefore = result.current.selectedSession;
+  const confirmed = vi.fn();
+  const unsubscribe = result.current.sidebarSharedProps.subscribeToWorkspaceTitleRenames(() => confirmed);
 
   let renamed: boolean | undefined;
   await act(async () => {
     renamed = await result.current.renameSession('session-1', 'Refused');
   });
 
+  unsubscribe();
   assert.equal(renamed, false);
+  assert.equal(confirmed.mock.calls.length, 0);
   assert.equal(result.current.projects, projectsBefore);
   assert.equal(result.current.selectedSession, selectedBefore);
   assert.equal(consoleError.mock.calls.length, 1);

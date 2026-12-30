@@ -15,7 +15,7 @@ type SidebarRecentConversationsProps = {
   /** Only remove pinned duplicates while SidebarContent is actually showing the pinned section. */
   excludePinned?: boolean;
   conversations: RecentConversationListItem[];
-  total: number;
+  total: number | null;
   hasMore: boolean;
   isLoading: boolean;
   isLoadingMore: boolean;
@@ -138,17 +138,17 @@ export default function SidebarRecentConversations({
           {t('recent.loadFailed', 'Could not load recent conversations')}
         </p>
         <Button variant="ghost" size="sm" className="mt-2" onClick={onRetry}>
-          {t('buttons.retry', { ns: 'common', defaultValue: 'Try again' })}
+          {t('common:buttons.retry', 'Try again')}
         </Button>
       </div>
     );
   }
 
-  if (!isPinnedList && excludePinned && pins && pins.sessions.length > 0 && visibleConversations.length === 0 && !hasMore) {
+  if (!isPinnedList && excludePinned && pins && pins.sessions.length > 0 && visibleConversations.length === 0 && !hasMore && !hasError) {
     return null;
   }
 
-  if (conversations.length === 0) {
+  if (conversations.length === 0 && !hasMore) {
     return (
       <div className="px-4 py-10 text-center">
         <MessageSquare className="mx-auto mb-3 h-6 w-6 text-muted-foreground" />
@@ -170,8 +170,17 @@ export default function SidebarRecentConversations({
             {t('recent.title', 'Recent conversations')}
           </span>
           <span className="text-[10px] tabular-nums text-muted-foreground/70">
-            {!excludePinned ? total : Math.max(0, total - (pins?.sessions.length ?? 0))}
+            {total === null ? null : !excludePinned ? total : Math.max(0, total - (pins?.sessions.length ?? 0))}
           </span>
+        </div>
+      )}
+
+      {hasError && conversations.length > 0 && !isPinnedList && (
+        <div role="alert" className="px-2 py-2 text-sm">
+          <p>{t('recent.loadFailed', 'Could not load recent conversations')}</p>
+          <Button variant="ghost" size="sm" onClick={onRetry} disabled={isLoading} aria-busy={isLoading}>
+            {isLoading ? t('common:status.loading', 'Loading...') : t('common:buttons.retry', 'Try again')}
+          </Button>
         </div>
       )}
 
@@ -320,7 +329,7 @@ export default function SidebarRecentConversations({
             size="sm"
             className="mt-1 h-8 w-full text-xs text-muted-foreground"
             onClick={onLoadMore}
-            disabled={isLoadingMore}
+            disabled={isLoading || isLoadingMore}
           >
             {isLoadingMore ? (
               <>

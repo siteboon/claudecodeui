@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection } from '@/modules/database/connection.js';
+import { closeConnection, getConnection } from '@/modules/database/connection.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
@@ -164,6 +164,51 @@ test('recent sessions are globally ordered, paginated, and limited to visible co
       secondPage.sessions.map((session) => session.session_id),
       ['session-middle', 'session-oldest'],
     );
+  });
+});
+
+test('recent feed revision follows committed membership and order changes', async () => {
+  await withIsolatedDatabase(() => {
+    const firstProject = '/workspace/first-project';
+    const secondProject = '/workspace/second-project';
+    const firstTime = '2026-09-22T09:00:00.000Z';
+    const secondTime = '2026-09-22T10:00:00.000Z';
+    sessionsDb.createSession('older', 'claude', firstProject, 'Older', firstTime, firstTime);
+    sessionsDb.createSession('newer', 'codex', secondProject, 'Newer', secondTime, secondTime);
+
+    const before = sessionsDb.getRecentSessionsPage(1, 0);
+    const beforeTail = sessionsDb.getRecentSessionsPage(1, 1);
+    assert.equal(before.revision, beforeTail.revision);
+    assert.equal(before.sessions[0]?.session_id, 'newer');
+
+    sessionsDb.createSession('newer', 'codex', secondProject, 'Newer', secondTime, secondTime);
+    sessionsDb.setSessionModel('newer', 'model');
+    assert.equal(sessionsDb.getRecentSessionsPage(1, 0).revision, before.revision);
+
+    sessionsDb.updateSessionIsArchived('newer', true);
+    sessionsDb.createSession('replacement', 'codex', secondProject, 'Replacement', secondTime, secondTime);
+    const replaced = sessionsDb.getRecentSessionsPage(1, 0);
+    assert.equal(replaced.total, before.total);
+    assert.equal(replaced.sessions[0]?.session_id, 'replacement');
+    assert.ok(replaced.revision > before.revision);
+
+    sessionsDb.createSession('older', 'claude', firstProject, 'Older', firstTime, '2026-09-22T11:00:00.000Z');
+    const reordered = sessionsDb.getRecentSessionsPage(1, 0);
+    assert.equal(reordered.sessions[0]?.session_id, 'older');
+    assert.ok(reordered.revision > replaced.revision);
+
+    projectsDb.updateProjectIsArchived(firstProject, true);
+    const hidden = sessionsDb.getRecentSessionsPage(1, 0);
+    assert.equal(hidden.total, 1);
+    assert.equal(hidden.sessions[0]?.session_id, 'replacement');
+    assert.ok(hidden.revision > reordered.revision);
+
+    assert.throws(getConnection().transaction(() => {
+      projectsDb.updateProjectIsArchived(firstProject, false);
+      assert.ok(sessionsDb.getRecentSessionsPage(1, 0).revision > hidden.revision);
+      throw new Error('rollback project restore');
+    }), /rollback project restore/);
+    assert.deepEqual(sessionsDb.getRecentSessionsPage(1, 0), hidden);
   });
 });
 

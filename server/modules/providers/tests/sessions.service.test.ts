@@ -196,7 +196,9 @@ test('recent sessions map project metadata and preserve database pagination', { 
     projectsDb.updateCustomProjectName('/tmp/recent-project', 'Recent Project');
 
     const project = projectsDb.getProjectPath('/tmp/recent-project');
-    const page = sessionsService.listRecentSessions(1, 0);
+    const { revision, ...page } = sessionsService.listRecentSessions(1, 0);
+    assert.ok(Number.isSafeInteger(revision));
+    assert.equal(revision, sessionsService.listRecentSessions(1, 1).revision);
 
     assert.deepEqual(page, {
       conversations: [{
@@ -210,6 +212,12 @@ test('recent sessions map project metadata and preserve database pagination', { 
       total: 2,
       hasMore: true,
     });
+
+    const rename = sessionsService.renameSessionById('newer-session', 'Changed title');
+    const afterRename = sessionsService.listRecentSessions(1, 0);
+    assert.ok(rename.revision > revision);
+    assert.equal(afterRename.revision, rename.revision);
+    assert.equal(afterRename.conversations[0]?.sessionTitle, 'Changed title');
   });
 });
 
