@@ -1,7 +1,7 @@
 <div align="center">
  <img src="../public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>Cloud CLI (auch bekannt als Claude Code UI)</h1>
- <p>Eine Desktop- und Mobile-Oberfläche für <a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a> und <a href="https://opencode.ai">OpenCode</a>.<br>Lokal oder remote nutzbar – verwalte deine aktiven Projekte und Sitzungen von überall.</p>
+ <p>Eine Desktop- und Mobile-Oberfläche für <a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a>, <a href="https://opencode.ai">OpenCode</a> und <a href="https://antigravity.google">Antigravity</a>.<br>Lokal oder remote nutzbar – verwalte deine aktiven Projekte und Sitzungen von überall.</p>
 </div>
 
 <p align="center">
@@ -48,11 +48,11 @@
 
 **Agents und Chat**
 
-- **Vier Agents, eine Oberfläche** – Claude Code, Cursor CLI, Codex und OpenCode, jeweils mit deinem eigenen Konto angemeldet. Sitzungen, die du in ihren CLIs gestartet hast, werden automatisch erkannt
-- **Interaktives Chat-Interface** – Antworten erscheinen, während sie geschrieben werden; Tool-Aufrufe, Diffs und Subagents werden direkt im Verlauf angezeigt. Modell und Berechtigungsmodus wählst du im Eingabefeld. Claude Code und OpenCode bitten im Chat um die Freigabe von Tools
+- **Fünf Agents, eine Oberfläche** – Claude Code, Cursor CLI, Codex, OpenCode und Antigravity, jeweils mit deinem eigenen Konto angemeldet. Sitzungen, die du in ihren CLIs gestartet hast, werden automatisch erkannt
+- **Interaktives Chat-Interface** – Antworten erscheinen, während sie geschrieben werden; Tool-Aufrufe, Diffs und Subagents werden direkt im Verlauf angezeigt. Modell und Berechtigungsmodus wählst du im Eingabefeld. Claude Code, OpenCode und Antigravity bitten im Chat um die Freigabe von Tools
 - **Weiterschreiben, während ein Agent arbeitet** – Stelle deine nächste Nachricht in die Warteschlange oder plane sie für später. Bei Agents, die es unterstützen, kannst du die laufende Antwort steuern oder eine Nebenfrage stellen, die nicht in die Sitzung einfließt
 - **Sitzungsverwaltung** – Unterhaltungen fortsetzen, umbenennen, anheften und archivieren, alle im Volltext durchsuchen und einzelne als HTML, Markdown oder JSON exportieren. Sitzungen von Claude Code und Codex lassen sich ab jeder Nachricht verzweigen
-- **Modell-Kompatibilität** – Die Modellauswahl zeigt, was die CLIs von Claude Code, Codex und OpenCode melden, dazu die Modelle von Amazon Bedrock, wenn Claude Code oder Codex über Bedrock läuft, und deine eigenen Modelle – mit einer Einstellung für den Reasoning-Aufwand, wo das Modell sie bietet (vollständige Liste unterstützter Modelle zur Laufzeit über `GET /api/providers/:provider/models`)
+- **Modell-Kompatibilität** – Die Modellauswahl zeigt, was die CLIs von Claude Code, Codex, OpenCode und Antigravity melden, dazu die Modelle von Amazon Bedrock, wenn Claude Code oder Codex über Bedrock läuft, und deine eigenen Modelle – mit einer Einstellung für den Reasoning-Aufwand, wo das Modell sie bietet (vollständige Liste unterstützter Modelle zur Laufzeit über `GET /api/providers/:provider/models`)
 - **Spracheingabe und -ausgabe** *(Optional)* – Nachrichten diktieren und Antworten vorlesen lassen, über ein OpenAI-kompatibles Audio-Backend wie OpenAI, Groq oder einen lokalen Server
 
 **Arbeitsbereich**
@@ -88,7 +88,7 @@ Der schnellste Einstieg – keine lokale Einrichtung erforderlich. Erhalte eine 
 
 Darin läuft dieselbe Open-Source-UI – ergänzt um das, was ein selbst gehosteter Server allein nicht bieten kann:
 
-- **Immer aktive Umgebungen** – Ein persistenter, isolierter Container pro Projekt, in dem Claude Code, Cursor CLI, Codex und OpenCode vorinstalliert sind. Agents arbeiten weiter, nachdem du den Laptop zugeklappt hast
+- **Immer aktive Umgebungen** – Ein persistenter, isolierter Container pro Projekt, in dem Claude Code, Cursor CLI, Codex, OpenCode und Antigravity vorinstalliert sind. Agents arbeiten weiter, nachdem du den Laptop zugeklappt hast
 - **Jedes Gerät und jede IDE** – Der Browser, die [Android-App](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile), VS Code und Cursor direkt aus dem Dashboard – oder per SSH aus jedem Terminal und jeder IDE wie JetBrains Gateway
 - **Cloud-REST-API** – Umgebungen erstellen, starten und stoppen, darin einen Agent ausführen und dessen Sitzung aus Skripten und CI verfolgen oder fortsetzen. [API-Dokumentation →](https://developer.cloudcli.ai/)
 - **Gehosteter MCP-Server** – Lass Claude oder einen anderen MCP-Client [deine Umgebungen verwalten und Coding-Agents darin ausführen](https://cloudcli.ai/docs/mcp-servers/connect-cloudcli-to-ai-clients)
@@ -143,7 +143,7 @@ CloudCLI UI ist die [Open-Source-UI-Schicht](https://cloudcli.ai/open-source), d
 | **Rechner muss laufen** | Ja | Nein |
 | **Mobiler Zugriff** | Jeder Browser im Netzwerk | Jedes Gerät, dazu die Android-App |
 | **Verfügbare Sitzungen** | Alle Sitzungen automatisch aus `~/.claude` erkannt | Alle Sitzungen in deiner Cloud-Umgebung |
-| **Unterstützte Agents** | Claude Code, Cursor CLI, Codex, OpenCode | [Claude Code, Cursor CLI, Codex, OpenCode](https://cloudcli.ai/ai-coding-agents) |
+| **Unterstützte Agents** | Claude Code, Cursor CLI, Codex, OpenCode, Antigravity | [Claude Code, Cursor CLI, Codex, OpenCode, Antigravity](https://cloudcli.ai/ai-coding-agents) |
 | **Datei-Explorer und Git** | Ja, direkt in der UI | Ja, direkt in der UI |
 | **MCP-Konfiguration** | Über UI verwaltet, synchronisiert mit lokalem `~/.claude` | Über UI verwaltet |
 | **IDE-Zugriff** | Deine lokale IDE | Jede IDE, die mit deiner Cloud-Umgebung verbunden ist |
@@ -207,7 +207,7 @@ Das bedeutet in der Praxis:
 
 - **Alle Sitzungen, nicht nur eine** – CloudCLI UI erkennt automatisch jede Sitzung aus dem `~/.claude`-Ordner. Remote Control stellt nur die einzelne aktive Sitzung bereit, um sie in der Claude Mobile App verfügbar zu machen.
 - **Deine Einstellungen sind deine Einstellungen** – MCP-Server, Tool-Berechtigungen und Projektkonfiguration, die in CloudCLI UI geändert werden, werden direkt in die Claude Code-Konfiguration geschrieben und treten sofort in Kraft – und umgekehrt.
-- **Funktioniert mit mehr Agents** – Claude Code, Cursor CLI, Codex und OpenCode, nicht nur Claude Code.
+- **Funktioniert mit mehr Agents** – Claude Code, Cursor CLI, Codex, OpenCode und Antigravity, nicht nur Claude Code.
 - **Vollständige UI, nicht nur ein Chat-Fenster** – Datei-Explorer, Git-Integration, MCP-Verwaltung und ein Shell-Terminal sind alle eingebaut.
 - **CloudCLI Cloud läuft in der Cloud** – Laptop zuklappen, der Agent läuft weiter. Kein Terminal zu überwachen, kein Rechner, der laufen muss.
 
@@ -216,7 +216,7 @@ Das bedeutet in der Praxis:
 <details>
 <summary>Muss ich ein KI-Abonnement separat bezahlen?</summary>
 
-Ja. CloudCLI stellt die Umgebung bereit, nicht die KI. Du bringst dein eigenes Claude-, Cursor- oder Codex-Abonnement mit. CloudCLI Cloud beginnt bei €7/Monat für die gehostete Umgebung zusätzlich dazu.
+Ja. CloudCLI stellt die Umgebung bereit, nicht die KI. Du bringst dein eigenes Claude-, Cursor-, Codex- oder Antigravity-Abonnement mit. CloudCLI Cloud beginnt bei €7/Monat für die gehostete Umgebung zusätzlich dazu.
 
 </details>
 
@@ -256,6 +256,7 @@ Dieses Projekt ist Open Source und kann unter der GPL v3-Lizenz kostenlos genutz
 - **[Cursor CLI](https://docs.cursor.com/en/cli/overview)** - Cursors offizielle CLI
 - **[Codex](https://developers.openai.com/codex)** - OpenAI Codex
 - **[OpenCode](https://opencode.ai)** - Open-Source-Coding-Agent
+- **[Antigravity](https://antigravity.google)** - Coding-Agent von Google
 - **[React](https://react.dev/)** - UI-Bibliothek
 - **[Vite](https://vitejs.dev/)** - Schnelles Build-Tool und Dev-Server
 - **[Tailwind CSS](https://tailwindcss.com/)** - Utility-first CSS-Framework

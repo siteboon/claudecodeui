@@ -95,6 +95,7 @@ const queryClaude = providerRuntimeService.getRunner('claude');
 const queryCursor = providerRuntimeService.getRunner('cursor');
 const queryCodex = providerRuntimeService.getRunner('codex');
 const queryOpenCode = providerRuntimeService.getRunner('opencode');
+const queryAntigravity = providerRuntimeService.getRunner('antigravity');
 const gitRoutes = createGitModule({
     queryClaude,
     queryCursor,
@@ -104,6 +105,7 @@ const agentRoutes = createAgentModule({
     queryCursor,
     queryCodex,
     queryOpenCode,
+    queryAntigravity,
 });
 const authenticateBrowserUseViewer = createBrowserUseViewerWebSocketAuthentication(
     (sessionId, grant) => browserUseService.hasViewerAccess(sessionId, grant),

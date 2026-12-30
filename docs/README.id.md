@@ -1,7 +1,7 @@
 <div align="center">
  <img src="../public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>Cloud CLI (alias Claude Code UI)</h1>
- <p>UI desktop dan mobile untuk <a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a>, dan <a href="https://opencode.ai">OpenCode</a>.<br>Gunakan secara lokal atau remote untuk melihat project dan session aktif Anda dari mana saja.</p>
+ <p>UI desktop dan mobile untuk <a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>, <a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>, <a href="https://developers.openai.com/codex">Codex</a>, <a href="https://opencode.ai">OpenCode</a>, dan <a href="https://antigravity.google">Antigravity</a>.<br>Gunakan secara lokal atau remote untuk melihat project dan session aktif Anda dari mana saja.</p>
 </div>
 
 <p align="center">
@@ -48,11 +48,11 @@
 
 **Agent dan chat**
 
-- **Empat Agent, Satu Antarmuka** - Claude Code, Cursor CLI, Codex, dan OpenCode, masing-masing masuk dengan akun Anda sendiri. Session yang Anda mulai di CLI masing-masing ditemukan secara otomatis
-- **Antarmuka Chat Interaktif** - Balasan muncul saat sedang ditulis, sementara pemanggilan tool, diff, dan subagent ditampilkan langsung di dalam percakapan. Pilih model dan mode izin dari kolom input pesan. Claude Code dan OpenCode meminta persetujuan tool di dalam chat
+- **Lima Agent, Satu Antarmuka** - Claude Code, Cursor CLI, Codex, OpenCode, dan Antigravity, masing-masing masuk dengan akun Anda sendiri. Session yang Anda mulai di CLI masing-masing ditemukan secara otomatis
+- **Antarmuka Chat Interaktif** - Balasan muncul saat sedang ditulis, sementara pemanggilan tool, diff, dan subagent ditampilkan langsung di dalam percakapan. Pilih model dan mode izin dari kolom input pesan. Claude Code, OpenCode, dan Antigravity meminta persetujuan tool di dalam chat
 - **Tetap Mengetik Saat Agent Bekerja** - Masukkan pesan berikutnya ke antrean atau jadwalkan untuk nanti. Pada agent yang mendukungnya, arahkan giliran yang sedang berjalan atau ajukan pertanyaan sampingan yang tidak masuk ke session
 - **Manajemen Session** - Lanjutkan, ganti nama, sematkan, dan arsipkan percakapan, cari di seluruh isi semua percakapan, dan ekspor satu percakapan sebagai HTML, Markdown, atau JSON. Session Claude Code dan Codex dapat di-fork dari pesan mana pun
-- **Kompatibilitas Model** - Pemilih model menampilkan model yang dilaporkan CLI Claude Code, Codex, dan OpenCode, model Amazon Bedrock saat Claude Code atau Codex berjalan di Bedrock, serta model kustom Anda sendiri, dengan pengaturan tingkat penalaran jika modelnya mendukung (daftar lengkap model yang didukung tersedia saat runtime melalui `GET /api/providers/:provider/models`)
+- **Kompatibilitas Model** - Pemilih model menampilkan model yang dilaporkan CLI Claude Code, Codex, OpenCode, dan Antigravity, model Amazon Bedrock saat Claude Code atau Codex berjalan di Bedrock, serta model kustom Anda sendiri, dengan pengaturan tingkat penalaran jika modelnya mendukung (daftar lengkap model yang didukung tersedia saat runtime melalui `GET /api/providers/:provider/models`)
 - **Suara** *(Opsional)* - Diktekan pesan dan dengarkan balasan yang dibacakan melalui backend audio yang kompatibel dengan OpenAI, seperti OpenAI, Groq, atau server lokal
 
 **Workspace**
@@ -88,7 +88,7 @@ Cara tercepat untuk memulai — tanpa setup lokal. Dapatkan [lingkungan pengemba
 
 CloudCLI Cloud menjalankan UI open source yang sama dan menambahkan hal-hal yang tidak dapat disediakan sendiri oleh server self-hosted:
 
-- **Lingkungan yang Selalu Aktif** - Container persisten dan terisolasi untuk setiap project dengan Claude Code, Cursor CLI, Codex, dan OpenCode yang sudah terpasang. Agent tetap bekerja setelah Anda menutup laptop
+- **Lingkungan yang Selalu Aktif** - Container persisten dan terisolasi untuk setiap project dengan Claude Code, Cursor CLI, Codex, OpenCode, dan Antigravity yang sudah terpasang. Agent tetap bekerja setelah Anda menutup laptop
 - **Semua Perangkat dan IDE** - Browser, [aplikasi Android](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile), VS Code dan Cursor langsung dari dashboard, atau SSH dari terminal maupun IDE apa pun seperti JetBrains Gateway
 - **REST API Cloud** - Buat, jalankan, dan hentikan lingkungan, jalankan agent di dalamnya, lalu pantau atau lanjutkan session-nya dari skrip dan CI. [Dokumentasi API →](https://developer.cloudcli.ai/)
 - **Server MCP yang Di-host** - Biarkan Claude atau klien MCP lain [mengelola lingkungan Anda dan menjalankan coding agent di dalamnya](https://cloudcli.ai/docs/mcp-servers/connect-cloudcli-to-ai-clients)
@@ -154,7 +154,7 @@ CloudCLI UI adalah [lapisan UI open source](https://cloudcli.ai/open-source) yan
 | **Mesin harus tetap menyala** | Ya | Ya | Tidak |
 | **Akses mobile** | Browser apa pun di jaringan Anda | Browser apa pun di jaringan Anda | Perangkat apa pun |
 | **Aplikasi pendamping desktop** | Opsional. Pilih Local CloudCLI | Opsional. Pilih Local CloudCLI | Opsional. Membuka lingkungan cloud |
-| **Agent yang didukung** | Claude Code, Cursor CLI, Codex, OpenCode | Claude Code, Codex | [Claude Code, Cursor CLI, Codex, OpenCode](https://cloudcli.ai/ai-coding-agents) |
+| **Agent yang didukung** | Claude Code, Cursor CLI, Codex, OpenCode, Antigravity | Claude Code, Codex | [Claude Code, Cursor CLI, Codex, OpenCode, Antigravity](https://cloudcli.ai/ai-coding-agents) |
 | **File explorer dan Git** | Ya | Ya | Ya |
 | **Konfigurasi MCP** | Disinkronkan dengan `~/.claude` | Dikelola melalui UI | Dikelola melalui UI |
 | **REST API** | Ya, menjalankan agent | Ya, menjalankan agent | Ya, menjalankan agent dan mengelola lingkungan |
@@ -216,7 +216,7 @@ Dalam praktiknya, ini berarti:
 
 - **Semua session Anda, bukan hanya satu** — CloudCLI UI secara otomatis menemukan setiap session dari folder `~/.claude`. Remote Control hanya mengekspos satu session aktif agar tersedia di aplikasi mobile Claude.
 - **Pengaturan Anda tetap menjadi sumber utama** — MCP server, izin tool, dan konfigurasi project yang Anda ubah di CloudCLI UI ditulis langsung ke konfigurasi Claude Code dan langsung berlaku, begitu pula sebaliknya.
-- **Mendukung lebih banyak agent** — Claude Code, Cursor CLI, Codex, dan OpenCode, bukan hanya Claude Code.
+- **Mendukung lebih banyak agent** — Claude Code, Cursor CLI, Codex, OpenCode, dan Antigravity, bukan hanya Claude Code.
 - **UI lengkap, bukan sekadar jendela chat** — file explorer, integrasi Git, manajemen MCP, dan terminal shell semuanya sudah tersedia.
 - **CloudCLI Cloud berjalan di cloud** — tutup laptop Anda dan agent tetap berjalan. Tidak ada terminal yang harus terus dipantau, dan tidak ada mesin yang harus terus menyala.
 
@@ -225,7 +225,7 @@ Dalam praktiknya, ini berarti:
 <details>
 <summary>Apakah saya perlu membayar langganan AI secara terpisah?</summary>
 
-Ya. CloudCLI menyediakan lingkungan, bukan AI. Anda menggunakan langganan Claude, Cursor, atau Codex milik Anda sendiri. CloudCLI Cloud mulai dari €7/bulan untuk lingkungan terkelola tersebut, di luar biaya langganan AI.
+Ya. CloudCLI menyediakan lingkungan, bukan AI. Anda menggunakan langganan Claude, Cursor, Codex, atau Antigravity milik Anda sendiri. CloudCLI Cloud mulai dari €7/bulan untuk lingkungan terkelola tersebut, di luar biaya langganan AI.
 
 </details>
 
@@ -267,6 +267,7 @@ CloudCLI UI - (https://cloudcli.ai).
 - **[Cursor CLI](https://docs.cursor.com/en/cli/overview)** - CLI resmi Cursor
 - **[Codex](https://developers.openai.com/codex)** - OpenAI Codex
 - **[OpenCode](https://opencode.ai)** - Coding agent open source
+- **[Antigravity](https://antigravity.google)** - Coding agent dari Google
 - **[React](https://react.dev/)** - Library antarmuka pengguna
 - **[Vite](https://vitejs.dev/)** - Build tool cepat dan server pengembangan
 - **[Tailwind CSS](https://tailwindcss.com/)** - Framework CSS utility-first

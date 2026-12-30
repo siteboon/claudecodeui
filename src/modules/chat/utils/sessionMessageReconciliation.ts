@@ -7,6 +7,8 @@ const LOCAL_ATTACHMENT_ONLY_DEDUPE_WINDOW_MS = 30_000;
 
 type UserTurnFingerprint = {
   text: string;
+  /** What was typed, where the provider stored the prompt as the arguments of a command (Antigravity's `/plan`). */
+  commandArgs?: string;
   imageCount: number;
   fileCount: number;
 };
@@ -19,7 +21,11 @@ function userTurnFingerprint(message: NormalizedMessage): UserTurnFingerprint | 
   const fileCount = Array.isArray(message.files) ? message.files.length : 0;
   if (!text && imageCount === 0 && fileCount === 0) return null;
 
-  return { text, imageCount, fileCount };
+  // Only Antigravity rewrites an ordinary prompt as the arguments of /plan.
+  const commandArgs = message.provider === 'antigravity' && message.commandName === '/plan' && !message.isLocalCommand
+    ? message.commandArgs?.trim()
+    : undefined;
+  return { text, commandArgs, imageCount, fileCount };
 }
 
 function userTurnFingerprintsMatch(
@@ -27,7 +33,7 @@ function userTurnFingerprintsMatch(
   server: UserTurnFingerprint,
 ): boolean {
   return (
-    local.text === server.text
+    (local.text === server.text || local.text === server.commandArgs)
     && local.imageCount === server.imageCount
     && local.fileCount === server.fileCount
   );

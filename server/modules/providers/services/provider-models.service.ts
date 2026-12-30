@@ -100,6 +100,18 @@ const readCustomModelEffortLevels = (provider: LLMProvider): string[] => (
   providerCapabilitiesService.getProviderCapabilities(provider).effortLevels
 );
 
+/** Native effort variants own their IDs even when the picker shows their family. */
+const predefinedModelIds = (options: readonly ProviderModelOption[]): Set<string> => {
+  const ids = new Set<string>();
+  for (const option of options) {
+    ids.add(option.value);
+    for (const level of option.effort?.values ?? []) {
+      if (level.modelId) ids.add(level.modelId);
+    }
+  }
+  return ids;
+};
+
 /**
  * Builds the catalog every picker, command, and runtime reads.
  *
@@ -131,7 +143,7 @@ const mergeProviderModels = (
   const builtInOptions = predefined.OPTIONS
     .filter((option) => !(option.fromCli && customIds.has(option.value)))
     .map(({ fromCli: _fromCli, ...option }) => ({ ...option, isCustom: false }));
-  const builtInIds = new Set(builtInOptions.map((option) => option.value));
+  const builtInIds = predefinedModelIds(builtInOptions);
   return {
     OPTIONS: listOnlyCustomModels
       ? customOptions
@@ -201,8 +213,8 @@ type AdapterCatalog = {
  * Commands, and provider runtimes.
  *
  * Each adapter answers with its source-controlled catalog, plus what its CLI
- * reports where it asks (OpenCode, Claude and Codex do, each with its own
- * short-lived cache), and that is merged at read time with custom SQLite rows.
+ * reports where it asks (OpenCode, Claude, Codex and Antigravity do, each with
+ * its own short-lived cache), and that is merged at read time with custom SQLite rows.
  * This service keeps no copy of the predefined models itself.
  * Tests inject a small custom-model store through the same boundary.
  */
@@ -268,8 +280,9 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
 
   /**
    * Has the adapter list its models again where it lists them from outside
-   * the source tree (Claude, Codex and OpenCode, from their CLI or Amazon
-   * Bedrock), and returns the merged catalog. For every other adapter this reads the catalog as usual.
+   * the source tree (Claude, Codex, OpenCode and Antigravity, from their CLI or
+   * Amazon Bedrock), and returns the merged catalog. For every other adapter
+   * this reads the catalog as usual.
    */
   const refreshProviderModels = async (provider: LLMProvider): Promise<ProviderModelsDefinition> => {
     const models = resolveProvider(provider).models;
@@ -327,7 +340,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
       return;
     }
 
-    if (customOwner || predefined.OPTIONS.some((option) => option.value === modelId)) {
+    if (customOwner || predefinedModelIds(predefined.OPTIONS).has(modelId)) {
       throw new AppError(`A ${provider} model with this ID already exists.`, {
         code: 'MODEL_ID_ALREADY_EXISTS',
         statusCode: 409,

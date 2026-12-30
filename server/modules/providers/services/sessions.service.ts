@@ -5,6 +5,7 @@ import path from 'node:path';
 import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { antigravityCliLivenessService } from '@/modules/providers/services/antigravity-cli-liveness.service.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
@@ -315,8 +316,9 @@ async function readCurrentContextHistory(
   // Claude and Codex history readers parse `jsonl_path` itself, so a page
   // can be sliced from the stat-validated full-transcript cache instead of
   // re-parsing the whole file per request. Cursor and OpenCode read their
-  // messages from elsewhere (store.db / shared SQLite), so that file's stat
-  // says nothing about their history — they stay on the direct path.
+  // messages from elsewhere (store.db / shared SQLite), and Antigravity some of
+  // them (its conversation database), so that file's stat says nothing about
+  // their history — they stay on the direct path.
   const transcriptPath = provider === 'claude' || provider === 'codex'
     ? session.jsonl_path
     : null;
@@ -402,24 +404,29 @@ export const sessionsService = {
     }
 
     // The chat-run registry only knows about turns CloudCLI drives itself, so
-    // without this a session working under the Claude CLI — including one
-    // CloudCLI spawned for its own Shell view — looks idle. A session already
+    // without this a session working under the Claude or Antigravity CLI —
+    // including one CloudCLI spawned for its own Shell view — looks idle. A session already
     // listed above keeps its richer entry.
-    for (const live of await listBusyClaudeCliSessions()) {
-      const session = sessionsDb.getSessionByProviderSessionId(live.providerSessionId);
+    const busyInCli = [
+      ...(await listBusyClaudeCliSessions()).map((live) => ({ ...live, statusText: 'Running in the Claude CLI' })),
+      // Without proof of a running CLI the session is simply shown as idle.
+      ...(await antigravityCliLivenessService.listSessions().catch(() => []))
+        .map((live) => ({ ...live, statusText: 'Running in the Antigravity CLI' })),
+    ];
+    for (const { providerSessionId, ...live } of busyInCli) {
+      const session = sessionsDb.getSessionByProviderSessionId(providerSessionId);
       if (!session || runningById.has(session.session_id)) {
         continue;
       }
 
       entries.push({
+        ...live,
         sessionId: session.session_id,
         provider: session.provider as LLMProvider,
-        startedAt: live.startedAt,
         lastSeq: chatRunRegistry.getRun(session.session_id)?.lastSeq ?? 0,
         // There is no run here to abort: the turn belongs to a CLI process
         // CloudCLI does not own, so it can be reported but not interrupted.
         canInterrupt: false,
-        statusText: 'Running in the Claude CLI',
       });
       runningById.set(session.session_id, entries[entries.length - 1]);
     }
@@ -614,20 +621,30 @@ export const sessionsService = {
     });
 
     const forkSessionId = randomUUID();
-    sessionsDb.createForkedSession({
-      sessionId: forkSessionId,
-      provider,
-      projectPath: source.project_path ?? '',
-      customName: sessionName,
-      providerSessionId: forked.providerSessionId,
-      jsonlPath: forked.jsonlPath,
-      forkedFromSessionId: sessionId,
-      // A fork that silently dropped to the catalog default would answer
-      // differently from the conversation it was branched from.
-      model: source.model,
-      effort: source.effort,
-      permissionMode: source.permission_mode,
-    });
+    try {
+      sessionsDb.createForkedSession({
+        sessionId: forkSessionId,
+        provider,
+        projectPath: source.project_path ?? '',
+        customName: sessionName,
+        providerSessionId: forked.providerSessionId,
+        jsonlPath: forked.jsonlPath,
+        forkedFromSessionId: sessionId,
+        // A fork that silently dropped to the catalog default would answer
+        // differently from the conversation it was branched from.
+        model: source.model,
+        effort: source.effort,
+        permissionMode: source.permission_mode,
+      });
+    } catch (error) {
+      // The caller is told why the fork was not saved, also when its files cannot be removed.
+      try {
+        await forked.dispose?.();
+      } catch (cleanupError) {
+        console.error('[sessions] A fork that was not saved could not be removed:', cleanupError);
+      }
+      throw error;
+    }
 
     await broadcastSessionUpserted(forkSessionId);
 

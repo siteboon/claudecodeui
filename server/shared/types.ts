@@ -66,7 +66,7 @@ export type AuthenticatedWebSocketRequest = IncomingMessage & {
  * Use this as the source of truth whenever a function or payload needs to identify
  * a specific LLM integration.
  */
-export type LLMProvider = 'claude' | 'codex' | 'cursor' | 'opencode';
+export type LLMProvider = 'claude' | 'codex' | 'cursor' | 'opencode' | 'antigravity';
 
 /**
  * One selectable model row in a provider model catalog.
@@ -90,6 +90,8 @@ export type ProviderModelOption = {
     values: {
       value: string;
       description?: string;
+      /** The CLI's own model id for this level, when it lists each level as a separate model (Antigravity). */
+      modelId?: string;
     }[];
   };
 };
@@ -607,7 +609,7 @@ export type NormalizedMessage = {
    * On a finished assistant `text`: this is the whole of what the preceding
    * `stream_delta` events showed as it was written, so it takes their place
    * instead of following them. Set by a runtime that sends a message both
-   * ways (today: Claude); a provider that only streams never sets it.
+   * ways (today: Claude and Antigravity); a provider that only streams never sets it.
    */
   replacesStreamedText?: boolean;
   /**
