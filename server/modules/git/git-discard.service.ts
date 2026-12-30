@@ -49,23 +49,24 @@ async function removeUntracked({ repositoryRootPath, file, fileSystem }: Selecte
 }
 
 /**
- * True when a folder now has the name of the file, or a file or symlink the name of one
- * of its folders. Git would delete it, new files included, to put the committed file back.
+ * Tells what is on disk where the selected file belongs. `taken` means a folder has the
+ * name of the file, or a file or symlink the name of one of its folders. Git would delete
+ * it, new files included, to put the committed file back.
  */
-async function isPlaceTaken({ repositoryRootPath, file, fileSystem }: SelectedFileInput): Promise<boolean> {
+async function inspectPlace({ repositoryRootPath, file, fileSystem }: SelectedFileInput): Promise<'empty' | 'file' | 'taken'> {
   const names = file.split('/');
   // One step at a time: lstat of the whole path would look through a symlinked folder.
   for (let depth = 1; depth <= names.length; depth += 1) {
     try {
       const stats = await fileSystem.lstat(path.join(repositoryRootPath, ...names.slice(0, depth)));
       const isFileItself = depth === names.length;
-      if (stats.isDirectory() === isFileItself) return true;
+      if (stats.isDirectory() === isFileItself) return 'taken';
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'empty';
       throw error;
     }
   }
-  return false;
+  return 'file';
 }
 
 /** Used by the Git routes module to delete a new file selected in the Changes list. */
@@ -95,14 +96,16 @@ export async function discardFileChanges(input: SelectedFileInput): Promise<void
     throw refuse(`"${input.file}" has a merge conflict. Resolve it before discarding changes.`, 'GIT_FILE_CONFLICTED');
   }
 
-  if (codes.includes(UNTRACKED)) {
-    // Deleted in the index, but on disk with content that no commit has.
-    throw refuse(`"${input.file}" was deleted and created again. Untick it first, then discard its changes.`, 'GIT_FILE_RECREATED');
-  }
-
   // Only for a missing or replaced file; a changed submodule is a folder too, but `M`.
-  if (/[DT]/.test(code) && await isPlaceTaken(input)) {
-    throw refuse(`Something new has taken the place of "${input.file}". Move it before discarding changes.`, 'GIT_FILE_PLACE_TAKEN');
+  if (/[DT]/.test(code)) {
+    const place = await inspectPlace(input);
+    if (place === 'taken') {
+      throw refuse(`Something new has taken the place of "${input.file}". Move it before discarding changes.`, 'GIT_FILE_PLACE_TAKEN');
+    }
+    // The disk is asked because git does not list the new file when it is ignored.
+    if (place === 'file' && code.includes('D')) {
+      throw refuse(`"${input.file}" was deleted and created again. Untick it first, then discard its changes.`, 'GIT_FILE_RECREATED');
+    }
   }
 
   if (!code.includes('A')) {

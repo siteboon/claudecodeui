@@ -151,19 +151,31 @@ test('discard brings back a staged new file that was deleted, as its only copy i
   });
 });
 
-test('discard refuses a staged deletion whose file was created again', async () => {
-  await withRepository(async ({ write, git, post, read, changes }) => {
-    await git('rm', '--quiet', 'src/a.txt');
-    await write('src/a.txt', 'only copy\n');
-    assert.deepEqual(await changes(), ['D  src/a.txt', '?? src/a.txt']);
+for (const { title, ignoreRule, listed } of [
+  { title: 'created again', ignoreRule: '', listed: ['D  src/a.txt', '?? src/a.txt'] },
+  // Git does not list an ignored file, so its status alone looks like a plain deletion.
+  { title: 'created again and is ignored', ignoreRule: 'src/a.txt\n', listed: ['D  src/a.txt'] },
+]) {
+  test(`discard refuses a staged deletion whose file was ${title}, until it is unstaged`, async () => {
+    await withRepository(async ({ repositoryPath, write, git, post, read, changes }) => {
+      await fs.writeFile(path.join(repositoryPath, '.git/info/exclude'), ignoreRule);
+      await git('rm', '--quiet', 'src/a.txt');
+      await write('src/a.txt', 'only copy\n');
+      assert.deepEqual(await changes(), listed);
 
-    const { status, error } = await post('discard', { file: 'src/a.txt' });
+      const { status, error } = await post('discard', { file: 'src/a.txt' });
 
-    assert.equal(await read('src/a.txt'), 'only copy\n');
-    assert.equal(status, 400);
-    assert.match(error ?? '', /created again/);
+      assert.equal(await read('src/a.txt'), 'only copy\n');
+      assert.equal(status, 400);
+      assert.match(error ?? '', /created again/);
+
+      assert.equal((await post('unstage', { files: ['src/a.txt'] })).status, 200);
+      assert.equal(await read('src/a.txt'), 'only copy\n');
+      assert.equal((await post('discard', { file: 'src/a.txt' })).status, 200);
+      assert.equal(await read('src/a.txt'), 'committed\n');
+    });
   });
-});
+}
 
 test('discard keeps a symlink that took the place of a deleted folder', { skip: skipOnWindows }, async () => {
   await withRepository(async ({ repositoryPath, write, git, post }) => {
