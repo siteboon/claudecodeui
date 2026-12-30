@@ -32,6 +32,7 @@ import {
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import { readClaudeConfiguredModel } from '@/modules/providers/list/claude/claude-configured-model.provider.js';
 import { askClaudeSideQuestion } from '@/modules/providers/list/claude/claude-side-question.provider.js';
+import { runClaudeDesktopLiveTurn } from '@/modules/providers/list/claude/claude-desktop-live.provider.js';
 import {
   createNotificationEvent,
   notifyApprovalRequired,
@@ -1243,6 +1244,21 @@ async function queryClaudeSDK(
   const providerSessionId = options.resumeFromScratch
     ? null
     : context.resolveProviderSessionId(sessionId);
+  // A Claude Desktop window owns a live `claude.exe` for its open session.
+  // If this provider session is one of those, inject into that process and
+  // stream its transcript instead of spawning a second CLI on the same session.
+  if (providerSessionId && !options.resumeFromScratch) {
+    const handledByDesktop = await runClaudeDesktopLiveTurn({
+      sessionId: sessionId || providerSessionId,
+      providerSessionId,
+      command,
+      ws,
+      context,
+    });
+    if (handledByDesktop) {
+      return;
+    }
+  }
   // Provider-native id as the SDK reports it (starts as the resume id, or is
   // captured from the stream for brand-new sessions).
   let capturedSessionId = providerSessionId;
