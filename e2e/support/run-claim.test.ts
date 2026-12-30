@@ -98,6 +98,25 @@ test('a run is refused while the server of a killed run is still going', withTim
   claimRun(directory);
 });
 
+test('a run that was given the number of a killed launcher is refused while that launcher\'s server is still going', withTimeout, async () => {
+  const directory = claimsDirectory();
+  const itsServer = startProcess();
+  // The claim of the killed run, under the number this process has now.
+  claimRun(directory, process.pid).add(itsServer.pid as number);
+  const claimFile = path.join(directory, String(process.pid));
+  const leftByKilledRun = fs.readFileSync(claimFile, 'utf8');
+
+  assert.throws(
+    () => claimRun(directory),
+    (error: Error) => error.message.includes(`process ${itsServer.pid} is still running`) && error.message.includes(claimFile),
+  );
+  // The claim still names the server, so no other run starts next to it either.
+  assert.equal(fs.readFileSync(claimFile, 'utf8'), leftByKilledRun);
+
+  await end(itsServer);
+  claimRun(directory);
+});
+
 test('of several runs that start at the same moment, no two go on', withTimeout, async () => {
   const directory = claimsDirectory();
   const startAt = Date.now() + 3_000;

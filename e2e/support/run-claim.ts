@@ -26,6 +26,16 @@ export type RunClaim = {
 export function claimRun(claimsDirectory: string, pid: number = process.pid): RunClaim {
   fs.mkdirSync(claimsDirectory, { recursive: true });
   const ownFile = path.join(claimsDirectory, String(pid));
+
+  // A file that is already there under this run's own number is from a run
+  // that was killed, whose number the system has since given to this process.
+  // What that run started may still be going, so its claim is read before it
+  // is written over.
+  const leftByKilledRun = processesOf(ownFile).filter((processId) => processId !== pid && isRunning(processId));
+  if (leftByKilledRun.length > 0) {
+    throw refusal(leftByKilledRun, ownFile);
+  }
+
   const processes = [pid];
   const writeOwnFile = () => fs.writeFileSync(ownFile, processes.join('\n'));
   writeOwnFile();
@@ -43,12 +53,7 @@ export function claimRun(claimsDirectory: string, pid: number = process.pid): Ru
     }
 
     fs.rmSync(ownFile, { force: true });
-    const one = stillRunning.length === 1;
-    throw new Error(
-      `Another end-to-end run is using this checkout: ${one ? 'process' : 'processes'} ${stillRunning.join(' and ')} `
-        + `${one ? 'is' : 'are'} still running. Stop it first. If ${one ? 'that process has' : 'those processes have'} `
-        + `nothing to do with the tests, delete ${file}.`,
-    );
+    throw refusal(stillRunning, file);
   }
 
   return {
@@ -60,6 +65,16 @@ export function claimRun(claimsDirectory: string, pid: number = process.pid): Ru
       fs.rmSync(ownFile, { force: true });
     },
   };
+}
+
+/** What a run is told when it may not start: which processes are in its way, and the way out when they are not a run. */
+function refusal(stillRunning: number[], claimFile: string) {
+  const one = stillRunning.length === 1;
+  return new Error(
+    `Another end-to-end run is using this checkout: ${one ? 'process' : 'processes'} ${stillRunning.join(' and ')} `
+      + `${one ? 'is' : 'are'} still running. Stop it first. If ${one ? 'that process has' : 'those processes have'} `
+      + `nothing to do with the tests, delete ${claimFile}.`,
+  );
 }
 
 /**
