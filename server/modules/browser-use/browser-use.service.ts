@@ -30,6 +30,9 @@ import {
   getOrCreateMcpToken,
   getProfilePath,
   isCoBrowseSelected,
+  isValidKeepOpenMinutes,
+  MAX_KEEP_OPEN_MINUTES,
+  MIN_KEEP_OPEN_MINUTES,
   normalizeBrowserBackend,
   PROFILE_ROOT,
   readSettings,
@@ -37,6 +40,7 @@ import {
   writeSettings,
 } from './browser-use.settings.js';
 import type {
+  BrowserUseBackend,
   BrowserUseSession,
   BrowserUseSettings,
   PublicBrowserUseSession,
@@ -55,10 +59,15 @@ import {
 const require = createRequire(import.meta.url);
 const __dirname = getModuleDirectory(import.meta.url);
 const MAX_SESSIONS_PER_OWNER = Number.parseInt(process.env.CLOUDCLI_BROWSER_USE_MAX_SESSIONS_PER_OWNER || '3', 10);
-const SESSION_TTL_MS = Number.parseInt(process.env.CLOUDCLI_BROWSER_USE_SESSION_TTL_MS || String(30 * 60 * 1000), 10);
+const EXPIRY_CHECK_INTERVAL_MS = 30_000;
 
 const sessions = new Map<string, BrowserUseSession>();
 const handles = new Map<string, RuntimeHandle>();
+// Sessions whose browser is starting. They count towards the limit before they are ready.
+const openingSessions = new Set<string>();
+// Profile folders in use, by session, until their browser has fully closed.
+const openProfiles = new Map<string, string>();
+let expiryTimer: NodeJS.Timeout | null = null;
 const viewerAccess = createViewerAccess({
   ticketTtlMs: VIEWER_TICKET_TTL_MS,
   grantTtlMs: VIEWER_TOKEN_TTL_MS,
@@ -778,9 +787,24 @@ function resolveUploadFiles(rawPaths: string[]): string[] {
   });
 }
 
+function getKeepOpenMinutes(session: BrowserUseSession): number {
+  return session.keepOpenMinutes ?? readSettings().keepOpenMinutes;
+}
+
+/** Null when nothing was asked for, so the session follows the user's setting. */
+function readKeepOpenMinutes(requested?: number | null): number | null {
+  if (requested === undefined || requested === null) {
+    return null;
+  }
+  if (!isValidKeepOpenMinutes(requested)) {
+    throw new Error(`keepOpenMinutes must be between ${MIN_KEEP_OPEN_MINUTES} and ${MAX_KEEP_OPEN_MINUTES}.`);
+  }
+  return Math.round(requested);
+}
+
 function publicSession(session: BrowserUseSession): PublicBrowserUseSession {
   const { ownerId: _ownerId, ...publicFields } = session;
-  return publicFields;
+  return { ...publicFields, keepOpenMinutes: getKeepOpenMinutes(session) };
 }
 
 function getSessionViewer(sessionId: string): RuntimeHandle['viewer'] | null {
@@ -795,35 +819,177 @@ function ownerSessions(ownerId: string): BrowserUseSession[] {
   return [...sessions.values()].filter((session) => session.ownerId === ownerId);
 }
 
-async function closeHandle(sessionId: string): Promise<void> {
+/** The session and its open browser, or an error that says why there is none. */
+function getOpenSession(sessionId: string): { session: BrowserUseSession; handle: RuntimeHandle } {
+  const session = sessions.get(sessionId);
+  if (!session || session.ownerId !== AGENT_OWNER_ID) {
+    throw new Error('Browser session not found.');
+  }
   const handle = handles.get(sessionId);
-  handles.delete(sessionId);
-  viewerAccess.revokeSession(sessionId);
+  if (session.status !== 'ready' || !handle?.page) {
+    throw new Error(session.message || 'Browser session is not available.');
+  }
+  if (handle.page.isClosed()) {
+    // The tab was closed in the live view, so go on in the last one that is still open.
+    handle.page = handle.context.pages().at(-1) ?? handle.page;
+  }
+  return { session, handle };
+}
+
+async function closeBrowser(sessionId: string, handle?: RuntimeHandle): Promise<void> {
   await handle?.context?.close?.().catch(() => undefined);
   await handle?.browser?.close().catch(() => undefined);
   await stopRuntimeProcesses(handle?.processes);
   removeViewerSocketDir(handle?.viewer);
+  openProfiles.delete(sessionId);
 }
 
+/** The session counts as ended at once, so nothing else starts on a browser that is closing. */
+async function endSession(session: BrowserUseSession, lastAction: string, message: string): Promise<void> {
+  const handle = handles.get(session.id);
+  handles.delete(session.id);
+  viewerAccess.revokeSession(session.id);
+  session.status = 'stopped';
+  session.viewerAvailable = false;
+  session.lastAction = lastAction;
+  session.message = message;
+  session.updatedAt = new Date().toISOString();
+  await closeBrowser(session.id, handle);
+}
+
+/**
+ * Closes sessions nobody used for as long as they may stay open. A session with an action in
+ * progress is in use, so it is skipped.
+ */
 async function expireStaleSessions(now = Date.now()): Promise<void> {
   await Promise.all([...sessions.values()].map(async (session) => {
-    if (session.status !== 'ready') {
+    if (session.status !== 'ready' || sessionLocks.has(session.id)) {
       return;
     }
 
     // Work in the live view reaches the browser directly, so `updatedAt` does not show it.
     const viewer = handles.get(session.id)?.viewer;
     const lastActiveAt = Math.max(Date.parse(session.updatedAt), viewer?.lastViewClosedAt ?? 0);
-    if (viewer?.openViews || !Number.isFinite(lastActiveAt) || now - lastActiveAt <= SESSION_TTL_MS) {
+    const keepOpenMinutes = getKeepOpenMinutes(session);
+    if (viewer?.openViews || !Number.isFinite(lastActiveAt) || now - lastActiveAt <= keepOpenMinutes * 60_000) {
       return;
     }
 
-    await closeHandle(session.id);
-    session.status = 'stopped';
-    session.updatedAt = new Date(now).toISOString();
-    session.lastAction = 'expire';
-    session.message = 'Browser session expired after inactivity.';
+    await endSession(
+      session,
+      'expire',
+      `This browser session closed after ${keepOpenMinutes} minutes without activity. Create a new session to continue browsing.`,
+    );
   }));
+}
+
+function startExpiryTimer(): void {
+  if (expiryTimer) {
+    return;
+  }
+  expiryTimer = setInterval(() => {
+    expireStaleSessions().catch((error) => console.warn('[Browser] Failed to close idle sessions:', error));
+  }, EXPIRY_CHECK_INTERVAL_MS);
+  expiryTimer.unref();
+}
+
+function isBackendReady(backend: BrowserUseBackend, readiness: RuntimeReadiness): boolean {
+  return readiness.playwrightInstalled
+    && (backend === 'camoufox-vnc' ? isCoBrowseReady() : readiness.chromiumInstalled);
+}
+
+/** Null for a session without a saved profile. A browser cannot share a profile that is open. */
+function getFreeProfilePath(session: BrowserUseSession): string | null {
+  if (!session.profileName) {
+    return null;
+  }
+  const profilePath = getProfilePath(session.profileName);
+  if ([...openProfiles.values()].includes(profilePath)) {
+    throw new Error(`The browser profile "${session.profileName}" is in use by another open session. Close that session first, or create a session with another profileName.`);
+  }
+  return profilePath;
+}
+
+/** Starts the browser of a new session and adds the session to the list. */
+async function openBrowser(session: BrowserUseSession, playwright: any): Promise<void> {
+  const openCount = ownerSessions(session.ownerId).filter((item) => item.status === 'ready').length;
+  if (openCount + openingSessions.size >= MAX_SESSIONS_PER_OWNER) {
+    throw new Error(`Browser is limited to ${MAX_SESSIONS_PER_OWNER} open sessions. Close one of them first.`);
+  }
+
+  const isCoBrowse = session.backend === 'camoufox-vnc';
+  const handle: RuntimeHandle = { processes: [] };
+  const profilePath = getFreeProfilePath(session);
+  if (profilePath) {
+    openProfiles.set(session.id, profilePath);
+  }
+  openingSessions.add(session.id);
+  startExpiryTimer();
+
+  try {
+    const launchOptions: Record<string, unknown> = {
+      headless: !isCoBrowse,
+      args: isCoBrowse ? [] : ['--disable-dev-shm-usage'],
+    };
+    const contextOptions: Record<string, unknown> = isCoBrowse
+      ? { viewport: null }
+      : { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' };
+    let message = 'Browser session is ready.';
+
+    if (isCoBrowse) {
+      const coBrowseExecutable = getCoBrowseBrowserExecutable();
+      if (!coBrowseExecutable) {
+        throw new Error('The co-browse browser (Camoucat) is not installed.');
+      }
+      launchOptions.executablePath = coBrowseExecutable;
+
+      if (VNC_VIEWER_SUPPORTED) {
+        const runtime = await startVisibleRuntime();
+        handle.viewer = runtime.viewer;
+        handle.processes = runtime.processes;
+        launchOptions.env = {
+          ...process.env,
+          DISPLAY: runtime.display,
+          ...getViewerLibraryEnv(),
+        };
+      } else {
+        // Without a VNC pipeline the browser opens as a normal window on the host desktop.
+        message = 'Browser window is open on the machine running CloudCLI.';
+      }
+    }
+
+    const browserType = isCoBrowse ? playwright.firefox : playwright.chromium;
+    if (profilePath) {
+      fs.mkdirSync(profilePath, { recursive: true, mode: 0o700 });
+      handle.context = await browserType.launchPersistentContext(profilePath, {
+        ...launchOptions,
+        ...contextOptions,
+      });
+    } else {
+      handle.browser = await browserType.launch(launchOptions);
+      handle.context = await handle.browser.newContext(contextOptions);
+    }
+    handle.page = handle.context.pages()[0] || await handle.context.newPage();
+
+    handle.context.on('close', () => {
+      // Not closed by `endSession`, which takes the handle away first.
+      if (handles.get(session.id)?.context === handle.context) {
+        void endSession(session, 'closed', 'The browser of this session closed unexpectedly. Create a new session to continue browsing.');
+      }
+    });
+    session.message = message;
+    session.viewerAvailable = Boolean(handle.viewer);
+  } catch (error) {
+    await closeBrowser(session.id, handle);
+    throw error;
+  } finally {
+    openingSessions.delete(session.id);
+  }
+
+  session.status = 'ready';
+  session.updatedAt = new Date().toISOString();
+  sessions.set(session.id, session);
+  handles.set(session.id, handle);
 }
 
 /** Caller must hold the session lock for `session.id`. */
@@ -883,6 +1049,7 @@ export const browserUseService = {
         ? settings.defaultProfileName
         : current.defaultProfileName,
       browserBackend: settings.browserBackend ? normalizeBrowserBackend(settings.browserBackend) : current.browserBackend,
+      keepOpenMinutes: isValidKeepOpenMinutes(settings.keepOpenMinutes) ? settings.keepOpenMinutes : current.keepOpenMinutes,
     };
 
     const next = writeSettings(nextSettings);
@@ -899,12 +1066,7 @@ export const browserUseService = {
     const settings = readSettings();
     const readiness = getRuntimeReadiness();
     const useVisibleBackend = isCoBrowseSelected(settings);
-    const coBrowseReady = useVisibleBackend
-      && readiness.playwrightInstalled
-      && isCoBrowseReady();
-    const available = settings.enabled
-      && readiness.playwrightInstalled
-      && (useVisibleBackend ? coBrowseReady : readiness.chromiumInstalled);
+    const available = settings.enabled && isBackendReady(settings.browserBackend, readiness);
 
     return {
       enabled: settings.enabled,
@@ -969,14 +1131,14 @@ export const browserUseService = {
       .map(publicSession);
   },
 
-  async createAgentSession(options?: { profileName?: string | null }) {
+  async createAgentSession(options?: { profileName?: string | null; keepOpenMinutes?: number | null }) {
     const settings = readSettings();
     if (!settings.enabled) {
       throw new Error('Browser agent tools are disabled.');
     }
 
+    const keepOpenMinutes = readKeepOpenMinutes(options?.keepOpenMinutes);
     await expireStaleSessions();
-    const profileName = resolveSessionProfileName(settings, options?.profileName);
 
     const now = new Date().toISOString();
     const session: BrowserUseSession = {
@@ -992,96 +1154,27 @@ export const browserUseService = {
       updatedAt: now,
       lastAction: 'create',
       message: null,
-      backend: isCoBrowseSelected(settings) ? 'camoufox-vnc' : 'playwright',
+      backend: settings.browserBackend,
       viewerAvailable: false,
-      profileName,
+      profileName: resolveSessionProfileName(settings, options?.profileName),
       viewport: { width: 1440, height: 900 },
       cursor: null,
+      keepOpenMinutes,
     };
 
-    const activeOwnerSessions = ownerSessions(AGENT_OWNER_ID).filter((item) => item.status === 'ready');
-    if (activeOwnerSessions.length >= MAX_SESSIONS_PER_OWNER) {
-      throw new Error(`Browser is limited to ${MAX_SESSIONS_PER_OWNER} active agent sessions.`);
-    }
-
     const readiness = getRuntimeReadiness();
-    const useVisibleBackend = isCoBrowseSelected(settings);
-    const coBrowseReady = useVisibleBackend && isCoBrowseReady();
-    if (!settings.enabled || !readiness.playwrightInstalled || !readiness.playwright || (useVisibleBackend ? !coBrowseReady : !readiness.chromiumInstalled)) {
+    if (!isBackendReady(session.backend, readiness)) {
       session.message = getSetupMessage(settings, readiness);
       sessions.set(session.id, session);
       return publicSession(session);
     }
 
-    let browser: any | undefined;
-    let context: any | undefined;
-    let page: any;
-    let viewer: RuntimeHandle['viewer'];
-    let processes: RuntimeHandle['processes'] = [];
-    const launchOptions: Record<string, unknown> = {
-      headless: !useVisibleBackend,
-      args: ['--disable-dev-shm-usage'],
-    };
-    const contextOptions = useVisibleBackend
-      ? { viewport: null }
-      : {
-        viewport: { width: 1440, height: 900 },
-        serviceWorkers: 'block',
-      };
-
-    try {
-      if (useVisibleBackend) {
-        const coBrowseExecutable = getCoBrowseBrowserExecutable();
-        if (!coBrowseExecutable) {
-          throw new Error('The co-browse browser (Camoucat) is not installed.');
-        }
-        launchOptions.executablePath = coBrowseExecutable;
-        launchOptions.args = [];
-        session.backend = 'camoufox-vnc';
-
-        if (VNC_VIEWER_SUPPORTED) {
-          const runtime = await startVisibleRuntime();
-          viewer = runtime.viewer;
-          processes = runtime.processes;
-          launchOptions.env = {
-            ...process.env,
-            DISPLAY: runtime.display,
-            ...getViewerLibraryEnv(),
-          };
-          session.viewerAvailable = true;
-        } else {
-          // Without a VNC pipeline the browser opens as a normal window on the host desktop.
-          session.message = 'Browser window is open on the machine running CloudCLI.';
-        }
-      }
-
-      if (profileName) {
-        fs.mkdirSync(PROFILE_ROOT, { recursive: true });
-        const browserType = useVisibleBackend ? readiness.playwright.firefox : readiness.playwright.chromium;
-        context = await browserType.launchPersistentContext(getProfilePath(profileName), {
-          ...launchOptions,
-          ...contextOptions,
-        });
-        page = context.pages()[0] || await context.newPage();
-      } else {
-        const browserType = useVisibleBackend ? readiness.playwright.firefox : readiness.playwright.chromium;
-        browser = await browserType.launch(launchOptions);
-        context = await browser.newContext(contextOptions);
-        page = await context.newPage();
-      }
-    } catch (error) {
-      await context?.close?.().catch(() => undefined);
-      await browser?.close?.().catch(() => undefined);
-      await stopRuntimeProcesses(processes);
-      removeViewerSocketDir(viewer);
-      throw error;
-    }
-    session.status = 'ready';
-    session.message = session.message || 'Browser session is ready.';
-    sessions.set(session.id, session);
-    handles.set(session.id, { browser, context, page, processes, viewer });
-    await captureSession(session, page);
-    return publicSession(session);
+    await openBrowser(session, readiness.playwright);
+    return withSessionLock(session.id, async () => {
+      const { handle } = getOpenSession(session.id);
+      await captureSession(session, handle.page);
+      return publicSession(session);
+    });
   },
 
   async listAgentSessions() {
@@ -1110,22 +1203,7 @@ export const browserUseService = {
   async agentNavigate(sessionId: string, rawUrl: string) {
     return withSessionLock(sessionId, async () => {
       await this.getAgentSession(sessionId);
-      await expireStaleSessions();
-
-      const session = sessions.get(sessionId);
-      if (!session || session.ownerId !== AGENT_OWNER_ID) {
-        throw new Error('Browser session not found.');
-      }
-
-      if (session.status !== 'ready') {
-        throw new Error(session.message || 'Browser session is not available.');
-      }
-
-      const handle = handles.get(sessionId);
-      if (!handle?.page) {
-        throw new Error('Browser runtime handle is not available.');
-      }
-
+      const { session, handle } = getOpenSession(sessionId);
       await navigateLocked(session, handle, rawUrl);
       await captureSession(session, handle.page);
       return publicSession(session);
@@ -1134,11 +1212,7 @@ export const browserUseService = {
 
   async agentSnapshot(sessionId: string) {
     return withSessionLock(sessionId, async () => {
-      const session = await this.getAgentSession(sessionId);
-      const handle = handles.get(sessionId);
-      if (!handle?.page) {
-        throw new Error('Browser runtime handle is not available.');
-      }
+      const { session, handle } = getOpenSession(sessionId);
       await captureSession(session, handle.page);
       const text = await handle.page.locator('body').innerText({ timeout: 5_000 }).catch(() => '');
       return {
@@ -1150,11 +1224,7 @@ export const browserUseService = {
 
   async agentClick(sessionId: string, input: { selector?: string; text?: string; x?: number; y?: number }) {
     return withSessionLock(sessionId, async () => {
-      const session = await this.getAgentSession(sessionId);
-      const handle = handles.get(sessionId);
-      if (!handle?.page) {
-        throw new Error('Browser runtime handle is not available.');
-      }
+      const { session, handle } = getOpenSession(sessionId);
       const point = await getActionPoint(handle.page, input);
 
       if (input.selector) {
@@ -1176,11 +1246,7 @@ export const browserUseService = {
 
   async agentType(sessionId: string, input: { selector?: string; text: string; submit?: boolean }) {
     return withSessionLock(sessionId, async () => {
-      const session = await this.getAgentSession(sessionId);
-      const handle = handles.get(sessionId);
-      if (!handle?.page) {
-        throw new Error('Browser runtime handle is not available.');
-      }
+      const { session, handle } = getOpenSession(sessionId);
 
       if (input.selector) {
         await handle.page.locator(input.selector).first().fill(input.text, { timeout: 10_000 });
@@ -1202,11 +1268,7 @@ export const browserUseService = {
 
   async agentFillForm(sessionId: string, fields: Array<{ selector: string; value: string }>) {
     return withSessionLock(sessionId, async () => {
-      const session = await this.getAgentSession(sessionId);
-      const handle = handles.get(sessionId);
-      if (!handle?.page) {
-        throw new Error('Browser runtime handle is not available.');
-      }
+      const { session, handle } = getOpenSession(sessionId);
       for (const field of fields) {
         await handle.page.locator(field.selector).first().fill(field.value, { timeout: 10_000 });
       }
@@ -1223,11 +1285,7 @@ export const browserUseService = {
 
   async agentPressKey(sessionId: string, key: string) {
     return withSessionLock(sessionId, async () => {
-      const session = await this.getAgentSession(sessionId);
-      const handle = handles.get(sessionId);
-      if (!handle?.page) {
-        throw new Error('Browser runtime handle is not available.');
-      }
+      const { session, handle } = getOpenSession(sessionId);
       await handle.page.keyboard.press(key);
       session.lastAction = `press_key:${key}`;
       await captureSession(session, handle.page);
@@ -1237,11 +1295,7 @@ export const browserUseService = {
 
   async agentSelectOption(sessionId: string, selector: string, values: string[]) {
     return withSessionLock(sessionId, async () => {
-      const session = await this.getAgentSession(sessionId);
-      const handle = handles.get(sessionId);
-      if (!handle?.page) {
-        throw new Error('Browser runtime handle is not available.');
-      }
+      const { session, handle } = getOpenSession(sessionId);
       await handle.page.locator(selector).first().selectOption(values, { timeout: 10_000 });
       session.lastAction = 'select_option';
       session.cursor = await getActionPoint(handle.page, { selector }).then((point) => (
@@ -1256,11 +1310,7 @@ export const browserUseService = {
     // Validate the files first so bad input fails fast, before taking the session lock.
     const files = resolveUploadFiles(input.paths);
     return withSessionLock(sessionId, async () => {
-      const session = await this.getAgentSession(sessionId);
-      const handle = handles.get(sessionId);
-      if (!handle?.page) {
-        throw new Error('Browser runtime handle is not available.');
-      }
+      const { session, handle } = getOpenSession(sessionId);
       const selector = input.selector || 'input[type="file"]';
       // setInputFiles works on hidden inputs too, which is how most upload widgets are built.
       await handle.page.locator(selector).first().setInputFiles(files, { timeout: 10_000 });
@@ -1272,11 +1322,7 @@ export const browserUseService = {
 
   async agentWaitFor(sessionId: string, input: { text?: string; url?: string; timeoutMs?: number }) {
     return withSessionLock(sessionId, async () => {
-      const session = await this.getAgentSession(sessionId);
-      const handle = handles.get(sessionId);
-      if (!handle?.page) {
-        throw new Error('Browser runtime handle is not available.');
-      }
+      const { session, handle } = getOpenSession(sessionId);
       const timeout = Math.max(250, Math.min(input.timeoutMs || 5_000, 30_000));
       if (input.text) {
         await handle.page.getByText(input.text, { exact: false }).first().waitFor({ timeout });
@@ -1293,26 +1339,20 @@ export const browserUseService = {
 
   async agentTabs(sessionId: string, input: { action?: 'list' | 'new' | 'select' | 'close'; index?: number; url?: string }) {
     return withSessionLock(sessionId, async () => {
-      const session = await this.getAgentSession(sessionId);
-      const handle = handles.get(sessionId);
-      if (!handle?.context || !handle?.page) {
-        throw new Error('Browser runtime handle is not available.');
-      }
+      const { session, handle } = getOpenSession(sessionId);
       const action = input.action || 'list';
       if (action === 'new') {
-        const page = await handle.context.newPage();
-        const newHandle = { ...handle, page };
-        handles.set(sessionId, newHandle);
+        handle.page = await handle.context.newPage();
         if (input.url) {
           // Not agentNavigate: it would wait on the session lock this call already holds.
-          await navigateLocked(session, newHandle, input.url);
+          await navigateLocked(session, handle, input.url);
         }
       } else if (action === 'select') {
         const page = handle.context.pages()[input.index || 0];
         if (!page) {
           throw new Error('Tab not found.');
         }
-        handles.set(sessionId, { ...handle, page });
+        handle.page = page;
       } else if (action === 'close') {
         const pages = handle.context.pages();
         const page = pages[input.index ?? pages.indexOf(handle.page)];
@@ -1320,16 +1360,15 @@ export const browserUseService = {
           throw new Error('Tab not found.');
         }
         await page.close();
-        handles.set(sessionId, { ...handle, page: handle.context.pages()[0] || await handle.context.newPage() });
+        handle.page = handle.context.pages()[0] || await handle.context.newPage();
       }
-      const updatedHandle = handles.get(sessionId);
-      await captureSession(session, updatedHandle?.page || handle.page);
+      await captureSession(session, handle.page);
       return {
         session: publicSession(session),
         tabs: handle.context.pages().map((page: any, index: number) => ({
           index,
           url: page.url(),
-          active: page === (updatedHandle?.page || handle.page),
+          active: page === handle.page,
         })),
       };
     });
@@ -1341,17 +1380,7 @@ export const browserUseService = {
     input: { type: 'click'; x: number; y: number } | { type: 'text'; text: string } | { type: 'key'; key: string },
   ) {
     return withSessionLock(sessionId, async () => {
-      const session = sessions.get(sessionId);
-      if (!session || session.ownerId !== AGENT_OWNER_ID) {
-        throw new Error('Browser session not found.');
-      }
-      if (session.status !== 'ready') {
-        throw new Error(session.message || 'Browser session is not available.');
-      }
-      const handle = handles.get(sessionId);
-      if (!handle?.page) {
-        throw new Error('Browser runtime handle is not available.');
-      }
+      const { session, handle } = getOpenSession(sessionId);
 
       if (input.type === 'click') {
         await handle.page.mouse.click(input.x, input.y);
@@ -1374,22 +1403,16 @@ export const browserUseService = {
       return { stopped: false };
     }
 
-    await closeHandle(sessionId);
-
-    session.status = 'stopped';
-    session.updatedAt = new Date().toISOString();
-    session.lastAction = 'stop';
-    session.message = 'Browser session stopped. Create a new session to continue browsing.';
+    await endSession(session, 'stop', 'Browser session stopped. Create a new session to continue browsing.');
     return { stopped: true, session: publicSession(session) };
   },
 
   async deleteSession(sessionId: string) {
-    const session = sessions.get(sessionId);
-    if (!session || session.ownerId !== AGENT_OWNER_ID) {
+    const { stopped } = await this.stopSession(sessionId);
+    if (!stopped) {
       return { deleted: false };
     }
 
-    await closeHandle(sessionId);
     sessions.delete(sessionId);
     return { deleted: true, sessionId };
   },
@@ -1421,16 +1444,9 @@ export const browserUseService = {
   },
 
   async stopAllSessions() {
-    await Promise.all([...sessions.keys()].map(async (sessionId) => {
-      await closeHandle(sessionId);
-      const session = sessions.get(sessionId);
-      if (session) {
-        session.status = 'stopped';
-        session.updatedAt = new Date().toISOString();
-        session.lastAction = 'shutdown';
-        session.message = 'Browser session stopped during server shutdown.';
-      }
-    }));
+    await Promise.all([...sessions.values()]
+      .filter((session) => handles.has(session.id))
+      .map((session) => endSession(session, 'shutdown', 'This browser session closed because the browser was turned off.')));
   },
 };
 

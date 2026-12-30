@@ -34,6 +34,7 @@ router.post('/tools/:toolName', async (req, res) => {
       case 'browser_create_session':
         result = await browserUseService.createAgentSession({
           profileName: typeof input.profileName === 'string' ? input.profileName : null,
+          keepOpenMinutes: typeof input.keepOpenMinutes === 'number' ? input.keepOpenMinutes : null,
         });
         break;
       case 'browser_list_sessions':

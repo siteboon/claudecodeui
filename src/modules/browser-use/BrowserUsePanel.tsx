@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 
-import { cn } from '@/shared/utils';
+import { cn, formatMinutes } from '@/shared/utils';
 import { Badge, Button, Input, Tooltip } from '@/shared/ui';
 import { api, getApiErrorKey, readApiJson } from '@/shared/api';
 import { BROWSER_USE_GUIDE_URL } from '@/shared/constants';
@@ -55,6 +55,7 @@ type BrowserUseSession = {
   viewerAvailable: boolean;
   createdBy: 'agent';
   profileName: string | null;
+  keepOpenMinutes: number;
   viewport: {
     width: number;
     height: number;
@@ -182,7 +183,7 @@ const PROMPT_KEYS = ['browserUse.prompt1', 'browserUse.prompt2'];
 
 /** Used by the project-workspace module to render the Browser tab's session list and live preview. */
 export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }: BrowserUsePanelProps) {
-  const { t } = useTranslation('settings');
+  const { t, i18n } = useTranslation('settings');
   const cacheKey = getBrowserUseCacheKey(projectId);
   const initialCacheEntry = getFreshCacheEntry(cacheKey);
   const [status, setStatus] = useState<BrowserUseStatus | null>(() => initialCacheEntry?.status ?? null);
@@ -305,13 +306,30 @@ export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }
     setIsFullscreen(false);
   });
 
-  // Each viewer link works once, so every press asks for a new one.
-  const takeControl = () => runAction(async () => {
+  // Each viewer link works once, so every press asks for a new one. The tab opens before
+  // that request, because Safari can block a tab that opens after a wait. The desktop app
+  // refuses an empty tab and hands the finished link to the default browser instead.
+  const takeControl = () => {
     if (!selectedSession) return;
-    const response = await api.browserUse.createViewerTicket(selectedSession.id);
-    const { data } = await readApiJson<{ data: { url: string } }>(response);
-    window.open(data.url, '_blank', 'noopener,noreferrer');
-  });
+    const { id } = selectedSession;
+    const viewerTab = window.open('', '_blank');
+    if (viewerTab) viewerTab.opener = null;
+
+    void runAction(async () => {
+      try {
+        const response = await api.browserUse.createViewerTicket(id);
+        const { data } = await readApiJson<{ data: { url: string } }>(response);
+        if (viewerTab) {
+          viewerTab.location.replace(data.url);
+        } else {
+          window.open(data.url, '_blank', 'noopener,noreferrer');
+        }
+      } catch (err) {
+        viewerTab?.close();
+        throw err;
+      }
+    });
+  };
 
   const [inputText, setInputText] = useState('');
   const [isInputPending, setIsInputPending] = useState(false);
@@ -823,6 +841,12 @@ export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }
                   <span>{t('browserUse.profileLabel')}</span>
                   <span className="truncate font-medium text-foreground">{selectedSession?.profileName || t('browserUse.temporaryProfile')}</span>
                 </div>
+                {selectedSession?.status === 'ready' && (
+                  <div className="flex items-center justify-between gap-3">
+                    <span>{t('browserUse.keepOpen')}</span>
+                    <span className="shrink-0 font-medium text-foreground">{formatMinutes(selectedSession.keepOpenMinutes, i18n.language)}</span>
+                  </div>
+                )}
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <Button variant="outline" size="sm" onClick={stopSession} disabled={isBusy || !selectedSession || selectedSession.status !== 'ready'}>

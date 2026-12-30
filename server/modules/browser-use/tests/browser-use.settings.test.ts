@@ -11,6 +11,7 @@ process.env.CLOUDCLI_BROWSER_USE_PROFILE_ROOT = testProfileRoot;
 const {
   getProfilePath,
   normalizeDefaultProfileName,
+  normalizeKeepOpenMinutes,
   normalizeProfileName,
   PROFILE_ROOT,
   resolveSessionProfileName,
@@ -39,6 +40,7 @@ test('browser profile names are canonicalized before storage and path resolution
       persistSessions: true,
       defaultProfileName: ' Work Profile!! ',
       browserBackend: 'playwright',
+      keepOpenMinutes: 30,
     }),
     'work-profile',
   );
@@ -55,6 +57,7 @@ test('browser profile aliases are rejected when the normalized profile already e
         persistSessions: false,
         defaultProfileName: 'default',
         browserBackend: 'playwright',
+        keepOpenMinutes: 30,
       }, profileName.toUpperCase()),
       /resolves to existing profile/,
     );
@@ -64,10 +67,19 @@ test('browser profile aliases are rejected when the normalized profile already e
         persistSessions: false,
         defaultProfileName: 'default',
         browserBackend: 'playwright',
+        keepOpenMinutes: 30,
       }, profileName),
       profileName,
     );
   } finally {
     fs.rmSync(getProfilePath(profileName), { recursive: true, force: true });
+  }
+});
+
+test('an idle time outside the allowed range falls back to the default', () => {
+  const defaultMinutes = normalizeKeepOpenMinutes(undefined);
+  assert.equal(normalizeKeepOpenMinutes(120), 120);
+  for (const wrongValue of [0, 4, 1441, Number.NaN, '60', null]) {
+    assert.equal(normalizeKeepOpenMinutes(wrongValue), defaultMinutes);
   }
 });

@@ -30,9 +30,13 @@ export type BrowserUseSession = {
     y: number;
     actor: 'agent';
   } | null;
+  /** How long this session stays open without activity. Null follows the user's setting. */
+  keepOpenMinutes: number | null;
 };
 
-export type PublicBrowserUseSession = Omit<BrowserUseSession, 'ownerId'>;
+export type PublicBrowserUseSession = Omit<BrowserUseSession, 'ownerId' | 'keepOpenMinutes'> & {
+  keepOpenMinutes: number;
+};
 
 export type RuntimeHandle = {
   browser?: any;
@@ -57,6 +61,8 @@ export type BrowserUseSettings = {
   persistSessions: boolean;
   defaultProfileName: string;
   browserBackend: BrowserUseBackend;
+  /** How long a session stays open without activity. */
+  keepOpenMinutes: number;
 };
 
 export type RuntimeReadiness = {

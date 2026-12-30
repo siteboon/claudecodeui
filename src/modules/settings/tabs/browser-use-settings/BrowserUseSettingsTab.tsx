@@ -5,16 +5,20 @@ import { Download, ExternalLink, Eye, Loader2, Zap } from 'lucide-react';
 import { Button, Input } from '@/shared/ui';
 import { api, getApiErrorKey, readApiJson } from '@/shared/api';
 import { BROWSER_USE_GUIDE_URL } from '@/shared/constants';
+import { formatMinutes } from '@/shared/utils';
 import SettingsCard from '@/modules/settings/SettingsCard';
 import SettingsRow from '@/modules/settings/SettingsRow';
 import SettingsSection from '@/modules/settings/SettingsSection';
 import SettingsToggle from '@/modules/settings/SettingsToggle';
+
+const KEEP_OPEN_CHOICES = [15, 30, 60, 120, 240, 480, 1440];
 
 type BrowserUseSettings = {
   enabled: boolean;
   persistSessions: boolean;
   defaultProfileName: string;
   browserBackend: 'playwright' | 'camoufox-vnc';
+  keepOpenMinutes: number;
 };
 
 type BrowserUseStatus = {
@@ -45,7 +49,7 @@ function localizeApiError(err: unknown, fallbackKey: string, t: (key: string) =>
 
 /** Rendered by Settings for the "browser" tab, configuring the browser automation integration. */
 export default function BrowserUseSettingsTab() {
-  const { t } = useTranslation('settings');
+  const { t, i18n } = useTranslation('settings');
   const [settings, setSettings] = useState<BrowserUseSettings | null>(null);
   const [status, setStatus] = useState<BrowserUseStatus | null>(null);
   const [hasLoadedSettings, setHasLoadedSettings] = useState(false);
@@ -132,6 +136,9 @@ export default function BrowserUseSettingsTab() {
   const browserEnabled = settings?.enabled === true;
   const browserDisabled = hasLoadedSettings && settings?.enabled === false;
   const persistSessions = settings?.persistSessions === true;
+  const keepOpenMinutes = settings?.keepOpenMinutes ?? 30;
+  // The server can start with another value than these, set where CloudCLI runs.
+  const keepOpenChoices = [...new Set([...KEEP_OPEN_CHOICES, keepOpenMinutes])].sort((a, b) => a - b);
   const selectedBackend = settings?.browserBackend || 'playwright';
   const effectiveBackend = status?.backend || 'playwright';
   const usesLocalWindowViewer = status?.viewerMode === 'window';
@@ -290,6 +297,23 @@ export default function BrowserUseSettingsTab() {
                   />
                 </SettingsRow>
               )}
+
+              <SettingsRow
+                label={t('browserUseSettings.keepOpenLabel')}
+                description={t('browserUseSettings.keepOpenDescription')}
+              >
+                <select
+                  value={keepOpenMinutes}
+                  onChange={(event) => void updateSettings({ keepOpenMinutes: Number(event.target.value) })}
+                  disabled={isSaving || isSettingsLoading}
+                  aria-label={t('browserUseSettings.keepOpenLabel')}
+                  className="w-full touch-manipulation rounded-lg border border-input bg-card p-2.5 text-sm text-foreground focus:border-primary focus:ring-1 focus:ring-primary sm:w-40"
+                >
+                  {keepOpenChoices.map((minutes) => (
+                    <option key={minutes} value={minutes}>{formatMinutes(minutes, i18n.language)}</option>
+                  ))}
+                </select>
+              </SettingsRow>
             </>
           )}
 

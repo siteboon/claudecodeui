@@ -68,20 +68,28 @@ const sessionIdSchema = {
   required: ['sessionId'],
 };
 
+const keepOpenMinutesSchema = {
+  type: 'number',
+  minimum: 5,
+  maximum: 1440,
+  description: 'Minutes this session stays open without activity. Set it only when the task needs another value than the user\'s own setting, for example to wait longer for the user to sign in. An open session uses memory.',
+};
+
 const tools: ToolDefinition[] = [
   {
     name: 'browser_create_session',
-    description: 'Create a Browser session that the agent can control. Provide profileName to use a specific persistent profile; when omitted, the configured persistent profile is used only if session persistence is enabled, otherwise a temporary session is created.',
+    description: 'Create a Browser session that the agent can control. Provide profileName to use a specific persistent profile; when omitted, the configured persistent profile is used only if session persistence is enabled, otherwise a temporary session is created. A session closes after keepOpenMinutes without activity.',
     inputSchema: {
       type: 'object',
       properties: {
         profileName: { type: 'string', description: 'Optional background profile name for persistent browser storage.' },
+        keepOpenMinutes: keepOpenMinutesSchema,
       },
     },
   },
   {
     name: 'browser_list_sessions',
-    description: 'List Browser sessions currently available to agents.',
+    description: 'List Browser sessions. Sessions with status "ready" are open. keepOpenMinutes is how long each stays open without activity.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -235,6 +243,7 @@ async function callTool(name: string, args: Record<string, unknown>) {
     case 'browser_create_session':
       return jsonResponse(await callBrowserUseApi(name, {
         profileName: readOptionalString(args.profileName),
+        keepOpenMinutes: readNumber(args.keepOpenMinutes),
       }));
     case 'browser_list_sessions':
       return jsonResponse(await callBrowserUseApi(name, {}));
