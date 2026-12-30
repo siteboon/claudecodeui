@@ -1,7 +1,7 @@
 <div align="center">
  <img src="../public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>Cloud CLI（別名 Claude Code UI）</h1>
- <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>、<a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>、<a href="https://developers.openai.com/codex">Codex</a>、<a href="https://opencode.ai">OpenCode</a> のためのデスクトップ／モバイル UI。<br>ローカルでもリモートでも使え、アクティブなプロジェクトとセッションをどこからでも閲覧できます。</p>
+ <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>、<a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>、<a href="https://developers.openai.com/codex">Codex</a>、<a href="https://opencode.ai">OpenCode</a>、<a href="https://antigravity.google">Antigravity</a> のためのデスクトップ／モバイル UI。<br>ローカルでもリモートでも使え、アクティブなプロジェクトとセッションをどこからでも閲覧できます。</p>
 </div>
 
 <p align="center">
@@ -48,11 +48,11 @@
 
 **エージェントとチャット**
 
-- **4 つのエージェントを 1 つの画面で** - Claude Code、Cursor CLI、Codex、OpenCode に対応し、それぞれ自分のアカウントでサインインして使います。各 CLI で開始したセッションは自動的に検出されます
-- **インタラクティブチャット UI** - 応答は生成と同時に逐次表示され、ツール呼び出し、差分、サブエージェントも会話内にインラインで表示されます。モデルと権限モードはメッセージ入力欄から選択できます。Claude Code と OpenCode は、ツールの使用許可をチャット内で求めます
+- **5 つのエージェントを 1 つの画面で** - Claude Code、Cursor CLI、Codex、OpenCode、Antigravity に対応し、それぞれ自分のアカウントでサインインして使います。各 CLI で開始したセッションは自動的に検出されます
+- **インタラクティブチャット UI** - 応答は生成と同時に逐次表示され、ツール呼び出し、差分、サブエージェントも会話内にインラインで表示されます。モデルと権限モードはメッセージ入力欄から選択できます。Claude Code、OpenCode、Antigravity は、ツールの使用許可をチャット内で求めます
 - **エージェントの作業中も入力を継続** - 次のメッセージをキューに追加したり、あとで送信するよう予約したりできます。対応しているエージェントでは、実行中のターンの方向修正や、セッションに残らない別枠の質問も可能です
 - **セッション管理** - 会話の再開、名前変更、ピン留め、アーカイブ、すべての会話の全文検索、HTML／Markdown／JSON でのエクスポートに対応しています。Claude Code と Codex のセッションは任意のメッセージからフォークできます
-- **モデル互換性** - モデル選択メニューには、Claude Code、Codex、OpenCode の各 CLI が報告するモデル、Claude Code または Codex を Bedrock で動かしている場合の Amazon Bedrock のモデル、自分で追加したカスタムモデルが表示され、モデルが対応していれば推論レベル（reasoning effort）も調整できます（サポートされるモデルの完全な一覧は実行時に `GET /api/providers/:provider/models` で取得可能）
+- **モデル互換性** - モデル選択メニューには、Claude Code、Codex、OpenCode、Antigravity の各 CLI が報告するモデル、Claude Code または Codex を Bedrock で動かしている場合の Amazon Bedrock のモデル、自分で追加したカスタムモデルが表示され、モデルが対応していれば推論レベル（reasoning effort）も調整できます（サポートされるモデルの完全な一覧は実行時に `GET /api/providers/:provider/models` で取得可能）
 - **音声** *（オプション）* - OpenAI、Groq、ローカルサーバーなどの OpenAI 互換オーディオバックエンドを使って、メッセージの音声入力と応答の読み上げができます
 
 **ワークスペース**
@@ -87,7 +87,7 @@
 
 同じオープンソースの UI が動作し、セルフホストのサーバーだけでは実現できない次の機能が加わります。
 
-- **常時稼働の環境** - プロジェクトごとに、Claude Code、Cursor CLI、Codex、OpenCode がプリインストールされた永続的で分離されたコンテナ。ノート PC を閉じてもエージェントは作業を続けます
+- **常時稼働の環境** - プロジェクトごとに、Claude Code、Cursor CLI、Codex、OpenCode、Antigravity がプリインストールされた永続的で分離されたコンテナ。ノート PC を閉じてもエージェントは作業を続けます
 - **あらゆるデバイスと IDE** - ブラウザ、[Android アプリ](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile)、ダッシュボードから直接開ける VS Code と Cursor、任意のターミナルや IDE（JetBrains Gateway など）からの SSH 接続
 - **クラウド REST API** - 環境の作成・起動・停止、環境内でのエージェント実行、そのセッションの追跡や続行を、スクリプトや CI から行えます。[API ドキュメント →](https://developer.cloudcli.ai/)
 - **ホスト型 MCP サーバー** - Claude などの MCP クライアントから[環境を管理し、その中でコーディングエージェントを実行](https://cloudcli.ai/docs/mcp-servers/connect-cloudcli-to-ai-clients)できます
@@ -141,7 +141,7 @@ CloudCLI UI は、CloudCLI Cloud を支える[オープンソースの UI レイ
 | **マシンの稼働継続** | はい | いいえ |
 | **モバイルアクセス** | 同一ネットワーク内の任意のブラウザ | 任意のデバイス（Android アプリもあり） |
 | **利用可能なセッション** | `~/.claude` から全セッションを自動検出 | クラウド環境内の全セッション |
-| **対応エージェント** | Claude Code、Cursor CLI、Codex、OpenCode | [Claude Code、Cursor CLI、Codex、OpenCode](https://cloudcli.ai/ai-coding-agents) |
+| **対応エージェント** | Claude Code、Cursor CLI、Codex、OpenCode、Antigravity | [Claude Code、Cursor CLI、Codex、OpenCode、Antigravity](https://cloudcli.ai/ai-coding-agents) |
 | **ファイルエクスプローラとGit** | はい（UI に内蔵） | はい（UI に内蔵） |
 | **MCP設定** | UI で管理し、ローカルの `~/.claude` 設定と同期 | UI で管理 |
 | **IDEアクセス** | ローカル IDE | クラウド環境に接続された任意の IDE |
@@ -203,7 +203,7 @@ CloudCLI UI と CloudCLI Cloud は、Claude Code の横に別物として存在�
 
 - **すべてのセッションにアクセス** — CloudCLI UI は `~/.claude` フォルダのすべてのセッションを自動検出します。Remote Control は、Claude モバイルアプリで利用可能にするため、1つのアクティブセッションだけを公開します。
 - **設定はあなたの設定** — CloudCLI UI で変更した MCP サーバー、ツール権限、プロジェクト構成は、Claude Code の設定に直接書き込まれて即座に反映され、その逆（Claude Code での変更が UI に反映）も同様です。
-- **対応エージェントがさらに充実** — Claude Code に加えて Cursor CLI、Codex、OpenCode にも対応しています。
+- **対応エージェントがさらに充実** — Claude Code に加えて Cursor CLI、Codex、OpenCode、Antigravity にも対応しています。
 - **チャット窓だけではない完全な UI** — ファイルエクスプローラー、Git 統合、MCP 管理、シェル端末などがすべて組み込まれています。
 - **CloudCLI Cloud はクラウド上で稼働** — ノートパソコンを閉じてもエージェントは動き続けます。監視が要る端末も、スリープ防止も不要です。
 
@@ -212,7 +212,7 @@ CloudCLI UI と CloudCLI Cloud は、Claude Code の横に別物として存在�
 <details>
 <summary>AI のサブスクリプションは別途支払いが必要ですか？</summary>
 
-はい。CloudCLI は環境を提供するものであり、AI は含まれません。Claude、Cursor、Codex のいずれかのサブスクリプションはご自身でご用意ください。CloudCLI Cloud のホスティング環境はそれに加えて月額 €7 から提供されます。
+はい。CloudCLI は環境を提供するものであり、AI は含まれません。Claude、Cursor、Codex、Antigravity のいずれかのサブスクリプションはご自身でご用意ください。CloudCLI Cloud のホスティング環境はそれに加えて月額 €7 から提供されます。
 
 </details>
 
@@ -253,6 +253,7 @@ GNU General Public License v3.0 - 詳細は [LICENSE](../LICENSE) ファイル�
 - **[Cursor CLI](https://docs.cursor.com/en/cli/overview)** - Cursor の公式 CLI
 - **[Codex](https://developers.openai.com/codex)** - OpenAI Codex
 - **[OpenCode](https://opencode.ai)** - オープンソースのコーディングエージェント
+- **[Antigravity](https://antigravity.google)** - Google のコーディングエージェント
 - **[React](https://react.dev/)** - ユーザーインターフェースライブラリ
 - **[Vite](https://vitejs.dev/)** - 高速ビルドツールと開発サーバー
 - **[Tailwind CSS](https://tailwindcss.com/)** - ユーティリティファーストの CSS フレームワーク

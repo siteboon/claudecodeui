@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import spawn from 'cross-spawn';
 
+import { AntigravityProviderAuth } from '@/modules/providers/list/antigravity/antigravity-auth.provider.js';
 import { ClaudeProviderAuth } from '@/modules/providers/list/claude/claude-auth.provider.js';
 import { CodexProviderAuth } from '@/modules/providers/list/codex/codex-auth.provider.js';
 import { CursorProviderAuth } from '@/modules/providers/list/cursor/cursor-auth.provider.js';
@@ -207,6 +208,33 @@ const rejectsWithAppError = async (promise: Promise<unknown>, code: string, stat
 };
 
 // ----------------- installed version in the auth status ------------
+
+test('Antigravity reports and updates the CLI that chats run, through its own updater', async () => {
+  await withIsolatedCliEnv(async (binDir) => {
+    const agy = await createFakeCli(binDir, 'agy');
+    await agy.set('version', '1.2.3\n');
+    await agy.set('update-new-version', '1.3.0\n');
+    const previousCliPath = process.env.AGY_CLI_PATH;
+    process.env.AGY_CLI_PATH = path.join(binDir, process.platform === 'win32' ? 'agy.cmd' : 'agy');
+    try {
+      const service = createService({
+        resolveProvider: () => ({ id: 'antigravity', auth: new AntigravityProviderAuth() }) as never,
+      });
+      const status = await service.getCliStatus('antigravity');
+      assert.equal(status.installedVersion, '1.2.3');
+      assert.equal(status.latestVersion, null);
+      assert.equal(status.updateUnavailableReason, null);
+
+      const result = await service.updateCli('antigravity');
+      assert.equal(result.previousVersion, '1.2.3');
+      assert.equal(result.installedVersion, '1.3.0');
+      assert.equal(await agy.read('update-count'), '1');
+    } finally {
+      if (previousCliPath === undefined) delete process.env.AGY_CLI_PATH;
+      else process.env.AGY_CLI_PATH = previousCliPath;
+    }
+  });
+});
 
 test('each provider reports the version its CLI prints for --version', async () => {
   await withIsolatedCliEnv(async (binDir) => {

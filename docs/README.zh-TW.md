@@ -1,7 +1,7 @@
 <div align="center">
  <img src="../public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>Cloud CLI（又名 Claude Code UI）</h1>
- <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>、<a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>、<a href="https://developers.openai.com/codex">Codex</a>、<a href="https://opencode.ai">OpenCode</a> 的桌面和行動裝置 UI。可在本機或遠端使用，從任何地方查看您的專案與工作階段。</p>
+ <p><a href="https://docs.anthropic.com/en/docs/claude-code">Claude Code</a>、<a href="https://docs.cursor.com/en/cli/overview">Cursor CLI</a>、<a href="https://developers.openai.com/codex">Codex</a>、<a href="https://opencode.ai">OpenCode</a>、<a href="https://antigravity.google">Antigravity</a> 的桌面和行動裝置 UI。可在本機或遠端使用，從任何地方查看您的專案與工作階段。</p>
 </div>
 
 <p align="center">
@@ -46,11 +46,11 @@
 
 **Agent 與聊天**
 
-- **四個 Agent，一個介面** — 支援 Claude Code、Cursor CLI、Codex 和 OpenCode，各自使用你自己的帳號登入。在它們的 CLI 中開始的工作階段會被自動發現
-- **互動聊天介面** — 回覆會邊產生邊顯示，工具呼叫、差異和子 Agent 直接呈現在對話中。可在輸入框中選擇模型和權限模式。Claude Code 和 OpenCode 會在聊天中請你核准工具呼叫
+- **五個 Agent，一個介面** — 支援 Claude Code、Cursor CLI、Codex、OpenCode 和 Antigravity，各自使用你自己的帳號登入。在它們的 CLI 中開始的工作階段會被自動發現
+- **互動聊天介面** — 回覆會邊產生邊顯示，工具呼叫、差異和子 Agent 直接呈現在對話中。可在輸入框中選擇模型和權限模式。Claude Code、OpenCode 和 Antigravity 會在聊天中請你核准工具呼叫
 - **Agent 工作時繼續輸入** — 可以讓下一則訊息排隊傳送，或排程稍後傳送。對於支援此功能的 Agent，還可以向進行中的回合追加指示，或提出不計入工作階段的臨時提問
 - **工作階段管理** — 恢復、重新命名、釘選和封存對話，全文搜尋所有對話，並可將對話匯出為 HTML、Markdown 或 JSON。Claude Code 和 Codex 的工作階段可以從任意一則訊息分叉
-- **模型相容性** — 模型選擇器會顯示 Claude Code、Codex 和 OpenCode CLI 回報的模型，在 Bedrock 上執行 Claude Code 或 Codex 時的 Amazon Bedrock 模型，以及你自己的自訂模型；模型支援時還可調整推理強度（完整支援清單可透過 `GET /api/providers/:provider/models` 端點取得）
+- **模型相容性** — 模型選擇器會顯示 Claude Code、Codex、OpenCode 和 Antigravity CLI 回報的模型，在 Bedrock 上執行 Claude Code 或 Codex 時的 Amazon Bedrock 模型，以及你自己的自訂模型；模型支援時還可調整推理強度（完整支援清單可透過 `GET /api/providers/:provider/models` 端點取得）
 - **語音** *(選用)* — 透過 OpenAI、Groq 或本機伺服器等相容 OpenAI 的音訊後端，以語音輸入訊息並朗讀回覆
 
 **工作區**
@@ -85,7 +85,7 @@
 
 它執行同一套開源 UI，並補上自架伺服器本身無法提供的能力：
 
-- **持續運作的環境** — 每個專案一個持久、隔離的容器，預先安裝 Claude Code、Cursor CLI、Codex 和 OpenCode。闔上筆電後，Agent 仍會繼續工作
+- **持續運作的環境** — 每個專案一個持久、隔離的容器，預先安裝 Claude Code、Cursor CLI、Codex、OpenCode 和 Antigravity。闔上筆電後，Agent 仍會繼續工作
 - **任意裝置與 IDE** — 瀏覽器、[Android 應用程式](https://play.google.com/store/apps/details?id=ai.cloudcli.mobile)、從控制台直接開啟的 VS Code 和 Cursor，或透過任意終端機及 JetBrains Gateway 等 IDE 進行 SSH 連線
 - **雲端 REST API** — 透過指令碼和 CI 建立、啟動和停止環境，在其中執行 Agent，並查看或繼續其工作階段。[API 文件 →](https://developer.cloudcli.ai/)
 - **託管 MCP 伺服器** — 讓 Claude 或其他 MCP 用戶端[管理你的環境並在其中執行程式設計 Agent](https://cloudcli.ai/docs/mcp-servers/connect-cloudcli-to-ai-clients)
@@ -139,7 +139,7 @@ CloudCLI UI 是 CloudCLI Cloud 的[開源 UI 層](https://cloudcli.ai/open-sourc
 | **機器需保持開機嗎** | 是 | 否 |
 | **行動裝置存取** | 網路內任意瀏覽器 | 任意裝置（另有 Android 應用程式） |
 | **可用工作階段** | 自動發現 `~/.claude` 中的所有工作階段 | 雲端環境內的工作階段 |
-| **支援的 Agents** | Claude Code、Cursor CLI、Codex、OpenCode | [Claude Code、Cursor CLI、Codex、OpenCode](https://cloudcli.ai/ai-coding-agents) |
+| **支援的 Agents** | Claude Code、Cursor CLI、Codex、OpenCode、Antigravity | [Claude Code、Cursor CLI、Codex、OpenCode、Antigravity](https://cloudcli.ai/ai-coding-agents) |
 | **檔案瀏覽與 Git** | 內建於 UI | 內建於 UI |
 | **MCP 設定** | UI 管理，與本機 `~/.claude` 設定同步 | UI 管理 |
 | **IDE 存取** | 本機 IDE | 任何連線到雲端環境的 IDE |
@@ -202,7 +202,7 @@ CloudCLI UI 與 CloudCLI Cloud 是對 Claude Code 的擴充，而非旁觀 — M
 
 - **涵蓋全部工作階段** — CloudCLI UI 會自動掃描 `~/.claude` 資料夾中的每個工作階段。Remote Control 只暴露目前活動的工作階段。
 - **設定統一** — 在 CloudCLI UI 中修改的 MCP、工具權限等設定會立即寫入 Claude Code。
-- **支援更多 Agents** — Claude Code、Cursor CLI、Codex、OpenCode。
+- **支援更多 Agents** — Claude Code、Cursor CLI、Codex、OpenCode、Antigravity。
 - **完整 UI** — 除了聊天介面，還包括檔案瀏覽器、Git 整合、MCP 管理和 Shell 終端機。
 - **CloudCLI Cloud 持續運作於雲端** — 關閉本機裝置也不會中斷代理執行，無需監控終端機。
 
@@ -211,7 +211,7 @@ CloudCLI UI 與 CloudCLI Cloud 是對 Claude Code 的擴充，而非旁觀 — M
 <details>
 <summary>需要額外購買 AI 訂閱嗎？</summary>
 
-需要。CloudCLI 只提供環境。你仍需自行取得 Claude、Cursor 或 Codex 訂閱。CloudCLI Cloud 從 €7/月起提供託管環境。
+視你選擇的方案而定。你需要使用自己的 Claude、Cursor、Codex 或 Antigravity 帳號。例如，[Antigravity 的免費個人方案](https://antigravity.google/pricing/)可讓你在額度內使用 CLI。CloudCLI Cloud 代管服務另行收費，每月 €7 起。
 
 </details>
 
@@ -251,6 +251,7 @@ GNU Affero 通用公共授權條款 v3.0 或更高版本 (AGPL-3.0-or-later) —
 - **[Cursor CLI](https://docs.cursor.com/en/cli/overview)** — Cursor 官方 CLI
 - **[Codex](https://developers.openai.com/codex)** — OpenAI Codex
 - **[OpenCode](https://opencode.ai)** — 開源程式設計智慧代理
+- **[Antigravity](https://antigravity.google)** — Google 的程式設計智慧代理
 - **[React](https://react.dev/)** — 使用者介面函式庫
 - **[Vite](https://vitejs.dev/)** — 快速建構工具與開發伺服器
 - **[Tailwind CSS](https://tailwindcss.com/)** — 實用優先 CSS 框架
