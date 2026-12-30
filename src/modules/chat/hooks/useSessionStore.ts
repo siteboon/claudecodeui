@@ -802,10 +802,13 @@ export function useSessionStore() {
 
   const appendRealtime = useCallback((sessionId: string, msg: NormalizedMessage) => {
     const slot = getSlot(sessionId);
-    const normalizedMessage =
-      msg.sessionId === sessionId
-        ? msg
-        : { ...msg, sessionId };
+    const normalizedMessage: NormalizedMessage = { ...msg, sessionId };
+    if (msg.id.startsWith('local_') && msg.kind === 'text' && msg.role === 'user') {
+      // Only known now: any later read of the saved chat can hold its copy.
+      normalizedMessage.sentAfterSavedPrompt = slot.serverMessages
+        .filter((message) => message.kind === 'text' && message.role === 'user')
+        .pop();
+    }
     let updated = [...slot.realtimeMessages, normalizedMessage];
     if (updated.length > MAX_REALTIME_MESSAGES) {
       updated = updated.slice(-MAX_REALTIME_MESSAGES);

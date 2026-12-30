@@ -45,7 +45,11 @@ const serve = (messages: NormalizedMessage[]) => {
 };
 
 /** Opens the chat after its first turn, shows a second one live, then reads the saved chat. */
-async function runSecondTurn(live: NormalizedMessage[], saved: NormalizedMessage[]): Promise<string[]> {
+async function runSecondTurn(
+  live: NormalizedMessage[],
+  saved: NormalizedMessage[],
+  firstTurnReadAgain = FIRST_TURN,
+): Promise<string[]> {
   serve(FIRST_TURN);
   const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
   const { result } = renderHook(() => useSessionStore());
@@ -57,7 +61,7 @@ async function runSecondTurn(live: NormalizedMessage[], saved: NormalizedMessage
   act(() => {
     live.forEach((message) => result.current.appendRealtime('session-1', message));
   });
-  serve([...FIRST_TURN, ...saved]);
+  serve([...firstTurnReadAgain, ...saved]);
   await readSavedChat();
   return result.current.getMessages('session-1').map((message) => message.id);
 }
@@ -107,5 +111,24 @@ describe('a second turn', () => {
       ),
       ['saved-1', 'saved-2', 'saved-3', 'live-1'],
     );
+  });
+
+  // The page asked for the saved chat just before the second turn was saved. Four
+  // seconds is within the clock difference allowed between a prompt and its saved copy.
+  it.each([
+    ['a finished reply', 'Hello team.', 'text'],
+    ['a reply still being written', 'Hello', 'stream_delta'],
+  ] as const)('does not take the first turn for the second when it repeats it: %s', async (_name, content, kind) => {
+    const live = [
+      row('local_1', '05.000', 'user', 'Say hello'),
+      { ...row('live-1', '06.000', 'assistant', content), kind } as NormalizedMessage,
+    ];
+    assert.deepEqual(await runSecondTurn(live, []), ['saved-1', 'saved-2', 'local_1', 'live-1']);
+  });
+
+  it('recognises the first turn also when its messages are read under new ids', async () => {
+    const live = [row('local_1', '05.000', 'user', 'Say hello'), row('live-1', '06.000', 'assistant', 'Hello team.')];
+    const readAgain = FIRST_TURN.map((message) => ({ ...message, id: `${message.id}-again` }));
+    assert.deepEqual(await runSecondTurn(live, [], readAgain), ['saved-1-again', 'saved-2-again', 'local_1', 'live-1']);
   });
 });
