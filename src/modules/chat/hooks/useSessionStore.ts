@@ -163,10 +163,6 @@ function readSortTime(message: NormalizedMessage, replacementFloor: number): num
 /** Use the same turn order for matching replies and displaying them. */
 function orderSessionRows(server: NormalizedMessage[], realtime: NormalizedMessage[]): NormalizedMessage[] {
   const rows = [...server, ...realtime];
-  // Cursor numbers its stored blobs but dates them at read time. The saved
-  // prefix therefore looks newer than the live tail, even after a reload.
-  if (server[0]?.provider === 'cursor') return rows;
-
   const newestServerTime = server.reduce(
     (newest, message) => Math.max(newest, readMessageTime(message) ?? 0),
     0,
