@@ -106,7 +106,7 @@ test('OpenCode falls back to the curated catalog only when no providers are know
   const opencodeGoOptions = OPENCODE_PREDEFINED_MODELS.OPTIONS.filter(
     (option) => option.value.startsWith('opencode-go/'),
   );
-  assert.equal(opencodeGoOptions.length, 29);
+  assert.equal(opencodeGoOptions.length, 52);
   assert.ok(opencodeGoOptions.every((option) => option.description === 'OpenCode Go'));
   const glmFlash = opencodeGoOptions.find(
     (option) => option.value === 'opencode-go/glm-5.3-flash',
@@ -135,12 +135,30 @@ test('OpenCode falls back to the curated catalog only when no providers are know
     minimaxFlash?.effort?.values.map((value) => value.value),
     ['low', 'medium', 'high', 'xhigh', 'max'],
   );
+  const deepseekV41Flash = opencodeGoOptions.find(
+    (option) => option.value === 'opencode-go/deepseek-v4.1-flash',
+  );
+  assert.ok(deepseekV41Flash);
+  assert.deepEqual(
+    deepseekV41Flash?.effort?.values.map((value) => value.value),
+    ['low', 'high', 'max'],
+  );
+  const glm54 = opencodeGoOptions.find(
+    (option) => option.value === 'opencode-go/glm-5.4',
+  );
+  assert.ok(glm54);
+  assert.deepEqual(
+    glm54?.effort?.values.map((value) => value.value),
+    ['low', 'high', 'max'],
+  );
   assert.ok(
     opencodeGoOptions
       .filter((option) => !option.effort)
       .every((option) =>
-        ['glm-5.1', 'kimi-k2.6', 'kimi-k2.7-code', 'mimo-v2.5', 'mimo-v2.5-pro',
-          'minimax-m2.7', 'qwen3.6-plus', 'qwen3.7-max', 'qwen3.7-plus']
+        ['glm-5.1', 'iceman-contributor-free', 'kimi-k2.6', 'kimi-k2.7-code',
+          'longcat-2.5', 'mimo-v2.5', 'mimo-v2.5-pro', 'mimo-v2.6-flash',
+          'mimo-v2.6-pro', 'minimax-m2.7', 'qwen3.6-plus', 'qwen3.7-max',
+          'qwen3.7-plus']
           .includes(option.value.slice('opencode-go/'.length)),
       ),
   );

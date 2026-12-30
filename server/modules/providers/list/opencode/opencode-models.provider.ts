@@ -293,6 +293,162 @@ export const OPENCODE_PREDEFINED_MODELS: ProviderModelsDefinition = {
         values: [{ value: 'low' }, { value: 'high' }],
       },
     },
+    {
+      value: 'opencode-go/glm-5.4',
+      label: 'GLM 5.4',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'low' }, { value: 'high' }, { value: 'max' }],
+      },
+    },
+    {
+      value: 'opencode-go/glm-5.3-fast',
+      label: 'GLM 5.3 Fast',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'low' }, { value: 'high' }, { value: 'max' }],
+      },
+    },
+    {
+      value: 'opencode-go/gpt-6-luna',
+      label: 'GPT 6 Luna',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'none' }, { value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }, { value: 'max' }],
+      },
+    },
+    {
+      value: 'opencode-go/kimi-k3.2-flash',
+      label: 'Kimi K3.2 Flash',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'low' }, { value: 'high' }, { value: 'max' }],
+      },
+    },
+    {
+      value: 'opencode-go/kimi-k3.1-pro',
+      label: 'Kimi K3.1 Pro',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'low' }, { value: 'high' }, { value: 'max' }],
+      },
+    },
+    {
+      value: 'opencode-go/kimi-k3.1-pro-fast',
+      label: 'Kimi K3.1 Pro Fast',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'low' }, { value: 'high' }, { value: 'max' }],
+      },
+    },
+    { value: 'opencode-go/longcat-2.5', label: 'LongCat 2.5', description: 'OpenCode Go' },
+    { value: 'opencode-go/mimo-v2.6-flash', label: 'MiMo V2.6 Flash', description: 'OpenCode Go' },
+    { value: 'opencode-go/mimo-v2.6-pro', label: 'MiMo V2.6 Pro', description: 'OpenCode Go' },
+    {
+      value: 'opencode-go/qwen4-max',
+      label: 'Qwen4 Max',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'none' }, { value: 'low' }, { value: 'high' }, { value: 'xhigh' }],
+      },
+    },
+    {
+      value: 'opencode-go/deepseek-v4.1-flash',
+      label: 'DeepSeek V4.1 Flash',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'low' }, { value: 'high' }, { value: 'max' }],
+      },
+    },
+    {
+      value: 'opencode-go/deepseek-v4.1-flash-fast',
+      label: 'DeepSeek V4.1 Flash Fast',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'low' }, { value: 'high' }, { value: 'max' }],
+      },
+    },
+    {
+      value: 'opencode-go/hy4',
+      label: 'Hy4',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'none' }, { value: 'high' }],
+      },
+    },
+    {
+      value: 'opencode-go/hy4-flash',
+      label: 'Hy4.1 Flash',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'none' }, { value: 'high' }],
+      },
+    },
+    {
+      value: 'opencode-go/gemini-4-argon',
+      label: 'Gemini 4 Argon',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }],
+      },
+    },
+    {
+      value: 'opencode-go/claude-haiku-5-5',
+      label: 'Claude Haiku 5.5',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'none' }, { value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }, { value: 'max' }],
+      },
+    },
+    {
+      value: 'opencode-go/grok-4.7',
+      label: 'Grok 4.7',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }],
+      },
+    },
+    {
+      value: 'opencode-go/step-5',
+      label: 'Step 5',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }, { value: 'max' }],
+      },
+    },
+    {
+      value: 'opencode-go/beam-contributor',
+      label: 'Beam Contributor',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }, { value: 'max' }],
+      },
+    },
+    {
+      value: 'opencode-go/muse-ember-1.1',
+      label: 'Muse Ember 1.1',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'minimal' }, { value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }, { value: 'max' }],
+      },
+    },
+    {
+      value: 'opencode-go/subq-savant-1.4',
+      label: 'SubQ Savant 1.4',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'low' }, { value: 'high' }, { value: 'max' }],
+      },
+    },
+    {
+      value: 'opencode-go/subq-savant-1.5',
+      label: 'SubQ Savant 1.5',
+      description: 'OpenCode Go',
+      effort: {
+        values: [{ value: 'low' }, { value: 'high' }, { value: 'max' }],
+      },
+    },
+    { value: 'opencode-go/iceman-contributor-free', label: 'Iceman Contributor Free', description: 'OpenCode Go' },
     { value: 'anthropic/claude-opus-5', label: 'Claude Opus 5', description: 'Anthropic' },
     { value: 'anthropic/claude-opus-5-fast', label: 'Claude Opus 5 Fast', description: 'Anthropic' },
     { value: 'anthropic/claude-fable-5', label: 'Claude Fable 5', description: 'Anthropic' },
