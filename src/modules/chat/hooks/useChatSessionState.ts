@@ -381,7 +381,9 @@ export function useChatSessionState({
 
   const createDiff = useMemo<DiffCalculator>(() => createCachedDiffCalculator(), []);
 
-  useEffect(() => {
+  // Clear the previous session before the new composer can receive input.
+  // Otherwise its first keystrokes can be saved to the previous session's draft.
+  useLayoutEffect(() => {
     const trigger = newSessionTrigger ?? 0;
     if (trigger === previousNewSessionTriggerRef.current) {
       return;

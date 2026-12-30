@@ -1700,9 +1700,11 @@ export function useChatComposerState({
     if (send) handleSubmitRef.current?.(createFakeSubmitEvent());
   }, [setInput]);
 
-  useEffect(() => {
-    inputValueRef.current = input;
-  }, [input]);
+  // A deferred draft restore can replay after typing. Only the committed
+  // value should update what Send reads, never an intermediate state updater.
+  useLayoutEffect(() => {
+    inputValueRef.current = inputState.value;
+  }, [inputState]);
 
   // Swap in the open scope's draft, and pick up one that arrives from another
   // device with the hydrated drafts.
@@ -1717,7 +1719,6 @@ export function useChatComposerState({
         if (previous.scope === draftScope && previous.value === savedInput) {
           return previous;
         }
-        inputValueRef.current = savedInput;
         return { scope: draftScope, value: savedInput };
       });
     };
