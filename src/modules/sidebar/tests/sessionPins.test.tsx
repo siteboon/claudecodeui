@@ -52,7 +52,7 @@ const listProps: SidebarProjectListProps = {
   tasksEnabled: false, mcpServerStatus: {}, getProjectSessions: (project) => (project.sessions ?? []).map((session) => ({ ...session, __provider: session.__provider ?? 'codex' })),
   onLoadMoreSessions: noop, loadingMoreProjects: new Set(), isProjectStarred: () => false,
   onToggleProject: noop, onProjectSelect: noop, onToggleStarProject: noop,
-  onStartEditingProject: noop, onCancelEditingProject: noop, onSaveProjectName: noop, onDeleteProject: noop,
+  onStartEditingProject: noop, onCancelEditingProject: noop, onSaveProjectName: noop, onOpenProjectDirectory: noop, onDeleteProject: noop,
   onSessionSelect: noop, onNewSession: noop, sessionSelection: null, onSetSessionSelection: noop,
   onToggleSessionSelected: noop, onCancelSessionSelection: noop, onDeleteSelectedSessions: noop, t,
 };

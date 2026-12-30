@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef } from 'react';
-import { Check, ChevronDown, ChevronRight, Edit3, Star, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Edit3, FolderOpen, Star, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { Button } from '@/shared/ui';
@@ -37,6 +37,7 @@ type SidebarProjectItemProps = {
   onStartEditingProject: (project: Project) => void;
   onCancelEditingProject: () => void;
   onSaveProjectName: (projectId: string, nextName: string) => void;
+  onOpenProjectDirectory: (projectId: string) => void;
   onDeleteProject: (project: Project) => void;
   onSessionSelect: (session: SessionWithProvider, projectName: string) => void;
   onArchiveSession: (sessionId: string) => void;
@@ -90,6 +91,7 @@ function SidebarProjectItem({
   onStartEditingProject,
   onCancelEditingProject,
   onSaveProjectName,
+  onOpenProjectDirectory,
   onDeleteProject,
   onSessionSelect,
   onArchiveSession,
@@ -289,6 +291,18 @@ function SidebarProjectItem({
                       <Edit3 className="h-4 w-4 text-primary" />
                     </button>
 
+                    <button
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-primary/20 bg-primary/10 active:scale-90 dark:border-primary/30 dark:bg-primary/20"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onOpenProjectDirectory(project.projectId);
+                      }}
+                      title={t('tooltips.openProjectFolder')}
+                      aria-label={t('tooltips.openProjectFolder')}
+                    >
+                      <FolderOpen className="h-4 w-4 text-primary" />
+                    </button>
+
                     <div className="flex h-6 w-6 items-center justify-center rounded-md bg-muted/30">
                       {isExpanded ? (
                         <ChevronDown className="h-3 w-3 text-muted-foreground" />
@@ -305,10 +319,12 @@ function SidebarProjectItem({
         )}
 
         {!isCompact && (
+        <div className="relative">
         <Button
           variant="ghost"
           className={cn(
             'sticky top-0 z-10 flex w-full justify-between p-2 h-auto font-normal hover:bg-accent/50',
+            !isEditing && 'pr-10',
             isSelected
               ? 'bg-accent text-accent-foreground'
               : isStarred
@@ -440,6 +456,21 @@ function SidebarProjectItem({
             )}
           </div>
         </Button>
+        {!isEditing && (
+          // A sibling of the row button, not a child: a button inside a button
+          // is invalid HTML and a keyboard user activating the row would only
+          // select and toggle the project.
+          <button
+            type="button"
+            className="touch:pointer-events-auto touch:opacity-100 pointer-events-none absolute right-2 top-1/2 z-20 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded opacity-0 transition-all duration-200 hover:bg-accent focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
+            onClick={() => onOpenProjectDirectory(project.projectId)}
+            title={t('tooltips.openProjectFolder')}
+            aria-label={t('tooltips.openProjectFolder')}
+          >
+            <FolderOpen className="h-3 w-3" />
+          </button>
+        )}
+        </div>
         )}
       </div>
 

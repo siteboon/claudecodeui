@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createFileTreeService } from '@/modules/file-tree/file-tree.service.js';
 import type {
   FileTreeDirectoryEntry,
+  FileTreeFileManager,
   FileTreeFileSystem,
   FileTreeServiceDependencies,
   FileTreeServices,
@@ -78,6 +79,7 @@ function createFakeFileSystem(
 function createDependencies(
   fileSystem: FileTreeFileSystem,
   projectRoot: string,
+  fileManager: FileTreeFileManager = { openDirectory: async () => ({ confirmed: true }) },
 ): FileTreeServiceDependencies {
   return {
     fileSystem,
@@ -91,6 +93,7 @@ function createDependencies(
     },
     resolveMimeType: () => 'text/plain',
     fileSystemConcurrency: 4,
+    fileManager,
     logger: { error: () => undefined },
   };
 }
@@ -371,6 +374,155 @@ test('readTextFile reports a directory as a client error, not a 500', async () =
   );
 });
 
+test('openProjectDirectory opens the resolved project root in the host file manager', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const openedPaths: string[] = [];
+  const fileSystem = createFakeFileSystem({
+    realpath: async (candidatePath) => candidatePath,
+    stat: async () => createStats(true, 0o755),
+  });
+  const service = createFileTreeService(createDependencies(
+    fileSystem,
+    projectRoot,
+    { openDirectory: async (candidatePath) => { openedPaths.push(candidatePath); return { confirmed: true }; } },
+  ));
+
+  const result = await service.openProjectDirectory('project-1');
+
+  assert.deepEqual(openedPaths, [projectRoot]);
+  assert.deepEqual(result, { success: true, path: projectRoot, confirmed: true });
+});
+
+test('openProjectDirectory keeps an unconfirmed launch distinct from success', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const fileSystem = createFakeFileSystem({
+    realpath: async (candidatePath) => candidatePath,
+    stat: async () => createStats(true, 0o755),
+  });
+  const service = createFileTreeService(createDependencies(
+    fileSystem,
+    projectRoot,
+    // The launcher was still running at the deadline and never reported back.
+    { openDirectory: async () => ({ confirmed: false }) },
+  ));
+
+  const result = await service.openProjectDirectory('project-1');
+
+  assert.deepEqual(result, { success: true, path: projectRoot, confirmed: false });
+});
+
+test('openProjectDirectory reports a missing project folder before spawning a shell', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const openedPaths: string[] = [];
+  const fileSystem = createFakeFileSystem({
+    realpath: async () => {
+      throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+    },
+  });
+  const service = createFileTreeService(createDependencies(
+    fileSystem,
+    projectRoot,
+    { openDirectory: async (candidatePath) => { openedPaths.push(candidatePath); return { confirmed: true }; } },
+  ));
+
+  await assert.rejects(
+    service.openProjectDirectory('project-1'),
+    (error: unknown) => error instanceof AppError
+      && error.code === 'ENOENT'
+      && error.statusCode === 404,
+  );
+  assert.deepEqual(openedPaths, []);
+});
+
+test('openProjectDirectory maps ENOTDIR on the project path to a missing folder', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const openedPaths: string[] = [];
+  const fileSystem = createFakeFileSystem({
+    realpath: async () => {
+      throw Object.assign(new Error('not a directory'), { code: 'ENOTDIR' });
+    },
+  });
+  const service = createFileTreeService(createDependencies(
+    fileSystem,
+    projectRoot,
+    { openDirectory: async (candidatePath) => { openedPaths.push(candidatePath); return { confirmed: true }; } },
+  ));
+
+  await assert.rejects(
+    service.openProjectDirectory('project-1'),
+    (error: unknown) => error instanceof AppError
+      && error.code === 'ENOTDIR'
+      && error.statusCode === 404,
+  );
+  assert.deepEqual(openedPaths, []);
+});
+
+test('openProjectDirectory maps ENOTDIR while stating the project path to a missing folder', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const openedPaths: string[] = [];
+  const fileSystem = createFakeFileSystem({
+    realpath: async (candidatePath) => candidatePath,
+    stat: async () => {
+      throw Object.assign(new Error('not a directory'), { code: 'ENOTDIR' });
+    },
+  });
+  const service = createFileTreeService(createDependencies(
+    fileSystem,
+    projectRoot,
+    { openDirectory: async (candidatePath) => { openedPaths.push(candidatePath); return { confirmed: true }; } },
+  ));
+
+  await assert.rejects(
+    service.openProjectDirectory('project-1'),
+    (error: unknown) => error instanceof AppError
+      && error.code === 'ENOTDIR'
+      && error.statusCode === 404,
+  );
+  assert.deepEqual(openedPaths, []);
+});
+
+test('openProjectDirectory rejects a project path that is not a directory', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const openedPaths: string[] = [];
+  const fileSystem = createFakeFileSystem({
+    realpath: async (candidatePath) => candidatePath,
+    stat: async () => createStats(false, 0o644),
+  });
+  const service = createFileTreeService(createDependencies(
+    fileSystem,
+    projectRoot,
+    { openDirectory: async (candidatePath) => { openedPaths.push(candidatePath); return { confirmed: true }; } },
+  ));
+
+  await assert.rejects(
+    service.openProjectDirectory('project-1'),
+    (error: unknown) => error instanceof AppError
+      && error.code === 'NOT_A_DIRECTORY'
+      && error.statusCode === 400,
+  );
+  assert.deepEqual(openedPaths, []);
+});
+
+test('openProjectDirectory reports a file-manager failure instead of claiming success', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const fileSystem = createFakeFileSystem({
+    realpath: async (candidatePath) => candidatePath,
+    stat: async () => createStats(true, 0o755),
+  });
+  const service = createFileTreeService(createDependencies(
+    fileSystem,
+    projectRoot,
+    { openDirectory: async () => { throw new Error('no desktop session'); } },
+  ));
+
+  await assert.rejects(
+    service.openProjectDirectory('project-1'),
+    (error: unknown) => error instanceof AppError
+      && error.code === 'FILE_MANAGER_UNAVAILABLE'
+      && error.statusCode === 500,
+  );
+});
+
 test('createEntry performs filesystem mutation only through the injected adapter', async () => {
   const projectRoot = path.resolve('file-tree-test-project');
   const targetPath = path.join(projectRoot, 'notes.txt');
@@ -434,6 +586,7 @@ function createRealFileSystemService(projectRoot: string, workspaceRoot = projec
     },
     resolveMimeType: () => 'text/plain',
     fileSystemConcurrency: 4,
+    fileManager: { openDirectory: async () => ({ confirmed: true }) },
     logger: { error: () => undefined },
   });
 }

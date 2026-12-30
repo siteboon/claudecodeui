@@ -91,6 +91,7 @@ const listProps = (
   onStartEditingProject: noop,
   onCancelEditingProject: noop,
   onSaveProjectName: noop,
+  onOpenProjectDirectory: noop,
   onDeleteProject: noop,
   onSessionSelect: noop,
   onArchiveSession: noop,
