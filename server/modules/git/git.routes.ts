@@ -10,6 +10,7 @@ import { AppError, getGitErrorDetails } from '@/shared/utils.js';
 import { parseGitLogWithStats, parseGitStatusOutput } from './git-parsing.service.js';
 import { deleteLocalBranch } from './git-branch.service.js';
 import { getBranchDiffForFile, listBranchDiffFiles } from './git-branch-diff.service.js';
+import { deleteUntrackedFile, discardFileChanges } from './git-discard.service.js';
 
 type GitRouterDependencies = {
   fileSystem: typeof import('node:fs/promises');
@@ -95,8 +96,14 @@ function validateBranchName(branch) {
 }
 
 function validateFilePath(file, projectPath) {
-  if (!file || file.includes('\0')) {
-    throw new Error('Invalid file path');
+  // A repeated query parameter or a JSON body can deliver an array here.
+  if (typeof file !== 'string' || file.includes('\0')) {
+    throw new AppError('Invalid file path', { code: 'INVALID_FILE_PATH', statusCode: 400 });
+  }
+  // `.`, `/` and `src/..` name the whole repository, and `../x` something outside it.
+  const normalized = path.posix.normalize(normalizeRepositoryRelativeFilePath(file));
+  if (normalized === '.' || normalized === './' || normalized === '..' || normalized.startsWith('../')) {
+    throw new AppError('Invalid file path', { code: 'INVALID_FILE_PATH', statusCode: 400 });
   }
   // Prevent path traversal: resolve the file relative to the project root
   // and ensure the result stays within the project directory
@@ -1589,6 +1596,25 @@ router.post('/publish', async (req, res) => {
   }
 });
 
+// `/discard` and `/delete-untracked` lose work for good, so they act only on the exact
+// path `/status` listed. Unlike the other routes they never guess at a similar file.
+async function readSelectedFile(project, file) {
+  validateFilePath(file);
+  const projectPath = await getActualProjectPath(project);
+  await validateGitRepository(projectPath);
+  return {
+    repositoryRootPath: await getRepositoryRootPath(projectPath),
+    file: normalizeRepositoryRelativeFilePath(file),
+    runCommand: spawnAsync,
+    fileSystem: fs,
+  };
+}
+
+function sendSelectedFileError(res, error, context) {
+  console.error(`Git ${context} error:`, error);
+  res.status(error instanceof AppError ? error.statusCode : 500).json({ error: error.message });
+}
+
 // Discard changes for a specific file
 router.post('/discard', async (req, res) => {
   const { project, file } = req.body;
@@ -1598,44 +1624,11 @@ router.post('/discard', async (req, res) => {
   }
 
   try {
-    const projectPath = await getActualProjectPath(project);
-    await validateGitRepository(projectPath);
-    const {
-      repositoryRootPath,
-      repositoryRelativeFilePath,
-    } = await resolveRepositoryFilePath(projectPath, file);
-
-    // Check file status to determine correct discard command
-    const { stdout: statusOutput } = await readFileStatus(repositoryRootPath, repositoryRelativeFilePath);
-
-    if (!statusOutput.trim()) {
-      return res.status(400).json({ error: 'No changes to discard for this file' });
-    }
-
-    const status = statusOutput.substring(0, 2);
-
-    if (status === '??') {
-      // Untracked file or directory - delete it (lstat: a symlink itself, not its target)
-      const filePath = path.join(repositoryRootPath, repositoryRelativeFilePath);
-      const stats = await fs.lstat(filePath);
-
-      if (stats.isDirectory()) {
-        await fs.rm(filePath, { recursive: true, force: true });
-      } else {
-        await fs.unlink(filePath);
-      }
-    } else if (status.includes('M') || status.includes('D')) {
-      // Modified or deleted file - restore from HEAD
-      await runGitOnFile(repositoryRootPath, ['restore'], repositoryRelativeFilePath);
-    } else if (status.includes('A')) {
-      // Added file - unstage it
-      await runGitOnFile(repositoryRootPath, ['reset', 'HEAD'], repositoryRelativeFilePath);
-    }
-    
-    res.json({ success: true, message: `Changes discarded for ${repositoryRelativeFilePath}` });
+    const selected = await readSelectedFile(project, file);
+    await discardFileChanges(selected);
+    res.json({ success: true, message: `Changes discarded for ${selected.file}` });
   } catch (error) {
-    console.error('Git discard error:', error);
-    res.status(500).json({ error: error.message });
+    sendSelectedFileError(res, error, 'discard');
   }
 });
 
@@ -1648,41 +1641,11 @@ router.post('/delete-untracked', async (req, res) => {
   }
 
   try {
-    const projectPath = await getActualProjectPath(project);
-    await validateGitRepository(projectPath);
-    const {
-      repositoryRootPath,
-      repositoryRelativeFilePath,
-    } = await resolveRepositoryFilePath(projectPath, file);
-
-    // Check if file is actually untracked
-    const { stdout: statusOutput } = await readFileStatus(repositoryRootPath, repositoryRelativeFilePath);
-    
-    if (!statusOutput.trim()) {
-      return res.status(400).json({ error: 'File is not untracked or does not exist' });
-    }
-
-    const status = statusOutput.substring(0, 2);
-    
-    if (status !== '??') {
-      return res.status(400).json({ error: 'File is not untracked. Use discard for tracked files.' });
-    }
-
-    // Delete the untracked file or directory (lstat: a symlink itself, not its target)
-    const filePath = path.join(repositoryRootPath, repositoryRelativeFilePath);
-    const stats = await fs.lstat(filePath);
-
-    if (stats.isDirectory()) {
-      // Use rm with recursive option for directories
-      await fs.rm(filePath, { recursive: true, force: true });
-      res.json({ success: true, message: `Untracked directory ${repositoryRelativeFilePath} deleted successfully` });
-    } else {
-      await fs.unlink(filePath);
-      res.json({ success: true, message: `Untracked file ${repositoryRelativeFilePath} deleted successfully` });
-    }
+    const selected = await readSelectedFile(project, file);
+    await deleteUntrackedFile(selected);
+    res.json({ success: true, message: `Untracked file ${selected.file} deleted successfully` });
   } catch (error) {
-    console.error('Git delete untracked error:', error);
-    res.status(500).json({ error: error.message });
+    sendSelectedFileError(res, error, 'delete untracked');
   }
 });
 
