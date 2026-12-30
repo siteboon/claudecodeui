@@ -96,6 +96,21 @@ export default function AppearanceSettingsTab({
         </SettingsCard>
       </SettingsSection>
 
+      <SettingsSection title={t('appearanceSettings.sessionTabs.section', { defaultValue: 'Workspace' })}>
+        <SettingsCard>
+          <SettingsRow
+            label={t('appearanceSettings.sessionTabs.label', { defaultValue: 'Session tabs' })}
+            description={t('appearanceSettings.sessionTabs.description', { defaultValue: 'Show open sessions as tabs above the workspace.' })}
+          >
+            <SettingsToggle
+              checked={preferences.sessionTabs}
+              onChange={(value) => setPreference('sessionTabs', value)}
+              ariaLabel={t('appearanceSettings.sessionTabs.label', { defaultValue: 'Session tabs' })}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+
       <SettingsSection title={t('appearanceSettings.chatFont.section', { defaultValue: 'Chat' })}>
         <SettingsCard>
           <ChatFontSettingsRow />
