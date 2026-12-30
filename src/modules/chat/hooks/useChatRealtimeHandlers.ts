@@ -258,6 +258,10 @@ export function useChatRealtimeHandlers({
             onSteerOutcome?.(sid, msg.messageId, 'refused');
             return;
           }
+          if (sid && msg.code === 'STEER_DELIVERY_UNKNOWN' && typeof msg.messageId === 'string') {
+            onSteerOutcome?.(sid, msg.messageId, 'unknown');
+            return;
+          }
           console.error('[Chat] Protocol error:', msg.code, msg.error);
           // The ✕ on a task whose end never reached this client (its process
           // went away, say): settle its card and chip instead of reporting a

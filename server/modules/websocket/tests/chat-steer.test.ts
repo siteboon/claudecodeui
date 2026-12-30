@@ -33,7 +33,7 @@ type SteerCall = { provider: string; sessionId: string; command: string; options
  * `running` decides whether the session has a chat run in progress.
  */
 async function withGateway(
-  { accepts, running }: { accepts: boolean; running: boolean },
+  { accepts, running, provider = 'claude', throws = false }: { accepts: boolean; running: boolean; provider?: 'claude' | 'codex'; throws?: boolean },
   runTest: (context: { socket: ReturnType<typeof createFakeSocket>; steers: SteerCall[] }) => Promise<void>,
 ): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
@@ -47,11 +47,11 @@ async function withGateway(
   const socket = createFakeSocket();
 
   try {
-    sessionsDb.createAppSession(SESSION_ID, 'claude', tempDirectory);
+    sessionsDb.createAppSession(SESSION_ID, provider, tempDirectory);
     if (running) {
       chatRunRegistry.startRun({
         appSessionId: SESSION_ID,
-        provider: 'claude',
+        provider,
         providerSessionId: null,
         connection: null,
         userId: 1,
@@ -66,6 +66,7 @@ async function withGateway(
           hasRuntime: () => true,
           steer: async (provider: string, sessionId: string, command: string, options: AnyRecord) => {
             steers.push({ provider, sessionId, command, options });
+            if (throws) throw new Error('Lost acknowledgement');
             return accepts;
           },
         } as never,
@@ -155,5 +156,15 @@ test('an empty steer is refused before it reaches the runtime', async () => {
 
     assert.equal(steers.length, 0);
     assert.equal(socket.frames.at(-1)?.code, 'MESSAGE_REQUIRED');
+  });
+});
+
+test('a Codex steer with an uncertain acknowledgement is not refused for automatic replay', async () => {
+  await withGateway({ accepts: false, running: true, provider: 'codex', throws: true }, async ({ socket, steers }) => {
+    socket.emit('message', JSON.stringify({ type: 'chat.steer', sessionId: SESSION_ID, messageId: MESSAGE_ID, content: 'change direction' }));
+    await settle();
+    assert.equal(steers[0]?.provider, 'codex');
+    assert.equal(socket.frames[0]?.code, 'STEER_DELIVERY_UNKNOWN');
+    assert.equal(socket.frames[0]?.messageId, MESSAGE_ID);
   });
 });

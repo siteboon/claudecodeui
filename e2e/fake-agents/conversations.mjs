@@ -55,6 +55,11 @@ function conversationsOf(agent) {
       prompt: conversations.followUp.prompt,
       reply: `Goodbye team. The fake ${agent} carried the same conversation on.`,
     },
+    steering: {
+      prompt: 'Explain this project while I send a correction',
+      reply: Array.from({ length: 8 }, (_, index) => `Part ${index + 1} of what the fake ${agent} explains.`).join(' '),
+      delayBetweenWordsMs: 150,
+    },
     longAnswer: {
       prompt: conversations.longAnswer.prompt,
       reply: Array.from({ length: 40 }, (_, index) => `Part ${index + 1} of what the fake ${agent} explains.`).join(' '),

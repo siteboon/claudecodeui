@@ -92,7 +92,7 @@ conversation it resumed, answers each typed line, and saves both to the same
 transcript the chat reads.
 
 **Codex** (`codex.mjs`). CloudCLI runs it through `@openai/codex-sdk`, which
-starts `codex exec --experimental-json` for every turn. The fake lists a model
+starts `codex app-server --listen stdio://` and uses JSON-RPC for turns and steering. The fake lists a model
 for the picker (`codex debug models`) and keeps the session file under
 `~/.codex/sessions`. It reports version 999.0.0, because CloudCLI uses the
 `codex` on the `PATH` only when it is at least as new as the one it bundles.

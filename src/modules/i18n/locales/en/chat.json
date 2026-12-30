@@ -205,6 +205,7 @@
       "label": "Steering",
       "sending": "Sending…",
       "willRead": "{{provider}} reads it at its next tool call",
+      "unknown": "Delivery uncertain — check before resending",
       "attachments_one": "{{count}} file attached",
       "attachments_other": "{{count}} files attached"
     },

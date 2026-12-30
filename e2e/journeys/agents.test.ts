@@ -147,3 +147,21 @@ test('a prompt sent to Antigravity with Bypass Permissions gets a reply, shown o
   await expect(page.getByText(reply)).toBeVisible();
   await expect(composer(page, 'antigravity')).toBeVisible();
 });
+
+test('Codex accepts a steering message during the same running turn and retains it after reload', async ({ page }) => {
+  const { prompt, reply } = codexConversations.steering;
+  const sentences = reply.match(/Part \d+ of [^.]+\./g) ?? [];
+  const correction = 'Change direction without starting a new turn.';
+  await addProject(page, createProjectFolder('codex-steering'), 'codex');
+  await sendPrompt(page, prompt);
+  await expect(page.getByText(sentences[0]!)).toBeVisible();
+  await composer(page, 'codex').fill(correction);
+  await page.getByRole('button', { name: 'Send options' }).click();
+  await page.getByRole('menuitem', { name: /Steer/ }).click();
+  await expect(page.getByText(correction, { exact: true })).toBeVisible();
+  await expect(stopButton(page)).toBeVisible();
+  await expect(stopButton(page)).toBeHidden();
+  await page.reload();
+  await expect(page.getByText(correction, { exact: true })).toHaveCount(1);
+  await expect(page.getByText(prompt, { exact: true })).toHaveCount(1);
+});

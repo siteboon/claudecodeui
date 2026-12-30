@@ -55,10 +55,10 @@ test('side questions use the shared capability gate for every supported runtime'
   }
 });
 
-// Only Claude keeps the steering input protocol open during a running turn.
+// Claude and Codex both keep steering input open during a running turn.
 test('steering is exposed only by a runtime that implements it', () => {
   for (const capabilities of providerCapabilitiesService.listAllProviderCapabilities()) {
-    assert.equal(capabilities.supportsSteering, capabilities.provider === 'claude', capabilities.provider);
+    assert.equal(capabilities.supportsSteering, ['claude', 'codex'].includes(capabilities.provider), capabilities.provider);
   }
 });
 

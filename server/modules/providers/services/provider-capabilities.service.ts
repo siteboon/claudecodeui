@@ -128,7 +128,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsMessageEditing: true,
     supportsSessionForking: true,
     supportsSideQuestions: true,
-    supportsSteering: false,
+    supportsSteering: true,
     supportsContextClearing: false,
   },
   opencode: {
