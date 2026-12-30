@@ -82,6 +82,54 @@ export type ProviderModelActions = {
 /** Identifies the workspace pane the user is looking at; plugin panes are namespaced by plugin id. */
 export type AppTab = 'chat' | 'files' | 'shell' | 'git' | 'tasks' | 'browser' | `plugin:${string}`;
 
+/** What the main area of the workspace shows for the open session: its chat, or its provider's CLI in a shell. Never both. */
+export type WorkspaceMainView = Extract<AppTab, 'chat' | 'shell'>;
+
+/** A view that opens in the side panel beside the session: Files, Source Control, Browser, Tasks or a plugin. */
+export type WorkspaceTool = Exclude<AppTab, WorkspaceMainView>;
+
+/** What the side panel shows of the two kinds of tab it holds: the open tool, or the open file in front. Shared by the layout hook, the layout and the panel. */
+export type WorkspacePanelFront = 'tool' | 'file';
+
+/**
+ * How the workspace is laid out, and the ways to change it: the main view, the tool open in the
+ * side panel, and the panel's size. Owned by `useWorkspaceViews`, read by the workspace header and
+ * layout. The main view, the open tool, the width and the expanded state are saved per browser.
+ * Which files are open is not part of it: the code-editor module's `useOpenFiles` holds those.
+ */
+export type WorkspaceViews = {
+  mainView: WorkspaceMainView;
+  /** The tool open in the side panel; null while none is. */
+  tool: WorkspaceTool | null;
+  /** Which of the panel's tabs is in front while files are open in it beside the tool. */
+  panelFront: WorkspacePanelFront;
+  /**
+   * Whether the user closed the panel while files were open in it. The files stay open, out of
+   * sight, and are tabs again as soon as a tool or a file is opened.
+   */
+  filesStowed: boolean;
+  /** The width the user dragged the panel to, in pixels; null until they do. */
+  panelWidth: number | null;
+  /** Whether the panel takes the whole width of the workspace, over the main view. */
+  panelExpanded: boolean;
+  /** Shows a view where it belongs: Chat and Shell in the main area, brought into sight; any other in the side panel. */
+  showView: (view: AppTab) => void;
+  /** Opens a tool in the side panel, or closes the panel when it is the open one. */
+  toggleTool: (tool: WorkspaceTool) => void;
+  /** Takes the open tool out of the panel, which stays for the files open in it. For a tool whose feature went away. */
+  closeTool: () => void;
+  /** Closes the panel: the tool goes, and the open files are stowed. */
+  closePanel: () => void;
+  /** Brings the main view into sight when the side panel is over it. */
+  revealMain: () => void;
+  /** Brings the tool or the files to the front of the panel. Asking for the files also takes them out of stowage. */
+  setPanelFront: (front: WorkspacePanelFront) => void;
+  setPanelWidth: (width: number) => void;
+  setPanelExpanded: (expanded: boolean) => void;
+  /** Told by the layout whether an open tool hides the main view even when not expanded: a phone, or a window too narrow for both. */
+  setToolCoversMain: (covers: boolean) => void;
+};
+
 /** A message queued to be sent to a session at a future time. */
 export type ScheduledMessage = {
   id: string;
@@ -117,6 +165,44 @@ export type ProjectSession = {
   // (session switching, sidebar focus, etc.) can match against selectedProject.
   __projectId?: string;
   [key: string]: unknown;
+};
+
+/**
+ * One session kept open as a tab in the workspace header. Stored per browser, with enough of the
+ * session's details to draw the tab while the session is outside every loaded project page.
+ */
+export type OpenSessionTab = {
+  /** The session's canonical app id, the same id the `/session/:id` route carries. */
+  id: string;
+  /** The title last seen for the session; the live title wins whenever the session is loaded. */
+  title: string;
+  provider?: LLMProvider;
+  /** DB id of the owning project; undefined for a session whose project was never resolved. */
+  projectId?: string;
+  /** The owning project's display name, shown where the tab belongs to another project. */
+  projectName?: string;
+  /** Client clock time the tab was last the active one; the oldest idle tab is closed first at the limit. */
+  lastActiveAt: number;
+};
+
+/** What a header session tab shows right now: the stored tab joined with the live session and its activity. */
+export type SessionTabView = {
+  id: string;
+  title: string;
+  provider?: LLMProvider;
+  projectId?: string;
+  projectName?: string;
+  isActive: boolean;
+  /** A response is being produced for the session. */
+  isWorking: boolean;
+  /** The session had activity the user has not looked at yet, the sidebar's amber dot. */
+  needsAttention: boolean;
+  /** The session belongs to another project than the selected one, so the tab names its project. */
+  isOtherProject: boolean;
+  /** The unsent new session: shown as a tab but not stored, because it has no id yet. */
+  isDraft: boolean;
+  /** False only for the unsent new session while it is the one tab: closing it would lead nowhere. */
+  canClose: boolean;
 };
 
 /** Pagination metadata returned alongside a project's session page. */
@@ -1043,7 +1129,24 @@ export type CodeEditorFile = {
   diffInfo?: CodeEditorDiffInfo | null;
   // 1-based line to reveal when the file opens (from a `path:line` reference).
   line?: number | null;
+  // Changed to have the editor read the file from disk again, for a file that stayed open
+  // while something else may have written it. Never changed while the editor has unsaved text.
+  reloadToken?: number;
   [key: string]: unknown;
+};
+
+/**
+ * A file open in the code editor, which the workspace shows as a tab of its side panel. Built by
+ * the code-editor module's `useOpenFiles` and drawn by the project-workspace module.
+ */
+export type OpenEditorFile = {
+  /** The same for as long as the file is open: its project, its path, and whether it is the file or a diff of it. */
+  key: string;
+  file: CodeEditorFile;
+  /** The folder of the project the file was opened in, which may no longer be the project in view. */
+  projectPath?: string;
+  /** Opened with a diff to show, from Source Control or an edit in the chat. A tab of its own beside the file's. */
+  isDiff: boolean;
 };
 
 /** One request to reveal a line in the editor. The code editor builds a new object per opened file so the surface can tell a fresh request apart from a re-render, and jump only once per request. */

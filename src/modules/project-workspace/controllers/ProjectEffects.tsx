@@ -12,7 +12,7 @@ export default function ProjectEffects({
   const {
     openSettings,
     refreshProjectsSilently,
-    setActiveTab,
+    showView,
     setSidebarOpen,
   } = useProjectEffectsState();
 
@@ -36,7 +36,7 @@ export default function ProjectEffects({
         writeSelectedProvider(message.provider as LLMProvider);
       }
 
-      setActiveTab('chat');
+      showView('chat');
       setSidebarOpen(false);
       void refreshProjectsSilently();
 
@@ -53,7 +53,7 @@ export default function ProjectEffects({
     return () => {
       navigator.serviceWorker.removeEventListener('message', handleServiceWorkerMessage);
     };
-  }, [navigate, refreshProjectsSilently, setActiveTab, setSidebarOpen]);
+  }, [navigate, refreshProjectsSilently, setSidebarOpen, showView]);
 
   return null;
 }

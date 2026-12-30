@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict';
 
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { test, vi } from 'vitest';
 
-import type { CodeEditorFile, Project } from '@/shared/types';
+import type { CodeEditorFile } from '@/shared/types';
 
 /**
  * Regression guard for #870: the editor closed on Escape, the header X, or a
  * click on another file and silently threw away whatever had been typed. A
  * dirty buffer now asks first; a clean one — including right after a save —
  * still closes without a word.
+ *
+ * Opening another file is no longer a way to lose text: each open file has an
+ * editor of its own. What asks before text is lost outside the editor (closing
+ * a file from its tab, loading a diff again) is in openFiles.test.ts.
  */
 
 const readFile = vi.fn(async () => ({ ok: true, json: async () => ({ content: 'hello' }) }));
@@ -41,7 +45,6 @@ vi.mock('@uiw/react-codemirror', () => {
 });
 
 const { default: CodeEditor } = await import('@/modules/code-editor/CodeEditor');
-const { useEditorSidebar } = await import('@/modules/code-editor/hooks/useEditorSidebar');
 
 const file: CodeEditorFile = { name: 'a.txt', path: '/repo/a.txt', projectId: 'p1' };
 const otherFile: CodeEditorFile = { name: 'b.txt', path: '/repo/b.txt', projectId: 'p1' };
@@ -371,82 +374,28 @@ test('dirtiness is reported upward and reset when the editor unmounts', async ()
   assert.equal(onUnsavedChangesChange.mock.calls.at(-1)?.[0], false);
 });
 
-const project: Project = { projectId: 'p1', displayName: 'repo', fullPath: '/repo', path: '/repo' };
+test('an editor kept out of sight leaves Escape and the save key to what is on screen', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  saveFile.mockClear();
+  const onClose = vi.fn();
+  const { rerender } = render(<CodeEditor file={file} onClose={onClose} shortcutsEnabled={false} />);
+  const editor = await screen.findByTestId<HTMLTextAreaElement>('editor');
+  await waitFor(() => assert.equal(editor.value, 'hello'));
+  typeInto(editor, 'hello edited');
 
-test('switching to another file while dirty asks first and keeps the current one when declined', () => {
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  const { result } = renderHook(() => useEditorSidebar({ selectedProject: project, isMobile: false }));
+  // Pressed somewhere else on the page, such as in the file tree in front of this editor.
+  pressEscape();
+  fireEvent.keyDown(document, { key: 's', ctrlKey: true });
 
-  act(() => result.current.handleFileOpen('/repo/a.txt'));
-  act(() => result.current.handleUnsavedChangesChange(true));
-  let opened: boolean | null = null;
-  act(() => { opened = result.current.handleFileOpen('/repo/b.txt'); });
+  assert.equal(confirm.mock.calls.length, 0, 'nothing asks to discard a file that is not on screen');
+  assert.equal(onClose.mock.calls.length, 0);
+  assert.equal(saveFile.mock.calls.length, 0);
 
-  assert.equal(confirm.mock.calls.length, 1);
-  // Reported so the command palette does not switch tabs for a declined open.
-  assert.equal(opened, false);
-  assert.equal(result.current.editingFile?.path, '/repo/a.txt');
-
-  confirm.mockReturnValue(true);
-  act(() => { opened = result.current.handleFileOpen('/repo/b.txt'); });
-
-  assert.equal(confirm.mock.calls.length, 2);
-  assert.equal(opened, true);
-  assert.equal(result.current.editingFile?.path, '/repo/b.txt');
-});
-
-test('re-opening the open file, or opening while clean, never asks', () => {
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  const { result } = renderHook(() => useEditorSidebar({ selectedProject: project, isMobile: false }));
-
-  // Nothing open yet: the first open can have nothing to lose.
-  act(() => result.current.handleUnsavedChangesChange(true));
-  act(() => result.current.handleFileOpen('/repo/a.txt'));
-  assert.equal(confirm.mock.calls.length, 0);
-
-  // Same path again reuses the buffer, so there is nothing to confirm.
-  act(() => result.current.handleFileOpen('/repo/a.txt'));
-  assert.equal(confirm.mock.calls.length, 0);
-  assert.equal(result.current.editingFile?.path, '/repo/a.txt');
-
-  // Clean buffer: another file opens straight away.
-  act(() => result.current.handleUnsavedChangesChange(false));
-  act(() => result.current.handleFileOpen('/repo/b.txt'));
-  assert.equal(confirm.mock.calls.length, 0);
-  assert.equal(result.current.editingFile?.path, '/repo/b.txt');
-});
-
-test('re-opening the open path with a diff payload reloads the buffer, so it asks first', () => {
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  const { result } = renderHook(() => useEditorSidebar({ selectedProject: project, isMobile: false }));
-
-  act(() => result.current.handleFileOpen('/repo/a.txt'));
-  act(() => result.current.handleUnsavedChangesChange(true));
-  act(() => result.current.handleFileOpen('/repo/a.txt', { old_string: 'a', new_string: 'b' }));
+  // Back in front, the same keys are its own again.
+  rerender(<CodeEditor file={file} onClose={onClose} shortcutsEnabled />);
+  pressEscape();
 
   assert.equal(confirm.mock.calls.length, 1);
-  assert.equal(result.current.editingFile?.diffInfo, null);
+  assert.equal(onClose.mock.calls.length, 1);
 });
 
-test('the same path in another project is a different file, so it asks first', () => {
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  // Nested projects list the same absolute paths, and the editor re-reads the
-  // file whenever its project changes.
-  const nestedProject: Project = { projectId: 'p2', displayName: 'sub', fullPath: '/repo/sub', path: '/repo/sub' };
-  const { result, rerender } = renderHook(
-    ({ selectedProject }) => useEditorSidebar({ selectedProject, isMobile: false }),
-    { initialProps: { selectedProject: project } },
-  );
-
-  act(() => result.current.handleFileOpen('/repo/sub/a.txt'));
-  act(() => result.current.handleUnsavedChangesChange(true));
-  rerender({ selectedProject: nestedProject });
-  act(() => result.current.handleFileOpen('/repo/sub/a.txt'));
-
-  assert.equal(confirm.mock.calls.length, 1);
-  assert.equal(result.current.editingFile?.projectId, 'p1');
-
-  confirm.mockReturnValue(true);
-  act(() => result.current.handleFileOpen('/repo/sub/a.txt'));
-  assert.equal(result.current.editingFile?.projectId, 'p2');
-});

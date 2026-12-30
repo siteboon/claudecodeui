@@ -46,6 +46,8 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
   const fileName = file.name;
   const fileDiffNewString = file.diffInfo?.new_string;
   const fileDiffOldString = file.diffInfo?.old_string;
+  // A new token asks for the same file to be read again: see CodeEditorFile.
+  const fileReloadToken = file.reloadToken;
   // Counts the loads this editor has performed. A read or save still in flight
   // when another file is opened belongs to the previous file and must not land
   // on the new one's buffer, baseline or save state.
@@ -123,7 +125,7 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
     };
 
     loadFileContent();
-  }, [file.diffInfo, file.name, fileDiffNewString, fileDiffOldString, fileName, filePath, fileProjectId]);
+  }, [file.diffInfo, file.name, fileDiffNewString, fileDiffOldString, fileName, filePath, fileProjectId, fileReloadToken]);
 
   const handleSave = useCallback(async () => {
     // Preview-only and binary files have no editable text buffer; never write

@@ -3,16 +3,20 @@ import assert from 'node:assert/strict';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { test, vi } from 'vitest';
 
-import type { CodeEditorFile } from '@/shared/types';
+import type { OpenEditorFile } from '@/shared/types';
 
 /**
- * Regression guard for #870: `EditorSidebar` used to return a different root
+ * Regression guard for #870: the editor's host used to return a different root
  * element for the floating layout (mobile or popped out) than for the docked
  * one, so every switch unmounted `CodeEditor`, re-read the file from disk and
  * threw the unsaved buffer away without asking — reachable from the editor's
- * own pop-out button, from a container too narrow to split, and from the mobile
+ * own pop-out button, from a window too narrow to dock it, and from the mobile
  * breakpoint. There is one editor element in one tree position now; only the
- * wrappers around it change.
+ * class of the box around it changes.
+ *
+ * `EditorPane` is told by its host whether it floats. When the host decides
+ * that (no room beside the session, a file popped out) is covered where the
+ * decision is made, in the workspace's layout tests.
  */
 
 const readFile = vi.fn(async () => ({ ok: true, json: async () => ({ content: 'hello' }) }));
@@ -61,50 +65,45 @@ vi.mock('@/modules/code-editor/utils/editorToolbarPanel', () => ({
   },
 }));
 
-const { default: EditorSidebar } = await import('@/modules/code-editor/EditorSidebar');
+const { default: EditorPane } = await import('@/modules/code-editor/EditorPane');
 
-const file: CodeEditorFile = { name: 'a.txt', path: '/repo/a.txt', projectId: 'p1' };
-
-// The width the sidebar's ResizeObserver/resize handler reads off the parent.
-let containerWidth = 1400;
-
-Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
-  configurable: true,
-  get: () => containerWidth,
-});
-
-globalThis.ResizeObserver = class {
-  observe() {}
-
-  unobserve() {}
-
-  disconnect() {}
-} as unknown as typeof ResizeObserver;
+const openFile: OpenEditorFile = {
+  key: 'p1\n/repo/a.txt',
+  file: { name: 'a.txt', path: '/repo/a.txt', projectId: 'p1' },
+  projectPath: '/repo',
+  isDiff: false,
+};
 
 const onUnsavedChangesChange = vi.fn();
+const onClose = vi.fn();
+const onPopOut = vi.fn();
+const onToggleExpand = vi.fn();
 
-const sidebar = (isMobile: boolean) => (
-  <div>
-    <EditorSidebar
-      editingFile={file}
-      isMobile={isMobile}
-      editorExpanded={false}
-      editorWidth={600}
-      hasManualWidth={false}
-      resizeHandleRef={{ current: null }}
-      onResizeStart={() => undefined}
-      onCloseEditor={() => undefined}
-      onToggleEditorExpand={() => undefined}
+type PaneState = { isFloating: boolean; isInView?: boolean; isExpanded?: boolean };
+
+const pane = ({ isFloating, isInView = true, isExpanded = false }: PaneState) => (
+  <div data-testid="host">
+    <EditorPane
+      openFile={openFile}
+      isFloating={isFloating}
+      isInView={isInView}
+      isExpanded={isExpanded}
+      onClose={onClose}
+      onPopOut={onPopOut}
+      onToggleExpand={onToggleExpand}
       onUnsavedChangesChange={onUnsavedChangesChange}
-      projectPath="/repo"
     />
   </div>
 );
 
-const renderSidebar = async (isMobile = false) => {
-  containerWidth = 1400;
+const renderPane = async (state: PaneState = { isFloating: false }) => {
   toolbarPanels.length = 0;
-  const view = render(sidebar(isMobile));
+  readFile.mockClear();
+  onUnsavedChangesChange.mockClear();
+  onClose.mockClear();
+  onPopOut.mockClear();
+  onToggleExpand.mockClear();
+  const view = render(pane(state));
   const editor = await screen.findByTestId<HTMLTextAreaElement>('editor');
   await waitFor(() => assert.equal(editor.value, 'hello'));
   return { ...view, editor };
@@ -114,37 +113,60 @@ const typeInto = (editor: HTMLTextAreaElement, value: string) => {
   fireEvent.change(editor, { target: { value } });
 };
 
-/** The docked layout is the only one with a drag handle beside the editor. */
-const isDocked = () => screen.queryByTitle('Drag to resize') !== null;
-
 /** The floating layout is the modal one: a full-viewport overlay. */
 const isFloating = (container: HTMLElement) => container.querySelector('.fixed.inset-0') !== null;
 
+/** The box the pane puts around the editor: a sized box when docked, no box of its own when floating. */
+const paneBox = () => screen.getByTestId('host').firstElementChild as HTMLElement;
+
 // Everything a layout switch must not destroy, in one assertion.
-const assertBufferSurvived = () => {
-  assert.equal(screen.getByTestId<HTMLTextAreaElement>('editor').value, 'hello edited');
+const assertBufferSurvived = (editor: HTMLTextAreaElement) => {
+  // The same element, not one that looks like it: the editor was never taken out of the page.
+  assert.equal(screen.getByTestId('editor'), editor);
+  assert.equal(editor.value, 'hello edited');
   assert.ok(screen.getByLabelText('Unsaved changes'), 'the dirty dot is still shown');
   assert.equal(readFile.mock.calls.length, 1, 'the file was not re-read from disk');
-  assert.equal(onUnsavedChangesChange.mock.calls.at(-1)?.[0], true);
+  assert.deepEqual(onUnsavedChangesChange.mock.calls.at(-1), [openFile.key, true]);
 };
 
-test('the pop-out button keeps the unsaved buffer and the dirty dot', async () => {
+test('a docked editor takes the size of the panel and offers to pop out and to expand', async () => {
+  const { container } = await renderPane();
+
+  assert.equal(isFloating(container), false);
+  assert.ok(paneBox().classList.contains('h-full'));
+  assert.equal(paneBox().classList.contains('contents'), false);
+  // The panel has the handle and the width: the editor brings neither.
+  assert.equal(screen.queryByTitle('Drag to resize'), null);
+  assert.equal(container.querySelector<HTMLElement>('[style*="width"]'), null);
+  assert.equal(toolbarPanels.at(-1)?.isSidebar, true);
+  assert.equal(toolbarPanels.at(-1)?.isExpanded, false);
+
+  const popOut = toolbarPanels.at(-1)?.onPopOut;
+  const toggleExpand = toolbarPanels.at(-1)?.onToggleExpand;
+  assert.ok(popOut, 'the docked toolbar offers a pop-out button');
+  assert.ok(toggleExpand, 'the docked toolbar offers an expand button');
+
+  // Exactly what clicking `.cm-popout-btn` and the expand button do.
+  act(() => popOut());
+  act(() => toggleExpand());
+
+  // The host is told which file, as it has an editor for each open one.
+  assert.deepEqual(onPopOut.mock.calls, [[openFile.key]]);
+  assert.equal(onToggleExpand.mock.calls.length, 1);
+});
+
+test('floating out and docking again keeps the unsaved buffer and the dirty dot', async () => {
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  const { container, editor } = await renderSidebar();
-  assert.ok(isDocked());
+  const { container, editor, rerender } = await renderPane();
 
   typeInto(editor, 'hello edited');
 
-  // Exactly what clicking `.cm-popout-btn` does.
-  const popOut = toolbarPanels.at(-1)?.onPopOut;
-  assert.ok(popOut, 'the docked toolbar offers a pop-out button');
-  act(() => popOut());
+  // The host floats the editor: popped out, or the window narrowed past the room for a panel.
+  rerender(pane({ isFloating: true }));
 
   await waitFor(() => assert.ok(isFloating(container)));
-  assert.equal(isDocked(), false);
-  assertBufferSurvived();
-  // The buffer was kept, so nothing had to be confirmed away.
-  assert.equal(confirm.mock.calls.length, 0);
+  assert.ok(paneBox().classList.contains('contents'), 'the box gives up its layout to the overlay');
+  assertBufferSurvived(editor);
   // The modal drops the sidebar chrome, as it always did: no pop-out or expand
   // button inside it, and a fullscreen toggle instead.
   assert.equal(toolbarPanels.at(-1)?.isSidebar, false);
@@ -152,56 +174,113 @@ test('the pop-out button keeps the unsaved buffer and the dirty dot', async () =
   assert.equal(toolbarPanels.at(-1)?.onToggleExpand, null);
   assert.ok(screen.getByTitle('actions.fullscreen'));
   assert.ok(screen.getByTitle('actions.close'));
-});
 
-test('a container too narrow to split pops the editor out without losing edits', async () => {
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  const { container, editor } = await renderSidebar();
+  // ...and docked again.
+  rerender(pane({ isFloating: false }));
 
-  typeInto(editor, 'hello edited');
-
-  // Below MIN_LEFT_CONTENT_WIDTH + MIN_EDITOR_WIDTH the sidebar pops out by itself.
-  containerWidth = 300;
-  act(() => { window.dispatchEvent(new Event('resize')); });
-
-  await waitFor(() => assert.ok(isFloating(container)));
-  assertBufferSurvived();
-  assert.equal(confirm.mock.calls.length, 0);
-
-  // Widening again leaves the editor floating (it always has), and the text is
-  // still there either way.
-  containerWidth = 1400;
-  act(() => { window.dispatchEvent(new Event('resize')); });
-  assertBufferSurvived();
-});
-
-test('crossing the mobile breakpoint in both directions keeps the unsaved buffer', async () => {
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  const { container, editor, rerender } = await renderSidebar();
-
-  typeInto(editor, 'hello edited');
-
-  // Window narrowed past 768px: the workspace reports mobile.
-  rerender(sidebar(true));
-  await waitFor(() => assert.ok(isFloating(container)));
-  assert.equal(isDocked(), false);
-  assertBufferSurvived();
-
-  // ...and widened back to desktop, which docks the editor again.
-  rerender(sidebar(false));
-  await waitFor(() => assert.ok(isDocked()));
-  assert.equal(isFloating(container), false);
-  assertBufferSurvived();
+  await waitFor(() => assert.equal(isFloating(container), false));
+  assertBufferSurvived(editor);
   assert.equal(toolbarPanels.at(-1)?.isSidebar, true);
   assert.ok(toolbarPanels.at(-1)?.onPopOut);
 
+  // The buffer was kept, so nothing had to be confirmed away.
   assert.equal(confirm.mock.calls.length, 0);
 });
 
-test('an editor opened on mobile is floating from the start', async () => {
-  const { container } = await renderSidebar(true);
+test('an editor that floats from the start is the modal one', async () => {
+  const { container } = await renderPane({ isFloating: true });
 
   assert.ok(isFloating(container));
-  assert.equal(isDocked(), false);
   assert.equal(toolbarPanels.at(-1)?.isSidebar, false);
+  assert.equal(toolbarPanels.at(-1)?.onPopOut, null);
+});
+
+test('going behind another tab and coming back keeps the unsaved buffer', async () => {
+  const { editor, rerender } = await renderPane();
+  typeInto(editor, 'hello edited');
+
+  rerender(pane({ isFloating: false, isInView: false }));
+  rerender(pane({ isFloating: false, isInView: true }));
+
+  assertBufferSurvived(editor);
+});
+
+test('a docked editor behind another tab leaves Escape and the save key alone', async () => {
+  const { editor, rerender } = await renderPane({ isFloating: false, isInView: false });
+  typeInto(editor, 'hello edited');
+  saveFile.mockClear();
+
+  fireEvent.keyDown(document, { key: 's', ctrlKey: true });
+  fireEvent.keyDown(document, { key: 'Escape' });
+
+  assert.equal(saveFile.mock.calls.length, 0, 'a file nobody is looking at was saved');
+  assert.equal(onClose.mock.calls.length, 0);
+
+  // In front again, the keys are its own.
+  rerender(pane({ isFloating: false, isInView: true }));
+  fireEvent.keyDown(document, { key: 's', ctrlKey: true });
+
+  await waitFor(() => assert.equal(saveFile.mock.calls.length, 1));
+});
+
+test('a floating editor takes the keys whatever the host says is in view behind it', async () => {
+  await renderPane({ isFloating: true, isInView: false });
+  saveFile.mockClear();
+
+  fireEvent.keyDown(document, { key: 's', ctrlKey: true });
+
+  await waitFor(() => assert.equal(saveFile.mock.calls.length, 1));
+});
+
+test('a file handed over again to be read again is read again, in the same editor', async () => {
+  const { editor, rerender } = await renderPane();
+  readFile.mockResolvedValueOnce({ ok: true, json: async () => ({ content: 'changed on disk' }) });
+
+  rerender(
+    <div data-testid="host">
+      <EditorPane
+        openFile={{ ...openFile, file: { ...openFile.file, reloadToken: 1 } }}
+        isFloating={false}
+        isInView
+        isExpanded={false}
+        onClose={onClose}
+        onPopOut={onPopOut}
+        onToggleExpand={onToggleExpand}
+        onUnsavedChangesChange={onUnsavedChangesChange}
+      />
+    </div>,
+  );
+
+  await waitFor(() => assert.equal(screen.getByTestId<HTMLTextAreaElement>('editor').value, 'changed on disk'));
+  assert.equal(readFile.mock.calls.length, 2);
+  // Read again is not the same as unsaved.
+  assert.equal(screen.queryByLabelText('Unsaved changes'), null);
+  assert.ok(editor);
+});
+
+test('an expanded panel shows on the docked editor only', async () => {
+  const { rerender } = await renderPane({ isFloating: false, isExpanded: true });
+  assert.equal(toolbarPanels.at(-1)?.isExpanded, true);
+
+  // Floating, the editor is not in the panel, so the panel's width says nothing about it.
+  rerender(pane({ isFloating: true, isExpanded: true }));
+
+  await waitFor(() => assert.equal(toolbarPanels.at(-1)?.isSidebar, false));
+  assert.equal(toolbarPanels.at(-1)?.isExpanded, false);
+});
+
+test('closing the editor tells the host which file, once its unsaved text is given up', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  const { editor } = await renderPane({ isFloating: true });
+  typeInto(editor, 'hello edited');
+
+  fireEvent.click(screen.getByTitle('actions.close'));
+
+  assert.equal(confirm.mock.calls.length, 1);
+  assert.equal(onClose.mock.calls.length, 0);
+
+  confirm.mockReturnValue(true);
+  fireEvent.click(screen.getByTitle('actions.close'));
+
+  assert.deepEqual(onClose.mock.calls, [[openFile.key]]);
 });

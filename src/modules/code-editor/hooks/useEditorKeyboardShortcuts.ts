@@ -6,14 +6,25 @@ type UseEditorKeyboardShortcutsParams = {
   onSave: () => void;
   onClose: () => void;
   dependency: string;
+  /**
+   * False while the editor is mounted out of sight, behind another tab of its
+   * panel. The keys are listened for on the whole page, so a hidden editor
+   * would otherwise close or save on a key pressed somewhere else.
+   */
+  enabled?: boolean;
 };
 
 export const useEditorKeyboardShortcuts = ({
   onSave,
   onClose,
   dependency,
+  enabled = true,
 }: UseEditorKeyboardShortcutsParams) => {
   useEffect(() => {
+    if (!enabled) {
+      return undefined;
+    }
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         // Leave Escapes another handler consumed or a layer above the editor
@@ -41,5 +52,5 @@ export const useEditorKeyboardShortcuts = ({
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [dependency, onClose, onSave]);
+  }, [dependency, enabled, onClose, onSave]);
 };

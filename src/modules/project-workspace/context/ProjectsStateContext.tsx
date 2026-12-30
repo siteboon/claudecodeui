@@ -16,8 +16,7 @@ type ProjectMainState = Pick<
   ProjectsState,
   | 'selectedProject'
   | 'selectedSession'
-  | 'activeTab'
-  | 'setActiveTab'
+  | 'workspaceViews'
   | 'setSidebarOpen'
   | 'isLoadingProjects'
   | 'openSettings'
@@ -35,13 +34,31 @@ type ProjectMainState = Pick<
 
 type ProjectCommandState = Pick<
   ProjectsState,
-  'selectedProject' | 'handleNewSession' | 'openSettings' | 'setActiveTab'
+  'selectedProject' | 'handleNewSession' | 'openSettings' | 'showView'
 >;
 
 type ProjectEffectsState = Pick<
   ProjectsState,
-  'openSettings' | 'refreshProjectsSilently' | 'setActiveTab' | 'setSidebarOpen'
+  'openSettings' | 'refreshProjectsSilently' | 'showView' | 'setSidebarOpen'
 >;
+
+/**
+ * What the header's session tabs need. Kept apart from ProjectMainState so that a change to the
+ * project list or to the unread sessions re-renders the tab strip and not the whole workspace.
+ */
+type ProjectSessionTabsState = Pick<
+  ProjectsState,
+  | 'projects'
+  | 'selectedProject'
+  | 'selectedSession'
+  | 'handleSessionSelect'
+  | 'handleSessionOpenById'
+  | 'handleNewSession'
+  | 'renameSession'
+> & {
+  /** Sessions with activity the user has not looked at, the sidebar's amber dot. */
+  attentionSessionIds: ReadonlySet<string>;
+};
 
 type ProjectActiveSessionState = {
   activeSessionId: string | null;
@@ -61,6 +78,7 @@ const ProjectMainContext = createContext<ProjectMainState | null>(null);
 const ProjectCommandContext = createContext<ProjectCommandState | null>(null);
 const ProjectEffectsContext = createContext<ProjectEffectsState | null>(null);
 const ProjectActiveSessionContext = createContext<ProjectActiveSessionState | null>(null);
+const ProjectSessionTabsContext = createContext<ProjectSessionTabsState | null>(null);
 
 /** Rendered by ProjectWorkspaceRoute to own the workspace's project and session state and expose it through this module's context hooks. */
 export function ProjectsStateProvider({
@@ -92,8 +110,7 @@ export function ProjectsStateProvider({
     () => ({
       selectedProject: state.selectedProject,
       selectedSession: state.selectedSession,
-      activeTab: state.activeTab,
-      setActiveTab: state.setActiveTab,
+      workspaceViews: state.workspaceViews,
       setSidebarOpen: state.setSidebarOpen,
       isLoadingProjects: state.isLoadingProjects,
       openSettings: state.openSettings,
@@ -108,7 +125,6 @@ export function ProjectsStateProvider({
     }),
     [
       sessionId,
-      state.activeTab,
       state.externalMessageUpdate,
       state.handleNewSession,
       state.handleProjectSelect,
@@ -120,8 +136,8 @@ export function ProjectsStateProvider({
       state.renameSession,
       state.selectedProject,
       state.selectedSession,
-      state.setActiveTab,
       state.setSidebarOpen,
+      state.workspaceViews,
     ],
   );
 
@@ -130,23 +146,46 @@ export function ProjectsStateProvider({
       selectedProject: state.selectedProject,
       handleNewSession: state.handleNewSession,
       openSettings: state.openSettings,
-      setActiveTab: state.setActiveTab,
+      showView: state.showView,
     }),
-    [state.handleNewSession, state.openSettings, state.selectedProject, state.setActiveTab],
+    [state.handleNewSession, state.openSettings, state.selectedProject, state.showView],
   );
 
   const effectsState = useMemo<ProjectEffectsState>(
     () => ({
       openSettings: state.openSettings,
       refreshProjectsSilently: state.refreshProjectsSilently,
-      setActiveTab: state.setActiveTab,
+      showView: state.showView,
       setSidebarOpen: state.setSidebarOpen,
     }),
     [
       state.openSettings,
       state.refreshProjectsSilently,
-      state.setActiveTab,
       state.setSidebarOpen,
+      state.showView,
+    ],
+  );
+
+  const sessionTabsState = useMemo<ProjectSessionTabsState>(
+    () => ({
+      projects: state.projects,
+      selectedProject: state.selectedProject,
+      selectedSession: state.selectedSession,
+      handleSessionSelect: state.handleSessionSelect,
+      handleSessionOpenById: state.handleSessionOpenById,
+      handleNewSession: state.handleNewSession,
+      renameSession: state.renameSession,
+      attentionSessionIds: state.sidebarSharedProps.attentionSessionIds,
+    }),
+    [
+      state.handleNewSession,
+      state.handleSessionOpenById,
+      state.handleSessionSelect,
+      state.projects,
+      state.renameSession,
+      state.selectedProject,
+      state.selectedSession,
+      state.sidebarSharedProps.attentionSessionIds,
     ],
   );
 
@@ -161,7 +200,9 @@ export function ProjectsStateProvider({
         <ProjectMainContext.Provider value={mainState}>
           <ProjectSidebarContext.Provider value={sidebarState}>
             <ProjectActiveSessionContext.Provider value={activeSessionState}>
-              {children}
+              <ProjectSessionTabsContext.Provider value={sessionTabsState}>
+                {children}
+              </ProjectSessionTabsContext.Provider>
             </ProjectActiveSessionContext.Provider>
           </ProjectSidebarContext.Provider>
         </ProjectMainContext.Provider>
@@ -198,6 +239,10 @@ export function useProjectActiveSessionState(): ProjectActiveSessionState {
     useContext(ProjectActiveSessionContext),
     'useProjectActiveSessionState',
   );
+}
+
+export function useProjectSessionTabsState(): ProjectSessionTabsState {
+  return useRequiredProjectContext(useContext(ProjectSessionTabsContext), 'useProjectSessionTabsState');
 }
 
 /**

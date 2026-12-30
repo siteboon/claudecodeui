@@ -29,10 +29,17 @@ type FileTreeProps = {
   // Directory to reveal (from an in-chat `path/` reference): its ancestors are
   // expanded so the folder is visible without hunting through the tree.
   revealDirectory?: DirectoryRevealRequest | null;
+  // False while the host keeps the tree mounted out of sight, so that its
+  // folders stay open. Coming back into view reads the files again.
+  isVisible?: boolean;
+  // A number the host raises when the project's files may have changed without
+  // the tree's doing, such as an agent finishing a run. The tree in view reads
+  // the files again; a hidden one waits until it is shown.
+  refreshSignal?: number;
 };
 
-/** Exported through the file-tree barrel; the project-workspace module renders it as the Files sidebar tab. */
-export default function FileTree({ selectedProject, onFileOpen, revealDirectory }: FileTreeProps) {
+/** Exported through the file-tree barrel; the project-workspace module renders it as the Files tool of its side panel. */
+export default function FileTree({ selectedProject, onFileOpen, revealDirectory, isVisible = true, refreshSignal = 0 }: FileTreeProps) {
   const { t } = useTranslation();
   const [selectedImage, setSelectedImage] = useState<FileTreeImageSelection | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -53,6 +60,22 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
   }, [toast]);
 
   const { files, loading, error, refreshFiles } = useFileTreeData(selectedProject);
+  // A tree that stayed mounted while hidden still lists the files it had when
+  // it was hidden, and an agent may have written some since. Coming back into
+  // view reads them again, and so does the host's signal while the tree is in
+  // view. Not when the project changed meanwhile: that already reads them.
+  const lastViewRef = useRef({ isVisible, projectId: selectedProject?.projectId, refreshSignal });
+  useEffect(() => {
+    const lastView = lastViewRef.current;
+    lastViewRef.current = { isVisible, projectId: selectedProject?.projectId, refreshSignal };
+    if (!isVisible || lastView.projectId !== selectedProject?.projectId) {
+      return;
+    }
+    if (!lastView.isVisible || lastView.refreshSignal !== refreshSignal) {
+      refreshFiles();
+    }
+  }, [isVisible, selectedProject?.projectId, refreshSignal, refreshFiles]);
+
   const { viewMode, changeViewMode } = useFileTreeViewMode();
   const { expandedDirs, toggleDirectory, expandDirectories, collapseAll } = useExpandedDirectories();
   const { searchQuery, setSearchQuery, filteredFiles } = useFileTreeSearch({

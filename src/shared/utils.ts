@@ -303,6 +303,15 @@ export const getQuickSettingsTabPanelId = (tab: QuickSettingsTab): string => `qu
 
 //----------------- PLUGIN LOCALIZATION ------------
 
+/**
+ * The name of the plugin a workspace view id stands for (`plugin:<name>`), or
+ * null for a built-in view. Used by the project-workspace layout, its tool
+ * views and its layout hook, which all have to tell a plugin from a built-in.
+ */
+export const getPluginNameOfView = (view: string): string | null => (
+  view.startsWith('plugin:') ? view.slice('plugin:'.length) : null
+);
+
 /** Resolves the settings card text and workspace tab label from the same plugin translation. */
 export function getLocalizedPluginText(
   plugin: Pick<Plugin, 'name' | 'displayName' | 'description'>,

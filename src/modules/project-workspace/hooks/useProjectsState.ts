@@ -4,12 +4,13 @@ import type { NavigateFunction } from 'react-router-dom';
 import { api } from '@/shared/api';
 import { setProjectsForSpokenNames } from '@/shared/spokenSessionNames';
 import type { ServerEvent,
-  AppTab,
   LLMProvider,
   LoadingProgress,
   Project,
   ProjectSession,IsSessionProcessing } from '@/shared/types';
 import { mergeProjectSelectionMetadata } from '@/modules/project-workspace/utils/projectSelectionMetadata';
+import { useWorkspaceViews } from '@/modules/project-workspace/hooks/useWorkspaceViews';
+import { closeSessionTab, closeSessionTabsOfProject } from '@/shared/hooks/useOpenSessionTabs';
 import { readSelectedProvider } from '@/shared/selectedProvider';
 
 type UseProjectsStateArgs = {
@@ -378,24 +379,6 @@ const renameSessionInProject = (project: Project, sessionIdToRename: string, sum
   return changed ? { ...project, sessions: nextSessions } : project;
 };
 
-const VALID_TABS: Set<string> = new Set(['chat', 'files', 'shell', 'git', 'tasks', 'browser']);
-
-const isValidTab = (tab: string): tab is AppTab => {
-  return VALID_TABS.has(tab) || tab.startsWith('plugin:');
-};
-
-const readPersistedTab = (): AppTab => {
-  try {
-    const stored = localStorage.getItem('activeTab');
-    if (stored && isValidTab(stored)) {
-      return stored as AppTab;
-    }
-  } catch {
-    // localStorage unavailable
-  }
-  return 'chat';
-};
-
 export function useProjectsState({
   sessionId,
   navigate,
@@ -407,15 +390,8 @@ export function useProjectsState({
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [selectedSession, setSelectedSession] = useState<ProjectSession | null>(null);
   const [attentionSessionIds, setAttentionSessionIds] = useState<Set<string>>(new Set());
-  const [activeTab, setActiveTab] = useState<AppTab>(readPersistedTab);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('activeTab', activeTab);
-    } catch {
-      // Silently ignore storage errors
-    }
-  }, [activeTab]);
+  const workspaceViews = useWorkspaceViews();
+  const { tool: openTool, showView, revealMain } = workspaceViews;
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isLoadingProjects, setIsLoadingProjects] = useState(true);
@@ -428,7 +404,7 @@ export function useProjectsState({
    * New Session actions.
    *
    * It exists because `handleNewSession` can be invoked while the app is already in
-   * the same visible state (`selectedSession === null`, `activeTab === 'chat'`,
+   * the same visible state (`selectedSession === null`, the chat in view,
    * route already `/`). In that case, React/router updates are idempotent and no
    * downstream reset logic runs.
    *
@@ -1065,8 +1041,10 @@ export function useProjectsState({
       clearSessionAttention(session.id);
       setSelectedSession(session);
 
-      if (activeTab === 'tasks' || activeTab === 'browser') {
-        setActiveTab('chat');
+      // Tasks and the Browser are not about one session, so picking a session from them
+      // means leaving them: the session comes into sight where the panel is over it.
+      if (openTool === 'tasks' || openTool === 'browser') {
+        revealMain();
       }
 
       if (isMobile) {
@@ -1084,14 +1062,36 @@ export function useProjectsState({
 
       navigate(`/session/${session.id}`);
     },
-    [activeTab, clearSessionAttention, isMobile, navigate, selectedProject?.projectId],
+    [clearSessionAttention, isMobile, navigate, openTool, revealMain, selectedProject?.projectId],
+  );
+
+  /**
+   * Opens a session of which only the id is known here, such as a header tab whose session is
+   * not on a loaded page of its project. Nothing is selected by hand: the route change makes
+   * the route sync above look the session up and select it together with the project it
+   * belongs to. Selecting a made-up session object instead would keep the project that
+   * happens to be in view, and the chat, Files and Shell would work on the wrong folder.
+   */
+  const handleSessionOpenById = useCallback(
+    (sessionIdToOpen: string) => {
+      clearSessionAttention(sessionIdToOpen);
+
+      // Tasks and the Browser are not about one session, so picking a session from them
+      // means leaving them: the session comes into sight where the panel is over it.
+      if (openTool === 'tasks' || openTool === 'browser') {
+        revealMain();
+      }
+
+      navigate(`/session/${sessionIdToOpen}`);
+    },
+    [clearSessionAttention, navigate, openTool, revealMain],
   );
 
   const handleNewSession = useCallback(
     (project: Project) => {
       setSelectedProject(project);
       setSelectedSession(null);
-      setActiveTab('chat');
+      showView('chat');
       setNewSessionTrigger((previous) => previous + 1);
       navigate('/');
 
@@ -1099,12 +1099,14 @@ export function useProjectsState({
         setSidebarOpen(false);
       }
     },
-    [isMobile, navigate],
+    [isMobile, navigate, showView],
   );
 
   const handleSessionDelete = useCallback(
     (sessionIdToDelete: string) => {
       clearSessionAttention(sessionIdToDelete);
+      // A deleted session must not keep a tab in the header.
+      closeSessionTab(sessionIdToDelete);
 
       if (selectedSessionRef.current?.id === sessionIdToDelete) {
         setSelectedSession(null);
@@ -1273,6 +1275,8 @@ export function useProjectsState({
         navigate('/');
       }
 
+      // Its sessions go with it, so their header tabs do too.
+      closeSessionTabsOfProject(projectId);
       setProjects((prevProjects) => prevProjects.filter((project) => project.projectId !== projectId));
     },
     [navigate],
@@ -1323,7 +1327,7 @@ export function useProjectsState({
     projects,
     selectedProject,
     selectedSession,
-    activeTab,
+    workspaceViews,
     sidebarOpen,
     isLoadingProjects,
     loadingProgress,
@@ -1331,7 +1335,7 @@ export function useProjectsState({
     settingsInitialTab,
     externalMessageUpdate,
     newSessionTrigger,
-    setActiveTab,
+    showView,
     setSidebarOpen,
     setShowSettings,
     openSettings,
@@ -1341,6 +1345,7 @@ export function useProjectsState({
     sidebarSharedProps,
     handleProjectSelect,
     handleSessionSelect,
+    handleSessionOpenById,
     handleNewSession,
     handleSessionDelete,
     loadMoreProjectSessions,

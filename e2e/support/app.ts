@@ -153,7 +153,24 @@ function readFakeLog(agent: Agent): Record<string, unknown>[] {
     .map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
-/** Switches the open project to one of its views: Chat, Shell, Files or Source Control. */
+/**
+ * Brings one of the open project's views on screen. Chat and Shell are the two sides of the
+ * switch for the main area. Files and Source Control open in the side panel beside it. A click
+ * on the icon of the tool in front closes it, so the icon is clicked only while its tool is
+ * closed, or open behind a file: there the click brings the tool back to the front.
+ */
 export async function openView(page: Page, view: 'Chat' | 'Shell' | 'Files' | 'Source Control') {
-  await page.getByRole('tablist', { name: 'Workspace views' }).getByRole('tab', { name: view }).click();
+  if (view === 'Chat' || view === 'Shell') {
+    await page.getByRole('tablist', { name: 'Workspace views' }).getByRole('tab', { name: view }).click();
+    return;
+  }
+  const tool = page.getByRole('toolbar', { name: 'Side panel' }).getByRole('button', { name: view, exact: true });
+  const toolTab = page.getByRole('complementary', { name: 'Side panel' }).getByRole('tab', { name: view, exact: true });
+  const isOpen = (await tool.getAttribute('aria-pressed')) === 'true';
+  const isInFront = isOpen && (await toolTab.getAttribute('aria-selected')) === 'true';
+  if (!isInFront) {
+    await tool.click();
+  }
+  await expect(tool).toHaveAttribute('aria-pressed', 'true');
+  await expect(toolTab).toHaveAttribute('aria-selected', 'true');
 }

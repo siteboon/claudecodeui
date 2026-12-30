@@ -294,3 +294,16 @@ export const PLUGIN_TRANSLATION_KEYS = {
   'glm-usage': 'glmUsagePlugin',
   'agent-monitor': 'agentMonitorPlugin',
 } as const;
+
+// ---------------------------
+
+//----------------- WORKSPACE SESSION TABS ------------
+
+/** How many session tabs the workspace header keeps open when the user has not chosen a number. */
+export const SESSION_TAB_LIMIT_DEFAULT = 8;
+
+/** The smallest tab limit the Appearance settings offer: the active session always keeps its tab. */
+export const SESSION_TAB_LIMIT_MIN = 1;
+
+/** The largest tab limit the Appearance settings offer; tabs past what fits already collapse into a menu. */
+export const SESSION_TAB_LIMIT_MAX = 30;

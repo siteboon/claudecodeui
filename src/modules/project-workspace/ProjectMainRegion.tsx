@@ -14,8 +14,7 @@ function ProjectMainRegion({
   const {
     selectedProject,
     selectedSession,
-    activeTab,
-    setActiveTab,
+    workspaceViews,
     setSidebarOpen,
     isLoadingProjects,
     openSettings,
@@ -56,8 +55,7 @@ function ProjectMainRegion({
       selectedProject={selectedProject}
       selectedSession={selectedSession}
       routeSessionId={routeSessionId}
-      activeTab={activeTab}
-      setActiveTab={setActiveTab}
+      views={workspaceViews}
       ws={ws}
       sendMessage={sendMessage}
       isMobile={isMobile}
