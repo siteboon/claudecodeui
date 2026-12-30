@@ -64,3 +64,20 @@ export function parseGitLogWithStats(stdout: string): GitCommitSummary[] {
   }
   return commits;
 }
+
+/**
+ * Drops the file headers of a git diff, so that only its hunks are left. Headers are known by their place, before a
+ * file's first "@@" line: inside a hunk, "--- old rate" is a removed SQL comment, not a header.
+ */
+export function stripDiffHeaders(diff: string): string {
+  if (!diff) return '';
+
+  const hunkLines: string[] = [];
+  let insideHunk = false;
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('diff --')) insideHunk = false;
+    else if (line.startsWith('@@')) insideHunk = true;
+    if (insideHunk) hunkLines.push(line);
+  }
+  return hunkLines.join('\n');
+}

@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
 
+import { classifyDiffLines } from '@/modules/git-panel/utils/gitPanelUtils';
+
 type GitDiffViewerProps = {
   diff: string | null;
   isMobile: boolean;
@@ -32,6 +34,7 @@ function buildDiffPreview(diff: string): DiffPreview {
 export default function GitDiffViewer({ diff, isMobile, wrapText }: GitDiffViewerProps) {
   // Render a bounded preview to keep huge commit diffs from freezing the UI thread.
   const preview = useMemo(() => buildDiffPreview(diff || ''), [diff]);
+  const lineKinds = useMemo(() => classifyDiffLines(preview.lines), [preview]);
   const isPreviewTruncated = preview.isCharacterTruncated || preview.isLineTruncated;
 
   if (!diff) {
@@ -43,9 +46,9 @@ export default function GitDiffViewer({ diff, isMobile, wrapText }: GitDiffViewe
   }
 
   const renderDiffLine = (line: string, index: number) => {
-    const isAddition = line.startsWith('+') && !line.startsWith('+++');
-    const isDeletion = line.startsWith('-') && !line.startsWith('---');
-    const isHeader = line.startsWith('@@');
+    const isAddition = lineKinds[index] === 'addition';
+    const isDeletion = lineKinds[index] === 'deletion';
+    const isHeader = lineKinds[index] === 'hunk';
 
     return (
       <div
