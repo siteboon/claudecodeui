@@ -74,21 +74,17 @@ export default function ChangesView({
       .finally(() => setPendingStageOps((count) => count - 1));
   }, []);
 
-  useEffect(() => {
+  // Track the status snapshot that the optimistic selection was reconciled with.
+  const [previousStatus, setPreviousStatus] = useState<{ gitStatus: typeof gitStatus; pendingStageOps: number } | null>(null);
+  if (!previousStatus || previousStatus.gitStatus !== gitStatus || previousStatus.pendingStageOps !== pendingStageOps) {
+    setPreviousStatus({ gitStatus, pendingStageOps });
     if (!gitStatus || gitStatus.error) {
       setSelectedFiles(new Set());
-      return;
+    } else if (pendingStageOps === 0) {
+      // Once the queue drains, reflect the actual git index, including external changes.
+      setSelectedFiles(new Set(gitStatus.staged ?? []));
     }
-
-    if (pendingStageOps > 0) {
-      return; // keep the optimistic state until the queued ops settle
-    }
-
-    // The Staged section mirrors the real git index reported by /status, so
-    // files staged outside the app (VSCode, terminal) show up here too. Also
-    // re-runs when the queue drains, syncing to the final refreshed status.
-    setSelectedFiles(new Set(gitStatus.staged ?? []));
-  }, [gitStatus, pendingStageOps]);
+  }
 
   useEffect(() => {
     onExpandedFilesChange(hasExpandedFiles);

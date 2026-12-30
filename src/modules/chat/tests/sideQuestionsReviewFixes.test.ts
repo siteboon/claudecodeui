@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, test, vi } from 'vitest';
+import { afterEach, test, vi } from 'vitest';
 
 import { sideQuestionStore, useAskSideQuestion } from '@/modules/chat/hooks/useSideQuestions';
 import type { SideQuestionEvent } from '@/shared/types';

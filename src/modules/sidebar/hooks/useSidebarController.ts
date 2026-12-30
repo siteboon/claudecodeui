@@ -100,12 +100,10 @@ export function useSidebarController({
 }: UseSidebarControllerArgs) {
   const paletteOps = usePaletteOps();
   // Remember whether a saved set existed before the first persistence effect.
-  const restoredExpandedProjects = useRef<Set<string> | null>(null);
+  const [initialRestoredProjects] = useState(() => keepProjectsExpanded ? readExpandedProjects() : null);
+  const restoredExpandedProjects = useRef(initialRestoredProjects);
   // Project expansion is browser-local; the opt-in preference follows the user.
-  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => {
-    restoredExpandedProjects.current = keepProjectsExpanded ? readExpandedProjects() : null;
-    return restoredExpandedProjects.current ?? new Set();
-  });
+  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => initialRestoredProjects ?? new Set());
   // Detect preference hydration as well as a live toggle without overwriting saved groups.
   const previousKeepProjectsExpanded = useRef(keepProjectsExpanded);
   // Distinguish the initial restored selection from subsequent navigation.
@@ -140,7 +138,10 @@ export function useSidebarController({
   // session cannot both be mid-rename. See ActiveSidebarRename.
   const [activeRename, setActiveRename] = useState<ActiveSidebarRename | null>(null);
   const [showNewProject, setShowNewProject] = useState(false);
-  const [initialSessionsLoaded, setInitialSessionsLoaded] = useState<Set<string>>(new Set());
+  // The loaded groups are determined by the current list, not a second copy of state.
+  const initialSessionsLoaded = useMemo(() => new Set(
+    isLoading ? [] : projects.filter((project) => project.sessions && project.sessions.length >= 0).map((project) => project.projectId),
+  ), [isLoading, projects]);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [projectSortOrder, setProjectSortOrder] = useState<ProjectSortOrder>('name');
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -205,10 +206,6 @@ export function useSidebarController({
   }, []);
 
   useEffect(() => {
-    setInitialSessionsLoaded(new Set());
-  }, [projects]);
-
-  useEffect(() => {
     // Auto-expand only when the selected project identity changes.
     // Depending on the full `selectedProject` object (or `selectedSession`) causes
     // websocket-driven list refreshes to re-open projects users manually collapsed.
@@ -231,17 +228,7 @@ export function useSidebarController({
     });
   }, [selectedProject?.projectId, keepProjectsExpanded]);
 
-  useEffect(() => {
-    if (projects.length > 0 && !isLoading) {
-      const loadedProjects = new Set<string>();
-      projects.forEach((project) => {
-        if (project.sessions && project.sessions.length >= 0) {
-          loadedProjects.add(project.projectId);
-        }
-      });
-      setInitialSessionsLoaded(loadedProjects);
-    }
-  }, [projects, isLoading]);
+
 
   // The sort order used to be polled once a second (plus a `storage` listener
   // for other tabs) because nothing announced a change. The preference store

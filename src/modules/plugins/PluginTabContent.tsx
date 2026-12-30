@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useTheme } from '@/shared/context/ThemeContext';
@@ -65,10 +65,14 @@ export default function PluginTabContent({
   const plugin = plugins.find(p => p.name === pluginName);
   const projectActions = usePluginProjectActions();
   const projectActionsRef = useRef(projectActions);
-  projectActionsRef.current = projectActions;
+  useLayoutEffect(() => {
+    projectActionsRef.current = projectActions;
+  });
   const sessionActions = usePluginSessionActions();
   const sessionActionsRef = useRef(sessionActions);
-  sessionActionsRef.current = sessionActions;
+  useLayoutEffect(() => {
+    sessionActionsRef.current = sessionActions;
+  });
 
   // Keep contextRef current and notify the mounted plugin on every context change
   useEffect(() => {

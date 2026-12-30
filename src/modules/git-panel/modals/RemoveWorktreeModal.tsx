@@ -1,5 +1,5 @@
 import { RefreshCw, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { RemoveWorktreeOptions, WorktreeInfo } from '@/shared/types';
@@ -23,12 +23,15 @@ export default function RemoveWorktreeModal({
   const [deleteBranch, setDeleteBranch] = useState(true);
   const [force, setForce] = useState(false);
 
-  useEffect(() => {
+  // Destructive options must never carry over to another worktree.
+  const [previousWorktree, setPreviousWorktree] = useState(worktree);
+  if (previousWorktree !== worktree) {
+    setPreviousWorktree(worktree);
     if (worktree) {
       setDeleteBranch(true);
       setForce(false);
     }
-  }, [worktree]);
+  }
 
   const handleRemove = async () => {
     if (!worktree) {

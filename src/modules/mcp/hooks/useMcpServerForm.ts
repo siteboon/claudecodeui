@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useState } from 'react';
+import { type FormEvent, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { MCP_SUPPORTED_SCOPES, MCP_SUPPORTED_TRANSPORTS } from '@/shared/constants';
@@ -111,33 +111,25 @@ export function useMcpServerForm({
   onSubmit,
 }: UseMcpServerFormArgs) {
   const { t } = useTranslation('settings');
-  const [formData, setFormData] = useState<McpFormState>(() => (
-    cloneDefaultForm(provider, supportedScopes, supportedTransports)
-  ));
-  const [multilineText, setMultilineText] = useState<MultilineFieldText>(() => (
-    createMultilineTextFromForm(cloneDefaultForm(provider, supportedScopes, supportedTransports))
-  ));
+  const initialForm = () => editingServer
+    ? createFormStateFromServer(provider, editingServer, supportedScopes, supportedTransports)
+    : cloneDefaultForm(provider, supportedScopes, supportedTransports);
+  const [formData, setFormData] = useState<McpFormState>(initialForm);
+  const [multilineText, setMultilineText] = useState<MultilineFieldText>(() => createMultilineTextFromForm(initialForm()));
   const [jsonValidationError, setJsonValidationError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-
   const isEditing = Boolean(editingServer);
 
-  // The modal is mounted only while open, so this runs on mount and whenever the
-  // edit target changes. The state initializers above already produce the blank
-  // form; this exists to load an existing server into it.
-  useEffect(() => {
+  // Form fields belong to the current edit target and provider capabilities.
+  const [formTarget, setFormTarget] = useState({ editingServer, provider, supportedScopes, supportedTransports });
+  if (formTarget.editingServer !== editingServer || formTarget.provider !== provider
+      || formTarget.supportedScopes !== supportedScopes || formTarget.supportedTransports !== supportedTransports) {
+    setFormTarget({ editingServer, provider, supportedScopes, supportedTransports });
+    const nextFormData = initialForm();
     setJsonValidationError('');
-    if (editingServer) {
-      const nextFormData = createFormStateFromServer(provider, editingServer, supportedScopes, supportedTransports);
-      setFormData(nextFormData);
-      setMultilineText(createMultilineTextFromForm(nextFormData));
-      return;
-    }
-
-    const nextFormData = cloneDefaultForm(provider, supportedScopes, supportedTransports);
     setFormData(nextFormData);
     setMultilineText(createMultilineTextFromForm(nextFormData));
-  }, [editingServer, provider, supportedScopes, supportedTransports]);
+  }
 
   const projectOptions = useMemo(() => (
     currentProjects

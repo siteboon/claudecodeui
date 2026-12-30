@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useDropzone } from 'react-dropzone';
 import {
   CheckCircle2,
@@ -210,7 +210,10 @@ export default function ProviderSkills({ selectedProvider, currentProjects }: Pr
   const providerName = PROVIDER_NAMES[selectedProvider];
   const providerPath = selectedProvider === 'opencode' ? null : PROVIDER_SKILL_PATHS[selectedProvider];
 
-  useEffect(() => {
+  // Reset provider-specific fields before rendering a different provider.
+  const [previousSkillProvider, setPreviousSkillProvider] = useState(selectedProvider);
+  if (previousSkillProvider !== selectedProvider) {
+    setPreviousSkillProvider(selectedProvider);
     setQueuedFiles([]);
     setSubmitError(null);
     setIsSubmitting(false);
@@ -218,7 +221,7 @@ export default function ProviderSkills({ selectedProvider, currentProjects }: Pr
     setIsAddDialogOpen(false);
     setShowInstallPath(false);
     setJustInstalled(false);
-  }, [selectedProvider]);
+  }
 
   const setFolderInputRef = useCallback((node: HTMLInputElement | null) => {
     folderInputRef.current = node;

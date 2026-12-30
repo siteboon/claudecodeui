@@ -198,7 +198,8 @@ test('a huge tool output is capped, and says how much it dropped', () => {
   assert.match(content, /… 80000 more characters$/);
   // The structured copy of an image that was read is encoded data: the start
   // of it is of no use, so it is replaced by a note instead of being cut.
-  const nested = (unified.toolResult?.toolUseResult as { file: { base64: string } }).file.base64;
+  assert.ok(unified.toolResult?.toolUseResult, 'structured tool result must be present');
+  const nested = (unified.toolResult.toolUseResult as { file: { base64: string } }).file.base64;
   assert.equal(nested, '[encoded data omitted: 88 KB]');
 });
 

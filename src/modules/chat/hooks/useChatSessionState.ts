@@ -777,8 +777,12 @@ export function useChatSessionState({
   // itself is what advances it), so listing it would re-enter the effect right
   // after every load. Both are always current when the effect does run,
   // because React recreates the closure on each render.
+  const selectedSessionForLoad = selectedSession?.id;
+  const currentSessionForLoadRef = useRef(currentSessionId);
+  useLayoutEffect(() => { currentSessionForLoadRef.current = currentSessionId; }, [currentSessionId]);
   useEffect(() => {
-    if (!selectedSession || !selectedProject) {
+    const currentSessionId = currentSessionForLoadRef.current;
+    if (!selectedSessionForLoad || !selectedProject) {
       // A freshly created session can be mid-run before the router has a
       // canonical selectedSession (the URL effect synthesizes one on the
       // next render). Keep the active view intact instead of wiping it — but
@@ -805,7 +809,7 @@ export function useChatSessionState({
       return;
     }
 
-    const selectedSessionId = selectedSession.id;
+    const selectedSessionId = selectedSessionForLoad;
     const sessionKey = `${selectedSessionId}:${selectedProject.projectId}`;
 
     const existingSlot = sessionStore.getSessionSlot(selectedSessionId);
@@ -876,7 +880,7 @@ export function useChatSessionState({
     resetStreamingState,
     requestLatestMessages,
     selectedProject,
-    selectedSession?.id,
+    selectedSessionForLoad,
     sessionStore,
   ]);
 
@@ -922,6 +926,7 @@ export function useChatSessionState({
     reloadExternalMessages();
   }, [
     externalMessageUpdate,
+    isNearBottom,
     requestLatestMessages,
     scrollToBottom,
     selectedProject,

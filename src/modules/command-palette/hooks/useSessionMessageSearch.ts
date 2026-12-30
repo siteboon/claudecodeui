@@ -33,10 +33,13 @@ export function useSessionMessageSearch(
   const seqRef = useRef(0);
   const esRef = useRef<EventSource | null>(null);
 
+  if ((!enabled || !projectId || query.trim().length < MIN_QUERY) && items.length > 0) {
+    setItems([]);
+  }
+
   useEffect(() => {
     const trimmed = query.trim();
     if (!enabled || !projectId || trimmed.length < MIN_QUERY) {
-      setItems([]);
       esRef.current?.close();
       esRef.current = null;
       return;

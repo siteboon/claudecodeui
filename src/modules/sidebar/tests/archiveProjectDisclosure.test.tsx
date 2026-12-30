@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+
 import type { ComponentProps } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { TFunction } from 'i18next';

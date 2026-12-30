@@ -15,19 +15,18 @@ const formatFileSize = (size?: number) => {
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 };
 
-const getFileIcon = (file: ChatAttachment) => {
+function FileTypeIcon({ file }: { file: ChatAttachment }) {
   const name = (file.name || file.path || '').toLowerCase();
   const mimeType = file.mimeType || '';
-  if (mimeType.startsWith('text/') || /\.(md|txt|pdf|docx?)$/.test(name)) return FileTextIcon;
-  if (/\.(zip|rar|7z|tar|gz)$/.test(name)) return FileArchiveIcon;
-  if (/\.(js|jsx|ts|tsx|py|rb|go|rs|java|c|cpp|css|html|json|ya?ml)$/.test(name)) return FileCodeIcon;
-  return FileIcon;
+  if (mimeType.startsWith('text/') || /\.(md|txt|pdf|docx?)$/.test(name)) return <FileTextIcon className="h-5 w-5" aria-hidden />;
+  if (/\.(zip|rar|7z|tar|gz)$/.test(name)) return <FileArchiveIcon className="h-5 w-5" aria-hidden />;
+  if (/\.(js|jsx|ts|tsx|py|rb|go|rs|java|c|cpp|css|html|json|ya?ml)$/.test(name)) return <FileCodeIcon className="h-5 w-5" aria-hidden />;
+  return <FileIcon className="h-5 w-5" aria-hidden />;
 };
 
 function ChatMessageFile({ file }: { file: ChatAttachment }) {
   const [isDownloading, setIsDownloading] = useState(false);
   const name = file.name || file.path?.split(/[\\/]/).pop() || 'Attached file';
-  const FileTypeIcon = getFileIcon(file);
   const size = formatFileSize(file.size);
 
   const download = async () => {
@@ -61,7 +60,7 @@ function ChatMessageFile({ file }: { file: ChatAttachment }) {
       aria-label={`Download ${name}`}
     >
       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-        <FileTypeIcon className="h-5 w-5" aria-hidden />
+        <FileTypeIcon file={file} />
       </div>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-foreground" title={name}>{name}</p>

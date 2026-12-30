@@ -1,5 +1,4 @@
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-
 import type {
   InMemorySideQuestionsStore,
   LLMProvider,
@@ -7,6 +6,7 @@ import type {
   SideQuestionEvent,
   SideQuestionRuntime,
 } from '@/shared/types.js';
+
 import { createInMemorySideQuestionsStore } from './side-questions.store.js';
 
 type SideQuestionsServiceDependencies = {

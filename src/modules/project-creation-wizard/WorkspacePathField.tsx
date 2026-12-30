@@ -27,12 +27,13 @@ export default function WorkspacePathField({
   const [showPathDropdown, setShowPathDropdown] = useState(false);
   const [showFolderBrowser, setShowFolderBrowser] = useState(false);
 
+  if (value.trim().length <= 2 && (pathSuggestions.length > 0 || showPathDropdown)) {
+    setPathSuggestions([]);
+    setShowPathDropdown(false);
+  }
+
   useEffect(() => {
-    if (value.trim().length <= 2) {
-      setPathSuggestions([]);
-      setShowPathDropdown(false);
-      return;
-    }
+    if (value.trim().length <= 2) return;
 
     // Debounce path lookup to avoid firing a request for every keystroke.
     const timerId = window.setTimeout(async () => {

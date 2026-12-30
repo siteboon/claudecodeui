@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ArrowLeft,
@@ -80,9 +80,12 @@ export default function ModelLibraryPanel({
   const [bedrockRefreshingProviders, setBedrockRefreshingProviders] = useState<LLMProvider[]>([]);
   const [bedrockRefreshErrors, setBedrockRefreshErrors] = useState<Partial<Record<LLMProvider, string>>>({});
 
-  useEffect(() => {
+  // A new initial provider resets the choice; ordinary renders preserve user selection.
+  const [previousInitialProvider, setPreviousInitialProvider] = useState(initialProvider);
+  if (previousInitialProvider !== initialProvider) {
+    setPreviousInitialProvider(initialProvider);
     setSelectedProvider(initialProvider);
-  }, [initialProvider]);
+  }
 
   const options = useMemo(
     () => providerModelCatalog[selectedProvider]?.OPTIONS ?? [],

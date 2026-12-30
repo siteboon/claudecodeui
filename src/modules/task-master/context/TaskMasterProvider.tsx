@@ -1,60 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
 import { useAuth } from '@/modules/auth';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
-import type { Project, ServerEvent, TaskMasterProject, TaskMasterProjectInfo, TaskMasterTask } from '@/shared/types';
-
-/** What may be handed to setCurrentProject: a TaskMaster-enriched project, a plain project, or null to clear the selection. */
-type TaskMasterProjectInput = TaskMasterProject | Project | null;
-
-/** A failed TaskMaster operation recorded for display, naming the operation that failed and when the failure happened. */
-type TaskMasterContextError = {
-  message: string;
-  context: string;
-  timestamp: string;
-};
-
-/** Detailed status of the TaskMaster MCP server, including its configuration, API-key availability and the reason it is unusable, or null while the status is unknown. */
-type TaskMasterMcpStatus = {
-  hasMCPServer?: boolean;
-  isConfigured?: boolean;
-  hasApiKeys?: boolean;
-  scope?: string;
-  config?: {
-    command?: string;
-    args?: string[];
-    url?: string;
-    envVars?: string[];
-    type?: string;
-  };
-  reason?: string;
-  [key: string]: unknown;
-} | null;
-
-type TaskMasterWebSocketMessage = {
-  type?: string;
-  // Post-migration TaskMaster broadcasts identify projects by `projectId`.
-  projectId?: string;
-  [key: string]: unknown;
-};
-
-type TaskMasterContextValue = {
-  currentProject: TaskMasterProject | null;
-  projectTaskMaster: TaskMasterProjectInfo | null;
-  mcpServerStatus: TaskMasterMcpStatus;
-  tasks: TaskMasterTask[];
-  nextTask: TaskMasterTask | null;
-  isLoadingTasks: boolean;
-  isLoadingMCP: boolean;
-  error: TaskMasterContextError | null;
-  setCurrentProject: (project: TaskMasterProjectInput) => void;
-  refreshTasks: () => Promise<void>;
-  refreshMCPStatus: () => Promise<void>;
-  clearError: () => void;
-};
-
-const TaskMasterContext = createContext<TaskMasterContextValue | null>(null);
+import type { ServerEvent, TaskMasterProject, TaskMasterProjectInfo, TaskMasterTask } from '@/shared/types';
+import { TaskMasterContext } from '@/modules/task-master/context/TaskMasterContextBindings';
+import type { TaskMasterProjectInput, TaskMasterContextError, TaskMasterMcpStatus, TaskMasterWebSocketMessage, TaskMasterContextValue } from '@/modules/task-master/context/TaskMasterContextBindings';
 
 function createTaskMasterError(context: string, error: unknown): TaskMasterContextError {
   const message = error instanceof Error ? error.message : `Failed to ${context}`;
@@ -87,14 +38,6 @@ function isTaskMasterMessage(
   }
 
   return message.type.startsWith('taskmaster-');
-}
-
-export function useTaskMaster() {
-  const context = useContext(TaskMasterContext);
-  if (!context) {
-    throw new Error('useTaskMaster must be used within a TaskMasterProvider');
-  }
-  return context;
 }
 
 /** Mounted by App.tsx; supplies the TaskMaster project and task state that the sidebar module and this module's own components read through useTaskMaster. */

@@ -76,7 +76,7 @@ every open `/ws` socket in the process. A run's writer holds only the sockets wa
 | `server/modules/websocket/services/plugin-websocket-proxy.service.ts` | `/plugin-ws/:name` passthrough to a plugin's own websocket |
 | `server/modules/notifications/websocket/desktop-notifications-websocket.service.ts` | `/desktop-notifications` registration protocol |
 | `server/shared/types.ts` | `MessageKind`, `GatewayEventKind`, `ServerEventKind`, `NormalizedMessage.seq` |
-| `src/shared/context/WebSocketContext.tsx` | The single browser-side socket: URL building, reconnect, the `subscribe` fan-out |
+| `src/shared/context/WebSocketProvider.tsx` | The single browser-side socket: URL building, reconnect, the `subscribe` fan-out |
 | `src/modules/chat/hooks/useChatRealtimeHandlers.ts` | The one `kind` switch on the client, and `lastSeqRef` bookkeeping |
 | `src/modules/chat/ChatInterface.tsx`, `src/modules/chat/hooks/useChatSessionState.ts` | The two places that send `chat.subscribe` |
 | `src/modules/chat/hooks/useChatComposerState.ts` | Builds `chat.send`, `chat.edit-send`, `chat.abort`, `chat.permission-response` |
@@ -145,7 +145,7 @@ Only `/ws` and `/desktop-notifications` read `request.user` at all. `/shell` and
 **RULE: `WebSocketProvider` is mounted once by `App` and owns the only chat socket. Features
 call `subscribe(listener)`; they never construct a `WebSocket`.**
 
-`buildWebSocketUrl` (`WebSocketContext.tsx:36-45`) is the whole URL story: same host as the
+`buildWebSocketUrl` (`WebSocketProvider.tsx:36-45`) is the whole URL story: same host as the
 page, `wss:` when the page is `https:`, `/ws` with no token in platform mode, `/ws?token=`
 in OSS mode. An expired token is caught here — `expireAuthSession()` runs and the function
 returns `null`, so no socket is created at all.
@@ -156,7 +156,7 @@ not React state. The declaration says why:
 > events are dispatched synchronously to every listener, so rapid back-to-back frames
 > cannot be coalesced or dropped. Frames are deliberately not copied into React state; each
 > listener updates only the state owned by the feature that handles it.
-> — `WebSocketContext.tsx:16-20`
+> — `WebSocketProvider.tsx:16-20`
 
 Put frames in state instead and two frames arriving in the same tick collapse into one
 render carrying only the later one. A listener that throws is caught individually
@@ -170,7 +170,7 @@ There are exactly three `useWebSocket()` call sites, and two of them immediately
 | `ChatInterface.tsx:72` | `useChatRealtimeHandlers` | every provider `kind`, `chat_subscribed`, `history_truncated`, `protocol_error`, `websocket_reconnected` | session store, processing state, pending permissions, token budget |
 | `ChatInterface.tsx` | `useScheduledMessages` | `scheduled_messages_changed` for the open session, `websocket_reconnected` | the composer's scheduled-message banner |
 | `ProjectWorkspaceRoute.tsx:32` | `useProjectsState` | `session_upserted`, `loading_progress`, `websocket_reconnected`, plus a sessionId-keyed "attention" marker for background sessions | project list, sidebar rows, session aliasing, selection |
-| `TaskMasterContext.tsx:102` | itself | `taskmaster-project-updated`, `taskmaster-tasks-updated` (`type`-keyed) | task board data |
+| `TaskMasterProvider.tsx:102` | itself | `taskmaster-project-updated`, `taskmaster-tasks-updated` (`type`-keyed) | task board data |
 
 Ownership is deliberately disjoint: the chat handler returns early on `session_upserted`,
 `loading_progress` and `scheduled_messages_changed` (`useChatRealtimeHandlers.ts:175-178`),
@@ -283,7 +283,7 @@ Two kinds in those unions never appear where you would look for them:
   the provider-native id and returns before the frame is ever sequenced
   (`chat-session-writer.service.ts:98-109`).
 - **`websocket_reconnected` is never sent by the server.** It is injected client-side when
-  the socket re-opens (`WebSocketContext.tsx:89-92`) and is documented as synthetic in
+  the socket re-opens (`WebSocketProvider.tsx:89-92`) and is documented as synthetic in
   `src/shared/types.ts:197-203`.
 
 | Kind | Origin | Consumed by |
@@ -502,7 +502,7 @@ stateDiagram-v2
   Detached --> [*]: the provider unmounts
 ```
 
-The retry is a flat 3 second timer with no backoff (`WebSocketContext.tsx:113-116`). On
+The retry is a flat 3 second timer with no backoff (`WebSocketProvider.tsx:113-116`). On
 re-open, `websocket_reconnected` is dispatched only if this socket had connected at least
 once before (`:89-93`), so a first connection does not look like a recovery.
 
@@ -634,9 +634,9 @@ with 1008 (`:47-50`); the client then sends one `register` frame carrying `devic
 
 | Symptom | Start here |
 | --- | --- |
-| The socket never opens | `buildWebSocketUrl` (`WebSocketContext.tsx:36`) — platform mode? expired token? |
+| The socket never opens | `buildWebSocketUrl` (`WebSocketProvider.tsx:36`) — platform mode? expired token? |
 | Connects, then immediately closes | `verifyWebSocketClient:18` and the attempt log at `:29` |
-| Reconnect loop, or two sockets fighting | The `onclose` identity check (`WebSocketContext.tsx:106`) |
+| Reconnect loop, or two sockets fighting | The `onclose` identity check (`WebSocketProvider.tsx:106`) |
 | Socket dies permanently right after login | The `unmountedRef` reset (`:136`) |
 | Frames stop after a mid-run page refresh | `handleChatSubscribe:448` and `attachConnection:249` |
 | A second tab freezes mid-run | `ChatSessionWriter`'s connections set (`chat-session-writer.service.ts:65`) |

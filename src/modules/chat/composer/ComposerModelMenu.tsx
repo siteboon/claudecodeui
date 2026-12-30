@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight } from 'lucide-react';
@@ -48,11 +48,9 @@ function ComposerModelMenu({
 
   // The model list starts collapsed every time the menu opens, the way Codex
   // shows reasoning first and keeps the longer model list one click away.
-  useEffect(() => {
-    if (!isOpen) {
-      setIsModelSectionOpen(false);
-    }
-  }, [isOpen]);
+  if (!isOpen && isModelSectionOpen) {
+    setIsModelSectionOpen(false);
+  }
 
   const defaultEffortLabel = t('composer.effortDefault', { defaultValue: 'Default' });
   const resolvedEffortOptions = useMemo<EffortOption[]>(

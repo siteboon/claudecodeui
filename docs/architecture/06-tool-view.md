@@ -69,7 +69,7 @@ Read [the realtime stream](./02-realtime-stream.md) first for how the frames arr
 | `src/modules/chat/utils/toolGrouping.ts` | `groupConsecutiveTools`, `isToolGroupItem`, `buildGroupPreview` |
 | `src/modules/chat/hooks/useChatMessages.ts` | `normalizedToChatMessages`: result pairing, live subagent folding, the projection cache |
 | `src/modules/chat/context/TranscriptRenderContext.ts` | The "we are rendering a document" flag |
-| `src/modules/chat/context/PermissionContext.tsx` | Carries the pending prompts and the callback that answers them |
+| `src/modules/chat/context/PermissionContext.ts` | Carries the pending prompts and the callback that answers them |
 
 ## From frame to card
 

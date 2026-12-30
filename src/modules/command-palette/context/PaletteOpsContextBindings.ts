@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useMemo, useRef } from 'react';
-import type { MutableRefObject, ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo } from 'react';
+import type { MutableRefObject } from 'react';
 
 export type PaletteOps = {
   openFile: (path: string) => void;
@@ -17,7 +17,7 @@ export type PaletteOps = {
 
 type Registry = MutableRefObject<Partial<PaletteOps>>;
 
-const PaletteOpsContext = createContext<Registry | null>(null);
+export const PaletteOpsContext = createContext<Registry | null>(null);
 
 const defaultOps: PaletteOps = {
   openFile: () => undefined,
@@ -27,12 +27,6 @@ const defaultOps: PaletteOps = {
   refreshProjects: () => undefined,
   insertComposerText: () => undefined,
 };
-
-/** Mounted by the project-workspace module so CommandPalette and the chat, code-editor and sidebar modules share one set of palette operations. */
-export function PaletteOpsProvider({ children }: { children: ReactNode }) {
-  const ref = useRef<Partial<PaletteOps>>({});
-  return <PaletteOpsContext.Provider value={ref}>{children}</PaletteOpsContext.Provider>;
-}
 
 export function usePaletteOps(): PaletteOps {
   const ref = useContext(PaletteOpsContext);

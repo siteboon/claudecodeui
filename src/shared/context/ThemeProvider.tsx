@@ -1,21 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import type { ThemeMode } from '@/shared/types';
-import {
-  readUserPreference,
-  subscribeToUserPreferences,
-  writeUserPreference,
-} from '@/shared/userSettings';
-
-type ThemeContextValue = {
-  isDarkMode: boolean;
-  toggleDarkMode: () => void;
-  themeMode: ThemeMode;
-  setThemeMode: (mode: ThemeMode) => void;
-};
-
-const ThemeContext = createContext<ThemeContextValue | null>(null);
+import { readUserPreference, subscribeToUserPreferences, writeUserPreference } from '@/shared/userSettings';
+import { ThemeContext } from '@/shared/context/ThemeContextBindings';
+import type { ThemeContextValue } from '@/shared/context/ThemeContextBindings';
 
 /**
  * Reads the stored preference as a theme mode.
@@ -36,14 +25,6 @@ const prefersDarkAppearance = (): boolean =>
 /** The colour a mode resolves to right now. */
 const resolveIsDarkMode = (mode: ThemeMode): boolean =>
   mode === 'system' ? prefersDarkAppearance() : mode === 'dark';
-
-export const useTheme = () => {
-  const context = useContext(ThemeContext);
-  if (!context) {
-    throw new Error('useTheme must be used within a ThemeProvider');
-  }
-  return context;
-};
 
 /** Mounted once by App so every module can read and switch the colour theme through useTheme. */
 export const ThemeProvider = ({ children }: { children: ReactNode }) => {

@@ -1,19 +1,7 @@
 import * as React from 'react';
 
 import { cn } from '@/shared/utils';
-
-type CollapsibleContextValue = {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-};
-
-const CollapsibleContext = React.createContext<CollapsibleContextValue | null>(null);
-
-export function useCollapsible() {
-  const ctx = React.useContext(CollapsibleContext);
-  if (!ctx) throw new Error('Collapsible components must be used within <Collapsible>');
-  return ctx;
-}
+import { CollapsibleContext, useCollapsible } from '@/shared/ui/CollapsibleBindings';
 
 type CollapsibleProps = {
   defaultOpen?: boolean;
@@ -46,6 +34,7 @@ export const Collapsible = React.forwardRef<HTMLDivElement, CollapsibleProps>(
     );
   }
 );
+
 Collapsible.displayName = 'Collapsible';
 
 /** Toggle slot of Collapsible, used by the chat module and the shared Reasoning primitive. */
@@ -76,6 +65,7 @@ export const CollapsibleTrigger = React.forwardRef<HTMLButtonElement, React.Butt
     );
   }
 );
+
 CollapsibleTrigger.displayName = 'CollapsibleTrigger';
 
 /** Body slot of Collapsible, used by the chat module and the shared Reasoning primitive. */
@@ -101,5 +91,5 @@ export const CollapsibleContent = React.forwardRef<HTMLDivElement, React.HTMLAtt
     );
   }
 );
-CollapsibleContent.displayName = 'CollapsibleContent';
 
+CollapsibleContent.displayName = 'CollapsibleContent';

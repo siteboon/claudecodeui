@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 
 export const SIDEBAR_WIDTH_STORAGE_KEY = 'sidebar-width';
 export const SIDEBAR_WIDTH_DEFAULT = 288; // the previous fixed md:w-72
@@ -24,6 +24,16 @@ const readStoredWidth = (): number => {
   }
 };
 
+const subscribeToStoredWidth = (onChange: () => void): (() => void) => {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === SIDEBAR_WIDTH_STORAGE_KEY || event.key === null) onChange();
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
+};
+
+const getServerWidth = () => SIDEBAR_WIDTH_DEFAULT;
+
 /**
  * Desktop sidebar width, persisted across reloads.
  *
@@ -37,12 +47,10 @@ export function useSidebarWidth(): {
   setWidth: (value: number, persist?: boolean) => void;
   resetWidth: () => void;
 } {
-  const [width, setWidthState] = useState<number>(SIDEBAR_WIDTH_DEFAULT);
-
-  // Read after mount so server-side rendering and hydration see the same value.
-  useEffect(() => {
-    setWidthState(readStoredWidth());
-  }, []);
+  // The storage snapshot preserves the default during SSR and hydration.
+  const storedWidth = useSyncExternalStore(subscribeToStoredWidth, readStoredWidth, getServerWidth);
+  const [localWidth, setWidthState] = useState<number | null>(null);
+  const width = localWidth ?? storedWidth;
 
   const setWidth = useCallback((value: number, persist = true) => {
     const next = clampSidebarWidth(value);

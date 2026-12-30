@@ -1,37 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { api, readApiErrorMessage } from '@/shared/api';
 import type { Plugin } from '@/shared/types';
 import { invalidateToolRendererModules } from '@/modules/plugins/tool-renderers/loadToolRendererModule';
-
-
-type PluginsContextValue = {
-  plugins: Plugin[];
-  loading: boolean;
-  pluginsError: string | null;
-  refreshPlugins: () => Promise<void>;
-  installPlugin: (url: string) => Promise<{ success: boolean; error?: string }>;
-  uninstallPlugin: (name: string) => Promise<{ success: boolean; error?: string }>;
-  updatePlugin: (name: string) => Promise<{ success: boolean; error?: string }>;
-  togglePlugin: (name: string, enabled: boolean) => Promise<{ success: boolean; error: string | null }>;
-};
-
-const PluginsContext = createContext<PluginsContextValue | null>(null);
-
-export function usePlugins() {
-  const context = useContext(PluginsContext);
-  if (!context) {
-    throw new Error('usePlugins must be used within a PluginsProvider');
-  }
-  return context;
-}
-
-/** Like usePlugins, for components that also render outside the provider (exports, tests): no plugins there. */
-export function useOptionalPlugins(): Plugin[] {
-  return useContext(PluginsContext)?.plugins ?? NO_PLUGINS;
-}
-const NO_PLUGINS: Plugin[] = [];
+import { PluginsContext } from '@/modules/plugins/context/PluginsContextBindings';
 
 /** Mounted by the app root so the plugins and project-workspace modules can read and mutate installed plugins through usePlugins. */
 export function PluginsProvider({ children }: { children: ReactNode }) {

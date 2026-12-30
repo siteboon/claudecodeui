@@ -44,6 +44,8 @@ function toLocalInputValue(date: Date): string {
 export function ScheduleMessagePopover({ disabled, onSchedule }: ScheduleMessagePopoverProps) {
   const { t } = useTranslation('chat');
   const [isOpen, setIsOpen] = useState(false);
+  // The quick offsets are labels relative to the instant the menu opened.
+  const [openedAt, setOpenedAt] = useState(() => Date.now());
   const close = useCallback(() => setIsOpen(false), []);
   // Portalled and anchored like the model and permission menus: the composer
   // sits inside the scrolling transcript's stacking context, so a popover
@@ -67,6 +69,7 @@ export function ScheduleMessagePopover({ disabled, onSchedule }: ScheduleMessage
         type="button"
         disabled={disabled}
         onClick={() => {
+          setOpenedAt(Date.now());
           updateAnchor();
           setIsOpen((current) => !current);
         }}
@@ -90,7 +93,7 @@ export function ScheduleMessagePopover({ disabled, onSchedule }: ScheduleMessage
             <ComposerMenuItem
               key={minutes}
               label={t(`schedule.in.${minutes}`)}
-              description={new Date(Date.now() + minutes * 60_000).toLocaleTimeString([], {
+              description={new Date(openedAt + minutes * 60_000).toLocaleTimeString([], {
                 hour: '2-digit',
                 minute: '2-digit',
               })}

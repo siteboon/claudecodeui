@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
@@ -51,12 +51,18 @@ export default function PluginToolRenderer({
     sessionId,
   };
   const contextRef = useRef(context);
-  contextRef.current = context;
+  useLayoutEffect(() => {
+    contextRef.current = context;
+  });
   const navigateRef = useRef(navigate);
-  navigateRef.current = navigate;
+  useLayoutEffect(() => {
+    navigateRef.current = navigate;
+  });
   const projectActions = usePluginProjectActions();
   const projectActionsRef = useRef(projectActions);
-  projectActionsRef.current = projectActions;
+  useLayoutEffect(() => {
+    projectActionsRef.current = projectActions;
+  });
   const runProjectAction = async (projectPath: string, action: 'archive' | 'delete') => {
     const run = projectActionsRef.current;
     return run ? run(projectPath, action) : { ok: false as const, error: 'Project actions are not available here' };
@@ -64,7 +70,9 @@ export default function PluginToolRenderer({
   const runProjectActionRef = useRef(runProjectAction);
   const sessionActions = usePluginSessionActions();
   const sessionActionsRef = useRef(sessionActions);
-  sessionActionsRef.current = sessionActions;
+  useLayoutEffect(() => {
+    sessionActionsRef.current = sessionActions;
+  });
   const runSessionActionRef = useRef(async (sessionId: string, action: 'archive' | 'delete') => {
     const run = sessionActionsRef.current;
     return run ? run(sessionId, action) : { ok: false as const, error: 'Session actions are not available here' };

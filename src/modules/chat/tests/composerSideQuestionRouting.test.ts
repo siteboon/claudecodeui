@@ -403,7 +403,7 @@ test('plain Enter in the command menu still runs the matched command, not a side
 });
 
 test('plain Enter while a turn is written still queues, not a side question', async () => {
-  const { view, of, types } = render({ isLoading: true, processingSessions: responding });
+  const { view, of } = render({ isLoading: true, processingSessions: responding });
   await act(async () => { view.result.current.setInput('hello'); });
 
   await act(async () => { view.result.current.handleKeyDown(plainEnter()); });

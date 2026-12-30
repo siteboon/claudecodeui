@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import Database from 'better-sqlite3';
 
+import { notificationPreferencesDb, sessionsDb } from '@/modules/database/index.js';
 import { AntigravityProviderModels } from '@/modules/providers/list/antigravity/antigravity-models.provider.js';
 import { createAntigravityRuntime } from '@/modules/providers/list/antigravity/antigravity-runtime.provider.js';
 import { AntigravitySessionsProvider } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
@@ -705,7 +706,6 @@ test('result-only subprocesses cannot bind fresh or successfully resume known co
 });
 
 // Exercise the real notification preference boundary rather than replacing the notifier.
-import { notificationPreferencesDb, sessionsDb } from '@/modules/database/index.js';
 for (const outcome of ['success', 'failure', 'abort'] as const) {
   test(`AGY notification lookup failure preserves ${outcome} settlement`, async (t) => {
     const child = createFakeProcess();

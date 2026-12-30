@@ -53,7 +53,6 @@ import koCodeEditor from '@/modules/i18n/locales/ko/codeEditor.json';
 // oxlint-disable-next-line importx/order
 import koTasks from '@/modules/i18n/locales/ko/tasks.json';
 import koGit from '@/modules/i18n/locales/ko/git.json';
-
 import zhCommon from '@/modules/i18n/locales/zh-CN/common.json';
 import zhSettings from '@/modules/i18n/locales/zh-CN/settings.json';
 import zhAuth from '@/modules/i18n/locales/zh-CN/auth.json';
