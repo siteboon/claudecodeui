@@ -506,5 +506,15 @@
     "tokensLabel_other": "토큰",
     "escClosesModal": "Esc 키를 누르면 창이 닫힙니다.",
     "close": "닫기"
+  },
+  "starPrompt": {
+    "question": "CloudCLI가 마음에 드시나요?",
+    "message": "GitHub 스타는 다른 사람들이 찾는 데 도움이 됩니다.",
+    "starAs": "@{{account}} 계정으로 스타",
+    "openGitHub": "GitHub 열기",
+    "starring": "스타를 누르는 중…",
+    "thanks": "스타를 눌러 주셔서 감사합니다!",
+    "failed": "완료하지 못했습니다. GitHub에서 직접 스타를 누를 수 있습니다.",
+    "close": "닫기"
   }
 }

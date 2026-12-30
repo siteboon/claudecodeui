@@ -10,7 +10,6 @@ import { bedrockModelsService } from '@/modules/providers/services/bedrock-model
 import { claudeModelRestrictionsService } from '@/modules/providers/services/claude-model-restrictions.service.js';
 import type { ClaudeModelRestrictions } from '@/modules/providers/services/claude-model-restrictions.service.js';
 import {
-  addListedModelOptions,
   CliModelListing,
   isListedModelId,
   type CliModelListingStore,
@@ -167,6 +166,14 @@ const CLAUDE_PINNED_MODEL_OPTIONS: ProviderModelOption[] = [
   },
 ];
 
+/**
+ * The Claude catalog served only until the Claude Code CLI has listed its models
+ * (see ClaudeProviderModels.readUnrestrictedCatalog). From then on the picker
+ * shows the CLI's own list: the models this install's account is offered, under
+ * the CLI's names and descriptions.
+ *
+ * On Amazon Bedrock its alias rows stay listed, in front of Bedrock's models.
+ */
 export const CLAUDE_PREDEFINED_MODELS: ProviderModelsDefinition = {
   OPTIONS: [
     {
@@ -501,11 +508,14 @@ const buildClaudeBedrockModelOptions = (
   });
 };
 
-/** What this catalog reads of one model the Claude Code CLI reports. */
+/**
+ * What this catalog reads of one model the Claude Code CLI reports. A listing
+ * stored by a version that did not keep the description has none.
+ */
 export type ClaudeListedModel = Pick<
   ModelInfo,
   'value' | 'resolvedModel' | 'displayName' | 'supportedEffortLevels'
->;
+> & Partial<Pick<ModelInfo, 'description'>>;
 
 /** How long the CLI may take to report its models before the attempt counts as failed. */
 const CLAUDE_MODELS_TIMEOUT_MS = 30_000;
@@ -562,32 +572,32 @@ const readClaudeCliModels = async (startQuery: typeof query): Promise<ClaudeList
   }
 };
 
-/**
- * Model ids the built-in catalog offers. An alias Claude Code reports counts as
- * known when its own id is; the release it resolves to is checked separately.
- */
-const CLAUDE_BUILT_IN_IDS = new Set(CLAUDE_PREDEFINED_MODELS.OPTIONS.map((option) => option.value));
+/** The built-in `default` row, whose effort levels a listed `default` row keeps. */
+const CLAUDE_BUILT_IN_DEFAULT_OPTION = CLAUDE_PREDEFINED_MODELS.OPTIONS.find(
+  (option) => option.value === CLAUDE_PREDEFINED_MODELS.DEFAULT,
+);
 
 /**
- * Turns the CLI's list into rows the built-in catalog lacks: in practice a
- * release newer than this CloudCLI version, which Claude Code reports either
- * under its exact id or as what an alias such as `opus` resolves to. Each is
- * offered pinned, like the built-in versions. `default` is skipped: its label
- * names the choice, not the release, and the release always has a row of its own.
+ * Turns the CLI's list into the picker's rows, in the CLI's order. A row keeps
+ * the CLI's own `value`: for an alias such as `fable` that is the alias, so a
+ * chat on it follows new releases, while the label is the name Claude Code
+ * shows for it (`Fable 5.2`) and the description is Claude Code's.
  *
  * Effort levels are the CLI's own. No default is set, so an untouched control
  * sends no effort and Claude Code applies its own for that model. Ultracode is
- * added on the same terms as the built-in rows: xhigh-capable, not Haiku.
+ * added to xhigh-capable models outside the Haiku family: Claude Code honours
+ * it nowhere else.
+ *
+ * `default` keeps the built-in row's effort levels. The CLI reports the levels
+ * of the account's default model, while a chat on `default` runs the model set
+ * in the user's Claude settings when there is one, which may take fewer.
  */
 const buildClaudeListedModelOptions = (listed: ClaudeListedModel[]): ProviderModelOption[] => {
   const options: ProviderModelOption[] = [];
   const seen = new Set<string>();
   for (const model of listed) {
-    if (!model || model.value === 'default') {
-      continue;
-    }
-    const id = model.resolvedModel?.trim() || model.value?.trim();
-    if (!isListedModelId(id) || CLAUDE_BUILT_IN_IDS.has(id) || seen.has(id)) {
+    const id = typeof model?.value === 'string' ? model.value.trim() : '';
+    if (!isListedModelId(id) || seen.has(id)) {
       continue;
     }
     seen.add(id);
@@ -595,46 +605,54 @@ const buildClaudeListedModelOptions = (listed: ClaudeListedModel[]): ProviderMod
     const label = typeof model.displayName === 'string' && model.displayName.trim()
       ? model.displayName.trim()
       : id;
+    const description = typeof model.description === 'string' ? model.description.trim() : '';
     const levels = (Array.isArray(model.supportedEffortLevels) ? model.supportedEffortLevels : [])
       .filter((level): level is NonNullable<ModelInfo['supportedEffortLevels']>[number] => (
         typeof level === 'string' && /^[a-z]+$/.test(level)
       ));
-    const ultracode = levels.includes('xhigh') && !/haiku/i.test(id);
+    const isHaiku = /haiku/i.test(`${id} ${typeof model.resolvedModel === 'string' ? model.resolvedModel : ''}`);
+    const ultracode = levels.includes('xhigh') && !isHaiku;
+    const effort: ProviderModelOption['effort'] = id === CLAUDE_PREDEFINED_MODELS.DEFAULT
+      // Copied: the built-in catalog must not share its arrays with a listed one.
+      ? structuredClone(CLAUDE_BUILT_IN_DEFAULT_OPTION?.effort)
+      : levels.length > 0
+        ? {
+          values: [
+            ...levels.map((value) => ({ value })),
+            ...(ultracode ? [{ ...ULTRACODE_EFFORT_OPTION }] : []),
+          ],
+        }
+        : undefined;
     options.push({
       value: id,
       fromCli: true,
       label,
-      description: `Pinned to ${label}.`,
-      ...(levels.length > 0
-        ? {
-          effort: {
-            values: [
-              ...levels.map((value) => ({ value })),
-              ...(ultracode ? [{ ...ULTRACODE_EFFORT_OPTION }] : []),
-            ],
-          },
-        }
-        : {}),
+      ...(description ? { description } : {}),
+      ...(effort ? { effort } : {}),
     });
   }
   return options;
 };
 
-/** Where pinned versions start in the built-in catalog; new releases go first among them. */
-const CLAUDE_FIRST_PINNED_INDEX = CLAUDE_PREDEFINED_MODELS.OPTIONS.indexOf(CLAUDE_PINNED_MODEL_OPTIONS[0]);
-
 /**
- * The built-in catalog plus the releases the CLI reports that it lacks. With
- * nothing to add it is the built-in catalog itself.
+ * The catalog for a CLI listing. The listed models are the catalog: the
+ * built-in rows are not mixed in, because the list follows the account and the
+ * CLI version. The default is `default`, which every listing opens with, else
+ * the first listed model.
+ *
+ * Without a listing, or with one that names no model, the built-in catalog
+ * stands in.
  */
-const withClaudeListedModels = (listed: ClaudeListedModel[] | null): ProviderModelsDefinition => {
-  const added = listed ? buildClaudeListedModelOptions(listed) : [];
-  if (added.length === 0) {
+const buildClaudeListedCatalog = (listed: ClaudeListedModel[] | null): ProviderModelsDefinition => {
+  const options = listed ? buildClaudeListedModelOptions(listed) : [];
+  if (options.length === 0) {
     return CLAUDE_PREDEFINED_MODELS;
   }
   return {
-    ...CLAUDE_PREDEFINED_MODELS,
-    OPTIONS: addListedModelOptions(CLAUDE_PREDEFINED_MODELS.OPTIONS, added, CLAUDE_FIRST_PINNED_INDEX),
+    OPTIONS: options,
+    DEFAULT: options.some((option) => option.value === CLAUDE_PREDEFINED_MODELS.DEFAULT)
+      ? CLAUDE_PREDEFINED_MODELS.DEFAULT
+      : options[0].value,
   };
 };
 
@@ -687,8 +705,8 @@ export class ClaudeProviderModels implements IProviderModels {
   }
 
   /**
-   * The catalog the picker shows: every model CloudCLI knows, less the ones the
-   * CLI's own model restrictions (`availableModels`, `deniedModels`) rule out.
+   * The catalog the picker shows: the models the CLI lists, less the ones its
+   * own model restrictions (`availableModels`, `deniedModels`) rule out.
    */
   private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
     const catalog = await this.readUnrestrictedCatalog(refresh);
@@ -699,15 +717,14 @@ export class ClaudeProviderModels implements IProviderModels {
   }
 
   /**
-   * The built-in catalog plus the releases the Claude Code CLI reports that it
-   * lacks, or while the CLI runs on Amazon Bedrock the alias rows followed by
-   * the models Bedrock lists. Until a listing has succeeded the built-in
-   * catalog stands in.
+   * The models the Claude Code CLI lists for this install, or while the CLI
+   * runs on Amazon Bedrock the built-in alias rows followed by the models
+   * Bedrock lists. Until a listing has succeeded the built-in catalog stands in.
    */
   private async readUnrestrictedCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
     const target = await this.readBedrockTarget();
     if (!target) {
-      return withClaudeListedModels(
+      return buildClaudeListedCatalog(
         await (refresh ? this.cliModels.refresh() : this.cliModels.read()),
       );
     }

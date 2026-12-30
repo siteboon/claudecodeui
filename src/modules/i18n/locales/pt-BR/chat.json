@@ -423,5 +423,15 @@
     "customModelsOnlyHint": "Oculta os modelos integrados do {{provider}} em todos os seletores de modelo e torna o seu primeiro modelo o padrão. Os integrados continuam visíveis até você adicionar um modelo.",
     "builtInModelsHidden": "Ocultos nos seletores de modelo enquanto “Usar apenas meus modelos” estiver ativado.",
     "customModelsOnlyFailed": "Não foi possível alterar esta configuração."
+  },
+  "starPrompt": {
+    "question": "Gostando do CloudCLI?",
+    "message": "Uma estrela no GitHub ajuda outras pessoas a encontrá-lo.",
+    "starAs": "Dar estrela como @{{account}}",
+    "openGitHub": "Abrir GitHub",
+    "starring": "Dando estrela…",
+    "thanks": "Obrigado pela estrela!",
+    "failed": "Não deu certo. Você ainda pode dar a estrela no GitHub.",
+    "close": "Fechar"
   }
 }

@@ -514,5 +514,15 @@
     "tokensLabel_other": "个 Token",
     "escClosesModal": "按 Esc 关闭窗口。",
     "close": "关闭"
+  },
+  "starPrompt": {
+    "question": "喜欢 CloudCLI 吗？",
+    "message": "在 GitHub 上点个 Star，能帮助更多人发现它。",
+    "starAs": "以 @{{account}} 点 Star",
+    "openGitHub": "打开 GitHub",
+    "starring": "正在点 Star…",
+    "thanks": "感谢你的 Star！",
+    "failed": "未能完成。你仍可以在 GitHub 上点 Star。",
+    "close": "关闭"
   }
 }
