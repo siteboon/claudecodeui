@@ -58,6 +58,9 @@ const renderStore = async () => {
     stream: (text: string) => act(() => {
       result.current.updateStreaming('session-1', text, 'antigravity');
     }),
+    endStream: () => act(() => {
+      result.current.finalizeStreaming('session-1');
+    }),
     shownIds: () => result.current.getMessages('session-1').map((message) => message.id),
   };
 };
@@ -140,6 +143,25 @@ describe('a reply followed by a tool call', () => {
     await store.refresh();
     assert.deepEqual(store.shownIds(), ['server-1', 'server-2', 'tool-1', 'server-3']);
   });
+});
+
+it('shows a reply once when the transcript was read while it was still being written', async () => {
+  const store = await renderStore();
+  // A reply the transcript does not hold yet keeps the pairings between two refreshes.
+  store.receive(prompt('local_1', 0, 'List it'), reply('live-unsaved', 1, 'From a helper.'));
+  // Streamed text is dated by the clock, so the clock is put in this turn.
+  vi.useFakeTimers({ now: Date.UTC(2026, 11, 30, 0, 11, 3), toFake: ['Date'] });
+  store.stream('I will list');
+  serve([prompt('server-1', 0, 'List it'), reply('server-2', 2, ANNOUNCEMENT), toolCall(2)]);
+  await store.refresh();
+
+  // The rest arrives and the reply ends. Its finished row is the same reply.
+  store.stream(ANNOUNCEMENT);
+  store.endStream();
+  vi.useRealTimers();
+  await store.refresh();
+
+  assert.deepEqual(store.shownIds(), ['server-1', 'live-unsaved', 'server-2', 'tool-1']);
 });
 
 it('uses each saved reply only once even across repeated partial history refreshes', async () => {

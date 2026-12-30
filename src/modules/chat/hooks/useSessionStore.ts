@@ -353,15 +353,17 @@ function pruneRealtimeSupersededByServer(slot: SessionSlot): NormalizedMessage[]
   for (const message of reconciledRealtimeMessages) {
     if (message.role === 'assistant' && serverIds.has(message.id)) claimedReplyIds.add(message.id);
   }
-  const isReplySavedInItsTurn = (
+  // What this refresh has paired so far, on top of what earlier ones did.
+  const pairedReplyIds = new Set(claimedReplyIds);
+  const findSavedReplyInItsTurn = (
     message: NormalizedMessage,
     isEcho?: (serverText: string, assistantText: string) => boolean,
-  ): boolean => {
+  ): NormalizedMessage | undefined => {
     const savedReply = findAssistantEchoInSameTurnOnServer(
-      message, serverMessages, reconciledRealtimeMessages, claimedReplyIds, isEcho,
+      message, serverMessages, reconciledRealtimeMessages, pairedReplyIds, isEcho,
     );
-    if (savedReply) claimedReplyIds.add(savedReply.id);
-    return Boolean(savedReply);
+    if (savedReply) pairedReplyIds.add(savedReply.id);
+    return savedReply;
   };
 
   const remaining = reconciledRealtimeMessages.filter((message) => {
@@ -372,12 +374,15 @@ function pruneRealtimeSupersededByServer(slot: SessionSlot): NormalizedMessage[]
     if (message.kind === 'stream_delta' || message.id === `__streaming_${message.sessionId}`) {
       // The beginning is enough: a connection lost while the reply was written
       // leaves only that here. Should the reply still be going on, its next
-      // piece puts the row back.
-      return !isReplySavedInItsTurn(message, (serverText, streamedText) => serverText.startsWith(streamedText));
+      // piece puts the row back, and the finished row is then paired with the
+      // same saved reply. So this pairing is not kept for the next refresh.
+      return !findSavedReplyInItsTurn(message, (serverText, streamedText) => serverText.startsWith(streamedText));
     }
 
     if (message.kind === 'text' && message.role === 'assistant') {
-      return !isReplySavedInItsTurn(message);
+      const savedReply = findSavedReplyInItsTurn(message);
+      if (savedReply) claimedReplyIds.add(savedReply.id);
+      return !savedReply;
     }
 
     if (message.kind === 'text' && message.role === 'user') {
