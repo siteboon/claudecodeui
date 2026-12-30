@@ -3,10 +3,10 @@ import type { Components } from 'react-markdown';
 import ReactMarkdown from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
 
 import MarkdownCodeBlock from '@/modules/code-editor/markdown/MarkdownCodeBlock';
 import { normalizeLatexDelimiters } from '@/shared/latexDelimiters';
+import { remarkMathWithCurrencyProtection } from '@/shared/utils';
 
 type MarkdownPreviewProps = {
   content: string;
@@ -43,11 +43,11 @@ const markdownPreviewComponents: Components = {
 
 /** Used by the prd-editor module, and by CodeEditorSurface inside code-editor, to render markdown source as formatted preview output. */
 export default function MarkdownPreview({ content }: MarkdownPreviewProps) {
-  const remarkPlugins = useMemo(() => [remarkGfm, [remarkMath, { singleDollarTextMath: false }]] as any, []);
+  const remarkPlugins = useMemo(() => [remarkGfm, remarkMathWithCurrencyProtection], []);
   const rehypePlugins = useMemo(() => [rehypeKatex], []);
-  // remark-math only knows `$$`. The TeX delimiters `\(…\)` and `\[…\]` are
-  // rewritten to it first, the same way chat messages are, so a file reads the
-  // same in the preview as it does when an agent quotes it.
+  // remark-math only knows dollar signs. The TeX delimiters `\(…\)` and
+  // `\[…\]` are rewritten to `$$` first, the same way chat messages are, so a
+  // file reads the same in the preview as it does when an agent quotes it.
   const source = useMemo(() => normalizeLatexDelimiters(content), [content]);
 
   return (
