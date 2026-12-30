@@ -98,11 +98,12 @@ export default function SessionTab({ tab, onSelect, onClose, onRenameSession }: 
           className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pl-2 pr-1 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
         >
           <SessionTabIcon tab={tab} />
-          <span id={titleId} className={cn('min-w-0 flex-1 truncate', tab.isActive ? 'font-semibold' : 'font-medium')}>
+          {/* The title keeps room for a few letters: in a narrow tab the project chip gives way first. */}
+          <span id={titleId} className={cn('min-w-[3ch] flex-1 truncate', tab.isActive ? 'font-semibold' : 'font-medium')}>
             {tab.title}
           </span>
           {tab.isOtherProject && tab.projectName && (
-            <span className="max-w-20 shrink-0 truncate rounded border border-border/70 px-1 text-[10px] leading-4 text-muted-foreground">
+            <span className="min-w-0 max-w-20 shrink truncate rounded border border-border/70 px-1 text-[10px] leading-4 text-muted-foreground">
               {tab.projectName}
             </span>
           )}
