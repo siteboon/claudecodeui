@@ -165,6 +165,17 @@ import ptBRTasks from '@/modules/i18n/locales/pt-BR/tasks.json';
 // oxlint-disable-next-line importx/order
 import ptBRGit from '@/modules/i18n/locales/pt-BR/git.json';
 
+import arCommon from '@/modules/i18n/locales/ar/common.json';
+import arSettings from '@/modules/i18n/locales/ar/settings.json';
+import arAuth from '@/modules/i18n/locales/ar/auth.json';
+import arSidebar from '@/modules/i18n/locales/ar/sidebar.json';
+import arChat from '@/modules/i18n/locales/ar/chat.json';
+import arCodeEditor from '@/modules/i18n/locales/ar/codeEditor.json';
+// oxlint-disable-next-line importx/order
+import arTasks from '@/modules/i18n/locales/ar/tasks.json';
+// oxlint-disable-next-line importx/order
+import arGit from '@/modules/i18n/locales/ar/git.json';
+
 // Import supported languages configuration
 import { languages } from '@/modules/i18n/languages';
 import {
@@ -337,6 +348,16 @@ git: enGit,
         tasks: ptBRTasks,
         git: ptBRGit,
       },
+      ar: {
+        common: arCommon,
+        settings: arSettings,
+        auth: arAuth,
+        sidebar: arSidebar,
+        chat: arChat,
+        codeEditor: arCodeEditor,
+        tasks: arTasks,
+        git: arGit,
+      },
     },
 
     // Default language
@@ -373,6 +394,14 @@ git: enGit,
       bindI18nStore: false, // Don't re-render on resource changes
     },
   });
+
+// Expose the active language on <html> so styles can use :lang(); see the
+// Arabic text rules in index.css.
+const syncDocumentLanguage = (lng: string) => {
+  document.documentElement.lang = lng;
+};
+syncDocumentLanguage(i18n.language);
+i18n.on('languageChanged', syncDocumentLanguage);
 
 // Save language preference when it changes
 i18n.on('languageChanged', (lng: string) => {

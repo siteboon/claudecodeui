@@ -45,6 +45,8 @@ const SPOKEN_NAME_LATE_LIMIT_MS = 2000;
  */
 const VOICE_LANGUAGES_BY_SCRIPT: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
   [/\p{Script=Hebrew}/u, ['he']],
+  // Letters only: Arabic-Indic digits also appear in names written in other alphabets.
+  [/(?=\p{Script=Arabic})\p{L}/u, ['ar']],
   [/\p{Script=Cyrillic}/u, ['ru']],
   [/\p{Script=Hangul}/u, ['ko']],
   [/[\p{Script=Hiragana}\p{Script=Katakana}]/u, ['ja']],

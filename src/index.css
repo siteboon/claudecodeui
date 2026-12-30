@@ -1025,3 +1025,27 @@
     }
   }
 }
+
+/* The layout stays left-to-right in Arabic, but each text takes its own
+   direction, so sentences with Latin names keep their word order. Code, diffs,
+   terminals and form fields are left alone. */
+html:lang(ar) {
+  text-align: left;
+}
+
+:lang(ar) [dir='auto'] {
+  text-align: start;
+}
+
+:lang(ar):not(pre, pre *, code, .font-mono, .font-mono *, svg *, input, textarea, select, select *, .cm-editor, .cm-editor *, .xterm, .xterm *, .katex, .katex *),
+:lang(ar)::placeholder {
+  unicode-bidi: plaintext;
+}
+
+:lang(ar) :not([dir='auto'])::placeholder {
+  text-align: left;
+}
+
+:lang(ar) .list-inside > li::marker {
+  unicode-bidi: normal;
+}
