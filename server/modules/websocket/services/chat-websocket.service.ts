@@ -158,7 +158,11 @@ function readRequiredSessionId(data: AnyRecord): string | null {
 }
 
 /** The id a client gave a prompt to tell its deliveries apart, or null when it gave none that is usable. */
-function readClientRequestId({ clientRequestId }: AnyRecord): string | null {
+function readClientRequestId({ type, clientRequestId }: AnyRecord): string | null {
+  // Recovery retries use the deployment journal and must never claim or update a browser receipt.
+  if (type === 'chat.recover') {
+    return null;
+  }
   return typeof clientRequestId === 'string' && clientRequestId && clientRequestId.length <= 128
     ? clientRequestId
     : null;
@@ -185,9 +189,9 @@ function refusePrompt(
 }
 
 /**
- * Handles `chat.send`: resolves the session row (provider, project path, and
- * provider-native id all come from the database — never from the client),
- * registers the run, and dispatches to the provider runtime.
+ * Handles `chat.send` and deployment-only `chat.recover`: resolves the session
+ * row (provider, project path, and provider-native id all come from the database,
+ * never from the client), registers the run, and dispatches to the runtime.
  */
 async function handleChatSend(
   ws: WebSocket,
@@ -195,9 +199,30 @@ async function handleChatSend(
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies
 ): Promise<void> {
-  const resolved = resolveSendTarget(refusePrompt.bind(null, ws, userId, data), data, dependencies, 'chat.send');
+  const recovering = data.type === 'chat.recover';
+  const refuse = refusePrompt.bind(null, ws, userId, data);
+  const resolved = resolveSendTarget(refuse, data, dependencies, recovering ? 'chat.recover' : 'chat.send');
   if (!resolved) {
     return;
+  }
+
+  if (recovering) {
+    const expected = data.expectedProviderMapping;
+    if (!expected || typeof expected !== 'object' || Array.isArray(expected) ||
+        typeof expected.provider !== 'string' || !expected.provider ||
+        typeof expected.providerSessionId !== 'string' || !expected.providerSessionId) {
+      sendProtocolError(ws, 'RECOVERY_MAPPING_REQUIRED', 'chat.recover requires the captured provider mapping.', resolved.sessionId);
+      return;
+    }
+    if (expected.provider !== resolved.session.provider ||
+        expected.providerSessionId !== resolved.session.provider_session_id) {
+      sendProtocolError(ws, 'RECOVERY_MAPPING_CHANGED', 'The session no longer matches its captured provider mapping.', resolved.sessionId);
+      return;
+    }
+    // No await between the database read, comparison, and dispatchRun's
+    // synchronous startRun reservation. Edits must reserve that same run
+    // before rewinding, so they cannot repoint the mapping after this check.
+    // The runtime still receives only the app id, never a client-native id.
   }
 
   await dispatchRun(ws, userId, resolved.sessionId, resolved.session, data, dependencies);
@@ -210,7 +235,7 @@ type ResolvedSendTarget = {
 };
 
 /**
- * Shared front half of `chat.send` and `chat.edit-send`: the session row and
+ * Shared front half of `chat.send`, `chat.recover` and `chat.edit-send`: the session row and
  * provider come from the database, never from the client. `refuse` tells the
  * client why there is no target.
  */
@@ -935,6 +960,7 @@ function handlePermissionResponse(data: AnyRecord, dependencies: ChatWebSocketDe
  *
  * Inbound protocol (client to server):
  * - `chat.send`                { sessionId, content, options? }
+ * - `chat.recover`             { sessionId, content, options?, expectedProviderMapping: { provider, providerSessionId } }
  * - `chat.side_question`       { sessionId, sideQuestionId, question, options?: { model? } }
  * - `chat.steer`               { sessionId, messageId, content, options? }
  * - `chat.abort`               { sessionId }
@@ -1045,6 +1071,7 @@ function confirmSendReceived(ws: WebSocket, userId: string | number | null, data
   return isNew;
 }
 
+/** Used by the websocket server and protocol tests to attach authenticated chat clients. */
 export function handleChatConnection(
   ws: WebSocket,
   request: AuthenticatedWebSocketRequest,
@@ -1071,6 +1098,7 @@ export function handleChatConnection(
             await handleChatEditSend(ws, userId, data, dependencies);
           }
           return;
+        case 'chat.recover':
         case 'chat.send':
           if (confirmSendReceived(ws, userId, data)) {
             await handleChatSend(ws, userId, data, dependencies);

@@ -172,6 +172,12 @@ CloudCLI UI is the [open source UI layer](https://cloudcli.ai/open-source) that 
 
 ---
 
+## Deployment session recovery
+
+For self-hosted deployments that restart CloudCLI during an agent turn, see
+[Deployment session recovery](docs/deployment-recovery.md) to capture active
+sessions and automatically send `continue` after the new server is healthy.
+
 ## Security & Tools Configuration
 
 No tool is allowed in advance. When an agent wants to use a tool, it asks in the chat first, and you can allow it once or choose **Always allow**.
