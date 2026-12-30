@@ -78,7 +78,7 @@ const keepOpenMinutesSchema = {
 const tools: ToolDefinition[] = [
   {
     name: 'browser_create_session',
-    description: 'Create a Browser session that the agent can control. Provide profileName to use a specific persistent profile; when omitted, the configured persistent profile is used only if session persistence is enabled, otherwise a temporary session is created. A session closes after keepOpenMinutes without activity.',
+    description: 'Create a Browser session that the agent can control. Provide profileName to use a specific persistent profile; when omitted, the configured persistent profile is used only if session persistence is enabled, otherwise a temporary session is created. A session closes after keepOpenMinutes without activity; browser_resume_session opens it again.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -88,8 +88,20 @@ const tools: ToolDefinition[] = [
     },
   },
   {
+    name: 'browser_resume_session',
+    description: 'Open a stopped Browser session again where it ended, for example after it closed because nobody used it. Its tabs load again with the same sign-ins; co-browse sessions also get form text and scroll position back, but never passwords. Take a snapshot before you go on, because a page may have changed. On a session that is still open this only sets keepOpenMinutes. A session the user ended can only be resumed by the user.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string', description: 'Browser session id.' },
+        keepOpenMinutes: keepOpenMinutesSchema,
+      },
+      required: ['sessionId'],
+    },
+  },
+  {
     name: 'browser_list_sessions',
-    description: 'List Browser sessions. Sessions with status "ready" are open. keepOpenMinutes is how long each stays open without activity.',
+    description: 'List Browser sessions. Sessions with status "ready" are open; "stopped" ones can be opened again with browser_resume_session. keepOpenMinutes is how long each stays open without activity.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -233,7 +245,7 @@ const tools: ToolDefinition[] = [
   },
   {
     name: 'browser_close_session',
-    description: 'Stop a Browser session controlled by agents.',
+    description: 'Close a Browser session when it is no longer needed. browser_resume_session can open it again.',
     inputSchema: sessionIdSchema,
   },
 ];
@@ -243,6 +255,11 @@ async function callTool(name: string, args: Record<string, unknown>) {
     case 'browser_create_session':
       return jsonResponse(await callBrowserUseApi(name, {
         profileName: readOptionalString(args.profileName),
+        keepOpenMinutes: readNumber(args.keepOpenMinutes),
+      }));
+    case 'browser_resume_session':
+      return jsonResponse(await callBrowserUseApi(name, {
+        sessionId: readString(args.sessionId, 'sessionId'),
         keepOpenMinutes: readNumber(args.keepOpenMinutes),
       }));
     case 'browser_list_sessions':

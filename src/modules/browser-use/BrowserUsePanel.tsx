@@ -11,6 +11,7 @@ import {
   Loader2,
   MonitorPlay,
   MousePointer2,
+  Play,
   RefreshCw,
   Settings,
   Square,
@@ -102,6 +103,9 @@ const BROWSER_USE_PANEL_ERROR_KEYS: Record<string, string> = {
   BROWSER_USE_STATUS_LOAD_FAILED: 'browserUse.loadFailed',
   BROWSER_USE_SESSIONS_LOAD_FAILED: 'browserUse.loadFailed',
   BROWSER_USE_SESSION_STOP_FAILED: 'browserUse.actionFailed',
+  BROWSER_USE_SESSION_RESUME_FAILED: 'browserUse.resumeFailed',
+  BROWSER_USE_SESSION_LIMIT_REACHED: 'browserUse.sessionLimitReached',
+  BROWSER_USE_PROFILE_IN_USE: 'browserUse.profileInUse',
   BROWSER_USE_SESSION_DELETE_FAILED: 'browserUse.actionFailed',
   BROWSER_USE_SESSION_INPUT_FAILED: 'browserUse.actionFailed',
   BROWSER_USE_SESSION_VIEWER_FAILED: 'browserUse.actionFailed',
@@ -197,6 +201,7 @@ export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }
   // Shared by refresh and browser input so a refresh cannot overwrite a newer input result (or the reverse).
   const sessionOperationLockRef = useRef(false);
   const [isInstalling, setIsInstalling] = useState(false);
+  const [isResuming, setIsResuming] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -297,6 +302,17 @@ export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }
     if (!selectedSession) return;
     const response = await api.browserUse.stopSession(selectedSession.id);
     await readApiJson(response);
+  });
+
+  const resumeSession = () => runAction(async () => {
+    if (!selectedSession) return;
+    setIsResuming(true);
+    try {
+      const response = await api.browserUse.resumeSession(selectedSession.id);
+      await readApiJson(response);
+    } finally {
+      setIsResuming(false);
+    }
   });
 
   const deleteSession = () => runAction(async () => {
@@ -759,6 +775,19 @@ export default function BrowserUsePanel({ isVisible, projectId, onShowSettings }
                     >
                       <MousePointer2 className="h-4 w-4" />
                       {t('browserUse.takeControl')}
+                    </Button>
+                  )}
+                  {selectedSession?.status === 'stopped' && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8"
+                      onClick={resumeSession}
+                      disabled={isBusy}
+                      title={t('browserUse.resumeTitle')}
+                    >
+                      {isResuming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+                      {t('browserUse.resume')}
                     </Button>
                   )}
                   {usesLocalWindowViewer && selectedSession?.backend === 'camoufox-vnc' && !selectedSession.viewerAvailable && selectedSession.status === 'ready' && (

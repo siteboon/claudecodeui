@@ -37,6 +37,11 @@ router.post('/tools/:toolName', async (req, res) => {
           keepOpenMinutes: typeof input.keepOpenMinutes === 'number' ? input.keepOpenMinutes : null,
         });
         break;
+      case 'browser_resume_session':
+        result = await browserUseService.resumeSession(sessionId, {
+          keepOpenMinutes: typeof input.keepOpenMinutes === 'number' ? input.keepOpenMinutes : null,
+        });
+        break;
       case 'browser_list_sessions':
         result = await browserUseService.listAgentSessions();
         break;

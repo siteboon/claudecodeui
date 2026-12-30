@@ -9,6 +9,7 @@ import {
   VIEWER_COOKIE_NAME,
   VIEWER_TOKEN_TTL_MS,
 } from '@/modules/browser-use/browser-use.viewer.js';
+import { AppError } from '@/shared/utils.js';
 
 const router = express.Router();
 
@@ -27,6 +28,7 @@ const BROWSER_USE_ERROR_CODES = {
   RUNTIME_INSTALL_FAILED: 'BROWSER_USE_RUNTIME_INSTALL_FAILED',
   SESSIONS_LOAD_FAILED: 'BROWSER_USE_SESSIONS_LOAD_FAILED',
   SESSION_STOP_FAILED: 'BROWSER_USE_SESSION_STOP_FAILED',
+  SESSION_RESUME_FAILED: 'BROWSER_USE_SESSION_RESUME_FAILED',
   SESSION_DELETE_FAILED: 'BROWSER_USE_SESSION_DELETE_FAILED',
   SESSION_INPUT_FAILED: 'BROWSER_USE_SESSION_INPUT_FAILED',
   SESSION_VIEWER_FAILED: 'BROWSER_USE_SESSION_VIEWER_FAILED',
@@ -196,7 +198,7 @@ router.use('/sessions/:sessionId/viewer', express.static(NOVNC_ROOT, {
 
 router.post('/sessions/:sessionId/stop', async (req, res) => {
   try {
-    const result = await browserUseService.stopSession(readParam(req.params.sessionId));
+    const result = await browserUseService.stopSession(readParam(req.params.sessionId), { byUser: true });
     res.json({ success: true, data: result });
   } catch (error) {
     sendError(
@@ -204,6 +206,22 @@ router.post('/sessions/:sessionId/stop', async (req, res) => {
       400,
       BROWSER_USE_ERROR_CODES.SESSION_STOP_FAILED,
       'Failed to stop browser session.',
+      error instanceof Error ? error.message : undefined,
+    );
+  }
+});
+
+router.post('/sessions/:sessionId/resume', async (req, res) => {
+  try {
+    const session = await browserUseService.resumeSession(readParam(req.params.sessionId), { byUser: true });
+    res.json({ success: true, data: { session } });
+  } catch (error) {
+    // Too many open sessions and a profile in use have their own code, so the panel can say what to do.
+    sendError(
+      res,
+      error instanceof AppError ? error.statusCode : 400,
+      error instanceof AppError ? error.code : BROWSER_USE_ERROR_CODES.SESSION_RESUME_FAILED,
+      'Failed to resume browser session.',
       error instanceof Error ? error.message : undefined,
     );
   }

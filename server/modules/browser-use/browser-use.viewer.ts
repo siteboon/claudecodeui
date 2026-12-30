@@ -49,6 +49,7 @@ export function handleViewerWebSocket(
   clientWs: WebSocket,
   pathname: string,
   getSessionViewer: (sessionId: string) => BrowserUseViewer | null | undefined,
+  onLastViewClosed?: (sessionId: string) => void,
 ) {
   const match = /^\/api\/browser-use\/sessions\/([^/]+)\/viewer\/websockify$/.exec(pathname);
   const sessionId = match ? decodeURIComponent(match[1]) : '';
@@ -93,5 +94,8 @@ export function handleViewerWebSocket(
     viewer.openViews -= 1;
     viewer.lastViewClosedAt = Date.now();
     upstream.close();
+    if (viewer.openViews === 0) {
+      onLastViewClosed?.(sessionId);
+    }
   });
 }

@@ -644,6 +644,7 @@ export const api = {
     saveSettings: (settings: unknown) => put('/api/browser-use/settings', settings),
     sessions: () => get('/api/browser-use/sessions'),
     stopSession: (sessionId: string) => post(`/api/browser-use/sessions/${sessionId}/stop`),
+    resumeSession: (sessionId: string) => post(`/api/browser-use/sessions/${sessionId}/resume`),
     deleteSession: (sessionId: string) => del(`/api/browser-use/sessions/${sessionId}`),
     createViewerTicket: (sessionId: string) => post(`/api/browser-use/sessions/${sessionId}/viewer-ticket`),
     sendInput: (sessionId: string, input: unknown) => post(`/api/browser-use/sessions/${sessionId}/input`, input),

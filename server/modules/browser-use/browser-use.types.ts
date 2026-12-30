@@ -32,6 +32,8 @@ export type BrowserUseSession = {
   } | null;
   /** How long this session stays open without activity. Null follows the user's setting. */
   keepOpenMinutes: number | null;
+  /** The user ended it in the panel. An agent cannot resume it then. */
+  endedByUser: boolean;
 };
 
 export type PublicBrowserUseSession = Omit<BrowserUseSession, 'ownerId' | 'keepOpenMinutes'> & {
@@ -43,6 +45,8 @@ export type RuntimeHandle = {
   context?: any;
   page?: any;
   processes?: Array<ReturnType<typeof spawn>>;
+  /** The profile folder in use, when the session has one. */
+  profilePath?: string;
   viewer?: {
     websockifyPort: number;
     /** The only Origin websockify accepts. Web pages cannot send it, so they cannot reach the port. */

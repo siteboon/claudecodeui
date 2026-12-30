@@ -33,8 +33,10 @@ test('ending a session while its viewer is open closes the viewer instead of thr
   };
   const viewClosed = new Promise<void>((resolve) => {
     gateway.server.on('connection', (socket) => {
-      handleViewerWebSocket(socket, VIEWER_SOCKET_PATH, () => viewer);
-      socket.on('close', () => resolve());
+      handleViewerWebSocket(socket, VIEWER_SOCKET_PATH, () => viewer, (sessionId) => {
+        assert.equal(sessionId, 'one');
+        resolve();
+      });
     });
   });
 

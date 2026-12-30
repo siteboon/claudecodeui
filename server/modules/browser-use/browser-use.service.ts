@@ -9,7 +9,7 @@ import { WebSocket } from 'ws';
 import spawn from 'cross-spawn';
 
 import { providerMcpService } from '@/modules/providers/index.js';
-import { getModuleDirectory, IS_PLATFORM } from '@/shared/utils.js';
+import { AppError, getModuleDirectory, IS_PLATFORM } from '@/shared/utils.js';
 
 import { getBrowserUseRuntime } from './browser-use-runtime.js';
 import {
@@ -27,6 +27,15 @@ import {
   resolveX11vncBin,
 } from './browser-use.cobrowse-runtime.js';
 import {
+  createTemporaryProfile,
+  prepareProfile,
+  removeAbandonedSessionData,
+  removeSessionData,
+  saveTabs,
+  SETTINGS_AFTER_START,
+} from './browser-use.resume.js';
+import type { ResumeState } from './browser-use.resume.js';
+import {
   getOrCreateMcpToken,
   getProfilePath,
   isCoBrowseSelected,
@@ -34,7 +43,6 @@ import {
   MAX_KEEP_OPEN_MINUTES,
   MIN_KEEP_OPEN_MINUTES,
   normalizeBrowserBackend,
-  PROFILE_ROOT,
   readSettings,
   resolveSessionProfileName,
   writeSettings,
@@ -59,10 +67,15 @@ import {
 const require = createRequire(import.meta.url);
 const __dirname = getModuleDirectory(import.meta.url);
 const MAX_SESSIONS_PER_OWNER = Number.parseInt(process.env.CLOUDCLI_BROWSER_USE_MAX_SESSIONS_PER_OWNER || '3', 10);
+/** Ended sessions stay in the list, and can be resumed, until this many newer ones have ended. */
+const MAX_ENDED_SESSIONS = 10;
 const EXPIRY_CHECK_INTERVAL_MS = 30_000;
+/** How long ending a session may wait for a page that does not answer. */
+const END_CAPTURE_TIMEOUT_MS = 5_000;
 
 const sessions = new Map<string, BrowserUseSession>();
 const handles = new Map<string, RuntimeHandle>();
+const resumeStates = new Map<string, ResumeState>();
 // Sessions whose browser is starting. They count towards the limit before they are ready.
 const openingSessions = new Set<string>();
 // Profile folders in use, by session, until their browser has fully closed.
@@ -819,7 +832,7 @@ function ownerSessions(ownerId: string): BrowserUseSession[] {
   return [...sessions.values()].filter((session) => session.ownerId === ownerId);
 }
 
-/** The session and its open browser, or an error that says why there is none. */
+/** The session and its open browser, or an error that says how to go on when it has ended. */
 function getOpenSession(sessionId: string): { session: BrowserUseSession; handle: RuntimeHandle } {
   const session = sessions.get(sessionId);
   if (!session || session.ownerId !== AGENT_OWNER_ID) {
@@ -827,7 +840,10 @@ function getOpenSession(sessionId: string): { session: BrowserUseSession; handle
   }
   const handle = handles.get(sessionId);
   if (session.status !== 'ready' || !handle?.page) {
-    throw new Error(session.message || 'Browser session is not available.');
+    const nextStep = session.status === 'stopped' && !session.endedByUser
+      ? ' Use browser_resume_session with this sessionId to continue where it stopped.'
+      : '';
+    throw new Error(`${session.message || 'Browser session is not available.'}${nextStep}`);
   }
   if (handle.page.isClosed()) {
     // The tab was closed in the live view, so go on in the last one that is still open.
@@ -844,7 +860,19 @@ async function closeBrowser(sessionId: string, handle?: RuntimeHandle): Promise<
   openProfiles.delete(sessionId);
 }
 
-/** The session counts as ended at once, so nothing else starts on a browser that is closing. */
+function withTimeout<T>(action: Promise<T>, timeoutMs: number): Promise<T | undefined> {
+  return Promise.race([
+    action.catch(() => undefined),
+    new Promise<undefined>((resolve) => {
+      setTimeout(() => resolve(undefined), timeoutMs).unref();
+    }),
+  ]);
+}
+
+/**
+ * Closes the browser of a session and keeps what is needed to resume it. The session counts as
+ * ended at once, so nothing else starts on a browser that is closing.
+ */
 async function endSession(session: BrowserUseSession, lastAction: string, message: string): Promise<void> {
   const handle = handles.get(session.id);
   handles.delete(session.id);
@@ -854,7 +882,42 @@ async function endSession(session: BrowserUseSession, lastAction: string, messag
   session.lastAction = lastAction;
   session.message = message;
   session.updatedAt = new Date().toISOString();
+  if (!handle) {
+    return;
+  }
+
+  const pages: any[] = handle.context.pages();
+  const resumeState: ResumeState = {
+    tabs: pages.map((page) => page.url()),
+    activeTab: Math.max(0, pages.indexOf(handle.page)),
+  };
+  await withTimeout(captureSession(session, handle.page), END_CAPTURE_TIMEOUT_MS);
+  if (session.backend === 'playwright') {
+    resumeState.storageState = await withTimeout(handle.context.storageState(), END_CAPTURE_TIMEOUT_MS);
+  }
+  resumeStates.set(session.id, resumeState);
   await closeBrowser(session.id, handle);
+  if (session.backend === 'camoufox-vnc' && handle.profilePath) {
+    try {
+      saveTabs(session.id, handle.profilePath);
+    } catch (error) {
+      // Resume still works from the list of addresses, without form text and scroll position.
+      console.warn('[Browser] Failed to keep the tabs of an ended session:', error);
+    }
+  }
+}
+
+/** Ends a session without waiting for its running action. What comes after waits for the end. */
+function endSessionAtOnce(session: BrowserUseSession, lastAction: string, message: string): Promise<void> {
+  const ending = endSession(session, lastAction, message);
+  withSessionLock(session.id, () => ending).catch(() => undefined);
+  return ending;
+}
+
+function forgetSession(sessionId: string): void {
+  sessions.delete(sessionId);
+  resumeStates.delete(sessionId);
+  removeSessionData(sessionId);
 }
 
 /**
@@ -875,18 +938,25 @@ async function expireStaleSessions(now = Date.now()): Promise<void> {
       return;
     }
 
-    await endSession(
+    await withSessionLock(session.id, () => endSession(
       session,
       'expire',
-      `This browser session closed after ${keepOpenMinutes} minutes without activity. Create a new session to continue browsing.`,
-    );
+      `This browser session closed after ${keepOpenMinutes} minutes without activity.`,
+    ));
   }));
+
+  [...sessions.values()]
+    .filter((session) => session.status !== 'ready' && !sessionLocks.has(session.id))
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+    .slice(MAX_ENDED_SESSIONS)
+    .forEach((session) => forgetSession(session.id));
 }
 
 function startExpiryTimer(): void {
   if (expiryTimer) {
     return;
   }
+  removeAbandonedSessionData();
   expiryTimer = setInterval(() => {
     expireStaleSessions().catch((error) => console.warn('[Browser] Failed to close idle sessions:', error));
   }, EXPIRY_CHECK_INTERVAL_MS);
@@ -905,23 +975,32 @@ function getFreeProfilePath(session: BrowserUseSession): string | null {
   }
   const profilePath = getProfilePath(session.profileName);
   if ([...openProfiles.values()].includes(profilePath)) {
-    throw new Error(`The browser profile "${session.profileName}" is in use by another open session. Close that session first, or create a session with another profileName.`);
+    throw new AppError(
+      `The browser profile "${session.profileName}" is in use by another open session. Close that session first, or create a session with another profileName.`,
+      { code: 'BROWSER_USE_PROFILE_IN_USE', statusCode: 409 },
+    );
   }
   return profilePath;
 }
 
-/** Starts the browser of a new session and adds the session to the list. */
-async function openBrowser(session: BrowserUseSession, playwright: any): Promise<void> {
+/**
+ * Starts the browser of a new session, or of an ended one with `resumeState`, and marks the
+ * session ready. The caller must hold the session lock when the session is already in the list.
+ */
+async function openBrowser(session: BrowserUseSession, playwright: any, resumeState?: ResumeState): Promise<void> {
   const openCount = ownerSessions(session.ownerId).filter((item) => item.status === 'ready').length;
   if (openCount + openingSessions.size >= MAX_SESSIONS_PER_OWNER) {
-    throw new Error(`Browser is limited to ${MAX_SESSIONS_PER_OWNER} open sessions. Close one of them first.`);
+    throw new AppError(
+      `Browser is limited to ${MAX_SESSIONS_PER_OWNER} open sessions. Close one of them first.`,
+      { code: 'BROWSER_USE_SESSION_LIMIT_REACHED', statusCode: 409 },
+    );
   }
 
   const isCoBrowse = session.backend === 'camoufox-vnc';
   const handle: RuntimeHandle = { processes: [] };
-  const profilePath = getFreeProfilePath(session);
-  if (profilePath) {
-    openProfiles.set(session.id, profilePath);
+  const namedProfilePath = getFreeProfilePath(session);
+  if (namedProfilePath) {
+    openProfiles.set(session.id, namedProfilePath);
   }
   openingSessions.add(session.id);
   startExpiryTimer();
@@ -942,6 +1021,7 @@ async function openBrowser(session: BrowserUseSession, playwright: any): Promise
         throw new Error('The co-browse browser (Camoucat) is not installed.');
       }
       launchOptions.executablePath = coBrowseExecutable;
+      launchOptions.firefoxUserPrefs = SETTINGS_AFTER_START;
 
       if (VNC_VIEWER_SUPPORTED) {
         const runtime = await startVisibleRuntime();
@@ -959,22 +1039,36 @@ async function openBrowser(session: BrowserUseSession, playwright: any): Promise
     }
 
     const browserType = isCoBrowse ? playwright.firefox : playwright.chromium;
-    if (profilePath) {
-      fs.mkdirSync(profilePath, { recursive: true, mode: 0o700 });
-      handle.context = await browserType.launchPersistentContext(profilePath, {
+    // Co-browse always runs on a profile folder, because it can only resume from files.
+    handle.profilePath = namedProfilePath ?? (isCoBrowse ? createTemporaryProfile(session.id) : undefined);
+    if (handle.profilePath) {
+      if (isCoBrowse) {
+        prepareProfile(session.id, handle.profilePath, Boolean(resumeState));
+      } else {
+        fs.mkdirSync(handle.profilePath, { recursive: true, mode: 0o700 });
+      }
+      handle.context = await browserType.launchPersistentContext(handle.profilePath, {
         ...launchOptions,
         ...contextOptions,
       });
+      if (resumeState?.storageState) {
+        await handle.context.addCookies(resumeState.storageState.cookies);
+      }
     } else {
       handle.browser = await browserType.launch(launchOptions);
-      handle.context = await handle.browser.newContext(contextOptions);
+      handle.context = await handle.browser.newContext({
+        ...contextOptions,
+        storageState: resumeState?.storageState,
+      });
     }
-    handle.page = handle.context.pages()[0] || await handle.context.newPage();
+    handle.page = resumeState
+      ? await reopenTabs(handle.context, resumeState)
+      : handle.context.pages()[0] || await handle.context.newPage();
 
     handle.context.on('close', () => {
       // Not closed by `endSession`, which takes the handle away first.
       if (handles.get(session.id)?.context === handle.context) {
-        void endSession(session, 'closed', 'The browser of this session closed unexpectedly. Create a new session to continue browsing.');
+        void endSessionAtOnce(session, 'closed', 'The browser of this session closed unexpectedly.');
       }
     });
     session.message = message;
@@ -987,9 +1081,46 @@ async function openBrowser(session: BrowserUseSession, playwright: any): Promise
   }
 
   session.status = 'ready';
+  session.endedByUser = false;
+  session.cursor = null;
   session.updatedAt = new Date().toISOString();
   sessions.set(session.id, session);
   handles.set(session.id, handle);
+  resumeStates.delete(session.id);
+}
+
+function isWebAddress(url: string): boolean {
+  return /^https?:/i.test(url);
+}
+
+/** Returns the page the agent was on. Opens the tabs that the browser did not reopen by itself. */
+async function reopenTabs(context: any, resumeState: ResumeState): Promise<any> {
+  const addresses = resumeState.tabs.filter(isWebAddress);
+  const activeAddress = resumeState.tabs[resumeState.activeTab] ?? '';
+  const getWebPages = (): any[] => context.pages().filter((page: any) => isWebAddress(page.url()));
+  const findActivePage = () => context.pages().find((page: any) => page.url() === activeAddress);
+
+  // Reopened tabs are there when the browser has started, but get their address one by one.
+  const deadline = Date.now() + 5_000;
+  while (context.pages().length > 1 && getWebPages().length < context.pages().length && Date.now() < deadline) {
+    await delay(100);
+  }
+
+  // After a crash the newest tabs can be missing. A Playwright session reopens none.
+  const reopened = getWebPages().map((page) => page.url());
+  const missing = addresses.filter((address) => !reopened.includes(address)).slice(0, addresses.length - reopened.length);
+  const emptyPages: any[] = reopened.length === 0 ? context.pages().slice(0, 1) : [];
+  while (emptyPages.length < missing.length) {
+    emptyPages.push(await context.newPage());
+  }
+  await Promise.all(missing.map((address, index) => (
+    emptyPages[index].goto(address, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => undefined)
+  )));
+
+  // A page can send the browser to another address, for example to sign in again.
+  const page = findActivePage() ?? context.pages()[resumeState.activeTab] ?? context.pages()[0] ?? await context.newPage();
+  await page.waitForLoadState('domcontentloaded', { timeout: 10_000 }).catch(() => undefined);
+  return page;
 }
 
 /** Caller must hold the session lock for `session.id`. */
@@ -1160,6 +1291,7 @@ export const browserUseService = {
       viewport: { width: 1440, height: 900 },
       cursor: null,
       keepOpenMinutes,
+      endedByUser: false,
     };
 
     const readiness = getRuntimeReadiness();
@@ -1173,6 +1305,37 @@ export const browserUseService = {
     return withSessionLock(session.id, async () => {
       const { handle } = getOpenSession(session.id);
       await captureSession(session, handle.page);
+      return publicSession(session);
+    });
+  },
+
+  /**
+   * Opens an ended session again on the same id, with its tabs and sign-ins. On a session that
+   * is still open it only changes how long that one stays open.
+   */
+  async resumeSession(sessionId: string, options: { keepOpenMinutes?: number | null; byUser?: boolean } = {}) {
+    return withSessionLock(sessionId, async () => {
+      const session = await this.getAgentSession(sessionId);
+      const keepOpenMinutes = readKeepOpenMinutes(options.keepOpenMinutes);
+      if (session.status === 'unavailable') {
+        throw new Error('This browser session never started. Create a new one.');
+      }
+      if (session.status === 'stopped') {
+        if (session.endedByUser && !options.byUser) {
+          throw new Error('The user ended this browser session, so only they can resume it, with Resume in the Browser panel. Ask them, or create a new session.');
+        }
+        await expireStaleSessions();
+        const readiness = getRuntimeReadiness();
+        if (!isBackendReady(session.backend, readiness)) {
+          throw new Error(getSetupMessage({ ...readSettings(), browserBackend: session.backend }, readiness));
+        }
+        const resumeState = resumeStates.get(sessionId) ?? { tabs: session.url ? [session.url] : [], activeTab: 0 };
+        await openBrowser(session, readiness.playwright, resumeState);
+      }
+
+      session.keepOpenMinutes = keepOpenMinutes ?? session.keepOpenMinutes;
+      session.lastAction = 'resume';
+      await captureSession(session, getOpenSession(sessionId).handle.page);
       return publicSession(session);
     });
   },
@@ -1397,23 +1560,33 @@ export const browserUseService = {
     });
   },
 
-  async stopSession(sessionId: string) {
+  /** Closes the browser at once, also while an action still runs. The session can be resumed. */
+  async stopSession(sessionId: string, options: { byUser?: boolean } = {}) {
+    if (!handles.has(sessionId)) {
+      // Its browser may be starting right now, so wait for that.
+      await withSessionLock(sessionId, async () => undefined);
+    }
     const session = sessions.get(sessionId);
     if (!session || session.ownerId !== AGENT_OWNER_ID) {
       return { stopped: false };
     }
 
-    await endSession(session, 'stop', 'Browser session stopped. Create a new session to continue browsing.');
+    session.endedByUser = session.endedByUser || options.byUser === true;
+    await endSessionAtOnce(
+      session,
+      'stop',
+      session.endedByUser ? 'The user ended this browser session.' : 'This browser session was closed.',
+    );
     return { stopped: true, session: publicSession(session) };
   },
 
   async deleteSession(sessionId: string) {
-    const { stopped } = await this.stopSession(sessionId);
+    const { stopped } = await this.stopSession(sessionId, { byUser: true });
     if (!stopped) {
       return { deleted: false };
     }
 
-    sessions.delete(sessionId);
+    forgetSession(sessionId);
     return { deleted: true, sessionId };
   },
 
@@ -1435,7 +1608,13 @@ export const browserUseService = {
   },
 
   handleViewerWebSocket(clientWs: WebSocket, pathname: string) {
-    handleViewerWebSocket(clientWs, pathname, getSessionViewer);
+    handleViewerWebSocket(clientWs, pathname, getSessionViewer, (sessionId) => {
+      // Show in the panel, and keep for Resume, what the user left behind.
+      withSessionLock(sessionId, async () => {
+        const { session, handle } = getOpenSession(sessionId);
+        await captureSession(session, handle.page);
+      }).catch(() => undefined);
+    });
   },
 
   async agentStopSession(sessionId: string) {
@@ -1446,7 +1625,7 @@ export const browserUseService = {
   async stopAllSessions() {
     await Promise.all([...sessions.values()]
       .filter((session) => handles.has(session.id))
-      .map((session) => endSession(session, 'shutdown', 'This browser session closed because the browser was turned off.')));
+      .map((session) => endSessionAtOnce(session, 'shutdown', 'This browser session closed because the browser was turned off.')));
   },
 };
 
