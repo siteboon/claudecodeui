@@ -7,20 +7,20 @@ import { resetUserPreferences, writeUserPreference } from '@/shared/userSettings
 import type { ProviderModelsDefinition } from '@/shared/types';
 
 /**
- * The Codex CLI that CloudCLI bundles has no metadata for gpt-5.4, so the
- * server catalog no longer lists GPT-5.4, and any model the CLI does not know
- * runs on its fallback metadata. These tests pin the client half: a Codex
- * user's composer lands on the catalog default, both in a new browser and in
- * one that remembered GPT-5.4.
+ * The server's Codex catalog is the list the Codex CLI reports for the account
+ * signed in, and its DEFAULT is one of those models. A model the account is not
+ * offered fails on its first message, without a reply. These tests pin the
+ * client half: a Codex user's composer lands on the catalog default, both in a
+ * new browser and in one that remembered a model the catalog does not list.
  */
 
+// An account that is offered two models, neither of them the fallback default.
 const CODEX_CATALOG: ProviderModelsDefinition = {
   OPTIONS: [
-    { value: 'gpt-6.1-sol', label: 'GPT-6.1 Sol' },
-    { value: 'gpt-5.6-sol', label: 'GPT-5.6 Sol' },
-    { value: 'gpt-5.5', label: 'GPT-5.5' },
+    { value: 'gpt-6-luna', label: 'GPT-6 Luna' },
+    { value: 'gpt-5.6-luna', label: 'GPT-5.6 Luna' },
   ],
-  DEFAULT: 'gpt-5.6-sol',
+  DEFAULT: 'gpt-6-luna',
 };
 
 // What GET /api/providers/codex/models answers with; null keeps the catalog
@@ -73,24 +73,35 @@ afterEach(() => {
   vi.resetModules();
 });
 
-test('a new browser starts Codex chats on the catalog default before the catalog loads', async () => {
+test('a new browser starts Codex chats on the fallback default before the catalog loads', async () => {
   const { result } = await renderCodexProviderState();
 
   await waitFor(() => {
     assert.equal(result.current.provider, 'codex');
   });
-  assert.equal(result.current.currentProviderModel, 'gpt-5.6-sol');
+  assert.equal(result.current.currentProviderModel, 'gpt-6.3-astra');
 });
 
-test('a browser that remembered GPT-5.4 moves to the catalog default once the catalog loads', async () => {
-  localStorage.setItem('codex-model', 'gpt-5.4');
+test('a new browser moves to the catalog default when the account is not offered the fallback default', async () => {
   codexCatalog = CODEX_CATALOG;
 
   const { result } = await renderCodexProviderState();
 
   await waitFor(() => {
-    assert.equal(result.current.providerModelCatalog.codex?.DEFAULT, 'gpt-5.6-sol');
-    assert.equal(result.current.currentProviderModel, 'gpt-5.6-sol');
+    assert.equal(result.current.providerModelCatalog.codex?.DEFAULT, 'gpt-6-luna');
+    assert.equal(result.current.currentProviderModel, 'gpt-6-luna');
   });
-  assert.equal(localStorage.getItem('codex-model'), 'gpt-5.6-sol');
+});
+
+test('a browser that remembered a model the catalog does not list moves to the catalog default', async () => {
+  localStorage.setItem('codex-model', 'gpt-5.6-sol');
+  codexCatalog = CODEX_CATALOG;
+
+  const { result } = await renderCodexProviderState();
+
+  await waitFor(() => {
+    assert.equal(result.current.providerModelCatalog.codex?.DEFAULT, 'gpt-6-luna');
+    assert.equal(result.current.currentProviderModel, 'gpt-6-luna');
+  });
+  assert.equal(localStorage.getItem('codex-model'), 'gpt-6-luna');
 });

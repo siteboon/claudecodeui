@@ -31,8 +31,8 @@ import type { FetchHistoryResult, HistoryCacheDependencies } from '@/shared/inde
  *
  * Only history readers that read `jsonl_path` itself may use this cache —
  * callers pass `transcriptPath: null` for providers whose messages live
- * elsewhere (Cursor's store.db, OpenCode's shared SQLite), which bypasses
- * caching entirely.
+ * elsewhere (Cursor's store.db, OpenCode's shared SQLite, a failed Antigravity
+ * turn's conversation database), which bypasses caching entirely.
  */
 
 type DependencyVersion = {
@@ -124,6 +124,39 @@ export function createSessionHistoryCache(
     }
   }
 
+  /**
+   * Keep the entry out of the loader's async frame so an outdated history
+   * can be collected before its replacement is read, even on a child-only
+   * change. A concurrent replacement must validate its own dependencies.
+   */
+  async function takeCurrentHistory(
+    sessionId: string,
+    transcriptPath: string,
+    version: string,
+  ): Promise<FetchHistoryResult | 'retry' | null> {
+    const cached = entries.get(sessionId);
+    if (!cached) return null;
+    if (cached.transcriptPath !== transcriptPath || cached.version !== version) {
+      entries.delete(sessionId);
+      return null;
+    }
+
+    if (cached.dependencies.size) {
+      const unchanged = await dependenciesUnchanged(cached.dependencies, DEPENDENCY_CHECK_BATCH_SIZE);
+      // Even a dependency miss can race a parent write or another reader.
+      if (await dependencyVersion(transcriptPath, false).catch(() => null) !== version) return 'retry';
+      if (entries.get(sessionId) !== cached) return 'retry';
+      if (!unchanged) {
+        entries.delete(sessionId);
+        return null;
+      }
+    }
+
+    entries.delete(sessionId);
+    entries.set(sessionId, cached);
+    return cached.full;
+  }
+
   return {
     /**
      * Returns the session's full transcript through the cache, or null when
@@ -150,22 +183,9 @@ export function createSessionHistoryCache(
         }
 
         version = fileVersion(stat);
-        const cached = entries.get(sessionId);
-        if (
-          cached
-          && cached.transcriptPath === transcriptPath
-          && cached.version === version
-        ) {
-          const unchanged = await dependenciesUnchanged(cached.dependencies, DEPENDENCY_CHECK_BATCH_SIZE);
-          // A dependency check can race a parent write even on a cache miss.
-          // Reuse or replace the entry using the latest parent version.
-          if (await dependencyVersion(transcriptPath, false).catch(() => null) !== version) continue;
-          if (unchanged && entries.get(sessionId) === cached) {
-            entries.delete(sessionId);
-            entries.set(sessionId, cached);
-            return cached.full;
-          }
-        }
+        const current = await takeCurrentHistory(sessionId, transcriptPath, version);
+        if (current === 'retry') continue;
+        if (current) return current;
 
         // One parse per transcript version. If the source changes during the
         // parse, the next request sees a different parent or dependency version.
@@ -257,4 +277,5 @@ export function createSessionHistoryCache(
   };
 }
 
+/** Shared by session reads and Claude runtime invalidation on process changes. */
 export const sessionHistoryCache = createSessionHistoryCache();

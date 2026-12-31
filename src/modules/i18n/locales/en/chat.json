@@ -20,7 +20,8 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
-    "opencode": "OpenCode"
+    "opencode": "OpenCode",
+    "antigravity": "Antigravity"
   },
   "tools": {
     "settings": "Tool Settings",
@@ -248,6 +249,7 @@
       "cursor": "Ready to use Cursor with {{model}}. Start typing your message below.",
       "codex": "Ready to use Codex with {{model}}. Start typing your message below.",
       "opencode": "Ready to use OpenCode with {{model}}. Start typing your message below.",
+      "antigravity": "Ready to use Antigravity with {{model}}. Start typing your message below.",
       "default": "Select a provider above to begin"
     },
     "pressToSearch": "Press <kbd>{{shortcut}}</kbd> to search sessions, files, and commits",
@@ -519,5 +521,15 @@
     "bedrockRefresh": "Refresh",
     "bedrockRefreshFailed": "Unable to refresh the model list.",
     "bedrockModelsHint": "Listed from Amazon Bedrock and read-only"
+  },
+  "starPrompt": {
+    "question": "Enjoying CloudCLI?",
+    "message": "A star on GitHub helps others find it.",
+    "starAs": "Star as @{{account}}",
+    "openGitHub": "Open GitHub",
+    "starring": "Starring…",
+    "thanks": "Thanks for the star!",
+    "failed": "That didn't go through. You can still star it on GitHub.",
+    "close": "Close"
   }
 }

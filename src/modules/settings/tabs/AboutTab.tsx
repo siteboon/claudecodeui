@@ -1,12 +1,12 @@
-import { Cloud, ExternalLink, MessageSquare, Star, Users } from 'lucide-react';
+import { BookOpen, Cloud, ExternalLink, MessageSquare, Star, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import { CLOUDCLI_WORDMARK_FONT_FAMILY } from '@/shared/constants';
+import { recordRepositoryOpened } from '@/modules/star-prompt';
+import { CLOUDCLI_WORDMARK_FONT_FAMILY, GITHUB_REPO_URL } from '@/shared/constants';
 import { IS_PLATFORM } from '@/shared/utils';
 import { useVersionCheck } from '@/shared/hooks/useVersionCheck';
 import PremiumFeatureCard from '@/modules/settings/PremiumFeatureCard';
 
-const GITHUB_REPO_URL = 'https://github.com/siteboon/claudecodeui';
 const DISCORD_URL = 'https://discord.gg/buxwujPNRE';
 const DOCS_URL = 'https://cloudcli.ai/docs/plugin-overview';
 const CLOUDCLI_URL = 'https://cloudcli.ai';
@@ -79,6 +79,7 @@ export default function AboutTab() {
         href={GITHUB_REPO_URL}
         target="_blank"
         rel="noopener noreferrer"
+        onClick={recordRepositoryOpened}
         className="inline-flex items-center gap-2 rounded-lg border border-border/60 bg-background px-3.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
       >
         <GitHubIcon className="h-4 w-4" />
@@ -112,7 +113,7 @@ export default function AboutTab() {
           rel="noopener noreferrer"
           className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground"
         >
-          <ExternalLink className="h-3.5 w-3.5" />
+          <BookOpen className="h-3.5 w-3.5" />
           Docs
         </a>
         <a

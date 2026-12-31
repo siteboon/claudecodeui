@@ -239,6 +239,7 @@ test('the Claude model catalog is served with the restrictions applied', async (
   const models = new ClaudeProviderModels({
     readBedrockTarget: async () => null,
     readModelRestrictions: async () => ({ available: ['sonnet'], match: 'prefix', denied: [] }),
+    listCliModels: async () => [],
   });
 
   const catalog = await models.getSupportedModels();
