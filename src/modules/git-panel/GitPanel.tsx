@@ -42,6 +42,7 @@ export default function GitPanel({
   const {
     gitStatus,
     gitDiff,
+    gitDiffErrors,
     isLoading,
     isLoadingCommits,
     currentBranch,
@@ -62,6 +63,7 @@ export default function GitPanel({
     operationError,
     clearOperationError,
     refreshAll,
+    loadFileDiff,
     switchBranch,
     createBranch,
     deleteBranch,
@@ -175,11 +177,13 @@ export default function GitPanel({
               projectPath={selectedProject.fullPath}
               gitStatus={gitStatus}
               gitDiff={gitDiff}
+              gitDiffErrors={gitDiffErrors}
               isLoading={isLoading}
               wrapText={wrapText}
               isCreatingInitialCommit={isCreatingInitialCommit}
               onWrapTextChange={setWrapText}
               onCreateInitialCommit={createInitialCommit}
+              onLoadFileDiff={loadFileDiff}
               onOpenFile={openFile}
               onDiscardFile={discardChanges}
               onDeleteFile={deleteUntrackedFile}

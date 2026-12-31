@@ -18,7 +18,8 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
-    "opencode": "OpenCode"
+    "opencode": "OpenCode",
+    "antigravity": "Antigravity"
   },
   "tools": {
     "settings": "Paramètres de l'outil",
@@ -162,6 +163,7 @@
       "cursor": "Prêt à utiliser Cursor avec {{model}}. Commencez à taper votre message ci-dessous.",
       "codex": "Prêt à utiliser Codex avec {{model}}. Commencez à taper votre message ci-dessous.",
       "opencode": "Prêt à utiliser OpenCode avec {{model}}. Commencez à taper votre message ci-dessous.",
+      "antigravity": "Prêt à utiliser Antigravity avec {{model}}. Commencez à taper votre message ci-dessous.",
       "default": "Sélectionnez un fournisseur ci-dessus pour commencer"
     },
     "pressToSearch": "Appuyez sur <kbd>{{shortcut}}</kbd> pour rechercher sessions, fichiers et commits",
@@ -314,5 +316,15 @@
     "customModelsOnlyHint": "Masque les modèles intégrés de {{provider}} dans tous les sélecteurs de modèle et fait de votre premier modèle le modèle par défaut. Les modèles intégrés restent affichés tant que vous n'avez ajouté aucun modèle.",
     "builtInModelsHidden": "Masqués dans les sélecteurs de modèle tant que « Utiliser uniquement mes modèles » est activé.",
     "customModelsOnlyFailed": "Impossible de modifier ce paramètre."
+  },
+  "starPrompt": {
+    "question": "Vous aimez CloudCLI ?",
+    "message": "Une étoile sur GitHub aide d'autres personnes à le trouver.",
+    "starAs": "Étoiler avec @{{account}}",
+    "openGitHub": "Ouvrir GitHub",
+    "starring": "Ajout de l'étoile…",
+    "thanks": "Merci pour l'étoile !",
+    "failed": "Cela n'a pas fonctionné. Vous pouvez ajouter l'étoile sur GitHub.",
+    "close": "Fermer"
   }
 }

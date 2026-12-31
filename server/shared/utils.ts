@@ -11,6 +11,7 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -931,6 +932,33 @@ export async function findTopmostGitRoot(startPath: string): Promise<string | nu
 }
 
 /**
+ * Lists a folder and every folder above it up to the nearest git root, nearest
+ * first. Outside a repository that is only the folder itself.
+ *
+ * The Antigravity CLI collects a project's skills and MCP servers from these
+ * folders, so its skills and MCP providers read the same ones. Use
+ * `findTopmostGitRoot` instead for a CLI that walks past nested repositories.
+ */
+export async function listFoldersUpToGitRoot(startPath: string): Promise<string[]> {
+  const folders: string[] = [];
+  let currentPath = path.resolve(startPath);
+
+  while (true) {
+    folders.push(currentPath);
+    if (await hasGitMarker(currentPath)) {
+      return folders;
+    }
+
+    const parentPath = path.dirname(currentPath);
+    if (parentPath === currentPath) {
+      return folders.slice(0, 1);
+    }
+
+    currentPath = parentPath;
+  }
+}
+
+/**
  * Adds one provider skill source after normalizing and de-duplicating its root.
  *
  * Provider skill lookup rules often point at overlapping folders (for example a
@@ -1153,6 +1181,9 @@ export function getOpenCodeDatabasePath(): string {
  * message body never surfaces with surrounding quote characters. Only fully
  * quoted, valid JSON string literals are unwrapped; ordinary prose that merely
  * happens to start/end with a quote is returned untouched.
+ *
+ * Antigravity transcripts store each tool argument the same way, so the
+ * Antigravity tool-call normalizer reads those arguments through it as well.
  */
 export function unwrapJsonStringLiteral(value: string): string {
   const trimmed = value.trim();
@@ -1166,6 +1197,260 @@ export function unwrapJsonStringLiteral(value: string): string {
   } catch {
     return value;
   }
+}
+
+// ---------------------------
+//----------------- ANTIGRAVITY SESSION STORAGE UTILITIES ------------
+/**
+ * Resolves the folder the Antigravity CLI keeps its conversations in.
+ *
+ * `agy` stores transcripts (`brain/`), conversation databases
+ * (`conversations/`), its conversation index and its prompt history here. The
+ * providers module reads them for history, session sync, usage and activity;
+ * only the fork provider writes, and only to conversations it created. Pass
+ * `homeDirectory` where a caller resolves the home folder itself.
+ */
+export function getAntigravityDataDir(homeDirectory: string = os.homedir()): string {
+  return path.join(homeDirectory, '.gemini', 'antigravity-cli');
+}
+
+/**
+ * Resolves the transcript the Antigravity CLI writes for one conversation.
+ *
+ * Used by the Antigravity history reader, fork provider and runtime, and by the
+ * token-usage service. The id becomes a folder name, so one that could leave
+ * the data folder throws (see `sanitizeLeafDirectoryName`).
+ */
+export function getAntigravityTranscriptPath(providerSessionId: string, homeDirectory?: string): string {
+  return path.join(
+    getAntigravityDataDir(homeDirectory),
+    'brain',
+    sanitizeLeafDirectoryName(providerSessionId, 'Antigravity session id'),
+    '.system_generated',
+    'logs',
+    'transcript.jsonl',
+  );
+}
+
+/**
+ * Resolves the database the Antigravity CLI keeps one conversation's steps in.
+ *
+ * It holds what the transcript leaves out: text that was cut short and a final
+ * error (history reader), and which step a tool call became (runtime). Open it
+ * read-only. An id that could leave the data folder throws, as above.
+ */
+export function getAntigravityConversationDbPath(providerSessionId: string, homeDirectory?: string): string {
+  return path.join(
+    getAntigravityDataDir(homeDirectory),
+    'conversations',
+    `${sanitizeLeafDirectoryName(providerSessionId, 'Antigravity session id')}.db`,
+  );
+}
+
+/** Reads one protobuf varint; `end` is the offset after it. Throws when it is cut off or longer than 64 bits. */
+function readProtobufVarint(payload: Buffer, start: number): { value: bigint; end: number } {
+  let value = 0n;
+  let offset = start;
+  for (let shift = 0n; shift < 70n && offset < payload.length; shift += 7n) {
+    const byte = payload[offset++];
+    if (shift === 63n && byte > 1) {
+      throw new Error('Invalid protobuf varint');
+    }
+    value |= BigInt(byte & 127) << shift;
+    if (!(byte & 128)) {
+      return { value, end: offset };
+    }
+  }
+  throw new Error('Incomplete protobuf varint');
+}
+
+/**
+ * Splits one protobuf message into its fields, without its schema.
+ *
+ * The Antigravity CLI stores conversation steps as protobuf and does not
+ * publish the schema, so its history reader and fork provider address fields
+ * by number. Repeated fields keep their order. Length-delimited and fixed-width
+ * values are views into `payload`, not copies: writing to one changes it.
+ * Truncated messages and unsupported wire types throw instead of guessing
+ * where a field ends. `validateWireType` sees each field's wire type, which the
+ * result no longer tells apart.
+ */
+export function readProtobufFields(
+  payload: Buffer,
+  validateWireType?: (field: number, wire: number) => void,
+): Map<number, Array<bigint | Buffer>> {
+  const fields = new Map<number, Array<bigint | Buffer>>();
+  let offset = 0;
+  const readVarint = (): bigint => {
+    const { value, end } = readProtobufVarint(payload, offset);
+    offset = end;
+    return value;
+  };
+
+  while (offset < payload.length) {
+    const key = readVarint();
+    const field = Number(key >> 3n);
+    const wire = Number(key & 7n);
+    if (field < 1 || field > 0x1fffffff) {
+      throw new Error('Invalid protobuf field');
+    }
+    validateWireType?.(field, wire);
+
+    let value: bigint | Buffer;
+    if (wire === 0) {
+      value = readVarint();
+    } else {
+      const size = wire === 2 ? Number(readVarint()) : wire === 1 ? 8 : wire === 5 ? 4 : -1;
+      if (size < 0 || !Number.isSafeInteger(size) || size > payload.length - offset) {
+        throw new Error('Incomplete or unsupported protobuf field');
+      }
+      value = payload.subarray(offset, offset + size);
+      offset += size;
+    }
+    const values = fields.get(field) ?? [];
+    values.push(value);
+    fields.set(field, values);
+  }
+  return fields;
+}
+
+/**
+ * Reads a packed list of protobuf integers: the bytes `readProtobufFields`
+ * returns for a repeated integer field. Used by the Antigravity fork provider,
+ * and kept here so both share one varint reader. Throws on a cut-off list.
+ */
+export function readPackedProtobufVarints(payload: Buffer): bigint[] {
+  const values: bigint[] = [];
+  let offset = 0;
+  while (offset < payload.length) {
+    const { value, end } = readProtobufVarint(payload, offset);
+    values.push(value);
+    offset = end;
+  }
+  return values;
+}
+
+// ---------------------------
+//----------------- ANTIGRAVITY MESSAGE NORMALIZATION UTILITIES ------------
+/**
+ * Turns Antigravity's token counters into the usage shape the chat shows.
+ *
+ * Used by the Antigravity runtime (live) and the token-usage service (after a
+ * reload). The CLI already counts cached input as input and thinking as output,
+ * so neither is added again. No context window is reported: the CLI does not
+ * state one, and it is not guessed.
+ */
+export function normalizeAntigravityTokenUsage(raw: unknown) {
+  const usage = readObjectRecord(raw);
+  const count = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
+  const inputTokens = count(usage?.input_tokens);
+  const outputTokens = count(usage?.output_tokens);
+  return {
+    used: inputTokens + outputTokens,
+    inputTokens,
+    outputTokens,
+    cacheReadTokens: count(usage?.cache_read_tokens),
+    breakdown: { input: inputTokens, output: outputTokens },
+  };
+}
+
+/**
+ * Splits an Antigravity model id such as `gemini-3.8-flash-high` into its model
+ * family and thinking level; null when the id ends in no level.
+ *
+ * Used by the Antigravity model catalog and ACP client. A match only says the
+ * id looks like a variant: callers still check that the family is offered.
+ */
+export function parseAntigravityModelVariant(model: string): { family: string; level: string } | null {
+  const match = /^(.+)-(low|medium|high|xhigh|max)$/.exec(model);
+  return match ? { family: match[1], level: match[2] } : null;
+}
+
+/** Antigravity's own tool names, by the shared chat row that draws them. */
+const ANTIGRAVITY_TOOL_ROWS = new Map<string, 'Bash' | 'Read' | 'Edit' | 'Write'>([
+  ['run_command', 'Bash'],
+  ['read_file', 'Read'],
+  ['view_file', 'Read'],
+  ['edit_file', 'Edit'],
+  ['replace_file_content', 'Edit'],
+  ['write_file', 'Write'],
+  ['write_to_file', 'Write'],
+]);
+
+/**
+ * Maps an Antigravity tool call onto the shared chat tool rows (Bash, Read,
+ * Edit, Write), so it looks like the same call from another provider.
+ *
+ * Used by the Antigravity runtime (`live`) and history reader (`history`):
+ * transcripts store every string argument as a JSON string literal, while the
+ * live stream sends the text itself. The CLI's own arguments are kept. A call
+ * whose arguments do not fit a shared row, or were cut off by the CLI, keeps its
+ * own name and arguments.
+ */
+export function normalizeAntigravityToolCall(
+  toolName: string,
+  rawInput: unknown,
+  source: 'live' | 'history',
+): { toolName: string; toolInput: unknown } {
+  const fallback = { toolName, toolInput: rawInput ?? {} };
+  const row = ANTIGRAVITY_TOOL_ROWS.get(toolName);
+  if (!row) return fallback;
+  const input = readJsonRecord(typeof rawInput === 'string' ? unwrapJsonStringLiteral(rawInput) : rawInput);
+  if (!input) return fallback;
+
+  const readString = (...keys: string[]) => {
+    for (const key of keys) {
+      const value: unknown = input[key];
+      if (typeof value === 'string') {
+        if (source === 'live') return value;
+        const decoded = unwrapJsonStringLiteral(value);
+        // A clipped JSON string cannot provide a copyable command or an exact diff.
+        if (decoded === value && value.startsWith('"') && /<truncated \d+ bytes>/.test(value)) return undefined;
+        return decoded;
+      }
+    }
+    return undefined;
+  };
+
+  if (row === 'Bash') {
+    const command = readString('command', 'CommandLine');
+    if (!command) return fallback;
+    const description = readString('description', 'toolSummary');
+    return { toolName: row, toolInput: { ...input, command, ...(description !== undefined && { description }) } };
+  }
+
+  const filePath = readString('file_path', 'Path', 'AbsolutePath', 'TargetFile', 'path');
+  if (!filePath) return fallback;
+  const fileInput = { ...input, file_path: filePath };
+  if (row === 'Read') return { toolName: row, toolInput: fileInput };
+
+  if (row === 'Edit') {
+    const oldText = readString('old_string', 'Target', 'TargetContent');
+    const newText = readString('new_string', 'Replacement', 'ReplacementContent');
+    if (oldText === undefined || newText === undefined) return fallback;
+    return { toolName: row, toolInput: { ...fileInput, old_string: oldText, new_string: newText } };
+  }
+
+  // The full-file preview would show appended text as the whole file.
+  if (input.Append === true || input.Append === 'true') return fallback;
+  const content = readString('content', 'Content', 'CodeContent');
+  if (content === undefined) return fallback;
+  return { toolName: row, toolInput: { ...fileInput, content } };
+}
+
+/**
+ * Removes what the Antigravity CLI adds around a prompt in its transcripts: the
+ * metadata and settings blocks, and the wrapper around the user's own words.
+ *
+ * Used by the Antigravity history reader and session synchronizer, so a message
+ * and the session title made from it read the same. Not an HTML sanitizer.
+ */
+export function stripAntigravityTags(content: string): string {
+  return content
+    .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, '')
+    .replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/g, '')
+    .replace(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/g, '$1')
+    .trim();
 }
 
 // ---------------------------
@@ -1501,6 +1786,25 @@ export function isClaudeNonTurnMessageRow(row: AnyRecord): boolean {
 }
 
 // ---------------------------
+//----------------- CLI PATH SETTING UTILITIES ------------
+/**
+ * Drops one pair of quotes around a configured CLI path, and the spaces around
+ * it. Not every env file reader removes them, so `CLAUDE_CLI_PATH` and
+ * `AGY_CLI_PATH` may arrive as `"/opt/my tools/claude"`. Used by the Claude CLI
+ * path resolver and the Antigravity CLI resolver.
+ */
+export function stripWrappingQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+// ---------------------------
 //----------------- CLI PROMPT ARGUMENT UTILITIES ------------
 /**
  * Makes a prompt safe to pass as one CLI argument to `.cmd`-shimmed tools on
@@ -1736,7 +2040,8 @@ export const SIDE_QUESTION_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
  * space, so the seam is a blank line, i.e. a paragraph break.
  *
  * Sent only between two pieces, never before the first one, so it cannot
- * open an answer. Used by the Claude, Codex and opencode side-question code.
+ * open an answer. Used by the Claude, Codex, opencode and Antigravity
+ * side-question code.
  */
 export const SIDE_QUESTION_ANSWER_SEPARATOR = '\n\n';
 
@@ -1786,3 +2091,25 @@ export const formatBedrockGeography = (profileId: string, vendor: string): strin
   const geography = profileId.slice(0, vendorIndex);
   return geography === 'global' ? 'Global' : geography.toUpperCase();
 };
+
+// ---------------------------
+//----------------- LOCAL PORT UTILITIES ------------
+/**
+ * Finds a loopback port that is free right now, for a child process that has to be told which
+ * port to listen on. Used by the OpenCode provider and the browser-use viewer.
+ *
+ * The port is released before it is returned, so start the process at once and check that it
+ * really listens: another program can take the port in between.
+ */
+export function reserveFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.unref();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      probe.close(() => (port ? resolve(port) : reject(new Error('No free local port was found.'))));
+    });
+  });
+}

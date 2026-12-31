@@ -3,6 +3,8 @@ import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 
 import { createSessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
 import type { FetchHistoryResult, NormalizedMessage } from '@/shared/types.js';
@@ -66,6 +68,52 @@ test('growing the transcript file invalidates the cached load', async () => {
 
     assert.equal(loads, 2);
     assert.equal(afterAppend?.messages[0]?.id, 'load-2');
+  });
+});
+
+/** Lets go of everything nothing refers to any more, as the engine does when memory runs short. */
+async function collectGarbage(): Promise<void> {
+  v8.setFlagsFromString('--expose-gc');
+  const collect = vm.runInNewContext('gc') as () => void;
+  // An object that was looked at through a `WeakRef` is kept until the code
+  // that looked has returned to the event loop.
+  await new Promise((resolve) => setImmediate(resolve));
+  collect();
+}
+
+/** Puts a history in the cache and keeps no hold on it but one that does not keep it alive. */
+async function cacheHistory(
+  cache: ReturnType<typeof createSessionHistoryCache>,
+  transcriptPath: string,
+): Promise<WeakRef<FetchHistoryResult>> {
+  const full = historyResult('as the file was');
+  await cache.getFullHistory({ sessionId: 's1', transcriptPath, loadFull: async () => full });
+  return new WeakRef(full);
+}
+
+test('the history of a file that has changed is let go before its replacement is loaded', async () => {
+  await withTranscriptFile(async (transcriptPath) => {
+    const cache = createSessionHistoryCache();
+    const outdated = await cacheHistory(cache, transcriptPath);
+    await collectGarbage();
+    assert.ok(outdated.deref() !== undefined, 'the cache holds the history while the file is as it was');
+
+    await appendFile(transcriptPath, '{"type":"assistant"}\n', 'utf8');
+
+    // A long history takes hundreds of megabytes, and so does its replacement.
+    let heldWhileLoading: boolean | null = null;
+    const reloaded = await cache.getFullHistory({
+      sessionId: 's1',
+      transcriptPath,
+      loadFull: async () => {
+        await collectGarbage();
+        heldWhileLoading = outdated.deref() !== undefined;
+        return historyResult('as the file is');
+      },
+    });
+
+    assert.equal(reloaded?.messages[0]?.content, 'as the file is');
+    assert.equal(heldWhileLoading, false);
   });
 });
 

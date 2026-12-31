@@ -20,7 +20,8 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
-    "opencode": "OpenCode"
+    "opencode": "OpenCode",
+    "antigravity": "Antigravity"
   },
   "tools": {
     "settings": "Nastavení nástroje",
@@ -218,6 +219,7 @@
       "cursor": "Cursor s modelem {{model}} je připraven. Začněte psát zprávu níže.",
       "codex": "Codex s modelem {{model}} je připraven. Začněte psát zprávu níže.",
       "opencode": "OpenCode s modelem {{model}} je připraven. Začněte psát zprávu níže.",
+      "antigravity": "Antigravity s modelem {{model}} je připraven. Začněte psát zprávu níže.",
       "default": "Začněte výběrem provideru výše"
     },
     "pressToSearch": "Stiskněte <kbd>{{shortcut}}</kbd> pro hledání v relacích, souborech a commitech",
@@ -442,5 +444,15 @@
     "customModelsOnlyHint": "Skryje vestavěné modely {{provider}} ve všech výběrech modelu a nastaví váš první model jako výchozí. Vestavěné modely zůstanou v seznamu, dokud nepřidáte model.",
     "builtInModelsHidden": "Skryto ve výběrech modelu, dokud je zapnuto „Používat jen mé modely“.",
     "customModelsOnlyFailed": "Toto nastavení se nepodařilo změnit."
+  },
+  "starPrompt": {
+    "question": "Líbí se vám CloudCLI?",
+    "message": "Hvězdička na GitHubu pomáhá ostatním ho najít.",
+    "starAs": "Hvězdička jako @{{account}}",
+    "openGitHub": "Otevřít GitHub",
+    "starring": "Přidává se hvězdička…",
+    "thanks": "Díky za hvězdičku!",
+    "failed": "Nepovedlo se to. Hvězdičku můžete přidat přímo na GitHubu.",
+    "close": "Zavřít"
   }
 }

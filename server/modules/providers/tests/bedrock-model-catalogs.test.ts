@@ -126,8 +126,12 @@ const CLAUDE_ANSWERS: BedrockAnswers = {
 
 const CLAUDE_ALIASES = ['default', 'best', 'fable', 'sonnet', 'sonnet[1m]', 'opus', 'opus[1m]', 'haiku', 'opusplan'];
 
-test('Claude off Bedrock answers with the built-in catalog', async () => {
-  const models = new ClaudeProviderModels({ readBedrockTarget: async () => null, readModelRestrictions: noRestrictions });
+test('Claude off Bedrock answers with the built-in catalog when the CLI lists nothing new', async () => {
+  const models = new ClaudeProviderModels({
+    readBedrockTarget: async () => null,
+    readModelRestrictions: noRestrictions,
+    listCliModels: async () => [],
+  });
 
   assert.equal(await models.getSupportedModels(), CLAUDE_PREDEFINED_MODELS);
   assert.equal(await models.refreshSupportedModels(), CLAUDE_PREDEFINED_MODELS);
@@ -271,8 +275,8 @@ const MANTLE_ANSWERS: BedrockAnswers = {
   ],
 };
 
-test('Codex off Bedrock answers with the built-in catalog', async () => {
-  const models = new CodexProviderModels({ readBedrockTarget: async () => null });
+test('Codex off Bedrock answers with the built-in catalog when the CLI lists no model', async () => {
+  const models = new CodexProviderModels({ readBedrockTarget: async () => null, readCliCatalog: async () => ({ models: [] }) });
 
   assert.equal(await models.getSupportedModels(), CODEX_PREDEFINED_MODELS);
   assert.equal(await models.refreshSupportedModels(), CODEX_PREDEFINED_MODELS);
@@ -291,17 +295,17 @@ test('Codex on amazon-bedrock lists the models the CLI knows for it and Mantle r
 
     assert.deepEqual(catalog.OPTIONS, [
       {
-        // The built-in catalog has no GPT-6.2 Sol: the CLI's name and description stand.
         value: 'openai.gpt-6.2-sol',
         label: 'GPT-6.2 Sol',
         description: 'GPT-6.2 Sol, as the CLI describes it.',
         effort: { default: 'medium', values: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }] },
       },
       {
-        // Label and description of the built-in `gpt-6-astra`, effort levels of the CLI.
+        // The CLI's name, written as the picker writes it, with the CLI's description
+        // and effort levels: the built-in catalog's text for `gpt-6-astra` is not used.
         value: 'openai.gpt-6-astra',
         label: 'GPT-6 Astra',
-        description: 'Our most capable model for complex, demanding work.',
+        description: 'GPT-6-Astra, as the CLI describes it.',
         effort: { default: 'medium', values: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
       },
     ]);
