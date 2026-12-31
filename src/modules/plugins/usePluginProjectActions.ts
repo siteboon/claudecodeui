@@ -3,7 +3,7 @@ import { useCallback, useRef } from 'react';
 import { api, readApiErrorMessage } from '@/shared/api';
 import { useOptionalProjectActions } from '@/modules/project-workspace';
 
-export type PluginProjectActionResult = { ok: true } | { ok: false; error: string };
+export type PluginProjectActionResult = { ok: true; warning?: string } | { ok: false; error: string };
 
 const normalize = (value: string) => value.replace(/[\\/]+$/, '');
 
@@ -76,16 +76,24 @@ export function usePluginSessionActions():
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : 'Request failed' };
     }
+    let warning: string | undefined;
+    let removedIds = [sessionId];
     if (!response.ok) {
       const body = await response.json().catch(() => null);
-      return { ok: false, error: readApiErrorMessage(body) ?? `Request failed (${response.status})` };
+      const message = readApiErrorMessage(body) ?? `Request failed (${response.status})`;
+      const ids = body?.error?.details?.sessionIds;
+      if (body?.error?.code !== 'SESSION_REMOVAL_CLEANUP_FAILED' || !Array.isArray(ids) || !ids.includes(sessionId)) {
+        return { ok: false, error: message };
+      }
+      warning = message;
+      removedIds = ids.filter((id): id is string => typeof id === 'string');
     }
     // Remove it locally before refreshing: the refresh merges loaded session pages and would otherwise put an
     // archived or deleted session back. This also leaves it if it was the selected session.
     const latest = workspaceRef.current ?? current;
-    latest.removeSession?.(sessionId);
+    removedIds.forEach((id) => latest.removeSession?.(id));
     await latest.refresh();
-    return { ok: true };
+    return warning ? { ok: true, warning } : { ok: true };
   }, []);
 
   return workspace ? run : null;

@@ -10,6 +10,7 @@ import {
   normalizeSessionName,
   readFileTimestamps,
 } from '@/shared/utils.js';
+import { indexSessionTranscript } from '@/modules/providers/services/transcript-erasure.service.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
 
 type ParsedSession = {
@@ -53,7 +54,7 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       }
 
       const timestamps = await readFileTimestamps(filePath);
-      sessionsDb.createSession(
+      const indexed = indexSessionTranscript(
         parsed.sessionId,
         this.provider,
         parsed.projectPath,
@@ -62,7 +63,7 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
         timestamps.updatedAt,
         filePath
       );
-      processed += 1;
+      if (indexed) processed += 1;
     }
 
     return processed;
@@ -83,7 +84,7 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
     }
 
     const timestamps = await readFileTimestamps(filePath);
-    return sessionsDb.createSession(
+    return indexSessionTranscript(
       parsed.sessionId,
       this.provider,
       parsed.projectPath,

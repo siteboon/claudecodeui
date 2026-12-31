@@ -11,8 +11,10 @@ import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/datab
 import { AntigravityForkProvider } from '@/modules/providers/list/antigravity/antigravity-fork.provider.js';
 import { AntigravitySessionsProvider } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import { AntigravitySessionSynchronizer } from '@/modules/providers/list/antigravity/antigravity-session-synchronizer.provider.js';
+import { antigravityCliLivenessService } from '@/modules/providers/services/antigravity-cli-liveness.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
+import { prepareTranscriptErasures, retryPendingTranscriptErasures } from '@/modules/providers/services/transcript-erasure.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 
 const SOURCE = '6c22c71a-dc8a-4428-9238-6ff7fdf6be2a';
@@ -103,6 +105,46 @@ test('AGY full forks preserve native context, independent identities, artifacts 
     } finally { db.close(); }
     assert.deepEqual(await readFile(path.join(root, 'conversations', `${SOURCE}.db`)), before);
     assert.equal(await readFile(input.jsonlPath, 'utf8'), await readFile(row.jsonl_path!, 'utf8'));
+  });
+});
+
+test('AGY branch removal refuses a fork active in the native CLI', async (context) => {
+  await fixture(async () => {
+    const child = await sessionsService.forkSessionById(APP);
+    const nativeId = sessionsDb.getSessionById(child.sessionId)!.provider_session_id!;
+    const live = context.mock.method(antigravityCliLivenessService, 'listSessions', async () => [
+      { providerSessionId: nativeId, startedAt: 123 },
+    ]);
+    const { scope } = await sessionsService.getSessionRemovalPreview(APP, false);
+    const remove = () => sessionsService.deleteOrArchiveSessionById(APP, {
+      includeDescendants: true, expectedScope: scope,
+    });
+    await assert.rejects(remove(), { code: 'SESSION_BUSY' });
+    assert.ok(!sessionsDb.getSessionById(APP)!.isArchived);
+    assert.ok(!sessionsDb.getSessionById(child.sessionId)!.isArchived);
+    live.mock.mockImplementation(async () => []);
+    assert.deepEqual(new Set((await remove()).sessionIds), new Set([APP, child.sessionId]));
+  });
+});
+
+test('AGY pending erasure blocks reindexing and waits for the native CLI to stop', async (context) => {
+  await fixture(async ({ jsonlPath, projectPath }, root) => {
+    await writeFile(path.join(root, 'history.jsonl'), JSON.stringify({ conversationId: SOURCE, workspace: projectPath }));
+    const sync = new AntigravitySessionSynchronizer();
+    assert.equal(await sync.synchronizeFile(jsonlPath), APP);
+    const pending = prepareTranscriptErasures([{ provider: 'antigravity', providerSessionId: SOURCE, path: jsonlPath }]);
+    sessionsDb.deleteSessions([APP], pending);
+    const live = context.mock.method(antigravityCliLivenessService, 'listSessions', async () => [
+      { providerSessionId: SOURCE, startedAt: 123 },
+    ]);
+    assert.equal(await sync.synchronizeFile(jsonlPath), null);
+    assert.equal(sessionsDb.getSessionByProviderSessionId(SOURCE), null);
+    assert.equal(await retryPendingTranscriptErasures(), false);
+    assert.ok((await stat(jsonlPath)).isFile());
+    live.mock.mockImplementation(async () => []);
+    assert.equal(await retryPendingTranscriptErasures(), true);
+    await assert.rejects(stat(jsonlPath), { code: 'ENOENT' });
+    assert.deepEqual(sessionsDb.getPendingTranscriptErasures(), []);
   });
 });
 

@@ -12,6 +12,7 @@ import {
   readFileTimestamps,
   readNewlineDelimitedLines,
 } from '@/shared/utils.js';
+import { indexSessionTranscript } from '@/modules/providers/services/transcript-erasure.service.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
 
 type ParsedSession = {
@@ -156,7 +157,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       return null;
     }
 
-    const sessionId = sessionsDb.createSession(
+    const sessionId = indexSessionTranscript(
       parsed.sessionId,
       this.provider,
       parsed.projectPath,
@@ -165,6 +166,10 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       lastTurnAt ?? timestamps.updatedAt,
       filePath
     );
+    if (sessionId === null) {
+      return null;
+    }
+
     // Remembered from the start, also when there is none, so the next title
     // that differs is known to be a rename. Compared with what was on record
     // when the transcript was read: a sync that started later may have finished

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { renderHook } from '@testing-library/react';
 import { test, vi } from 'vitest';
 
+import type * as ApiModule from '@/shared/api';
+
 const deleteProject = vi.fn();
 const deleteSession = vi.fn();
 let workspace: {
@@ -12,10 +14,17 @@ let workspace: {
   removeSession?: (id: string) => void;
 } | null = null;
 
-vi.mock('@/shared/api', () => ({
-  api: { deleteProject: (...args: unknown[]) => deleteProject(...args), deleteSession: (...args: unknown[]) => deleteSession(...args) },
-  readApiErrorMessage: (body: { error?: string } | null) => body?.error ?? null,
-}));
+vi.mock('@/shared/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof ApiModule>();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      deleteProject: (...args: unknown[]) => deleteProject(...args),
+      deleteSession: (...args: unknown[]) => deleteSession(...args),
+    },
+  };
+});
 vi.mock('@/modules/project-workspace', () => ({ useOptionalProjectActions: () => workspace }));
 
 const { usePluginProjectActions, usePluginSessionActions } = await import('@/modules/plugins/usePluginProjectActions');
@@ -130,4 +139,23 @@ test('a request that rejects (network failure) yields an error result, not an ex
   assert.deepEqual(await projects.current!('/src/app-worktrees/w1', 'delete'), { ok: false, error: 'Failed to fetch' });
   assert.deepEqual(await sessions.current!('s-1', 'delete'), { ok: false, error: 'Failed to fetch' });
   assert.equal(removeProject.mock.calls.length + removeSession.mock.calls.length, 0, 'nothing removed locally');
+});
+
+
+test('a committed session removal with pending transcript cleanup reconciles the plugin workspace', async () => {
+  const removeSession = vi.fn();
+  const refresh = vi.fn(async () => undefined);
+  workspace = { projects: [], refresh, removeSession };
+  deleteSession.mockResolvedValue({
+    ok: false,
+    status: 500,
+    json: async () => ({ error: {
+      code: 'SESSION_REMOVAL_CLEANUP_FAILED', message: 'Pending transcript cleanup',
+      details: { sessionIds: ['s-1'] },
+    } }),
+  });
+  const { result } = renderHook(() => usePluginSessionActions());
+  assert.deepEqual(await result.current!('s-1', 'delete'), { ok: true, warning: 'Pending transcript cleanup' });
+  assert.deepEqual(removeSession.mock.calls, [['s-1']]);
+  assert.equal(refresh.mock.calls.length, 1);
 });
