@@ -1,4 +1,4 @@
-import { Cloud, ExternalLink, MessageSquare, Star, Users } from 'lucide-react';
+import { BookOpen, Cloud, ExternalLink, MessageSquare, Star, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { recordRepositoryOpened } from '@/modules/star-prompt';
@@ -113,7 +113,7 @@ export default function AboutTab() {
           rel="noopener noreferrer"
           className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground"
         >
-          <ExternalLink className="h-3.5 w-3.5" />
+          <BookOpen className="h-3.5 w-3.5" />
           Docs
         </a>
         <a

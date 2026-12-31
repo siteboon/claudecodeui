@@ -1,7 +1,15 @@
 import express from 'express';
 import type { Response } from 'express';
 
+import { NOVNC_ROOT } from '@/modules/browser-use/browser-use.cobrowse-runtime.js';
 import { browserUseService } from '@/modules/browser-use/browser-use.service.js';
+import {
+  getViewerBasePath,
+  getViewerPageUrl,
+  VIEWER_COOKIE_NAME,
+  VIEWER_TOKEN_TTL_MS,
+} from '@/modules/browser-use/browser-use.viewer.js';
+import { AppError } from '@/shared/utils.js';
 
 const router = express.Router();
 
@@ -13,15 +21,17 @@ const router = express.Router();
  * `code` to localized copy; `message` is an English fallback and `details`
  * may carry the underlying error text for diagnostics.
  */
-export const BROWSER_USE_ERROR_CODES = {
+const BROWSER_USE_ERROR_CODES = {
   STATUS_LOAD_FAILED: 'BROWSER_USE_STATUS_LOAD_FAILED',
   SETTINGS_LOAD_FAILED: 'BROWSER_USE_SETTINGS_LOAD_FAILED',
   SETTINGS_SAVE_FAILED: 'BROWSER_USE_SETTINGS_SAVE_FAILED',
   RUNTIME_INSTALL_FAILED: 'BROWSER_USE_RUNTIME_INSTALL_FAILED',
   SESSIONS_LOAD_FAILED: 'BROWSER_USE_SESSIONS_LOAD_FAILED',
   SESSION_STOP_FAILED: 'BROWSER_USE_SESSION_STOP_FAILED',
+  SESSION_RESUME_FAILED: 'BROWSER_USE_SESSION_RESUME_FAILED',
   SESSION_DELETE_FAILED: 'BROWSER_USE_SESSION_DELETE_FAILED',
   SESSION_INPUT_FAILED: 'BROWSER_USE_SESSION_INPUT_FAILED',
+  SESSION_VIEWER_FAILED: 'BROWSER_USE_SESSION_VIEWER_FAILED',
 } as const;
 
 function sendError(
@@ -43,6 +53,14 @@ function sendError(
 
 function readParam(value: string | string[] | undefined): string {
   return Array.isArray(value) ? value[0] || '' : value || '';
+}
+
+function isSecureRequest(req: express.Request): boolean {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return req.secure || forwardedProto === 'https';
 }
 
 router.get('/status', async (_req, res) => {
@@ -127,9 +145,60 @@ router.get('/sessions', async (_req, res) => {
   }
 });
 
+router.post('/sessions/:sessionId/viewer-ticket', (req, res) => {
+  try {
+    const url = browserUseService.createViewerLink(readParam(req.params.sessionId));
+    res.setHeader('cache-control', 'no-store');
+    res.json({ success: true, data: { url } });
+  } catch (error) {
+    sendError(
+      res,
+      404,
+      BROWSER_USE_ERROR_CODES.SESSION_VIEWER_FAILED,
+      'Failed to open the Browser viewer.',
+      error instanceof Error ? error.message : undefined,
+    );
+  }
+});
+
+// Swaps the one-time ticket for the viewer cookie, then moves on to an address without a secret.
+router.get('/sessions/:sessionId/viewer/open', (req, res) => {
+  const sessionId = readParam(req.params.sessionId);
+  const ticket = typeof req.query.ticket === 'string' ? req.query.ticket : '';
+  const grant = ticket ? browserUseService.redeemViewerTicket(sessionId, ticket) : null;
+  res.setHeader('cache-control', 'no-store');
+  res.setHeader('referrer-policy', 'no-referrer');
+  if (!grant) {
+    res.status(401).type('text/plain').send(
+      'This viewer link was already used or has expired. Press Take control in the Co-browse tab to get a new one.',
+    );
+    return;
+  }
+
+  res.cookie(VIEWER_COOKIE_NAME, grant, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isSecureRequest(req),
+    maxAge: VIEWER_TOKEN_TTL_MS,
+    path: getViewerBasePath(sessionId),
+  });
+  res.redirect(303, getViewerPageUrl(sessionId));
+});
+
+// The noVNC files. The authentication in front of this router has checked the viewer cookie.
+router.use('/sessions/:sessionId/viewer', express.static(NOVNC_ROOT, {
+  index: false,
+  dotfiles: 'ignore',
+  redirect: false,
+  fallthrough: false,
+  setHeaders: (res, filePath) => {
+    res.setHeader('cache-control', filePath.endsWith('vnc.html') ? 'no-store' : 'private, max-age=3600');
+  },
+}));
+
 router.post('/sessions/:sessionId/stop', async (req, res) => {
   try {
-    const result = await browserUseService.stopSession(readParam(req.params.sessionId));
+    const result = await browserUseService.stopSession(readParam(req.params.sessionId), { byUser: true });
     res.json({ success: true, data: result });
   } catch (error) {
     sendError(
@@ -137,6 +206,22 @@ router.post('/sessions/:sessionId/stop', async (req, res) => {
       400,
       BROWSER_USE_ERROR_CODES.SESSION_STOP_FAILED,
       'Failed to stop browser session.',
+      error instanceof Error ? error.message : undefined,
+    );
+  }
+});
+
+router.post('/sessions/:sessionId/resume', async (req, res) => {
+  try {
+    const session = await browserUseService.resumeSession(readParam(req.params.sessionId), { byUser: true });
+    res.json({ success: true, data: { session } });
+  } catch (error) {
+    // Too many open sessions and a profile in use have their own code, so the panel can say what to do.
+    sendError(
+      res,
+      error instanceof AppError ? error.statusCode : 400,
+      error instanceof AppError ? error.code : BROWSER_USE_ERROR_CODES.SESSION_RESUME_FAILED,
+      'Failed to resume browser session.',
       error instanceof Error ? error.message : undefined,
     );
   }

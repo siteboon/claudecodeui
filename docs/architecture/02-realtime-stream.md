@@ -146,18 +146,18 @@ table is about **what arrives over the socket during a run** — a provider mark
 only" produces that kind when its transcript is read back over REST, which is why a
 reload can make the transcript look completely different from what streamed.
 
-| Kind | Claude | Codex | Cursor | OpenCode |
-| --- | --- | --- | --- | --- |
-| `text` | yes, whole assistant messages | yes | history only | yes, one per finished `text` part |
-| `stream_delta` | **no** | **no** | yes, one per assistant chunk | **no** |
-| `stream_end` | **no** | **no** | **never** | yes, from `step-finish` parts |
-| `thinking` | yes | yes | history only | yes, from finished `reasoning` parts |
-| `tool_use` | yes | yes | history only | yes, once the call has finished |
-| `tool_result` | yes, a separate frame | yes, a separate frame | history only | **never** — attached to the `tool_use` frame instead |
-| `error` | yes | yes | yes, from stderr and spawn failures | yes |
-| `status` with `text: 'token_budget'` | yes | yes | no | yes, once at the end of the turn |
-| `permission_request` / `permission_resolved` / `permission_cancelled` | yes | no | no | yes, from OpenCode's permission and question requests |
-| `complete` | yes, exactly one | yes | yes | yes |
+| Kind | Claude | Codex | Cursor | OpenCode | Antigravity |
+| --- | --- | --- | --- | --- | --- |
+| `text` | yes, whole assistant messages | yes | history only | yes, one per finished `text` part | yes, whole messages, each after its deltas |
+| `stream_delta` | **no** | **no** | yes, one per assistant chunk | **no** | yes, in browser chats |
+| `stream_end` | **no** | **no** | **never** | yes, from `step-finish` parts | **never** |
+| `thinking` | yes | yes | history only | yes, from finished `reasoning` parts | history only |
+| `tool_use` | yes | yes | history only | yes, once the call has finished | yes |
+| `tool_result` | yes, a separate frame | yes, a separate frame | history only | **never** — attached to the `tool_use` frame instead | yes, a separate frame |
+| `error` | yes | yes | yes, from stderr and spawn failures | yes | yes |
+| `status` with `text: 'token_budget'` | yes | yes | no | yes, once at the end of the turn | yes |
+| `permission_request` / `permission_resolved` / `permission_cancelled` | yes | no | no | yes, from OpenCode's permission and question requests | yes, except in bypass mode |
+| `complete` | yes, exactly one | yes | yes | yes | yes |
 
 Two entries deserve the emphasis:
 

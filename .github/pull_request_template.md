@@ -23,7 +23,7 @@ For a bug, add the steps to reproduce it on the latest `main`.
 The steps you took, so we can repeat them. Include what applies:
 - how you ran CloudCLI (npm, Docker sandbox, desktop app or CloudCLI Cloud)
 - your system, and the browser or phone
-- the agents you tried (Claude Code, Cursor CLI, Codex, OpenCode)
+- the agents you tried (Claude Code, Cursor CLI, Codex, OpenCode, Antigravity)
 - what you did not test
 -->
 

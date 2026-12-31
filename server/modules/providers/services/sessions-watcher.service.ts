@@ -8,6 +8,7 @@ import { sessionSynchronizerService } from '@/modules/providers/services/session
 import { retryPendingTranscriptErasures } from '@/modules/providers/services/transcript-erasure.service.js';
 import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
 import type { LLMProvider } from '@/shared/types.js';
+import { getAntigravityDataDir } from '@/shared/utils.js';
 
 type WatcherEventType = 'add' | 'change';
 
@@ -27,6 +28,10 @@ const PROVIDER_WATCH_PATHS: Array<{ provider: LLMProvider; rootPath: string }> =
   {
     provider: 'opencode',
     rootPath: path.join(os.homedir(), '.local', 'share', 'opencode'),
+  },
+  {
+    provider: 'antigravity',
+    rootPath: path.join(getAntigravityDataDir(), 'brain'),
   },
 ];
 
