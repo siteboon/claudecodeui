@@ -497,8 +497,15 @@ export default function ChatComposer({
             />
         </PromptInputBody>
 
-        <PromptInputFooter className="flex-wrap gap-y-1">
-          <PromptInputTools className="min-w-0">
+        <PromptInputFooter className="relative flex-nowrap gap-x-1 gap-y-1 px-2 sm:px-3 lg:flex-wrap">
+          {/* Above the toolbar rather than on the mic button: the scrolling row would clip it. */}
+          {voiceError && (
+            <span role="alert" className="absolute bottom-full left-2 mb-1 max-w-[calc(100%-1rem)] rounded bg-red-600 px-2 py-1 text-xs text-white shadow-lg sm:left-3">
+              {voiceError}
+            </span>
+          )}
+          {/* The row scrolls, so it clips: the padding leaves room for the badge that sticks out of the last button. */}
+          <PromptInputTools className="-my-1 -mr-1 min-w-0 overflow-x-auto py-1 pr-1 [&>*]:shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <PromptInputButton
               tooltip={{ content: t('input.attachFiles') }}
               onClick={openAttachmentPicker}
@@ -508,7 +515,7 @@ export default function ChatComposer({
             </PromptInputButton>
 
             {onVoiceTranscript && voiceAvailable && (
-              <VoiceInputButton state={voiceState} onToggle={voiceToggle} errorMsg={voiceError} />
+              <VoiceInputButton state={voiceState} onToggle={voiceToggle} />
             )}
 
             <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />
@@ -552,7 +559,7 @@ export default function ChatComposer({
 
           </PromptInputTools>
 
-          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
             <ScheduleMessagePopover
               disabled={!input.trim()}
               onSchedule={onScheduleMessage}

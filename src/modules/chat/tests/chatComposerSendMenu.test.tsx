@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { createRef } from 'react';
 import type { ComponentProps } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import '@/modules/i18n';
@@ -305,4 +305,24 @@ test('supportsSideQuestions false leaves the side-question button out of the bac
     .map((button) => button.textContent?.trim() ?? '')
     .filter((name) => name !== '');
   assert.deepEqual(names, ['Cancel', 'Queue', 'Send anyway']);
+});
+
+// The toolbar scrolls sideways on narrow screens, which clips whatever sticks
+// out of it: an error drawn above the mic button would never be seen.
+test('a voice error is said outside the scrolling toolbar', () => {
+  let fail: (message: string) => void = () => undefined;
+  const spy = vi.spyOn(useVoiceInputModule, 'useVoiceInput').mockImplementation((_onTranscript, onError) => {
+    fail = onError as typeof fail;
+    return { state: 'idle', toggle: () => undefined, stop: () => undefined } as unknown as ReturnType<typeof useVoiceInputModule.useVoiceInput>;
+  });
+  try {
+    render(<UiPreferencesProvider><ChatComposer {...props({})} /></UiPreferencesProvider>);
+    act(() => fail('Microphone access denied'));
+
+    const error = screen.getByRole('alert');
+    assert.equal(error.textContent, 'Microphone access denied');
+    assert.equal(error.closest('[data-slot="prompt-input-tools"]'), null);
+  } finally {
+    spy.mockRestore();
+  }
 });
