@@ -14,29 +14,116 @@ type CopyFormatOption = {
   label: string;
 };
 
+/**
+ * Drops the `*` and `_` that mark emphasis in one block and keeps the rest.
+ *
+ * Emphasis goes around words, never inside one: snake_case_names and 2*3*4
+ * stay as written. The runs of delimiters are read once and paired through a
+ * stack, so nested marks (`_**x**_`) come off together and a long text full of
+ * unpaired ones costs no more than any other.
+ */
+const stripEmphasis = (block: string): string => {
+  // Delimiters sit at the odd indexes; what is left of each is what stays.
+  const source = block.split(/(\*+|_+)/);
+  const pieces = [...source];
+  const openers: Record<string, number[]> = { '*': [], _: [] };
+  for (let index = 1; index < source.length; index += 2) {
+    const mark = source[index][0];
+    const letter = mark === '_' ? /[\p{L}\p{N}]/u : /[A-Za-z0-9]/;
+    const before = (source[index - 1] || source[index - 2] || '').slice(-1);
+    const after = (source[index + 1] || source[index + 2] || '').slice(0, 1);
+    const own = openers[mark];
+    const other = openers[mark === '*' ? '_' : '*'];
+    if (/\S/.test(before) && !letter.test(after)) {
+      while (pieces[index] && own.length > 0) {
+        const opener = own[own.length - 1];
+        const width = Math.min(pieces[opener].length, pieces[index].length);
+        pieces[opener] = pieces[opener].slice(width);
+        pieces[index] = pieces[index].slice(width);
+        if (!pieces[opener]) own.pop();
+        // A mark of the other kind opened inside this pair is plain text.
+        while (other.length > 0 && other[other.length - 1] > opener) other.pop();
+      }
+    }
+    if (pieces[index] && /\S/.test(after) && !letter.test(before)) own.push(index);
+  }
+  return pieces.join('');
+};
+
+/**
+ * Replaces each inline code span of one block with what `setAside` returns for
+ * its content. A span opens and closes with backtick runs of the same length;
+ * a run with no partner is text. The runs are found once and looked up by
+ * length, so many unpaired ones are not searched for again and again.
+ */
+const replaceInlineCode = (block: string, setAside: (code: string) => string): string => {
+  const pieces = block.split(/(`+)/);
+  // Runs sit at the odd indexes; the last one of each length still ahead is on top.
+  const ahead = new Map<number, number[]>();
+  for (let index = pieces.length - 2; index > 0; index -= 2) {
+    const { length } = pieces[index];
+    const indexes = ahead.get(length);
+    if (indexes) indexes.push(index);
+    else ahead.set(length, [index]);
+  }
+  let result = pieces[0];
+  for (let index = 1; index < pieces.length; index += 2) {
+    const sameLength = ahead.get(pieces[index].length) ?? [];
+    while (sameLength.length > 0 && sameLength[sameLength.length - 1] <= index) sameLength.pop();
+    const close = sameLength[sameLength.length - 1];
+    if (close === undefined) {
+      result += pieces[index] + pieces[index + 1];
+      continue;
+    }
+    result += setAside(pieces.slice(index + 1, close).join('')) + pieces[close + 1];
+    index = close;
+  }
+  return result;
+};
+
+/**
+ * Where one block of text ends and another begins: a blank line, or a line that
+ * starts a list item or a heading. Inline marks never pair across one.
+ */
+const BLOCK_BREAK = /(\n[ \t]*\n\s*|\n(?=[ \t]*(?:[-*+]|\d+[.)]|#{1,6})[ \t]))/;
+
 // Converts markdown into readable plain text for "Copy as text".
 const convertMarkdownToPlainText = (markdown: string): string => {
-  let plainText = markdown.replace(/\r\n/g, '\n');
+  // Code is set aside, so nothing below rewrites what is inside it. The stand-in
+  // is lengthened until the message itself has no such text.
+  let marker = '@@CODEBLOCK';
+  while (markdown.includes(marker)) marker += '@';
   const codeBlocks: string[] = [];
-  plainText = plainText.replace(/```[\w-]*\n([\s\S]*?)```/g, (_match, code: string) => {
-    const placeholder = `@@CODEBLOCK${codeBlocks.length}@@`;
-    codeBlocks.push(code.replace(/\n$/, ''));
-    return placeholder;
-  });
-  plainText = plainText.replace(/`([^`]+)`/g, '$1');
-  plainText = plainText.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '$1');
-  plainText = plainText.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1');
-  plainText = plainText.replace(/^>\s?/gm, '');
-  plainText = plainText.replace(/^#{1,6}\s+/gm, '');
-  plainText = plainText.replace(/^[-*+]\s+/gm, '');
-  plainText = plainText.replace(/^\d+\.\s+/gm, '');
-  plainText = plainText.replace(/(\*\*|__)(.*?)\1/g, '$2');
-  plainText = plainText.replace(/(\*|_)(.*?)\1/g, '$2');
-  plainText = plainText.replace(/~~(.*?)~~/g, '$1');
-  plainText = plainText.replace(/<\/?[^>]+(>|$)/g, '');
-  plainText = plainText.replace(/\n{3,}/g, '\n\n');
-  plainText = plainText.replace(/@@CODEBLOCK(\d+)@@/g, (_match, index: string) => codeBlocks[Number(index)] ?? '');
-  return plainText.trim();
+  const setCodeAside = (code: string) => `${marker}${codeBlocks.push(code) - 1}@@`;
+  const standIn = new RegExp(`(${marker}\\d+@@)`);
+
+  const convertBlock = (block: string): string => {
+    let text = replaceInlineCode(block, setCodeAside);
+    text = text.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '$1');
+    text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1');
+    text = text.replace(/^>[ \t]?/gm, '');
+    text = text.replace(/^#{1,6}[ \t]+/gm, '');
+    // A list keeps its markers: dropping "1." lost the numbering a reader
+    // refers to, and bullets become "•" so items stay apart.
+    text = text.replace(/^([ \t]*)[-*+][ \t]+/gm, '$1• ');
+    text = stripEmphasis(text);
+    text = text.replace(/~~(.*?)~~/g, '$1');
+    // Tags only: a lone "<", as in "5 < 6", used to take the rest of the text with it.
+    return text.replace(/<\/?[a-z][^<>]*>/gi, '');
+  };
+
+  return markdown
+    .replace(/\r\n/g, '\n')
+    .replace(/```[\w-]*\n([\s\S]*?)```/g, (_match, code: string) => setCodeAside(code.replace(/\n$/, '')))
+    // The fenced blocks and the breaks land at the odd indexes and stay as they are.
+    .split(standIn)
+    .map((part, index) => (index % 2 === 1 ? part : part.split(BLOCK_BREAK).map((piece, at) => (at % 2 === 1 ? piece : convertBlock(piece))).join('')))
+    .join('')
+    .replace(/\n{3,}/g, '\n\n')
+    .split(standIn)
+    .map((part, index) => (index % 2 === 1 ? codeBlocks[Number(part.slice(marker.length, -2))] : part))
+    .join('')
+    .trim();
 };
 
 /**
@@ -101,11 +188,12 @@ const MessageCopyControl = ({
     : t('copyMessage.textShort', { defaultValue: 'TXT' });
 
   const copyPayload = useMemo(() => {
-    if (selectedFormat === 'markdown') {
+    // The reader's own message is copied exactly as it was typed.
+    if (selectedFormat === 'markdown' || messageType === 'user') {
       return content;
     }
     return convertMarkdownToPlainText(content);
-  }, [content, selectedFormat]);
+  }, [content, messageType, selectedFormat]);
 
   useEffect(() => {
     setSelectedFormat(defaultFormat);
