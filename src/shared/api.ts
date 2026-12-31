@@ -101,6 +101,11 @@ export class ApiRequestError extends Error {
   }
 }
 
+/** Used by the Browser panel and its settings tab to turn a server error code into a translation key. */
+export function getApiErrorKey(error: unknown, keysByCode: Record<string, string>, fallbackKey: string): string {
+  return (error instanceof ApiRequestError && error.code && keysByCode[error.code]) || fallbackKey;
+}
+
 /**
  * Reads a `{ success, error, details }` envelope response, throwing an
  * ApiRequestError carrying the server's machine-readable error code when one
@@ -307,6 +312,14 @@ export const api = {
     create: (body: { sessionId: string; content: string; scheduledFor: string; options?: unknown }) =>
       post('/api/scheduled-messages', body),
     cancel: (id: string) => del(`/api/scheduled-messages/${encodeURIComponent(id)}`),
+  },
+
+  // GitHub star prompt. `claim` returns the prompt when it is due and uses up
+  // one of its asks, so call it only where the prompt can be shown.
+  starPrompt: {
+    claim: () => post('/api/star-prompt/claim'),
+    star: () => post('/api/star-prompt/star'),
+    repositoryOpened: () => post('/api/star-prompt/repository-opened'),
   },
 
   // Workspace file tree
@@ -639,7 +652,9 @@ export const api = {
     saveSettings: (settings: unknown) => put('/api/browser-use/settings', settings),
     sessions: () => get('/api/browser-use/sessions'),
     stopSession: (sessionId: string) => post(`/api/browser-use/sessions/${sessionId}/stop`),
+    resumeSession: (sessionId: string) => post(`/api/browser-use/sessions/${sessionId}/resume`),
     deleteSession: (sessionId: string) => del(`/api/browser-use/sessions/${sessionId}`),
+    createViewerTicket: (sessionId: string) => post(`/api/browser-use/sessions/${sessionId}/viewer-ticket`),
     sendInput: (sessionId: string, input: unknown) => post(`/api/browser-use/sessions/${sessionId}/input`, input),
     installRuntime: () => post('/api/browser-use/runtime/install'),
   },

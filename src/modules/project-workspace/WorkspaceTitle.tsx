@@ -11,11 +11,18 @@ type WorkspaceTitleProps = {
   selectedProject: Project;
   selectedSession: ProjectSession | null;
   shouldShowTasksTab: boolean;
+  shouldLabelBrowserTabAsCobrowse?: boolean;
   /** Persists a new title for a session; resolves false when the backend refuses it. */
   onRenameSession: (sessionId: string, summary: string) => Promise<boolean>;
 };
 
-function getTabTitle(activeTab: AppTab, shouldShowTasksTab: boolean, t: (key: string) => string, pluginDisplayName?: string) {
+function getTabTitle(
+  activeTab: AppTab,
+  shouldShowTasksTab: boolean,
+  shouldLabelBrowserTabAsCobrowse: boolean,
+  t: (key: string, options?: Record<string, unknown>) => string,
+  pluginDisplayName?: string,
+) {
   if (activeTab.startsWith('plugin:') && pluginDisplayName) {
     return pluginDisplayName;
   }
@@ -33,6 +40,9 @@ function getTabTitle(activeTab: AppTab, shouldShowTasksTab: boolean, t: (key: st
   }
 
   if (activeTab === 'browser') {
+    if (shouldLabelBrowserTabAsCobrowse) {
+      return t('tabs.coBrowse', { defaultValue: 'Co-browse' });
+    }
     return t('tabs.browser');
   }
 
@@ -49,6 +59,7 @@ export default function WorkspaceTitle({
   selectedProject,
   selectedSession,
   shouldShowTasksTab,
+  shouldLabelBrowserTabAsCobrowse = false,
   onRenameSession,
 }: WorkspaceTitleProps) {
   const { t } = useTranslation();
@@ -123,7 +134,7 @@ export default function WorkspaceTitle({
         ) : (
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold leading-tight text-foreground">
-              {getTabTitle(activeTab, shouldShowTasksTab, t, pluginDisplayName)}
+              {getTabTitle(activeTab, shouldShowTasksTab, shouldLabelBrowserTabAsCobrowse, t, pluginDisplayName)}
             </h2>
             <div className="truncate text-[11px] leading-tight text-muted-foreground">{selectedProject.displayName}</div>
           </div>

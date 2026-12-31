@@ -20,6 +20,7 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
+    "antigravity": "Antigravity",
     "opencode": "OpenCode"
   },
   "tools": {
@@ -94,7 +95,9 @@
     "needsInput": "{{agent}} girdinizi bekliyor",
     "dismiss": "Reddet",
     "alwaysAllow": "Her zaman izin ver",
-    "alwaysAllowCovers": "\"Her zaman izin ver\" kapsamı"
+    "alwaysAllowCovers": "\"Her zaman izin ver\" kapsamı",
+    "denyReason": "{{agent}} bunun yerine ne yapsın? (isteğe bağlı)",
+    "theAgent": "ajan"
   },
   "mcpElicitation": {
     "asks": "{{server}} sizden bilgi istiyor",
@@ -245,6 +248,7 @@
       "claude": "Claude'u {{model}} ile kullanmaya hazır. Mesajını aşağıya yazmaya başla.",
       "cursor": "Cursor'ı {{model}} ile kullanmaya hazır. Mesajını aşağıya yazmaya başla.",
       "codex": "Codex'i {{model}} ile kullanmaya hazır. Mesajını aşağıya yazmaya başla.",
+      "antigravity": "Antigravity ile {{model}} kullanmaya hazır. Mesajını aşağıya yazmaya başla.",
       "opencode": "OpenCode {{model}} ile kullanıma hazır. Mesajınızı aşağıya yazmaya başlayın.",
       "default": "Başlamak için yukarıdan bir sağlayıcı seç"
     },
@@ -459,6 +463,7 @@
     "modelDeleteFailed": "Bu model silinemedi.",
     "cancelEditing": "Düzenlemeyi iptal et",
     "userDeniedTool": "Kullanıcı araç kullanımını reddetti",
+    "userDeniedToolAndSaid": "Kullanıcı araç kullanımını reddetti ve şunu yazdı: {{reason}}",
     "showTokenUsage": "Token kullanımını göster",
     "fallbackCommands": {
       "models": "Etkin sağlayıcının kullanılabilir modellerine göz atın.",
@@ -516,5 +521,15 @@
     "bedrockRefresh": "Yenile",
     "bedrockRefreshFailed": "Model listesi yenilenemedi.",
     "bedrockModelsHint": "Amazon Bedrock'tan listelenir, salt okunurdur"
+  },
+  "starPrompt": {
+    "question": "CloudCLI'yi beğendiniz mi?",
+    "message": "GitHub'daki bir yıldız, başkalarının onu bulmasına yardımcı olur.",
+    "starAs": "@{{account}} olarak yıldızla",
+    "openGitHub": "GitHub'ı aç",
+    "starring": "Yıldız veriliyor…",
+    "thanks": "Yıldız için teşekkürler!",
+    "failed": "İşlem tamamlanamadı. Yıldızı GitHub'da verebilirsiniz.",
+    "close": "Kapat"
   }
 }

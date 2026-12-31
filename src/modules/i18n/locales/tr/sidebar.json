@@ -160,6 +160,10 @@
     "runningPlaceholder": "Çalışan oturumlarda ara..."
   },
   "recent": {
+    "newSession": "Yeni Oturum",
+    "newSessionIn": "{{project}} projesinde yeni oturum",
+    "newSessionChooseProject": "Başka bir projede yeni oturum",
+    "newSessionAllProjects": "Tüm projeler",
     "title": "Son konuşmalar",
     "emptyTitle": "Henüz konuşma yok",
     "emptyDescription": "En son güncellenen konuşmalarınız burada görünecek.",

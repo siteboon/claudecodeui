@@ -24,6 +24,7 @@
     "git": "Kaynak Kontrolü",
     "tasks": "Görevler",
     "browser": "Browser",
+    "coBrowse": "Co-browse",
     "computer": "Bilgisayar",
     "views": "Çalışma alanı görünümleri"
   },
@@ -428,6 +429,8 @@
     "backgroundCommand": "Komut",
     "backgroundMonitor": "İzleyici",
     "stopTask": "Durdur",
+    "stopAllTasks": "Tümünü durdur",
+    "stopAllTasksConfirm": "{{count}} görevin tümü durdurulsun mu?",
     "taskRowNotLoaded": "Bu konuşmada daha önce başlatıldı; yüklemek için tıklayın",
     "taskOfAgent": "Bu oturumun ajanlarından biri tarafından başlatıldı"
   },

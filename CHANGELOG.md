@@ -3,6 +3,30 @@
 All notable changes to CloudCLI UI will be documented in this file.
 
 
+## [1.37.15](https://github.com/siteboon/claudecodeui/compare/v1.37.14...v1.37.15) (2026-12-27)
+
+### New Features
+
+* **chat:** say what to do instead when denying a tool ([#2076](https://github.com/siteboon/claudecodeui/issues/2076)) ([031cd43](https://github.com/siteboon/claudecodeui/commit/031cd438b338512f6375b597324d368efa592725)), closes [#1350](https://github.com/siteboon/claudecodeui/issues/1350)
+* **chat:** stop all of a session's background tasks with one button ([#2084](https://github.com/siteboon/claudecodeui/issues/2084)) ([8e6abdc](https://github.com/siteboon/claudecodeui/commit/8e6abdc95e249dfdea80b8e5cc1782a5c8e388c6)), closes [#1592](https://github.com/siteboon/claudecodeui/issues/1592)
+* **providers:** apply Claude's model restrictions to the model picker ([#2026](https://github.com/siteboon/claudecodeui/issues/2026)) ([1b1185c](https://github.com/siteboon/claudecodeui/commit/1b1185ce38ae877d48ac4ecc8ff404e627703ebf)), closes [#1794](https://github.com/siteboon/claudecodeui/issues/1794)
+* **sidebar:** start a new session from the Conversations tab ([#2085](https://github.com/siteboon/claudecodeui/issues/2085)) ([8905aa0](https://github.com/siteboon/claudecodeui/commit/8905aa0c7d954f5e460b641364fd1d326e528078)), closes [#1686](https://github.com/siteboon/claudecodeui/issues/1686)
+
+### Bug Fixes
+
+* **chat:** follow a reply while it streams in ([#2007](https://github.com/siteboon/claudecodeui/issues/2007)) ([20d94e6](https://github.com/siteboon/claudecodeui/commit/20d94e63d41ed4612c891bb1aaf50aa1df40ae16)), closes [#1984](https://github.com/siteboon/claudecodeui/issues/1984) [#1633](https://github.com/siteboon/claudecodeui/issues/1633) [#1984](https://github.com/siteboon/claudecodeui/issues/1984)
+* **chat:** leave screenshot data out of Claude tool results ([#2081](https://github.com/siteboon/claudecodeui/issues/2081)) ([2f4ba73](https://github.com/siteboon/claudecodeui/commit/2f4ba73ad42b741b881ad1cd92af41cc75f1debf)), closes [#1699](https://github.com/siteboon/claudecodeui/issues/1699)
+* **chat:** say why "Fork from here" failed ([#2056](https://github.com/siteboon/claudecodeui/issues/2056)) ([cdcdd54](https://github.com/siteboon/claudecodeui/commit/cdcdd54066434dd113df226b73135144b28d4eaf)), closes [#2040](https://github.com/siteboon/claudecodeui/issues/2040)
+* **chat:** start Codex chats in the permission mode saved in Settings ([#2075](https://github.com/siteboon/claudecodeui/issues/2075)) ([7d1afe7](https://github.com/siteboon/claudecodeui/commit/7d1afe7ba2512c6242e7593ab8a07992db7ddc79)), closes [#1263](https://github.com/siteboon/claudecodeui/issues/1263)
+* **claude:** add Opus 5.6 and Sonnet 5.6 to the model picker ([#2054](https://github.com/siteboon/claudecodeui/issues/2054)) ([72913e4](https://github.com/siteboon/claudecodeui/commit/72913e4029475ee708a782122d1e05134a25a006)), closes [#2053](https://github.com/siteboon/claudecodeui/issues/2053)
+* **claude:** run the model set in Claude settings for "Default" ([#2077](https://github.com/siteboon/claudecodeui/issues/2077)) ([86e34e2](https://github.com/siteboon/claudecodeui/commit/86e34e2d5b5aa4342664dcb9588c431055682ddc)), closes [#1543](https://github.com/siteboon/claudecodeui/issues/1543)
+* **code-editor:** render TeX-style math delimiters in the Markdown preview ([#2078](https://github.com/siteboon/claudecodeui/issues/2078)) ([6decc25](https://github.com/siteboon/claudecodeui/commit/6decc254fc15e900b953967977ec198502e84966)), closes [#1385](https://github.com/siteboon/claudecodeui/issues/1385) [#1242](https://github.com/siteboon/claudecodeui/issues/1242)
+* **sessions:** date a Claude session by its last turn, not the file time ([#2080](https://github.com/siteboon/claudecodeui/issues/2080)) ([8ab85e6](https://github.com/siteboon/claudecodeui/commit/8ab85e67647dfc4f5a622831ecb3028ab6defaf7)), closes [#2035](https://github.com/siteboon/claudecodeui/issues/2035)
+* **sessions:** keep transcript rows that hold a Unicode line separator ([#2079](https://github.com/siteboon/claudecodeui/issues/2079)) ([c8a86d5](https://github.com/siteboon/claudecodeui/commit/c8a86d5fab85633d80ef4841e8a74bc0286e7008)), closes [#1002](https://github.com/siteboon/claudecodeui/issues/1002)
+* **sessions:** limit a new session name by width, not only by words ([#2083](https://github.com/siteboon/claudecodeui/issues/2083)) ([7b6eedd](https://github.com/siteboon/claudecodeui/commit/7b6eedddcb3f20262958751c7600d16f60a1765f)), closes [#1869](https://github.com/siteboon/claudecodeui/issues/1869)
+* **shell:** give the Paste button a field to paste into when it cannot read ([#2082](https://github.com/siteboon/claudecodeui/issues/2082)) ([3989967](https://github.com/siteboon/claudecodeui/commit/3989967efb2a5124a61e7b46d478d6e46c4e39a2)), closes [#2073](https://github.com/siteboon/claudecodeui/issues/2073)
+* **shell:** paste several lines into the terminal as one paste ([#2055](https://github.com/siteboon/claudecodeui/issues/2055)) ([8e6ff91](https://github.com/siteboon/claudecodeui/commit/8e6ff911bd25a17aa5bd29902414fdfe109e0951)), closes [#1006](https://github.com/siteboon/claudecodeui/issues/1006)
+
 ## [1.37.14](https://github.com/siteboon/claudecodeui/compare/v1.37.13...v1.37.14) (2026-12-21)
 
 ### New Features

@@ -24,6 +24,7 @@
     "git": "Source Control",
     "tasks": "Tasks",
     "browser": "Browser",
+    "coBrowse": "Co-browse",
     "computer": "Computer",
     "views": "Workspace views"
   },
@@ -428,6 +429,8 @@
     "backgroundCommand": "Command",
     "backgroundMonitor": "Monitor",
     "stopTask": "Stop",
+    "stopAllTasks": "Stop all",
+    "stopAllTasksConfirm": "Stop all {{count}}?",
     "taskRowNotLoaded": "Launched earlier in this conversation; click to load it",
     "taskOfAgent": "Launched by one of this session's agents"
   },

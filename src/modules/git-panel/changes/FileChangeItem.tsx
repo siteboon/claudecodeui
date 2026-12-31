@@ -1,4 +1,4 @@
-import { ChevronRight, Trash2 } from 'lucide-react';
+import { ChevronRight, RefreshCw, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import type { FileStatusCode } from '@/shared/types';
@@ -11,7 +11,10 @@ type FileChangeItemProps = {
   isMobile: boolean;
   isExpanded: boolean;
   isSelected: boolean;
+  /** Unified diff once loaded; undefined while loading or after a failed load. */
   diff?: string;
+  /** Why the diff could not be loaded, shown while there is no diff. */
+  loadError?: string;
   wrapText: boolean;
   onToggleSelected: (filePath: string) => void;
   onToggleExpanded: (filePath: string) => void;
@@ -28,6 +31,7 @@ export default function FileChangeItem({
   isExpanded,
   isSelected,
   diff,
+  loadError,
   wrapText,
   onToggleSelected,
   onToggleExpanded,
@@ -99,7 +103,7 @@ export default function FileChangeItem({
       </div>
 
       <div
-        className={`duration-400 overflow-hidden bg-muted/50 transition-all ease-in-out ${isExpanded && diff ? 'max-h-[600px] translate-y-0 opacity-100' : 'max-h-0 -translate-y-1 opacity-0'
+        className={`duration-400 overflow-hidden bg-muted/50 transition-all ease-in-out ${isExpanded ? 'max-h-[600px] translate-y-0 opacity-100' : 'max-h-0 -translate-y-1 opacity-0'
           }`}
       >
         <div className="flex items-center justify-between border-b border-border p-2">
@@ -124,7 +128,20 @@ export default function FileChangeItem({
         </div>
 
         <div className="max-h-96 overflow-y-auto">
-          {diff && <GitDiffViewer diff={diff} isMobile={isMobile} wrapText={wrapText} />}
+          {diff !== undefined ? (
+            <GitDiffViewer diff={diff} isMobile={isMobile} wrapText={wrapText} />
+          ) : loadError !== undefined ? (
+            <p className="break-words p-3 text-xs text-muted-foreground">
+              {t('git:compare.fileLoadError')} {loadError}
+            </p>
+          ) : (
+            // Only animate while visible; a hidden spinner would keep the compositor busy.
+            isExpanded && (
+              <div className="flex h-16 items-center justify-center">
+                <RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" />
+              </div>
+            )
+          )}
         </div>
       </div>
     </div>

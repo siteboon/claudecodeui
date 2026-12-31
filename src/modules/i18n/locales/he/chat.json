@@ -20,7 +20,8 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
-    "opencode": "OpenCode"
+    "opencode": "OpenCode",
+    "antigravity": "Antigravity"
   },
   "tools": {
     "settings": "הגדרות כלים",
@@ -182,6 +183,7 @@
       "cursor": "Cursor מוכן לשימוש עם {{model}}. אפשר להתחיל להקליד הודעה למטה.",
       "codex": "Codex מוכן לשימוש עם {{model}}. אפשר להתחיל להקליד הודעה למטה.",
       "opencode": "OpenCode מוכן לשימוש עם {{model}}. אפשר להתחיל להקליד הודעה למטה.",
+      "antigravity": "Antigravity מוכן לשימוש עם {{model}}. אפשר להתחיל להקליד הודעה למטה.",
       "default": "יש לבחור ספק למעלה כדי להתחיל"
     },
     "pressToSearch": "<kbd>{{shortcut}}</kbd> לחיפוש סשנים, קבצים ו-commits",
@@ -402,5 +404,15 @@
     "customModelsOnlyHint": "מסתיר את המודלים המובנים של {{provider}} מכל בוחרי המודלים, והמודל הראשון שלך הופך לברירת המחדל. המודלים המובנים ממשיכים להופיע עד להוספת מודל.",
     "builtInModelsHidden": "מוסתרים מבוחרי המודלים כל עוד „שימוש רק במודלים שלי” פעיל.",
     "customModelsOnlyFailed": "לא ניתן לשנות את ההגדרה הזו."
+  },
+  "starPrompt": {
+    "question": "נהנים מ-CloudCLI?",
+    "message": "כוכב ב-GitHub עוזר לאחרים למצוא אותו.",
+    "starAs": "כוכב בתור @{{account}}",
+    "openGitHub": "פתיחת GitHub",
+    "starring": "מוסיף כוכב…",
+    "thanks": "תודה על הכוכב!",
+    "failed": "הפעולה לא הצליחה. עדיין אפשר להוסיף כוכב ב-GitHub.",
+    "close": "סגירה"
   }
 }

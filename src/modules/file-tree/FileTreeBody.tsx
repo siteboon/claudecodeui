@@ -1,4 +1,4 @@
-import type { DragEvent, ReactNode, RefObject } from 'react';
+import type { DragEvent, FocusEvent, ReactNode, RefObject } from 'react';
 import { AlertTriangle, Folder, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -33,6 +33,7 @@ type FileTreeBodyProps = {
   renameValue?: string;
   setRenameValue?: (value: string) => void;
   handleConfirmRename?: () => void;
+  handleRenameInputBlur?: (event: FocusEvent<HTMLInputElement>) => void;
   handleCancelRename?: () => void;
   renameInputRef?: RefObject<HTMLInputElement>;
   operationLoading?: boolean;
@@ -64,6 +65,7 @@ export default function FileTreeBody({
   renameValue,
   setRenameValue,
   handleConfirmRename,
+  handleRenameInputBlur,
   handleCancelRename,
   renameInputRef,
   operationLoading,
@@ -113,6 +115,7 @@ export default function FileTreeBody({
           renameValue={renameValue}
           setRenameValue={setRenameValue}
           handleConfirmRename={handleConfirmRename}
+          handleRenameInputBlur={handleRenameInputBlur}
           handleCancelRename={handleCancelRename}
           renameInputRef={renameInputRef}
           operationLoading={operationLoading}

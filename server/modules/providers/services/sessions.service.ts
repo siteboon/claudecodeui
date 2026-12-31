@@ -5,6 +5,7 @@ import path from 'node:path';
 import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { antigravityCliLivenessService } from '@/modules/providers/services/antigravity-cli-liveness.service.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
@@ -15,6 +16,7 @@ import type {
   FetchHistoryResult,
   LLMProvider,
   NormalizedMessage,
+  SubagentTimelineSource,
   WorkflowAgentActivity,
 } from '@/shared/index.js';
 import { AppError, createNormalizedMessage, sliceTailPage } from '@/shared/index.js';
@@ -101,10 +103,88 @@ type SessionDetails = {
 };
 
 const MAX_CLOUDCLI_SESSION_NAME_WORDS = 4;
+// Room a name may take, counted in the columns of a fixed-width font. A
+// Chinese, Japanese or Korean character takes two, so the limit is twenty of
+// those or forty Latin letters: about the same room on screen either way.
+const MAX_CLOUDCLI_SESSION_NAME_COLUMNS = 40;
+// What takes two columns: the East Asian wide and fullwidth ranges (with the
+// kana, Tangut and Nushu blocks beyond the basic plane), pictographs, flags
+// (a pair of regional indicators) and keycaps (a digit with U+20E3).
+const WIDE_CHARACTER_PATTERN =
+  /[\u1100-\u115F\u2E80-\uA4CF\uA960-\uA97F\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{16FE0}-\u{18CFF}\u{1AFF0}-\u{1B2FF}\u{1F200}-\u{1F2FF}\u{20000}-\u{3FFFD}]|\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u;
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+// No name needs more of a word than this. Forty columns are at most forty
+// characters, and even a family emoji is under thirty code units.
+const MAX_MEASURED_WORD_LENGTH = 2_000;
 
+/**
+ * The start of a word that fits in `maxColumns`, cut between characters as a
+ * reader sees them, so an emoji or a flag is never split.
+ *
+ * Stops at the first character that does not fit. The first message can be
+ * megabytes of pasted text without a space, and this runs while the session is
+ * created: walking all of it, character by character, held the server up for
+ * seconds.
+ */
+function fitWordToColumns(word: string, maxColumns: number): { fitted: string; columns: number; isWhole: boolean } {
+  const isShortened = word.length > MAX_MEASURED_WORD_LENGTH;
+  const measured = isShortened ? word.slice(0, MAX_MEASURED_WORD_LENGTH) : word;
+
+  let columns = 0;
+  let lastCharacterStart = 0;
+  for (const { segment, index } of graphemeSegmenter.segment(measured)) {
+    const characterColumns = WIDE_CHARACTER_PATTERN.test(segment) ? 2 : 1;
+    if (columns + characterColumns > maxColumns) {
+      return { fitted: measured.slice(0, index), columns, isWhole: false };
+    }
+    columns += characterColumns;
+    lastCharacterStart = index;
+  }
+
+  if (!isShortened) {
+    return { fitted: word, columns, isWhole: true };
+  }
+  // Everything measured fits, which takes characters of a hundred code units
+  // each. The last of them may have been cut in two, so it is left off.
+  return { fitted: measured.slice(0, lastCharacterStart), columns, isWhole: false };
+}
+
+/**
+ * Names a new session after the first words of its first message.
+ *
+ * Four words is the rule, and it only means something where words are
+ * separated by spaces. Chinese and Japanese are written without them, so a
+ * whole prompt was one "word" and became the name, however long it was; the
+ * same went for a pasted link or path. The name therefore also has a width
+ * limit: words that do not fit are left off whole, and a single word wider
+ * than the limit is cut, with an ellipsis to say so.
+ */
 function buildCloudCliSessionName(initialMessage: string): string {
-  const words = initialMessage.trim().split(/\s+/).filter(Boolean);
-  return words.slice(0, MAX_CLOUDCLI_SESSION_NAME_WORDS).join(' ') || 'Untitled Session';
+  let name = '';
+  let columnsLeft = MAX_CLOUDCLI_SESSION_NAME_COLUMNS;
+  let wordCount = 0;
+
+  // Only the first words are read; the rest of the message is never split up.
+  for (const [word] of initialMessage.matchAll(/\S+/g)) {
+    const separatorColumns = name ? 1 : 0;
+    const { columns, isWhole } = fitWordToColumns(word, columnsLeft - separatorColumns);
+    if (!isWhole) {
+      if (name) {
+        break;
+      }
+      // One unbroken run wider than the limit. The ellipsis takes a column itself.
+      return `${fitWordToColumns(word, MAX_CLOUDCLI_SESSION_NAME_COLUMNS - 1).fitted}…`;
+    }
+
+    name = name ? `${name} ${word}` : word;
+    columnsLeft -= separatorColumns + columns;
+    wordCount += 1;
+    if (wordCount === MAX_CLOUDCLI_SESSION_NAME_WORDS) {
+      break;
+    }
+  }
+
+  return name || 'Untitled Session';
 }
 
 /**
@@ -160,6 +240,9 @@ function resolveProjectDisplayName(
  * to the session's live transcript. Its rows lose their transcript anchors:
  * an anchor is what "edit this message" and "fork from here" address, and
  * neither can reach a transcript the session no longer runs on.
+ *
+ * The rows come without their agents' timelines: the caller attaches those to
+ * the rows it sends, see `attachSubagentTimelines`.
  */
 async function readClearedContextSegment(
   sessionId: string,
@@ -174,6 +257,7 @@ async function readClearedContextSegment(
     projectPath,
     providerSessionId: segment.providerSessionId,
     transcriptPath: segment.jsonlPath ?? undefined,
+    deferSubagentTimelines: true,
   });
 
   // A reader that parses a per-session file cannot find this part without its
@@ -206,14 +290,35 @@ async function readClearedContextSegment(
 }
 
 /**
+ * Adds to history rows that are about to be sent what their provider reads
+ * only for those: each spawned agent's timeline. The whole history is read
+ * and kept without them, because a long session spawns hundreds of agents and
+ * a page shows a handful. Rows of a provider with no such step are returned
+ * as they are.
+ */
+async function attachSubagentTimelines(
+  provider: LLMProvider,
+  messages: NormalizedMessage[],
+  source: SubagentTimelineSource,
+): Promise<NormalizedMessage[]> {
+  const providerSessions = providerRegistry.resolveProvider(provider).sessions;
+  return await providerSessions.attachSubagentTimelines?.(messages, source) ?? messages;
+}
+
+/**
  * Reads a page of the transcript a session is running on now — its whole
  * history, unless its context was cleared, in which case only what has run
  * since the last clear.
+ *
+ * With `deferSubagentTimelines` the rows come without their agents'
+ * timelines, for a caller that sends only some of them and attaches the
+ * timelines to those.
  */
 async function readCurrentContextHistory(
   session: { session_id: string; provider: string; provider_session_id: string | null; project_path: string | null; jsonl_path: string | null },
   requestedLimit: number | null,
   requestedOffset: number,
+  { deferSubagentTimelines = false }: Pick<FetchHistoryOptions, 'deferSubagentTimelines'> = {},
 ): Promise<FetchHistoryResult> {
   const sessionId = session.session_id;
 
@@ -237,8 +342,9 @@ async function readCurrentContextHistory(
   // Claude and Codex history readers parse `jsonl_path` itself, so a page
   // can be sliced from the stat-validated full-transcript cache instead of
   // re-parsing the whole file per request. Cursor and OpenCode read their
-  // messages from elsewhere (store.db / shared SQLite), so that file's stat
-  // says nothing about their history — they stay on the direct path.
+  // messages from elsewhere (store.db / shared SQLite), and Antigravity some of
+  // them (its conversation database), so that file's stat says nothing about
+  // their history — they stay on the direct path.
   const transcriptPath = provider === 'claude' || provider === 'codex'
     ? session.jsonl_path
     : null;
@@ -250,6 +356,7 @@ async function readCurrentContextHistory(
       offset: 0,
       projectPath,
       providerSessionId,
+      deferSubagentTimelines: true,
     }),
   });
 
@@ -260,7 +367,11 @@ async function readCurrentContextHistory(
     const { page, hasMore } = sliceTailPage(fullHistory.messages, requestedLimit, Math.max(0, requestedOffset));
     result = {
       ...fullHistory,
-      messages: page,
+      // The cached history holds no agent timelines. They are read here, for
+      // the rows of this page only.
+      messages: deferSubagentTimelines
+        ? page
+        : await attachSubagentTimelines(provider, page, { sessionId, providerSessionId }),
       hasMore,
       offset: requestedOffset,
       limit: requestedLimit,
@@ -271,6 +382,7 @@ async function readCurrentContextHistory(
       offset: requestedOffset,
       projectPath,
       providerSessionId,
+      deferSubagentTimelines,
     });
   }
 
@@ -324,24 +436,29 @@ export const sessionsService = {
     }
 
     // The chat-run registry only knows about turns CloudCLI drives itself, so
-    // without this a session working under the Claude CLI — including one
-    // CloudCLI spawned for its own Shell view — looks idle. A session already
+    // without this a session working under the Claude or Antigravity CLI —
+    // including one CloudCLI spawned for its own Shell view — looks idle. A session already
     // listed above keeps its richer entry.
-    for (const live of await listBusyClaudeCliSessions()) {
-      const session = sessionsDb.getSessionByProviderSessionId(live.providerSessionId);
+    const busyInCli = [
+      ...(await listBusyClaudeCliSessions()).map((live) => ({ ...live, statusText: 'Running in the Claude CLI' })),
+      // Without proof of a running CLI the session is simply shown as idle.
+      ...(await antigravityCliLivenessService.listSessions().catch(() => []))
+        .map((live) => ({ ...live, statusText: 'Running in the Antigravity CLI' })),
+    ];
+    for (const { providerSessionId, ...live } of busyInCli) {
+      const session = sessionsDb.getSessionByProviderSessionId(providerSessionId);
       if (!session || runningById.has(session.session_id)) {
         continue;
       }
 
       entries.push({
+        ...live,
         sessionId: session.session_id,
         provider: session.provider as LLMProvider,
-        startedAt: live.startedAt,
         lastSeq: chatRunRegistry.getRun(session.session_id)?.lastSeq ?? 0,
         // There is no run here to abort: the turn belongs to a CLI process
         // CloudCLI does not own, so it can be reported but not interrupted.
         canInterrupt: false,
-        statusText: 'Running in the Claude CLI',
       });
       runningById.set(session.session_id, entries[entries.length - 1]);
     }
@@ -458,7 +575,7 @@ export const sessionsService = {
    * for the lifetime of the conversation. The provider-native id is mapped to
    * this row later, when the provider runtime announces it mid-run. Its title
    * comes directly from the first visible CloudCLI message and is limited to
-   * four whole words before any provider-owned storage exists.
+   * four whole words, and to a width, before any provider-owned storage exists.
    */
   createAppSession(
     provider: LLMProvider,
@@ -536,20 +653,30 @@ export const sessionsService = {
     });
 
     const forkSessionId = randomUUID();
-    sessionsDb.createForkedSession({
-      sessionId: forkSessionId,
-      provider,
-      projectPath: source.project_path ?? '',
-      customName: sessionName,
-      providerSessionId: forked.providerSessionId,
-      jsonlPath: forked.jsonlPath,
-      forkedFromSessionId: sessionId,
-      // A fork that silently dropped to the catalog default would answer
-      // differently from the conversation it was branched from.
-      model: source.model,
-      effort: source.effort,
-      permissionMode: source.permission_mode,
-    });
+    try {
+      sessionsDb.createForkedSession({
+        sessionId: forkSessionId,
+        provider,
+        projectPath: source.project_path ?? '',
+        customName: sessionName,
+        providerSessionId: forked.providerSessionId,
+        jsonlPath: forked.jsonlPath,
+        forkedFromSessionId: sessionId,
+        // A fork that silently dropped to the catalog default would answer
+        // differently from the conversation it was branched from.
+        model: source.model,
+        effort: source.effort,
+        permissionMode: source.permission_mode,
+      });
+    } catch (error) {
+      // The caller is told why the fork was not saved, also when its files cannot be removed.
+      try {
+        await forked.dispose?.();
+      } catch (cleanupError) {
+        console.error('[sessions] A fork that was not saved could not be removed:', cleanupError);
+      }
+      throw error;
+    }
 
     await broadcastSessionUpserted(forkSessionId);
 
@@ -742,8 +869,25 @@ export const sessionsService = {
     const clearedSegments = sessionsDb.getClearedContextSegments(sessionId);
     if (clearedSegments.length > 0) {
       const messages: NormalizedMessage[] = [];
+      // Which transcript each row that shows an agent was read from. Every
+      // part is read without its agents' timelines; they are attached below,
+      // to the rows of the page, from the transcript of the part a row is in.
+      const timelineSources = new Map<NormalizedMessage, SubagentTimelineSource>();
+      const addPart = (part: NormalizedMessage[], source: SubagentTimelineSource) => {
+        for (const message of part) {
+          messages.push(message);
+          if (message.subagent) {
+            timelineSources.set(message, source);
+          }
+        }
+      };
+
       for (const segment of clearedSegments) {
-        messages.push(...await readClearedContextSegment(sessionId, provider, projectPath, segment));
+        addPart(await readClearedContextSegment(sessionId, provider, projectPath, segment), {
+          sessionId,
+          providerSessionId: segment.providerSessionId,
+          transcriptPath: segment.jsonlPath,
+        });
       }
 
       // Nothing has run since the last clear until the next run announces its
@@ -751,12 +895,19 @@ export const sessionsService = {
       // would let the client keep showing the cleared context's numbers.
       let tokenUsage: unknown = null;
       if (session.provider_session_id) {
-        const current = await readCurrentContextHistory(session, null, 0);
-        messages.push(...current.messages);
+        const current = await readCurrentContextHistory(session, null, 0, { deferSubagentTimelines: true });
+        addPart(current.messages, { sessionId, providerSessionId: session.provider_session_id });
         tokenUsage = current.tokenUsage;
       }
 
       const { page, hasMore } = sliceTailPage(messages, requestedLimit, Math.max(0, requestedOffset));
+      for (let index = 0; index < page.length; index += 1) {
+        const source = timelineSources.get(page[index]);
+        if (source) {
+          [page[index]] = await attachSubagentTimelines(provider, [page[index]], source);
+        }
+      }
+
       return {
         messages: page.map((message) => ({ ...message, sessionId })),
         total: messages.length,

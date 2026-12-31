@@ -35,6 +35,7 @@ import { createAgentModule } from './modules/agent/index.js';
 import projectModuleRoutes from './modules/projects/projects.routes.js';
 import notificationRoutes from './modules/notifications/notifications.routes.js';
 import { userRoutes } from './modules/user/index.js';
+import { starPromptRoutes } from './modules/star-prompt/index.js';
 import {
     getPluginPort,
     pluginsRoutes,
@@ -54,6 +55,12 @@ import { fileTreeRoutes } from './modules/file-tree/index.js';
 import { worktreesRoutes } from './modules/worktrees/index.js';
 import browserUseMcpRoutes from './modules/browser-use/browser-use-mcp.routes.js';
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
+import {
+    createBrowserUseApiAuthentication,
+    createBrowserUseViewerRateLimit,
+    createBrowserUseViewerWebSocketAuthentication,
+    VIEWER_COOKIE_NAME,
+} from './modules/browser-use/index.js';
 import { initializeDatabase, sessionsDb } from './modules/database/index.js';
 import { configureWebPush } from './modules/notifications/index.js';
 
@@ -88,6 +95,7 @@ const queryClaude = providerRuntimeService.getRunner('claude');
 const queryCursor = providerRuntimeService.getRunner('cursor');
 const queryCodex = providerRuntimeService.getRunner('codex');
 const queryOpenCode = providerRuntimeService.getRunner('opencode');
+const queryAntigravity = providerRuntimeService.getRunner('antigravity');
 const gitRoutes = createGitModule({
     queryClaude,
     queryCursor,
@@ -97,7 +105,18 @@ const agentRoutes = createAgentModule({
     queryCursor,
     queryCodex,
     queryOpenCode,
+    queryAntigravity,
 });
+const authenticateBrowserUseViewer = createBrowserUseViewerWebSocketAuthentication(
+    (sessionId, grant) => browserUseService.hasViewerAccess(sessionId, grant),
+    VIEWER_COOKIE_NAME,
+);
+const limitBrowserUseViewerTickets = createBrowserUseViewerRateLimit();
+const authenticateBrowserUse = createBrowserUseApiAuthentication(
+    authenticateToken,
+    (sessionId, grant) => browserUseService.hasViewerAccess(sessionId, grant),
+    VIEWER_COOKIE_NAME,
+);
 
 // Single WebSocket server that handles chat, shell, and plugin proxy paths.
 // A completed run stays subscribable while its session's background work
@@ -123,6 +142,8 @@ createWebSocketServer(server, {
         },
     },
     getPluginPort,
+    browserUseViewer: (ws, pathname) => browserUseService.handleViewerWebSocket(ws, pathname),
+    authenticateBrowserUseViewer,
 });
 
 app.use(cors({ exposedHeaders: ['X-Refreshed-Token', 'X-Auth-Error'] }));
@@ -197,6 +218,9 @@ app.use('/api/notifications', authenticateToken, parseAuthenticatedBody, notific
 // User API Routes (protected)
 app.use('/api/user', authenticateToken, parseAuthenticatedBody, userRoutes);
 
+// GitHub star prompt (protected)
+app.use('/api/star-prompt', authenticateToken, parseAuthenticatedBody, starPromptRoutes);
+
 // Plugins API Routes (protected)
 app.use('/api/plugins', authenticateToken, parseAuthenticatedBody, pluginsRoutes);
 
@@ -204,7 +228,13 @@ app.use('/api/plugins', authenticateToken, parseAuthenticatedBody, pluginsRoutes
 app.use('/api/browser-use-mcp', parsePublicBody, browserUseMcpRoutes);
 
 // Browser API Routes (protected)
-app.use('/api/browser-use', authenticateToken, parseAuthenticatedBody, browserUseRoutes);
+app.use(
+    '/api/browser-use',
+    limitBrowserUseViewerTickets,
+    authenticateBrowserUse,
+    parseAuthenticatedBody,
+    browserUseRoutes,
+);
 
 // Unified provider MCP routes (protected)
 app.use('/api/providers', authenticateToken, parseAuthenticatedBody, providerRoutes);
