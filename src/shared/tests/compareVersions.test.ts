@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { compareVersions } from '@/shared/hooks/useVersionCheck';
+import { compareVersions } from '@/shared/context/VersionCheckContext';
 
 describe('compareVersions', () => {
   it('treats a suffixed build of the same release as up to date', () => {
