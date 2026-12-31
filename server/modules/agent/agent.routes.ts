@@ -698,9 +698,9 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                                   Allowed per provider (see GET /api/agent/capabilities):
    *                                   claude: bypassPermissions | default | acceptEdits | plan
    *                                   codex: bypassPermissions | acceptEdits (workspace-write sandbox, never asks)
-   *                                   opencode: bypassPermissions | default;  cursor: bypassPermissions
-   *                                   Claude default/acceptEdits and OpenCode default show approval requests in
-   *                                   the session's tab.
+   *                                   opencode: bypassPermissions | default | acceptEdits | plan;  cursor: bypassPermissions
+   *                                   Claude default/acceptEdits and OpenCode default/acceptEdits/plan show
+   *                                   approval requests in the session's tab.
    *
    * @param {boolean} unattended - (Optional) Whether nobody will answer the run's MCP elicitation forms.
    *                              Claude only. Default: true
