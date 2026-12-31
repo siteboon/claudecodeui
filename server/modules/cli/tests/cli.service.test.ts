@@ -6,7 +6,7 @@ import { stripAnsiSequences } from '@/shared/utils.js';
 
 import { createCliService } from '../cli.service.js';
 
-function createHarness() {
+function createHarness({ installedVersion = '1.2.3', latestVersion = '1.2.3' } = {}) {
   const logMessages: string[] = [];
   const errorMessages: string[] = [];
   const environment: CliEnvironment = {};
@@ -15,13 +15,14 @@ function createHarness() {
     error: (message = '') => errorMessages.push(message),
   };
   let serverStarts = 0;
+  let packageUpdates = 0;
   let sandboxArguments: string[] = [];
   const service = createCliService({
     applicationRoot: '/application',
     defaultDatabasePath: '/home/user/.cloudcli/auth.db',
     homeDirectory: '/home/user',
     packageMetadata: {
-      version: '1.2.3',
+      version: installedVersion,
       homepage: 'https://cloudcli.example',
       bugsUrl: 'https://cloudcli.example/issues',
     },
@@ -37,8 +38,10 @@ function createHarness() {
         return 7;
       },
     },
-    getLatestPackageVersion: async () => '1.2.3',
-    updateGlobalPackage: () => undefined,
+    getLatestPackageVersion: async () => latestVersion,
+    updateGlobalPackage: () => {
+      packageUpdates += 1;
+    },
     startServer: async () => {
       serverStarts += 1;
     },
@@ -51,6 +54,7 @@ function createHarness() {
     logMessages,
     errorMessages,
     getServerStarts: () => serverStarts,
+    getPackageUpdates: () => packageUpdates,
     getSandboxArguments: () => sandboxArguments,
   };
 }
@@ -101,4 +105,18 @@ test('status prints the upload size cap the server will enforce', async () => {
   assert.equal(await uploadLimitLine(), 'UPLOAD_MAX_FILE_SIZE_MB: 200 (default)');
   assert.equal(await uploadLimitLine(' 300 '), 'UPLOAD_MAX_FILE_SIZE_MB: 300');
   assert.equal(await uploadLimitLine('1GB'), 'UPLOAD_MAX_FILE_SIZE_MB: 1GB (invalid, using 200)');
+});
+
+test('update compares pre-release versions instead of reporting them as up to date', async () => {
+  const updatesInstalled = async (installedVersion: string, latestVersion: string) => {
+    const harness = createHarness({ installedVersion, latestVersion });
+    assert.equal(await harness.service.run(['update']), 0);
+    return harness.getPackageUpdates();
+  };
+
+  assert.equal(await updatesInstalled('1.38.0-beta.1', '1.38.0'), 1);
+  assert.equal(await updatesInstalled('1.38.1-beta.1', '1.38.2'), 1);
+  assert.equal(await updatesInstalled('1.37.15', '1.37.16-beta.1'), 1);
+  assert.equal(await updatesInstalled('1.38.0', '1.38.0-beta.1'), 0);
+  assert.equal(await updatesInstalled('1.38.0', '1.38.0'), 0);
 });

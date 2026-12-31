@@ -8,7 +8,7 @@ import type {
   CliPackageMetadata,
   SandboxCommandService,
 } from '@/shared/types.js';
-import { readUploadMaxFileSizeMegabytes, terminalTextStyles } from '@/shared/utils.js';
+import { isNewerVersion, readUploadMaxFileSizeMegabytes, terminalTextStyles } from '@/shared/utils.js';
 
 type CliServiceDependencies = {
   applicationRoot: string;
@@ -65,16 +65,6 @@ function parseCliArguments(argumentsList: string[]): ParsedCliArguments {
   }
 
   return parsedArguments;
-}
-
-function isNewerVersion(candidateVersion: string, currentVersion: string): boolean {
-  const candidateParts = candidateVersion.split('.').map(Number);
-  const currentParts = currentVersion.split('.').map(Number);
-  for (let partIndex = 0; partIndex < 3; partIndex += 1) {
-    if (candidateParts[partIndex] > currentParts[partIndex]) return true;
-    if (candidateParts[partIndex] < currentParts[partIndex]) return false;
-  }
-  return false;
 }
 
 // Prints the cap the server will actually enforce, so a typo such as "1GB" shows up here.
