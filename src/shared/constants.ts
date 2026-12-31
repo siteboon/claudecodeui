@@ -39,6 +39,13 @@ export const GITHUB_REPO_URL = 'https://github.com/siteboon/claudecodeui';
 
 // ---------------------------
 
+//----------------- PAGE TITLE NOTIFICATIONS ------------
+
+/** Marker shared by chat completion notifications and workspace title synchronization. */
+export const COMPLETION_TITLE_INDICATOR = '[Done]';
+
+// ---------------------------
+
 //----------------- APPLICATION VERSION ------------
 
 /**
