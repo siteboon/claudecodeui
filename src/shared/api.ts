@@ -708,7 +708,7 @@ export function transcribeVoice(blob: Blob, filename: string): Promise<Response>
 
   if (config.baseUrl.trim()) {
     body.append('file', blob, filename);
-    body.append('model', config.sttModel || 'whisper-1');
+    body.append('model', config.sttModel || 'gpt-transcribe');
     return fetch(voiceDirectUrl(config.baseUrl.trim(), '/audio/transcriptions'), {
       method: 'POST',
       headers: config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {},
@@ -735,7 +735,7 @@ export function synthesizeVoice(text: string, signal: AbortSignal): Promise<Resp
         ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
       },
       body: JSON.stringify({
-        model: config.ttsModel || 'tts-1',
+        model: config.ttsModel,
         voice: config.ttsVoice || 'alloy',
         input: text,
         ...(config.ttsFormat.trim() ? { response_format: config.ttsFormat.trim() } : {}),
