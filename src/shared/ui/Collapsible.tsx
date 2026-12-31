@@ -82,6 +82,11 @@ CollapsibleTrigger.displayName = 'CollapsibleTrigger';
 export const CollapsibleContent = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
   ({ className, children, ...props }, ref) => {
     const { open } = useCollapsible();
+    // A closed body has no height but is still laid out in full, and a tool
+    // result can be tens of kilobytes. It mounts on first open and then stays,
+    // so the closing transition and the state inside it survive.
+    const [hasOpened, setHasOpened] = React.useState(open);
+    if (open && !hasOpened) setHasOpened(true);
 
     return (
       <div
@@ -95,7 +100,7 @@ export const CollapsibleContent = React.forwardRef<HTMLDivElement, React.HTMLAtt
         {...props}
       >
         <div className="overflow-hidden">
-          {children}
+          {open || hasOpened ? children : null}
         </div>
       </div>
     );

@@ -787,7 +787,8 @@
   .chat-message {
     word-wrap: break-word;
     overflow-wrap: break-word;
-    hyphens: auto;
+    /* No `hyphens: auto`: tool output can hold one very long unbroken word, and
+       hyphenating it hangs WebKit and is quadratic in Chromium. */
   }
 
   /* Force wrap long URLs and code */
