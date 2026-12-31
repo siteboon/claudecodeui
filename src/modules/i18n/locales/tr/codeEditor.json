@@ -24,7 +24,8 @@
     "fullscreen": "Tam ekran",
     "close": "Kapat",
     "previewMarkdown": "Markdown önizle",
-    "editMarkdown": "Markdown düzenle"
+    "editMarkdown": "Markdown düzenle",
+    "previewHtml": "HTML önizlemesini yeni sekmede aç"
   },
   "footer": {
     "lines": "Satır:",

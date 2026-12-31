@@ -24,7 +24,9 @@
     "git": "Kaynak Kontrolü",
     "tasks": "Görevler",
     "browser": "Browser",
-    "computer": "Bilgisayar"
+    "coBrowse": "Co-browse",
+    "computer": "Bilgisayar",
+    "views": "Çalışma alanı görünümleri"
   },
   "status": {
     "loading": "Yükleniyor...",
@@ -55,7 +57,9 @@
     "back": "Geri",
     "next": "İleri",
     "previous": "Önceki",
-    "logout": "Çıkış Yap"
+    "logout": "Çıkış Yap",
+    "scrollTabsLeft": "Sekmeleri sola kaydır",
+    "scrollTabsRight": "Sekmeleri sağa kaydır"
   },
   "common": {
     "language": "Dil",
@@ -70,7 +74,10 @@
     "version": "Sürüm",
     "select": "Seç",
     "selectAll": "Tümünü Seç",
-    "deselectAll": "Tümünün Seçimini Kaldır"
+    "deselectAll": "Tümünün Seçimini Kaldır",
+    "cancel": "İptal",
+    "done": "Bitti",
+    "failed": "Başarısız"
   },
   "time": {
     "justNow": "Az önce",
@@ -137,7 +144,37 @@
       "refresh": "Yenile",
       "menuLabel": "Dosya bağlam menüsü",
       "loading": "Yükleniyor..."
-    }
+    },
+    "uploadToFolder": "\"{{folder}}\" klasörüne dosya yükle",
+    "dropToUploadTo": "\"{{folder}}\" klasörüne yüklemek için dosyaları bırak",
+    "dropToUpload": "Yüklemek için dosyaları bırak",
+    "delete": {
+      "title": "Silinsin mi?",
+      "folderWarning": "Bu klasör ve içindeki her şey kalıcı olarak silinecek.",
+      "fileWarning": "Bu dosya kalıcı olarak silinecek.",
+      "confirm": "Sil"
+    },
+    "uploadingFiles": "Dosyalar yükleniyor",
+    "uploadComplete": "Yükleme tamamlandı",
+    "uploadFailed": "Yükleme başarısız",
+    "uploadedCount": "{{total}} dosyadan {{uploaded}} tanesi yüklendi",
+    "validation": {
+      "emptyName": "Dosya adı boş olamaz",
+      "invalidChars": "Dosya adı geçersiz karakterler içeriyor",
+      "reserved": "Bu dosya adı sistem tarafından ayrılmış",
+      "dotsOnly": "Dosya adı yalnızca noktalardan oluşamaz"
+    },
+    "toast": {
+      "renamed": "Yeniden adlandırıldı",
+      "folderDeleted": "Klasör silindi",
+      "fileDeleted": "Dosya silindi",
+      "fileCreated": "Dosya oluşturuldu",
+      "folderCreated": "Klasör oluşturuldu",
+      "pathCopied": "Yol panoya kopyalandı",
+      "copyFailed": "Yol kopyalanamadı",
+      "folderDownloaded": "Klasör ZIP olarak indirildi"
+    },
+    "uploadFiles": "Dosya yükle (her biri en fazla {{size}})"
   },
   "projectWizard": {
     "title": "Yeni Proje Oluştur",
@@ -390,6 +427,7 @@
     "backgroundTasks": "Arka plan görevleri",
     "backgroundAgent": "Ajan",
     "backgroundCommand": "Komut",
+    "backgroundMonitor": "İzleyici",
     "stopTask": "Durdur",
     "stopAllTasks": "Tümünü durdur",
     "stopAllTasksConfirm": "{{count}} görevin tümü durdurulsun mu?",
