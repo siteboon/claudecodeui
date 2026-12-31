@@ -1,3 +1,4 @@
+import { messagesRepresentSamePersistedRow } from '@/modules/chat/utils/sessionMessagePagination';
 import type { NormalizedMessage } from '@/shared/types';
 
 const LOCAL_USER_DEDUPE_WINDOW_MS = 5 * 60 * 1000;
@@ -6,6 +7,8 @@ const LOCAL_ATTACHMENT_ONLY_DEDUPE_WINDOW_MS = 30_000;
 
 type UserTurnFingerprint = {
   text: string;
+  /** What was typed, where the provider stored the prompt as the arguments of a command (Antigravity's `/plan`). */
+  commandArgs?: string;
   imageCount: number;
   fileCount: number;
 };
@@ -18,7 +21,11 @@ function userTurnFingerprint(message: NormalizedMessage): UserTurnFingerprint | 
   const fileCount = Array.isArray(message.files) ? message.files.length : 0;
   if (!text && imageCount === 0 && fileCount === 0) return null;
 
-  return { text, imageCount, fileCount };
+  // Only Antigravity rewrites an ordinary prompt as the arguments of /plan.
+  const commandArgs = message.provider === 'antigravity' && message.commandName === '/plan' && !message.isLocalCommand
+    ? message.commandArgs?.trim()
+    : undefined;
+  return { text, commandArgs, imageCount, fileCount };
 }
 
 function userTurnFingerprintsMatch(
@@ -26,7 +33,7 @@ function userTurnFingerprintsMatch(
   server: UserTurnFingerprint,
 ): boolean {
   return (
-    local.text === server.text
+    (local.text === server.text || local.text === server.commandArgs)
     && local.imageCount === server.imageCount
     && local.fileCount === server.fileCount
   );
@@ -35,6 +42,27 @@ function userTurnFingerprintsMatch(
 function readMessageTime(message: NormalizedMessage): number | null {
   const time = Date.parse(message.timestamp);
   return Number.isFinite(time) ? time : null;
+}
+
+/** Where the saved rows begin that can be the copy of a message sent from here. */
+function findFirstEligibleIndex(
+  localMessage: NormalizedMessage,
+  serverMessages: NormalizedMessage[],
+): number {
+  // The echo of an edited message may only be retired by a row that was not
+  // in the transcript when the cut was made. Text and a time window are not
+  // enough for it: a rewind that branches re-stamps every surviving turn to
+  // the moment of the copy, so an earlier turn with the same words — "yes",
+  // "continue", the typo being corrected — lands inside the window and would
+  // retire the message the user just sent.
+  if (localMessage.replacesAfterRowCount !== undefined) {
+    return localMessage.replacesAfterRowCount;
+  }
+
+  const { sentAfterSavedPrompt } = localMessage;
+  return sentAfterSavedPrompt
+    ? serverMessages.findIndex((message) => messagesRepresentSamePersistedRow(message, sentAfterSavedPrompt)) + 1
+    : 0;
 }
 
 function findServerEchoForLocalUser(
@@ -48,14 +76,7 @@ function findServerEchoForLocalUser(
     return null;
   }
 
-  // The echo of an edited message may only be retired by a row that was not
-  // in the transcript when the cut was made. Text and a time window are not
-  // enough for it: a rewind that branches re-stamps every surviving turn to
-  // the moment of the copy, so an earlier turn with the same words — "yes",
-  // "continue", the typo being corrected — lands inside the window and would
-  // retire the message the user just sent.
-  const firstEligibleIndex = localMessage.replacesAfterRowCount ?? 0;
-
+  const firstEligibleIndex = findFirstEligibleIndex(localMessage, serverMessages);
   const dedupeWindow = localFingerprint.text
     ? LOCAL_USER_DEDUPE_WINDOW_MS
     : LOCAL_ATTACHMENT_ONLY_DEDUPE_WINDOW_MS;

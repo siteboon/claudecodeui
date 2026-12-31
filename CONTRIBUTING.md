@@ -39,19 +39,18 @@ Thanks for your interest in contributing to CloudCLI UI! Before you start, pleas
 ```
 claudecodeui/
 ├── src/              # React frontend (Vite + Tailwind)
-│   ├── components/   # UI components
-│   ├── contexts/     # React context providers
-│   ├── hooks/        # Custom React hooks
-│   ├── i18n/         # Internationalization and translations
-│   ├── lib/          # Shared frontend libraries
-│   ├── types/        # TypeScript type definitions
-│   └── utils/        # Frontend utilities
+│   ├── modules/      # One folder per feature (chat, sidebar, settings, ...)
+│   │   └── i18n/     # Translations, one folder per language in locales/
+│   └── shared/       # Code used by more than one frontend module
 ├── server/           # Express backend
-│   ├── routes/       # API route handlers
-│   ├── middleware/    # Express middleware
-│   ├── database/     # SQLite database layer
-│   └── tools/        # CLI tool integrations
+│   ├── modules/      # One folder per feature (auth, providers, git, ...)
+│   └── shared/       # Code used by more than one backend module
 ├── shared/           # Code shared between client and server
+├── electron/         # Desktop app
+├── docker/           # Docker Sandbox templates
+├── plugins/          # Starter plugin (git submodule)
+├── scripts/          # Install, build and release scripts
+├── docs/             # Translated READMEs and architecture notes
 └── public/           # Static assets, icons, PWA manifest
 ```
 
@@ -61,6 +60,12 @@ claudecodeui/
 - `npm run build` — Create a production build
 - `npm run server` — Start only the backend server
 - `npm run client` — Start only the Vite dev server
+- `npm run typecheck` — Check the types of the frontend and the backend
+- `npm run lint` — Lint `src/` and `server/`
+- `npm test` — Run the backend tests
+- `npm run test:client` — Run the frontend tests
+- `npm run test:desktop` — Run the desktop app tests
+- `npm run test:e2e` — Run the end-to-end tests in a real browser, with fake agent CLIs ([how they work](e2e/README.md))
 
 ## Making Changes
 
@@ -127,11 +132,13 @@ feat!: redesign settings page layout
 
 ## Pull Requests
 
+GitHub fills the description of a new pull request with [our template](.github/pull_request_template.md). Fill in every section.
+
 - Give your PR a clear, descriptive title following the commit convention above
-- Fill in the PR description with what changed and why
 - Link any related issues
 - Include screenshots for UI changes
-- Make sure the build passes (`npm run build`)
+- Run `npm run typecheck`, `npm run lint`, `npm run build`, `npm test` and `npm run test:client` (and `npm run test:desktop` for a change in `electron/`). List any test failure in the PR
+- CI runs the same commands and the end-to-end tests on every pull request. A failed end-to-end run attaches a report with a screenshot of the failure
 - Keep PRs focused — avoid unrelated changes
 
 ## Releases

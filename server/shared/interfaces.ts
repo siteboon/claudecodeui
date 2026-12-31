@@ -22,6 +22,7 @@ import type {
   SideQuestionOutcome,
   SideQuestionRequest,
   SideQuestionSink,
+  SubagentTimelineSource,
   UpsertProviderMcpServerInput,
   WorkflowAgentActivity,
 } from '@/shared/types.js';
@@ -126,7 +127,12 @@ export interface IProviderFork {
     projectPath: string;
     upToAnchorId?: string;
     title?: string;
-  }): Promise<{ providerSessionId: string; jsonlPath: string }>;
+  }): Promise<{
+    providerSessionId: string;
+    jsonlPath: string;
+    /** Deletes the fork's own files. Called when the app could not record the fork. */
+    dispose?: () => Promise<void>;
+  }>;
 }
 
 // ---------------------------
@@ -146,9 +152,10 @@ export interface IProviderModels {
 
   /**
    * Rebuilds a catalog that the adapter lists from outside the source tree,
-   * and returns it. Only adapters with such a catalog implement it: Claude and
-   * Codex while their CLI runs on Amazon Bedrock. The Providers service falls
-   * back to `getSupportedModels()` for the rest.
+   * and returns it. Claude, Codex, OpenCode and Antigravity implement it: they
+   * list the models their CLI reports, or for Claude and Codex Amazon Bedrock's
+   * while the CLI runs on it. The Providers service falls back to
+   * `getSupportedModels()` for the rest.
    */
   refreshSupportedModels?(): Promise<ProviderModelsDefinition>;
 
@@ -256,6 +263,21 @@ export interface IProviderMcp {
 export interface IProviderSessions {
   normalizeMessage(raw: unknown, sessionId: string | null): NormalizedMessage[];
   fetchHistory(sessionId: string, options?: FetchHistoryOptions): Promise<FetchHistoryResult>;
+
+  /**
+   * Adds each spawned agent's timeline to the history rows that show one.
+   * Returns the rows in the order given, one for one, and leaves the rows it
+   * was given unchanged.
+   *
+   * It completes rows that `fetchHistory` returned with
+   * `deferSubagentTimelines`, and is called with only the rows that are sent.
+   * Implemented by providers that read an agent's timeline from a transcript
+   * of its own; its absence means history rows are complete as returned.
+   */
+  attachSubagentTimelines?(
+    messages: NormalizedMessage[],
+    source: SubagentTimelineSource,
+  ): Promise<NormalizedMessage[]>;
 
   /**
    * Resolves where a conversation must resume from so that the turn identified

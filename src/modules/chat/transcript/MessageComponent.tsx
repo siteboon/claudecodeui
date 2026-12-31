@@ -333,6 +333,8 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                           ? t('messageTypes.codex')
                           : provider === 'opencode'
                               ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
+                              : provider === 'antigravity'
+                                  ? t('messageTypes.antigravity', { defaultValue: 'Antigravity' })
                               : t('messageTypes.claude'))}
               </div>
             </div>
@@ -496,6 +498,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                     <StreamingMarkdown
                       content={content}
                       isStreaming={Boolean(message.isStreaming)}
+                      breaks={Boolean(message.isLocalCommandStdout)}
                       className="prose prose-sm prose-gray max-w-none font-chat dark:prose-invert"
                     />
                   ) : (

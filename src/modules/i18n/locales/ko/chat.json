@@ -18,7 +18,8 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
-    "opencode": "OpenCode"
+    "opencode": "OpenCode",
+    "antigravity": "Antigravity"
   },
   "tools": {
     "settings": "도구 설정",
@@ -186,6 +187,7 @@
       "cursor": "{{model}} 모델로 Cursor를 사용할 준비가 되었습니다. 아래에 메시지를 입력하세요.",
       "codex": "{{model}} 모델로 Codex를 사용할 준비가 되었습니다. 아래에 메시지를 입력하세요.",
       "opencode": "{{model}} 모델로 OpenCode를 사용할 준비가 되었습니다. 아래에 메시지를 입력하세요.",
+      "antigravity": "{{model}} 모델로 Antigravity를 사용할 준비가 되었습니다. 아래에 메시지를 입력하세요.",
       "default": "시작하려면 위에서 제공자를 선택하세요"
     },
     "pressToSearch": "<kbd>{{shortcut}}</kbd>를 눌러 세션, 파일 및 커밋을 검색하세요",
@@ -504,6 +506,16 @@
     "tokensLabel_one": "토큰",
     "tokensLabel_other": "토큰",
     "escClosesModal": "Esc 키를 누르면 창이 닫힙니다.",
+    "close": "닫기"
+  },
+  "starPrompt": {
+    "question": "CloudCLI가 마음에 드시나요?",
+    "message": "GitHub 스타는 다른 사람들이 찾는 데 도움이 됩니다.",
+    "starAs": "@{{account}} 계정으로 스타",
+    "openGitHub": "GitHub 열기",
+    "starring": "스타를 누르는 중…",
+    "thanks": "스타를 눌러 주셔서 감사합니다!",
+    "failed": "완료하지 못했습니다. GitHub에서 직접 스타를 누를 수 있습니다.",
     "close": "닫기"
   }
 }

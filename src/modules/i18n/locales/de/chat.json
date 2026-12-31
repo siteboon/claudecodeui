@@ -17,7 +17,8 @@
     "tool": "Werkzeug",
     "claude": "Claude",
     "cursor": "Cursor",
-    "codex": "Codex"
+    "codex": "Codex",
+    "antigravity": "Antigravity"
   },
   "tools": {
     "settings": "Werkzeugeinstellungen",
@@ -167,6 +168,7 @@
       "claude": "Bereit, Claude mit {{model}} zu verwenden. Gib unten deine Nachricht ein.",
       "cursor": "Bereit, Cursor mit {{model}} zu verwenden. Gib unten deine Nachricht ein.",
       "codex": "Bereit, Codex mit {{model}} zu verwenden. Gib unten deine Nachricht ein.",
+      "antigravity": "Bereit, Antigravity mit {{model}} zu verwenden. Gib unten deine Nachricht ein.",
       "default": "Wähl oben einen Anbieter, um zu beginnen"
     },
     "pressToSearch": "Drücke <kbd>{{shortcut}}</kbd>, um Sitzungen, Dateien und Commits zu durchsuchen",
@@ -362,5 +364,15 @@
     "customModelsOnlyHint": "Blendet die integrierten {{provider}}-Modelle in allen Modellauswahlen aus und macht dein erstes Modell zum Standard. Die integrierten Modelle bleiben sichtbar, bis du ein Modell hinzufügst.",
     "builtInModelsHidden": "In den Modellauswahlen ausgeblendet, solange „Nur meine Modelle verwenden“ aktiv ist.",
     "customModelsOnlyFailed": "Diese Einstellung konnte nicht geändert werden."
+  },
+  "starPrompt": {
+    "question": "Gefällt dir CloudCLI?",
+    "message": "Ein Stern auf GitHub hilft anderen, es zu finden.",
+    "starAs": "Stern als @{{account}}",
+    "openGitHub": "GitHub öffnen",
+    "starring": "Stern wird vergeben…",
+    "thanks": "Danke für den Stern!",
+    "failed": "Das hat nicht geklappt. Der Stern lässt sich weiterhin auf GitHub vergeben.",
+    "close": "Schließen"
   }
 }

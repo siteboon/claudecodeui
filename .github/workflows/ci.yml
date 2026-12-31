@@ -1,0 +1,120 @@
+name: CI
+
+# Runs the project's own checks on every pull request and on main.
+#
+# It uses the `pull_request` event on purpose: a pull request from a fork gets
+# a read-only token and no secrets, so it is safe to install and run the
+# contributor's code here. Do not add secrets or write permissions to this
+# workflow, and do not switch it to `pull_request_target`.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run for the previous push.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Nothing here launches the desktop app, so skip Electron's binary download.
+  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+
+jobs:
+  checks:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Lint and type check
+            # --quiet: lint errors fail the check. The warnings already in the
+            # code are not repeated as annotations on every pull request.
+            run: npm run lint -- --quiet && npm run typecheck
+          - name: Backend tests
+            run: npm test
+          - name: Frontend tests
+            run: npm run test:client
+          - name: Build and desktop tests
+            run: npm run build && npm run test:desktop
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          # Read-only here; it only keeps the ripgrep download from being rate limited.
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: ${{ matrix.name }}
+        run: ${{ matrix.run }}
+
+  # A real browser going through the app, with fake agent CLIs behind it, so no
+  # account or secret is needed. See e2e/README.md.
+  e2e:
+    name: End-to-end journeys
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          # Read-only here; it only keeps the ripgrep download from being rate limited.
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Install the browser
+        run: npx playwright install --with-deps --only-shell chromium
+
+      - name: End-to-end journeys
+        run: npm run test:e2e
+
+      # The report has a screenshot and a step-by-step trace of each failed journey.
+      - name: Keep the report and logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: e2e-failure
+          path: |
+            e2e/.run/report/
+            e2e/.run/results/
+            e2e/.run/app/*.log
+          # The run folder's name starts with a dot.
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # One stable name to mark as required in branch protection, however the list
+  # of checks above changes.
+  all-checks:
+    name: All checks
+    if: always()
+    needs: [checks, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless every check passed
+        run: test "$CHECKS_RESULT" = "success" && test "$E2E_RESULT" = "success"
+        env:
+          CHECKS_RESULT: ${{ needs.checks.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
