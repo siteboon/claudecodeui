@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useTheme } from '@/shared/context/ThemeContext';
-import { api } from '@/shared/api';
+import { api, readApiErrorMessage } from '@/shared/api';
 import { usePlugins } from '@/modules/plugins/context/PluginsContext';
 import { usePluginProjectActions, usePluginSessionActions } from '@/modules/plugins/usePluginProjectActions';
 import type { Project, ProjectSession } from '@/shared/types';
@@ -128,7 +128,14 @@ export default function PluginTabContent({
 
           async rpc(method: string, path: string, body?: unknown): Promise<unknown> {
             const res = await api.plugins.rpc(pluginName, method, path, body);
-            if (!res.ok) throw new Error(`RPC error ${res.status}`);
+            // The plugin's own message says what to do about it (sign in again,
+            // rate limited until…); the bare status is only the fallback.
+            if (!res.ok) {
+              const errorBody: unknown = await res.json().catch(() => null);
+              throw new Error(readApiErrorMessage(errorBody) ?? `RPC error ${res.status}`);
+            }
+            // A plugin may answer a delete with 204, which has no JSON to parse.
+            if (res.status === 204) return null;
             return res.json();
           },
 
