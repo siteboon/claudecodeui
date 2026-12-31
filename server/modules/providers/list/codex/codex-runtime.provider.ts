@@ -29,6 +29,7 @@ import type { SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from 
 
 import { codexAppServer } from './codex-app-server.client.js';
 import { createCodexProcessEnv, resolveCodexCli } from './codex-cli.js';
+import { createStoppableCodexOptions } from './codex-stop-launch.js';
 
 type ActiveCodexSession = {
   thread: Thread;
@@ -325,12 +326,22 @@ async function queryCodex(
   const sessionKey = () => sessionId || capturedSessionId || null;
 
   try {
-    // The SDK finds the bundled CLI by itself; the user's own Codex is handed
+    // The CLI starts through the stop launcher, so aborting the run also ends
+    // the commands it started (see codex-stop-launch.ts). Without a launcher
+    // (Windows, or the shim could not be written) it starts as before: the
+    // SDK finds the bundled CLI by itself, and the user's own Codex is handed
     // over with the PATH helpers the SDK would otherwise add for the bundle.
     const cli = resolveCodexCli();
-    codex = cli?.source === 'user'
-      ? new Codex({ codexPathOverride: cli.executablePath, env: createCodexProcessEnv(cli) })
-      : new Codex();
+    const stoppable = cli
+      ? createStoppableCodexOptions({ executablePath: cli.executablePath, env: createCodexProcessEnv(cli) })
+      : null;
+    if (stoppable) {
+      codex = new Codex(stoppable);
+    } else {
+      codex = cli?.source === 'user'
+        ? new Codex({ codexPathOverride: cli.executablePath, env: createCodexProcessEnv(cli) })
+        : new Codex();
+    }
 
     const threadOptions: ThreadOptions = {
       workingDirectory,
