@@ -157,16 +157,54 @@ function mapFileSystemError(
   throw error;
 }
 
-function createGitignoreEntryFilter(
-  projectRoot: string,
-  gitignoreContent: string,
-): FileTreeEntryFilter {
-  const gitignore = ignore().add(gitignoreContent);
+type GitignoreScope = {
+  projectRoot: string;
+  // Project-root-relative patterns from every `.gitignore` on the way down,
+  // parents first so that a nested file overrides them, as it does in git.
+  patterns: string[];
+  // Filter that applies before any pattern does.
+  includeEntry: FileTreeEntryFilter;
+};
+
+/**
+ * Rewrites the patterns of one `.gitignore` so they can be matched against
+ * project-root-relative paths. `relativeDirectory` is the `/`-separated path of
+ * the directory that holds the file, empty for the project root.
+ */
+function scopeGitignorePatterns(content: string, relativeDirectory: string): string[] {
+  // Git skips a UTF-8 byte order mark, which some Windows editors write.
+  const lines = content.replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .filter((line) => line.trim() && !line.startsWith('#'));
+  if (!relativeDirectory) return lines;
+
+  // The directory name is literal text, not part of the pattern.
+  // A backslash becomes `?` because `ignore` cannot compile an escaped one
+  // before a `/`, and these patterns are only tested below this directory.
+  const prefix = relativeDirectory
+    .replace(/[\\*?[\]]/g, (character) => (character === '\\' ? '?' : `\\${character}`))
+    .replace(/^[!#]/, '\\$&');
+
+  return lines.flatMap((line) => {
+    const negation = line.startsWith('!') ? '!' : '';
+    const pattern = line.slice(negation.length);
+    // A slash anywhere but at the end anchors a pattern to its own directory.
+    // Without one, the pattern matches at any depth below that directory.
+    const anchored = pattern.trimEnd().slice(0, -1).includes('/');
+    if (['', '/'].includes(pattern.trimEnd())) return [];
+
+    const scopedPattern = anchored ? pattern.replace(/^\//, '') : `**/${pattern}`;
+    return [`${negation}${prefix}/${scopedPattern}`];
+  });
+}
+
+function createGitignoreEntryFilter(scope: GitignoreScope): FileTreeEntryFilter {
+  const gitignore = ignore().add(scope.patterns);
 
   return (entryPath, isDirectory) => {
-    if (!includeEntryByHardExclusions(entryPath, isDirectory)) return false;
+    if (!scope.includeEntry(entryPath, isDirectory)) return false;
 
-    const relativePath = path.relative(projectRoot, entryPath).split(path.sep).join('/');
+    const relativePath = path.relative(scope.projectRoot, entryPath).split(path.sep).join('/');
     const matchPath = isDirectory ? `${relativePath}/` : relativePath;
     return !gitignore.ignores(matchPath);
   };
@@ -245,12 +283,51 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
     return visibleEntries;
   }
 
+  /**
+   * Returns the content of a directory's `.gitignore`, or `null` without one.
+   * Only a regular file is read. Git does not follow a symbolic link, and
+   * reading a device or a pipe could wait forever or never end.
+   */
+  async function readGitignore(directoryPath: string): Promise<string | null> {
+    const gitignorePath = path.join(directoryPath, '.gitignore');
+    await acquire();
+    try {
+      // `lstat` does not follow links, so a symbolic link is not a file here.
+      if (!(await fileSystem.lstat(gitignorePath)).isFile()) return null;
+      return await fileSystem.readTextFile(gitignorePath);
+    } catch (error) {
+      if (readErrorCode(error) !== 'ENOENT') {
+        dependencies.logger.error(`Error reading .gitignore in "${directoryPath}"`, error);
+      }
+      return null;
+    } finally {
+      release();
+    }
+  }
+
+  /** Adds a nested directory's own `.gitignore` to the rules it inherits. */
+  async function extendGitignoreScope(
+    scope: GitignoreScope,
+    directoryPath: string,
+  ): Promise<GitignoreScope> {
+    const content = await readGitignore(directoryPath);
+    if (content === null) return scope;
+
+    const relativeDirectory = path.relative(scope.projectRoot, directoryPath).split(path.sep).join('/');
+    return {
+      ...scope,
+      patterns: [...scope.patterns, ...scopeGitignorePatterns(content, relativeDirectory)],
+    };
+  }
+
   async function buildFileTree(
     directoryPath: string,
     maximumDepth: number,
     currentDepth = 0,
     includeEntry: FileTreeEntryFilter = includeEntryByFallbackDirectoryNames,
     remainingEntries = { value: MAXIMUM_FILE_TREE_ENTRIES },
+    // Present only when the caller asked to respect `.gitignore` files.
+    gitignoreScope?: GitignoreScope,
   ): Promise<FileTreeNode[]> {
     const visibleEntries = await collectVisibleEntries(directoryPath, includeEntry, remainingEntries);
 
@@ -297,12 +374,18 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
       const isForbiddenSystemDir = FORBIDDEN_WORKSPACE_PATHS.includes(normalizeProjectPath(itemPath));
 
       if (entry.isDirectory() && currentDepth < maximumDepth && !isForbiddenSystemDir) {
+        const childScope = gitignoreScope
+          && await extendGitignoreScope(gitignoreScope, itemPath);
         item.children = await buildFileTree(
           itemPath,
           maximumDepth,
           currentDepth + 1,
-          includeEntry,
+          // Directories without their own `.gitignore` reuse the parent's filter.
+          childScope && childScope !== gitignoreScope
+            ? createGitignoreEntryFilter(childScope)
+            : includeEntry,
           remainingEntries,
+          childScope,
         );
       }
 
@@ -515,19 +598,28 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
         throw createFileTreeError(`Project path not found: ${projectRoot}`, 404, 'PROJECT_PATH_NOT_FOUND');
       }
 
-      let includeEntry: FileTreeEntryFilter | undefined;
-      if (options?.respectGitignore) {
-        try {
-          const gitignoreContent = await fileSystem.readTextFile(path.join(projectRoot, '.gitignore'));
-          includeEntry = createGitignoreEntryFilter(projectRoot, gitignoreContent);
-        } catch (error) {
-          if (readErrorCode(error) !== 'ENOENT') {
-            dependencies.logger.error(`Error reading .gitignore in "${projectRoot}"`, error);
-          }
-        }
+      if (!options?.respectGitignore) {
+        return buildFileTree(projectRoot, 10);
       }
 
-      return buildFileTree(projectRoot, 10, 0, includeEntry);
+      const rootGitignore = await readGitignore(projectRoot);
+      const gitignoreScope: GitignoreScope = {
+        projectRoot,
+        patterns: scopeGitignorePatterns(rootGitignore ?? '', ''),
+        // Without a root `.gitignore` the conventional build folders stay hidden.
+        includeEntry: rootGitignore === null
+          ? includeEntryByFallbackDirectoryNames
+          : includeEntryByHardExclusions,
+      };
+
+      return buildFileTree(
+        projectRoot,
+        10,
+        0,
+        createGitignoreEntryFilter(gitignoreScope),
+        undefined,
+        gitignoreScope,
+      );
     },
 
     async createEntry(input) {

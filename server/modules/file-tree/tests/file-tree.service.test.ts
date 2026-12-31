@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import fsPromises from 'node:fs/promises';
 import os from 'node:os';
@@ -11,6 +12,7 @@ import { createFileTreeService } from '@/modules/file-tree/file-tree.service.js'
 import type {
   FileTreeDirectoryEntry,
   FileTreeFileSystem,
+  FileTreeNode,
   FileTreeServiceDependencies,
   FileTreeServices,
   FileTreeStats,
@@ -43,6 +45,7 @@ function createStats(directory: boolean, mode: number): FileTreeStats {
     size: directory ? 0 : 24,
     mtime: new Date('2026-01-02T03:04:05.000Z'),
     mode,
+    isFile: () => !directory,
     isDirectory: () => directory,
     isSymbolicLink: () => false,
   };
@@ -106,7 +109,9 @@ test('listProjectFiles applies gitignore alongside hard directory exclusions', a
   const fileSystem = createFakeFileSystem({
     access: async () => undefined,
     readTextFile: async (filePath) => {
-      assert.equal(filePath, path.join(projectRoot, '.gitignore'));
+      if (filePath !== path.join(projectRoot, '.gitignore')) {
+        throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+      }
       return '*.log';
     },
     openDirectory: createDirectoryReader((directoryPath) => {
@@ -166,7 +171,9 @@ test('listProjectFiles excludes gitignored entries only when requested', async (
   const fileSystem = createFakeFileSystem({
     access: async () => undefined,
     readTextFile: async (filePath) => {
-      assert.equal(filePath, path.join(projectRoot, '.gitignore'));
+      if (filePath !== path.join(projectRoot, '.gitignore')) {
+        throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+      }
       return ['*.log', '!keep.log', 'cache/', 'src/generated.ts'].join('\n');
     },
     openDirectory: createDirectoryReader((directoryPath) => {
@@ -437,6 +444,127 @@ function createRealFileSystemService(projectRoot: string, workspaceRoot = projec
     logger: { error: () => undefined },
   });
 }
+
+function listTreeFiles(nodes: FileTreeNode[], projectRoot: string): string[] {
+  return nodes.flatMap((node) => node.type === 'directory'
+    ? listTreeFiles(node.children ?? [], projectRoot)
+    : [path.relative(projectRoot, node.path).split(path.sep).join('/')]);
+}
+
+async function writeProjectFiles(projectRoot: string, files: Record<string, string>): Promise<void> {
+  for (const [filePath, content] of Object.entries(files)) {
+    await fsPromises.mkdir(path.join(projectRoot, path.dirname(filePath)), { recursive: true });
+    await fsPromises.writeFile(path.join(projectRoot, filePath), content);
+  }
+}
+
+test('listProjectFiles applies nested gitignore files the way git does', async () => {
+  const projectRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'file-tree-gitignore-'));
+
+  try {
+    const emptyFiles = [
+      'app.log', 'keep.txt',
+      'data/raw/blob.bin', 'data/raw/.gitkeep', 'data/notes.txt',
+      'packages/api/debug.log', 'packages/api/important.log', 'packages/api/index.ts',
+      'packages/api/out/bundle.js', 'packages/api/src/out/bundle.js',
+      'packages/api/src/local.env', 'packages/api/src/deep/local.env',
+      'packages/api/src/deep/secret.txt', 'packages/api/secret.txt',
+      'packages/web/debug.log', 'packages/web/src/local.env',
+      'odd [1]/skip.tmp', 'odd [1]/keep.ts', 'odd 1/skip.tmp',
+      '#drafts/skip.tmp', '#drafts/keep.ts', '!archive/skip.tmp', '!archive/keep.ts',
+      'bom/skip.bin', 'bom/keep.ts', 'linked/note.txt',
+    ];
+    // A backslash is a path separator on Windows, so it cannot be in a name there.
+    const backslashFiles: Record<string, string> = process.platform === 'win32'
+      ? {}
+      : { 'tail\\/.gitignore': '*.tmp\n', 'tail\\/skip.tmp': '', 'tail\\/keep.ts': '' };
+    await writeProjectFiles(projectRoot, {
+      ...Object.fromEntries(emptyFiles.map((filePath) => [filePath, ''])),
+      '.gitignore': '*.log\n',
+      'data/.gitignore': '/*\n!*/\n!.gitignore\nraw/*\n!.gitkeep\n',
+      'packages/api/.gitignore': '# comment\n!important.log\n/out/\nsrc/local.env\n',
+      'packages/api/src/.gitignore': 'secret.txt\r\n',
+      'odd [1]/.gitignore': '*.tmp\n',
+      '#drafts/.gitignore': '*.tmp\n',
+      '!archive/.gitignore': '*.tmp\n',
+      'bom/.gitignore': '\uFEFF*.bin\n',
+      'linked-rules': '*.txt\n',
+      ...backslashFiles,
+    });
+    await fsPromises.symlink(
+      path.join('..', 'linked-rules'),
+      path.join(projectRoot, 'linked', '.gitignore'),
+    );
+    // Without a template, so no inherited `info/exclude` changes what git lists.
+    execFileSync('git', ['init', '--quiet', '--template='], { cwd: projectRoot });
+    const gitFiles = execFileSync(
+      'git',
+      ['-c', 'core.excludesFile=', 'ls-files', '--others', '--exclude-standard', '-z'],
+      { cwd: projectRoot, encoding: 'utf8' },
+    ).split('\0').filter(Boolean);
+
+    const tree = await createRealFileSystemService(projectRoot)
+      .listProjectFiles('project-1', { respectGitignore: true });
+
+    assert.deepEqual(listTreeFiles(tree, projectRoot).sort(), gitFiles.sort());
+  } finally {
+    await fsPromises.rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test('listProjectFiles does not count files ignored by a nested gitignore against the limit', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const dataDirectory = path.join(projectRoot, 'data');
+  const fileSystem = createFakeFileSystem({
+    access: async () => undefined,
+    readTextFile: async (filePath) => {
+      if (filePath === path.join(dataDirectory, '.gitignore')) return '*.bin';
+      throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+    },
+    openDirectory: createDirectoryReader((directoryPath) => {
+      if (directoryPath === projectRoot) return [createDirectoryEntry('data', true)];
+      return Array.from({ length: 10_001 }, (_, index) => createDirectoryEntry(`blob-${index}.bin`, false));
+    }),
+    lstat: async (candidatePath) => createStats(candidatePath === dataDirectory, 0o644),
+  });
+  const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
+
+  const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
+
+  assert.deepEqual(tree.map((entry) => entry.name), ['data']);
+  assert.deepEqual(tree[0]?.children, []);
+});
+
+test('listProjectFiles only reads a gitignore that is a regular file', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const dataDirectory = path.join(projectRoot, 'data');
+  const readFiles: string[] = [];
+  const fileSystem = createFakeFileSystem({
+    access: async () => undefined,
+    readTextFile: async (filePath) => {
+      readFiles.push(filePath);
+      return '*.txt';
+    },
+    openDirectory: createDirectoryReader((directoryPath) => directoryPath === projectRoot
+      ? [createDirectoryEntry('data', true)]
+      : [createDirectoryEntry('note.txt', false)]),
+    // The root `.gitignore` is a symbolic link and the nested one is a pipe.
+    lstat: async (candidatePath) => ({
+      ...createStats(candidatePath === dataDirectory, 0o644),
+      isFile: () => path.basename(candidatePath) !== '.gitignore',
+      isSymbolicLink: () => candidatePath === path.join(projectRoot, '.gitignore'),
+    }),
+  });
+  const service = createFileTreeService({
+    ...createDependencies(fileSystem, projectRoot),
+    fileSystemConcurrency: 1,
+  });
+
+  const tree = await service.listProjectFiles('project-1', { respectGitignore: true });
+
+  assert.deepEqual(readFiles, []);
+  assert.deepEqual(tree[0]?.children?.map((entry) => entry.name), ['note.txt']);
+});
 
 test('the temp directory can be browsed and read, but never written to', async () => {
   const temporaryDirectory = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'file-tree-tmp-'));
