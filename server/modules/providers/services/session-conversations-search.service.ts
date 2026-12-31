@@ -4,7 +4,14 @@ import path from 'node:path';
 import { spawn } from 'cross-spawn';
 import { rgPath } from '@vscode/ripgrep';
 
-import { isClaudeNonTurnMessageRow, readNewlineDelimitedLines, stripAnsiSequences } from '@/shared/utils.js';
+import {
+  findCodexRolloutFile,
+  isClaudeNonTurnMessageRow,
+  isCompressedCodexRollout,
+  openCodexRolloutStream,
+  readNewlineDelimitedLines,
+  stripAnsiSequences,
+} from '@/shared/utils.js';
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 
 type AnyRecord = Record<string, any>;
@@ -537,8 +544,9 @@ function normalizeSearchableSessions(rows: SessionRepositoryRow[]): SearchableSe
       continue;
     }
 
-    const absoluteJsonlPath = path.resolve(rawJsonlPath);
-    if (!fsSync.existsSync(absoluteJsonlPath)) {
+    const resolvedJsonlPath = path.resolve(rawJsonlPath);
+    const absoluteJsonlPath = provider === 'codex' ? findCodexRolloutFile(resolvedJsonlPath) : resolvedJsonlPath;
+    if (!absoluteJsonlPath || !fsSync.existsSync(absoluteJsonlPath)) {
       continue;
     }
 
@@ -1021,9 +1029,10 @@ async function parseCodexSessionMatches(
   const matches: SessionConversationMatch[] = [];
   let latestUserMessageText: string | null = null;
   const seenMessageFingerprints = new Set<string>();
+  const fileStream = openCodexRolloutStream(session.jsonl_path);
 
   try {
-    for await (const line of readNewlineDelimitedLines(fsSync.createReadStream(session.jsonl_path))) {
+    for await (const line of readNewlineDelimitedLines(fileStream)) {
       if (runtime.totalMatches >= runtime.limit || runtime.isAborted()) {
         break;
       }
@@ -1104,7 +1113,13 @@ async function parseCodexSessionMatches(
       });
     }
   } catch {
+    // Matches read before the damage are dropped, so they must not use up the limit.
+    runtime.totalMatches -= matches.length;
     return null;
+  } finally {
+    // The loop stops early at the match limit. Left open, a damaged rollout
+    // could still report its error, with nobody listening any more.
+    fileStream.destroy();
   }
 
   if (matches.length === 0) {
@@ -1192,11 +1207,18 @@ export async function searchConversations(
   }
 
   const matchedFileKeys = await findMatchedFileKeys(
-    searchablePathEntries,
+    searchablePathEntries.filter((entry) => !isCompressedCodexRollout(entry.absolutePath)),
     safeQuery,
     words,
     signal ?? undefined,
   );
+  // ripgrep only sees compressed bytes in these, so the parser below reads each
+  // of them and decides.
+  for (const entry of searchablePathEntries) {
+    if (isCompressedCodexRollout(entry.absolutePath)) {
+      matchedFileKeys.add(entry.normalizedPath);
+    }
+  }
   if (isAborted() || matchedFileKeys.size === 0) {
     return { results: [], titleResults, totalMatches: 0, query: safeQuery };
   }

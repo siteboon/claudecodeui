@@ -14,8 +14,10 @@ import {
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { pipeline } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 
 import spawn from 'cross-spawn';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
@@ -1622,6 +1624,80 @@ export async function readFileTimestamps(
 }
 
 // ---------------------------
+//----------------- CODEX ROLLOUT FILE UTILITIES ------------
+/**
+ * True for the Zstandard form of a Codex rollout (`rollout-*.jsonl.zst`).
+ *
+ * Codex compresses a rollout that has not changed for a week and deletes the
+ * `.jsonl`, then restores the `.jsonl` and deletes the `.zst` when the thread is
+ * resumed. Both are the same conversation. Used by the Codex synchronizer, the
+ * sessions watcher, and the token usage and conversation search services, which
+ * treat the compressed form differently.
+ */
+export function isCompressedCodexRollout(filePath: string): boolean {
+  return filePath.endsWith('.jsonl.zst');
+}
+
+/**
+ * Returns the plain and the compressed path of one Codex rollout, in that order,
+ * from either of them. Neither has to exist.
+ *
+ * The plain path identifies the rollout whichever form is on disk, which is how
+ * the Codex synchronizer compares them. The Codex sessions provider and the token
+ * usage service look for either form. Session and project deletion remove both,
+ * because the stored path can be out of date by the time the user deletes the
+ * session.
+ */
+export function getCodexRolloutFileForms(filePath: string): [plain: string, compressed: string] {
+  const plainPath = isCompressedCodexRollout(filePath) ? filePath.slice(0, -'.zst'.length) : filePath;
+  return [plainPath, `${plainPath}.zst`];
+}
+
+/**
+ * Returns the form of a Codex rollout that is on disk now, or null when neither
+ * is. Call it before opening a stored rollout path, which Codex may have
+ * compressed or restored since it was indexed.
+ *
+ * The plain file wins when both exist: that only happens while Codex is
+ * replacing one with the other, and it only appends to the plain one. Used by the
+ * session synchronizers, the Codex sessions provider and conversation search.
+ */
+export function findCodexRolloutFile(filePath: string): string | null {
+  return getCodexRolloutFileForms(filePath).find((form) => fs.existsSync(form)) ?? null;
+}
+
+/**
+ * Opens a Codex rollout as a stream of its JSONL bytes, decompressing a `.zst`.
+ *
+ * Read, decompression and missing-file errors all arrive on the returned stream,
+ * so a caller handles them as it does for a plain file. Destroy the stream when
+ * leaving it early. Zstandard is missing from Node 22.0 to 22.14, where opening a
+ * compressed rollout fails with an `AppError`; it is looked up on the `zlib`
+ * object because a named import would keep the server from starting there. Used
+ * by the Codex synchronizer and sessions provider, and by the token usage and
+ * conversation search services, which all read whole rollouts.
+ */
+export function openCodexRolloutStream(filePath: string): fs.ReadStream | zlib.ZstdDecompress {
+  const fileStream = fs.createReadStream(filePath);
+  if (!isCompressedCodexRollout(filePath)) {
+    return fileStream;
+  }
+
+  if (typeof zlib.createZstdDecompress !== 'function') {
+    return fileStream.destroy(
+      new AppError('Reading a compressed Codex conversation requires Node.js 22.15 or later.', {
+        code: 'CODEX_HISTORY_SOURCE_UNSUPPORTED',
+        statusCode: 501,
+      }),
+    );
+  }
+
+  // `pipeline` rather than `pipe`, so a file error reaches the returned stream
+  // and destroying that stream closes the file. The reader handles the error.
+  return pipeline(fileStream, zlib.createZstdDecompress(), () => {});
+}
+
+// ---------------------------
 //----------------- SESSION SYNCHRONIZER JSONL PARSING HELPERS ------------
 /**
  * Yields the lines of a newline-delimited stream, such as a JSONL transcript.
@@ -1726,13 +1802,14 @@ export async function buildLookupMap(
  *
  * The caller supplies an `extractor` that validates provider-specific row
  * shapes. This helper centralizes line-by-line parsing and lets indexers stop
- * scanning as soon as one valid row is found.
+ * scanning as soon as one valid row is found. A compressed Codex rollout is
+ * decompressed as it is read.
  */
 export async function extractFirstValidJsonlData<T>(
   filePath: string,
   extractor: (parsedJson: unknown) => T | null | undefined
 ): Promise<T | null> {
-  const fileStream = fs.createReadStream(filePath);
+  const fileStream = openCodexRolloutStream(filePath);
 
   try {
     for await (const line of readNewlineDelimitedLines(fileStream)) {
@@ -1755,8 +1832,12 @@ export async function extractFirstValidJsonlData<T>(
         return extracted;
       }
     }
-  } catch {
+  } catch (error) {
     // Ignore malformed or missing artifacts so full scans keep progressing.
+    // A Node version without Zstandard is the one cause that can be fixed, so name it.
+    if (error instanceof AppError && error.code === 'CODEX_HISTORY_SOURCE_UNSUPPORTED') {
+      console.warn(`Skipping compressed Codex rollout ${filePath}: ${error.message}`);
+    }
   } finally {
     // Close on every exit (match, no match, or stream error) so a malformed
     // artifact cannot leak the file descriptor across repeated watcher scans.

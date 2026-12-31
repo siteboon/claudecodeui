@@ -11,6 +11,8 @@ export { AppError, asyncHandler, createApiSuccessResponse, SIDE_QUESTION_ID_PATT
 // Providers uses the shared history and runtime summary contracts through this barrel.
 export type { BackgroundTaskSummary, ClearedContextSegment, FetchHistoryOptions, FetchHistoryResult, NormalizedMessage, SubagentTimelineSource, WorkflowAgentActivity } from './types.js';
 export { sliceTailPage } from './utils.js';
+// Providers deletes a Codex session's rollout in whichever form is on disk.
+export { getCodexRolloutFileForms } from './utils.js';
 
 // Session persistence uses canonical path normalization and fork/history metadata.
 export { normalizeProjectPath } from './utils.js';
