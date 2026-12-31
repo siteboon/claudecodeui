@@ -77,3 +77,9 @@ export {
   readProtobufFields,
   stripAntigravityTags,
 } from './utils.js';
+
+// The Codex sessions provider reads rollout metadata and normalizes transcript rows.
+export { toImageAttachments } from './image-attachments.js';
+export { prepareTranscriptMessages } from './message-unification.js';
+export { extractFirstValidJsonlData, readNewlineDelimitedLines, truncateSubagentActivity } from './utils.js';
+export type { MemoryCitation, SubagentActivity, SubagentInfo } from './types.js';
