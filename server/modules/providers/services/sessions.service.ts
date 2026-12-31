@@ -10,7 +10,7 @@ import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-c
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
 import {
-  confirmTranscriptErasures, prepareTranscriptErasures, retryPendingTranscriptErasures,
+  confirmTranscriptErasures, hasBusyNativeSession, prepareTranscriptErasures, retryPendingTranscriptErasures,
 } from '@/modules/providers/services/transcript-erasure.service.js';
 import type {
   BackgroundTaskSummary,
@@ -1156,16 +1156,13 @@ export const sessionsService = {
       const transcripts = eraseTranscripts ? getRemovalTranscripts(sessions) : new Map<string, TranscriptErasureTarget[]>();
       const files = Array.from(transcripts.values()).flat();
       const erasures = prepareTranscriptErasures(files);
-      if (checkActivity) {
-        const nativeIds = new Set([
-          ...sessions.filter((session) => session.provider === 'claude').map((session) => session.provider_session_id),
-          ...files.filter((file) => file.provider === 'claude').map((file) => file.providerSessionId),
-        ].filter(Boolean));
-        if (nativeIds.size && (await listBusyClaudeCliSessions()).some((live) => nativeIds.has(live.providerSessionId))) {
-          throw new AppError('Wait for the affected sessions to finish before continuing.', {
-            code: 'SESSION_BUSY', statusCode: 409,
-          });
-        }
+      if (checkActivity && await hasBusyNativeSession([
+        ...sessions.map((session) => ({ provider: session.provider, providerSessionId: session.provider_session_id })),
+        ...files,
+      ])) {
+        throw new AppError('Wait for the affected sessions to finish before continuing.', {
+          code: 'SESSION_BUSY', statusCode: 409,
+        });
       }
 
       const codexPaths = new Set(files.filter((file) => file.provider === 'codex').map((file) => file.path));

@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { antigravityRunBindings } from '@/modules/providers/services/antigravity-run-bindings.service.js';
+import { indexSessionTranscript } from '@/modules/providers/services/transcript-erasure.service.js';
 import type { IProviderSessionSynchronizer } from '@/shared/index.js';
 import {
   findFilesRecursivelyCreatedAfter,
@@ -105,7 +106,7 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
     // Re-read after filesystem I/O: runtime may have bound the app row meanwhile.
     const mapped = sessionsDb.getSessionByProviderSessionId(parsed.sessionId);
     const knownName = (mapped ?? existing)?.custom_name;
-    const sessionId = sessionsDb.createSession(
+    const sessionId = indexSessionTranscript(
       parsed.sessionId,
       PROVIDER,
       mapped?.provider === PROVIDER ? mapped.project_path ?? parsed.projectPath : parsed.projectPath,

@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { scanCodexHistoryForErasure } from '@/modules/providers/list/codex/codex-sessions.provider.js';
+import { antigravityCliLivenessService } from '@/modules/providers/services/antigravity-cli-liveness.service.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { AppError } from '@/shared/index.js';
 import type { PendingTranscriptErasure, TranscriptErasureTarget } from '@/shared/index.js';
@@ -80,6 +81,22 @@ export function indexSessionTranscript(
   return sessionsDb.createSession(providerSessionId, provider, projectPath, name, createdAt, updatedAt, filePath);
 }
 
+/** Session removal and delayed erasure both respect turns running outside CloudCLI. */
+export async function hasBusyNativeSession(
+  targets: readonly Pick<TranscriptErasureTarget, 'provider' | 'providerSessionId'>[],
+): Promise<boolean> {
+  for (const provider of ['claude', 'antigravity']) {
+    const ids = new Set(targets.filter((target) => target.provider === provider)
+      .map((target) => target.providerSessionId).filter(Boolean));
+    if (!ids.size) continue;
+    const live = provider === 'claude'
+      ? await listBusyClaudeCliSessions()
+      : await antigravityCliLivenessService.listSessions();
+    if (live.some((session) => ids.has(session.providerSessionId))) return true;
+  }
+  return false;
+}
+
 async function eraseBatch(records: readonly PendingTranscriptErasure[]): Promise<boolean> {
   // Reject changed entries before removing any file in this attempt. Keep the
   // committed requests so neither replacements nor active recordings are erased.
@@ -88,11 +105,7 @@ async function eraseBatch(records: readonly PendingTranscriptErasure[]): Promise
     if (directoryIdentity(record.path) !== record.directoryIdentity
       || (version !== null && version !== record.fileVersion)) return false;
   }
-  const claudeIds = new Set(records.filter((record) => record.provider === 'claude')
-    .map((record) => record.providerSessionId).filter(Boolean));
-  if (claudeIds.size && (await listBusyClaudeCliSessions()).some((live) => claudeIds.has(live.providerSessionId))) {
-    return false;
-  }
+  if (await hasBusyNativeSession(records)) return false;
   const codexPaths = new Set(records.filter((record) => record.provider === 'codex').map((record) => record.path));
   const history = await scanCodexHistoryForErasure(codexPaths, new Set());
   if (history.dependents.size) return false;
