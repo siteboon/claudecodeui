@@ -99,6 +99,20 @@ export function validateManifest(manifest) {
     }
   }
 
+  if (manifest.inputCompletions !== undefined) {
+    if (!Array.isArray(manifest.inputCompletions) || manifest.inputCompletions.length > 10
+      || !manifest.inputCompletions.every(declaration => declaration
+        && typeof declaration === 'object'
+        && typeof declaration.trigger === 'string'
+        && /^[!-~]$/.test(declaration.trigger)
+        && !/[A-Za-z0-9/@]/.test(declaration.trigger)
+        && (declaration.position === undefined
+          || declaration.position === 'line-start'
+          || declaration.position === 'anywhere'))) {
+      return { valid: false, error: 'inputCompletions must contain at most 10 single-symbol triggers with a valid position' };
+    }
+  }
+
   if (manifest.permissions !== undefined) {
     if (!Array.isArray(manifest.permissions) || !manifest.permissions.every(p => typeof p === 'string')) {
       return { valid: false, error: 'Permissions must be an array of strings' };
@@ -226,6 +240,10 @@ export function scanPlugins() {
         server: manifest.server || null,
         permissions: manifest.permissions || [],
         toolRenderers: manifest.toolRenderers || [],
+        inputCompletions: (manifest.inputCompletions || []).map(declaration => ({
+          trigger: declaration.trigger,
+          position: declaration.position ?? 'line-start',
+        })),
         enabled: config[manifest.name]?.enabled !== false, // enabled by default
         dirName: entry.name,
         repoUrl,

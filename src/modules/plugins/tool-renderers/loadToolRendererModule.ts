@@ -7,6 +7,42 @@ export type PluginToolRendererModule = {
     context: PluginToolContext,
     host: PluginToolHostApi,
   ) => PluginToolHandle | void | Promise<PluginToolHandle | void>;
+  getInputCompletions?: (
+    context: PluginCompletionContext,
+    host: PluginCompletionHostApi,
+  ) => PluginCompletionItem[] | Promise<PluginCompletionItem[]>;
+};
+
+export type PluginCompletionContext = {
+  trigger: string;
+  query: string;
+  textBeforeCursor: string;
+  project: { name: string; path: string } | null;
+  sessionId: string | null;
+  provider: string | null;
+};
+
+export type PluginProviderInfo = {
+  id: string;
+  label: string;
+  available?: boolean;
+  models?: { value: string; label?: string }[];
+};
+
+export type PluginCompletionHostApi = {
+  rpc(method: string, path: string, body?: unknown): Promise<unknown>;
+  listProviders(): Promise<PluginProviderInfo[]>;
+};
+
+export type PluginCompletionItem = {
+  id: string;
+  label: string;
+  insertText: string;
+  description?: string;
+  detail?: string;
+  group?: string;
+  providerIcon?: string;
+  keepOpen?: boolean;
 };
 
 export type PluginToolContext = {
