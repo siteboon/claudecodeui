@@ -801,3 +801,34 @@ test('Codex history keeps a prompt that holds a Unicode line separator', { concu
     await rm(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('Codex uses the last valid rename and refreshes unchanged rollouts without replacing local names', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'codex-renames-'));
+  const restore = patchHomeDir(root);
+  try {
+    const file = await writeCodexTranscript(root, 'thread', root);
+    const index = path.join(root, '.codex', 'session_index.jsonl');
+    const names = (...titles: string[]) => writeFile(index, titles.map((thread_name) =>
+      JSON.stringify({ id: 'thread', thread_name })).join('\n') + '\n{"id":');
+    await withIsolatedDatabase(async () => {
+      const sync = new CodexSessionSynchronizer();
+      const title = () => sessionsDb.getSessionById('thread')?.custom_name;
+      await names('Initial', 'Second', '  ');
+      await sync.synchronizeFile(file);
+      assert.equal(title(), 'Second');
+
+      await names('Initial', 'Second', 'Third');
+      const future = new Date('2099-01-01');
+      assert.equal(await sync.synchronize(future), 0);
+      assert.equal(title(), 'Third');
+
+      sessionsDb.updateSessionCustomName('thread', 'Local title');
+      await names('Initial', 'Second', 'Third', 'Fourth');
+      await sync.synchronize();
+      assert.equal(title(), 'Local title');
+    });
+  } finally {
+    restore();
+    await rm(root, { recursive: true, force: true });
+  }
+});

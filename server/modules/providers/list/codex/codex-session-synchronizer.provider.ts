@@ -1,10 +1,11 @@
+import { createReadStream } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import {
-  buildLookupMap,
+  readNewlineDelimitedLines,
   extractFirstValidJsonlData,
   findFilesRecursivelyCreatedAfter,
   normalizeSessionName,
@@ -25,11 +26,53 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
   private readonly provider = 'codex' as const;
   private readonly codexHome = path.join(os.homedir(), '.codex');
 
+  // Codex appends a row on rename without touching the rollout. Full scans
+  // must therefore refresh titles independently of the transcript cutoff.
+  private async readNames(refreshExisting: boolean): Promise<Map<string, string>> {
+    const names = new Map<string, string>();
+    const previous = new Map<string, Set<string>>();
+    try {
+      const stream = createReadStream(path.join(this.codexHome, 'session_index.jsonl'));
+      for await (const line of readNewlineDelimitedLines(stream)) {
+        let row: { id?: unknown; thread_name?: unknown };
+        try {
+          row = JSON.parse(line);
+        } catch {
+          continue; // Ignore an incomplete append.
+        }
+        if (typeof row?.id !== 'string' || typeof row.thread_name !== 'string') continue;
+        const name = normalizeSessionName(row.thread_name, '');
+        if (!name) continue;
+        const prior = names.get(row.id);
+        if (refreshExisting && prior && prior !== name) {
+          const titles = previous.get(row.id) ?? new Set<string>();
+          titles.add(prior);
+          previous.set(row.id, titles);
+        }
+        names.set(row.id, name);
+      }
+    } catch {
+      // A missing or partially read index must not overwrite stored titles.
+      return new Map();
+    }
+
+    for (const [id, titles] of previous) {
+      const session = sessionsDb.getSessionByProviderSessionId(id);
+      const latest = names.get(id);
+      // Only replace an imported name we actually saw in this thread's log.
+      if (session?.provider === 'codex' && session.session_id === id && latest &&
+          session.custom_name && session.custom_name !== latest && titles.has(session.custom_name)) {
+        sessionsDb.updateSessionCustomName(id, latest);
+      }
+    }
+    return names;
+  }
+
   /**
    * Scans ~/.codex/sessions and upserts discovered sessions into DB.
    */
   async synchronize(since?: Date): Promise<number> {
-    const nameMap = await buildLookupMap(path.join(this.codexHome, 'session_index.jsonl'), 'id', 'thread_name');
+    const nameMap = await this.readNames(true);
     const files = await findFilesRecursivelyCreatedAfter(
       path.join(this.codexHome, 'sessions'),
       '.jsonl',
@@ -76,7 +119,7 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       return null;
     }
 
-    const nameMap = await buildLookupMap(path.join(this.codexHome, 'session_index.jsonl'), 'id', 'thread_name');
+    const nameMap = await this.readNames(false);
     const parsed = await this.processSessionFile(filePath, nameMap);
     if (!parsed) {
       return null;
