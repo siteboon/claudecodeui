@@ -678,7 +678,7 @@ export const sessionsService = {
       throw error;
     }
 
-    await broadcastSessionUpserted(forkSessionId);
+    await broadcastSessionUpserted(forkSessionId, { forkCreated: true });
 
     return {
       sessionId: forkSessionId,

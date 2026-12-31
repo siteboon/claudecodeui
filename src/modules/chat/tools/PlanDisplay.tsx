@@ -24,8 +24,7 @@ type PlanDisplayProps = {
   isStreaming?: boolean;
   showRawParameters?: boolean;
   rawContent?: string;
-  toolName: string;
-  toolId?: string;
+  approvalId?: string;
 };
 
 /**
@@ -39,14 +38,14 @@ export const PlanDisplay: React.FC<PlanDisplayProps> = ({
   isStreaming = false,
   showRawParameters = false,
   rawContent,
-  toolName: _toolName,
+  approvalId,
 }) => {
   const { t } = useTranslation();
   const permissionCtx = usePermission();
 
-  const pendingRequest = permissionCtx?.pendingPermissionRequests.find(
-    (r) => r.toolName === 'ExitPlanMode' || r.toolName === 'exit_plan_mode'
-  );
+  const pendingRequest = approvalId
+    ? permissionCtx?.pendingPermissionRequests.find((request) => request.requestId === approvalId)
+    : undefined;
 
   const handleBuild = () => {
     if (pendingRequest && permissionCtx) {

@@ -21,6 +21,7 @@ import type {
 import { parseFilesInputTag } from '@/shared/image-attachments.js';
 import { omitEncodedData, prepareTranscriptMessages, truncateNestedOutput } from '@/shared/message-unification.js';
 import {
+  AppError,
   createNormalizedMessage,
   generateMessageId,
   isClaudeNonTurnMessageRow,
@@ -937,7 +938,7 @@ async function readHistoryRows(
     );
   } catch (error) {
     console.error(`Error reading messages for session ${sessionId}:`, error);
-    return [];
+    throw new AppError('Could not read Claude session history.', { code: 'CLAUDE_HISTORY_READ_FAILED' });
   }
 }
 
@@ -1294,12 +1295,16 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       const attachment = readObjectRecord(raw.attachment);
       const commandMode = attachment?.commandMode ?? 'prompt';
       if (attachment?.type === 'queued_command' && commandMode === 'prompt' && attachment.prompt) {
-        return this.normalizeMessageRows({
+        const rows = this.normalizeMessageRows({
           type: 'user',
           uuid: typeof attachment.source_uuid === 'string' && attachment.source_uuid ? attachment.source_uuid : baseId,
           timestamp: ts,
           message: { role: 'user', content: attachment.prompt },
         }, sessionId);
+        for (const row of rows) {
+          if (row.kind === 'text' && row.role === 'user') row.isSteeredMessage = true;
+        }
+        return rows;
       }
     }
 
@@ -1644,6 +1649,13 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       // no footer to show it in, and a locally-fabricated row (`<synthetic>`,
       // e.g. the usage-limit notice) gets no label rather than a guessed one.
       const answeredByModel = readAssistantModel(raw.message.model);
+      const reason = raw.message.stop_reason;
+      const synthetic = raw.isApiErrorMessage || raw.message.model === '<synthetic>';
+      const invokesTool = Array.isArray(raw.message.content)
+        && raw.message.content.some((part: AnyRecord) => part.type === 'tool_use');
+      const responsePhase = synthetic || invokesTool || reason === 'tool_use'
+        ? 'commentary'
+        : reason === 'end_turn' || reason === 'stop_sequence' ? 'final_answer' : undefined;
       // The SDK answers a local command such as /usage with a synthetic
       // assistant row and keeps the raw output beside it.
       const localCommandFlag = typeof raw.local_command_source === 'string' ? { isLocalCommandStdout: true } : {};
@@ -1661,6 +1673,8 @@ export class ClaudeSessionsProvider implements IProviderSessions {
               role: 'assistant',
               content: part.text,
               model: answeredByModel,
+              responseId: raw.uuid ? `${baseId}_${partIndex}` : undefined,
+              responsePhase,
               ...localCommandFlag,
             }));
           } else if (part.type === 'tool_use') {
@@ -1696,6 +1710,8 @@ export class ClaudeSessionsProvider implements IProviderSessions {
           role: 'assistant',
           content: raw.message.content,
           model: answeredByModel,
+          responseId: raw.uuid ? baseId : undefined,
+          responsePhase,
         }));
       }
       return messages;

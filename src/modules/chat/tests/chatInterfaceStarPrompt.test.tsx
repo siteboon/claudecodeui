@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
 
 import '@/modules/i18n';
-import type { Project, ServerEvent, SessionActivity } from '@/shared/types';
+import type { PendingPermissionRequest, Project, ServerEvent, SessionActivity } from '@/shared/types';
 
 /**
  * The star prompt has its own tests; this covers what only ChatInterface
@@ -21,7 +21,6 @@ type RowProps = {
 const harness = vi.hoisted(() => ({
   row: null as unknown,
   activity: null as unknown,
-  pendingPermissionRequests: [] as unknown[],
   isUserScrolledUp: false,
   scrollToBottom: vi.fn(),
   subscribe: (_listener: (event: ServerEvent) => void) => () => {},
@@ -51,7 +50,6 @@ vi.mock('@/modules/command-palette', () => ({ usePaletteOpsRegister: () => {} })
 vi.mock('@/modules/chat/hooks/useChatProviderState', () => ({
   useChatProviderState: () => ({
     provider: 'claude',
-    pendingPermissionRequests: harness.pendingPermissionRequests,
   }),
 }));
 vi.mock('@/modules/chat/hooks/useChatSessionState', () => ({
@@ -65,7 +63,13 @@ vi.mock('@/modules/chat/hooks/useChatSessionState', () => ({
     scrollToBottom: harness.scrollToBottom,
   }),
 }));
-vi.mock('@/modules/chat/hooks/useChatRealtimeHandlers', () => ({ useChatRealtimeHandlers: () => {} }));
+// ChatInterface now receives permissions from the realtime handler and shares them with the transcript.
+let setRequests: (requests: PendingPermissionRequest[]) => void;
+vi.mock('@/modules/chat/hooks/useChatRealtimeHandlers', () => ({
+  useChatRealtimeHandlers: ({ setPendingPermissionRequests }: { setPendingPermissionRequests: typeof setRequests }) => {
+    setRequests = setPendingPermissionRequests;
+  },
+}));
 vi.mock('@/modules/chat/hooks/useChatComposerState', () => ({
   useChatComposerState: () => ({ input: '', setInput: () => {}, textareaRef: { current: null } }),
 }));
@@ -92,7 +96,6 @@ const renderChat = () => render(
 beforeEach(() => {
   harness.row = null;
   harness.activity = null;
-  harness.pendingPermissionRequests = [];
   harness.isUserScrolledUp = false;
   harness.scrollToBottom.mockReset();
 });
@@ -110,8 +113,12 @@ test('it steps aside for a working agent and for a permission request', () => {
   expect(readRow().isBusy).toBe(true);
 
   harness.activity = null;
-  harness.pendingPermissionRequests = [{ requestId: 'r1' }];
   renderChat();
+  const request = { requestId: 'r1', toolName: 'Write' };
+  act(() => setRequests([{ ...request, sessionId: 'other' }]));
+  expect(readRow().isBusy).toBe(false);
+
+  act(() => setRequests([{ ...request, sessionId: 'viewed' }]));
   expect(readRow().isBusy).toBe(true);
 });
 

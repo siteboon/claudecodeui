@@ -24,6 +24,7 @@ type ToolRendererProps = {
   toolInput: any;
   toolResult?: any;
   toolId?: string;
+  planApprovalId?: string;
   mode: 'input' | 'result';
   onFileOpen?: (filePath: string, diffInfo?: any) => void;
   createDiff?: (oldStr: string, newStr: string) => DiffLine[];
@@ -84,6 +85,7 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
   toolInput,
   toolResult,
   toolId,
+  planApprovalId,
   mode,
   onFileOpen,
   createDiff,
@@ -111,9 +113,11 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
   );
 
   const plugins = useOptionalPlugins();
+  // Active plans need the host's approval controls even when a plugin claims this tool.
+  const requiresHostControls = Boolean(planApprovalId && config.input?.type === 'plan');
   const rendererPlugin = useMemo(
-    () => (disablePluginRenderer ? null : findToolRendererPlugin(plugins, toolName)),
-    [disablePluginRenderer, plugins, toolName],
+    () => (disablePluginRenderer || requiresHostControls ? null : findToolRendererPlugin(plugins, toolName)),
+    [disablePluginRenderer, plugins, requiresHostControls, toolName],
   );
 
   const handleAction = useCallback(() => {
@@ -128,7 +132,7 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
     if (mode === 'result') return null;
     const hostProps = {
       toolName, toolInput, toolResult, toolId, onFileOpen, createDiff, selectedProject, showRawParameters, rawToolInput,
-      toolStatus: reportedStatus, disablePluginRenderer: true,
+      toolStatus: reportedStatus, planApprovalId, disablePluginRenderer: true,
     };
     return (
       <PluginToolRenderer
@@ -238,8 +242,7 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
         isStreaming={isStreaming}
         showRawParameters={mode === 'input' && showRawParameters}
         rawContent={rawToolInput}
-        toolName={toolName}
-        toolId={toolId}
+        approvalId={planApprovalId}
       />
     );
   }

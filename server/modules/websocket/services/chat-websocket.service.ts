@@ -406,8 +406,14 @@ async function dispatchRun(
     // conversation here and a rewind for a run that was never admitted cannot
     // be taken back. Inside the try so a rewind that throws still releases the
     // run instead of leaving the session processing forever.
-    await beforeRun?.(run);
-    await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
+    if (beforeRun) {
+      run.preparingEdit = true;
+      await beforeRun(run);
+      run.preparingEdit = false;
+    }
+    if (!run.stopRequestedDuringEdit) {
+      await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
+    }
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
     console.error(`[Chat] Provider runtime "${provider}" failed`, { sessionId, error: failure });
@@ -417,7 +423,9 @@ async function dispatchRun(
     // "processing" forever on every connected client. Scoped to THIS run —
     // a queued message can start the session's next run before this promise
     // settles, and the session-keyed completeRun would kill that new run.
-    chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+    chatRunRegistry.completeRunIfCurrent(run, run.stopRequestedDuringEdit
+      ? { exitCode: failure ? 1 : 0, aborted: true }
+      : { exitCode: 1 });
   }
 
   return { started: true, error: failure };
@@ -665,6 +673,7 @@ async function handleChatEditSend(
         provider,
         sessionId,
         anchorId,
+        resumeThroughId,
       });
 
       // Nothing precedes an edited first prompt, so the run starts a new
@@ -776,6 +785,11 @@ async function handleChatAbort(
     return;
   }
 
+  if (run.preparingEdit) {
+    run.stopRequestedDuringEdit = true;
+    return;
+  }
+
   const success = await dependencies.runtime.abort(run.provider, sessionId);
 
   // Scoped to the run that was stopped: a stop can take a round trip, and a
@@ -874,6 +888,13 @@ function handleChatSubscribe(
       ? Math.max(0, Math.floor(lastSeqRaw))
       : 0;
 
+    // Echo the client's local revision so a delayed acknowledgement cannot
+    // reconcile a transcript edit that was announced after the subscription.
+    const requestedRevision = (target as AnyRecord).historyRevision;
+    const historyRevision = typeof requestedRevision === 'number'
+      && Number.isSafeInteger(requestedRevision) && requestedRevision >= 0
+      ? requestedRevision
+      : undefined;
     const run = chatRunRegistry.getRun(sessionId);
     const isProcessing = chatRunRegistry.isProcessing(sessionId);
 
@@ -896,6 +917,7 @@ function handleChatSubscribe(
       sessionId,
       isProcessing,
       lastSeq: run?.lastSeq ?? 0,
+      historyRevision,
       pendingPermissions,
       timestamp: new Date().toISOString(),
     });

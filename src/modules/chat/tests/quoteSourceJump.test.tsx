@@ -100,6 +100,8 @@ async function jumpToQuoteSource(options: {
   wholeTranscript?: NormalizedMessage[];
   sideQuestions?: SideQuestion[];
   quotedAtMinute: number;
+  crossSession?: boolean;
+  sidebarTarget?: string;
 }) {
   const wholeTranscript = options.wholeTranscript ?? options.loadedPage;
   const store = createStore(options.loadedPage, wholeTranscript);
@@ -107,28 +109,39 @@ async function jumpToQuoteSource(options: {
   const { sideQuestionStore } = await import('@/modules/chat/hooks/useSideQuestions');
   sideQuestionStore.replaceForSession(SESSION, options.sideQuestions ?? []);
   const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
+  const { normalizedToChatMessages } = await import('@/modules/chat/hooks/useChatMessages');
+  const { getMessageKeys } = await import('@/modules/chat/utils/messageKeys');
+  const { mergeSideQuestions } = await import('@/modules/chat/utils/sideQuestions');
+  if (options.crossSession) {
+    const { setPendingQuoteJump } = await import('@/modules/chat/utils/quoteReply');
+    setPendingQuoteJump(SESSION, { quote: QUOTE, quotedAt: at(options.quotedAtMinute) });
+  }
 
-  const { result } = renderHook(() => useChatSessionState({
-    isActive: true,
+  const session = {
+    id: SESSION,
+    __searchTargetId: options.sidebarTarget ? 1 : undefined,
+    __searchTargetSnippet: options.sidebarTarget,
+  } as ProjectSession;
+  const { result, rerender } = renderHook(({ isActive }) => useChatSessionState({
+    isActive,
     selectedProject: project,
-    selectedSession: { id: SESSION } as ProjectSession,
+    selectedSession: session,
     ws: null,
     sendMessage: vi.fn(),
     resetStreamingState: vi.fn(),
     statusCheckSentAtRef: { current: new Map() },
     lastSeqRef: { current: new Map() },
     sessionStore: store as never,
-  }));
+  }), { initialProps: { isActive: true } });
 
-  // Every row the transcript could render, so the jump can land on any of them.
+  // Model the DOM contract used by the transcript, including side-question keys.
   const container = document.createElement('div');
-  const minutes = [
-    ...wholeTranscript.map((message) => message.timestamp),
-    ...(options.sideQuestions ?? []).map((item) => item.createdAt),
-  ];
-  for (const timestamp of new Set(minutes)) {
+  const messages = mergeSideQuestions(normalizedToChatMessages(wholeTranscript), options.sideQuestions ?? []);
+  const keys = getMessageKeys(messages);
+  for (const message of messages) {
     const row = document.createElement('div');
-    row.setAttribute('data-message-timestamp', String(timestamp));
+    row.dataset.messageTimestamp = String(message.timestamp);
+    row.dataset.messageKey = keys.get(message);
     container.appendChild(row);
   }
   (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container;
@@ -143,13 +156,24 @@ async function jumpToQuoteSource(options: {
     await vi.advanceTimersByTimeAsync(300);
   });
 
-  act(() => {
-    result.current.revealQuoteSource(QUOTE, at(options.quotedAtMinute));
-  });
+  if (options.sidebarTarget) {
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+  }
+  if (!options.crossSession) {
+    act(() => {
+      result.current.revealQuoteSource(QUOTE, at(options.quotedAtMinute));
+    });
+  }
   // Long enough for the fetch, the render and every retry of the scroll.
   await act(async () => {
     await vi.advanceTimersByTimeAsync(4000);
   });
+
+  if (options.sidebarTarget) {
+    rerender({ isActive: false });
+    rerender({ isActive: true });
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+  }
 
   return {
     scrolledTo,
@@ -230,4 +254,33 @@ test("a quote from a side question older than the loaded page is found once the 
 
   assert.equal(jump.fetchedWholeTranscript, true);
   assert.deepEqual(jump.scrolledTo, [at(2)]);
+});
+
+test('opening another session from a quote jumps to the source in that session', async () => {
+  const source = turn('assistant', QUOTE, 0);
+  const recent = turn('assistant', 'An unrelated reply.', 4);
+
+  const jump = await jumpToQuoteSource({
+    loadedPage: [recent],
+    wholeTranscript: [source, recent],
+    quotedAtMinute: 5,
+    crossSession: true,
+  });
+
+  assert.equal(jump.fetchedWholeTranscript, true);
+  assert.deepEqual(jump.scrolledTo, [at(0)]);
+});
+
+test('returning to the chat after a quote jump does not replay a settled sidebar search', async () => {
+  const source = turn('assistant', QUOTE, 0);
+  const sidebarHit = turn('assistant', 'A specific result selected in the sidebar.', 4);
+  const quoting = turn('user', `> ${QUOTE}\n\nis that still true?`, 5);
+
+  const jump = await jumpToQuoteSource({
+    loadedPage: [source, sidebarHit, quoting],
+    sidebarTarget: sidebarHit.content,
+    quotedAtMinute: 5,
+  });
+
+  assert.deepEqual(jump.scrolledTo, [at(4), at(0)]);
 });

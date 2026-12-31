@@ -6,7 +6,8 @@ import { Codex } from '@openai/codex-sdk';
 import type { Thread, ThreadOptions } from '@openai/codex-sdk';
 
 import { codexRuntime } from '@/modules/providers/list/codex/codex-runtime.provider.js';
-import type { ProviderRuntimeContext } from '@/shared/index.js';
+import type { NormalizedMessage, ProviderRuntimeContext } from '@/shared/index.js';
+import { CodexSessionsProvider } from '@/modules/providers/list/codex/codex-sessions.provider.js';
 
 for (const resumed of [false, true]) {
   for (const permissionMode of [undefined, 'default', 'unknown', 'acceptEdits', 'bypassPermissions']) {
@@ -92,3 +93,39 @@ for (const command of ['', '  \n\t']) {
     ]);
   });
 }
+
+test('Codex isolates repeating SDK item IDs across executions and keeps one identity for tool progress', async (t) => {
+  const sessions = new CodexSessionsProvider();
+  const emitted: NormalizedMessage[] = [];
+  const thread = { async runStreamed() {
+    return { events: (async function* () {
+      yield { type: 'item.started', item: { type: 'command_execution', id: 'item_0', command: 'pwd', status: 'in_progress' } };
+      yield { type: 'item.completed', item: { type: 'command_execution', id: 'item_0', command: 'pwd', status: 'completed',
+        aggregated_output: '/workspace', exit_code: 0 } };
+      yield { type: 'item.completed', item: { type: 'agent_message', id: 'item_1', text: 'Done', phase: 'final_answer' } };
+    })() };
+  } } as unknown as Thread;
+  t.mock.method(Codex.prototype, 'resumeThread', () => thread);
+  const context: ProviderRuntimeContext = {
+    resolveProviderSessionId: () => 'native-thread',
+    resolveResumeModel: async () => 'test-model',
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'test-model' }),
+    normalizeMessage: (raw, sessionId) => sessions.normalizeMessage(raw, sessionId),
+    isProviderInstalled: async () => true,
+  };
+  const writer = { isWebSocketWriter: true, send: (row: unknown) => emitted.push(row as NormalizedMessage) };
+  const options = { sessionId: 'app-session', cwd: process.cwd() };
+  await codexRuntime.run('First', options, writer, context);
+  await codexRuntime.run('Second', options, writer, context);
+
+  const calls = emitted.filter((row) => row.kind === 'tool_use');
+  assert.equal(calls.length, 4);
+  assert.equal(calls[0].id, calls[1].id);
+  assert.equal(calls[2].id, calls[3].id);
+  assert.notEqual(calls[0].id, calls[2].id);
+  assert.deepEqual(emitted.filter((row) => row.kind === 'tool_result').map((row) => row.toolId), [calls[0].id, calls[2].id]);
+  const replies = emitted.filter((row) => row.kind === 'text');
+  assert.equal(replies.length, 2);
+  assert.notEqual(replies[0].id, replies[1].id);
+  assert.ok(replies.every((row) => row.responseId === undefined));
+});

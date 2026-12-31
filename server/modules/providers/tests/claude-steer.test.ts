@@ -172,6 +172,7 @@ test('a steered message is written into the running turn and shown when Claude r
     assert.equal(shown[0].id, STEER_ID, 'carries the id the transcript stores it under');
     assert.equal(shown[0].content, 'skip the rest');
     assert.equal(shown[0].transcriptAnchorId, undefined, 'a mid-turn message is no edit anchor');
+    assert.equal(shown[0].isSteeredMessage, true);
 
     script.emit(result());
     await settle();
@@ -210,6 +211,8 @@ test('a turn that ends before reading a steered message stays open for the follo
     await settle();
 
     assert.equal(userTexts(sent).length, 1);
+    assert.equal(userTexts(sent)[0].isSteeredMessage, undefined, 'the follow-up opens a genuine turn');
+    assert.equal(userTexts(sent)[0].transcriptAnchorId, STEER_ID, 'the follow-up can be edited or forked');
     assert.equal(sent.filter((message) => message.kind === 'complete').length, 1);
     assert.equal(script.released(), true);
   });

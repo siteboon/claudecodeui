@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 
+import { flushSync } from 'react-dom';
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, test, vi } from 'vitest';
 
@@ -92,6 +93,25 @@ test('a chat with no session yet is stored under its project', async () => {
   });
 
   assert.equal(readDraftText(`project:${PROJECT.projectId}`), 'not sent yet');
+});
+
+test('a prompt typed immediately after New Session stays available to submit in the new chat', async () => {
+  const view = renderComposer({ id: 'session-a' });
+  const send = vi.fn(async () => false);
+
+  // Leave a normal update pending so React defers the draft restore. The
+  // navigation and the first input then arrive as consecutive discrete events.
+  await act(async () => {
+    view.result.current.setAttachedFiles([]);
+    flushSync(() => view.rerender({ session: null }));
+    flushSync(() => view.result.current.setInput('new prompt'));
+  });
+
+  assert.equal(readDraftText('session-a'), '');
+  assert.equal(readDraftText(`project:${PROJECT.projectId}`), 'new prompt');
+  assert.equal(view.result.current.input, 'new prompt');
+  await view.result.current.submitDraftAction(send);
+  assert.deepEqual(send.mock.calls, [['new prompt']]);
 });
 
 test('switching sessions swaps the draft instead of carrying it across', async () => {
