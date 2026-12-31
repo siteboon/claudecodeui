@@ -157,7 +157,8 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
         disallowedTools: savedClaudeSettings.disallowedTools || [],
         skipPermissions: Boolean(savedClaudeSettings.skipPermissions),
       });
-      setProjectSortOrder(readUserPreference<ProjectSortOrder>('projectSortOrder', 'name') === 'date' ? 'date' : 'name');
+      const storedSortOrder = readUserPreference<ProjectSortOrder>('projectSortOrder', 'name');
+      setProjectSortOrder(storedSortOrder === 'date' || storedSortOrder === 'manual' ? storedSortOrder : 'name');
 
       const savedCursorSettings = readUserPreference<CursorSettingsStorage>('cursorPermissions', {});
       setCursorPermissions({

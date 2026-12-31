@@ -17,16 +17,19 @@ type SavedPayload = Record<string, unknown>;
 const saved: SavedPayload[] = [];
 let serverPreferences: Record<string, unknown> = {};
 let preferencesRequestFailed = false;
+let preferencesStatus = 200;
+let preferencesRequests = 0;
 
 vi.mock('@/shared/api', () => ({
   api: {
     user: {
       preferences: async () => {
+        preferencesRequests += 1;
         if (preferencesRequestFailed) {
           throw new Error('offline');
         }
         return new Response(JSON.stringify({ success: true, preferences: serverPreferences }), {
-          status: 200,
+          status: preferencesStatus,
           headers: { 'Content-Type': 'application/json' },
         });
       },
@@ -48,6 +51,8 @@ beforeEach(() => {
   saved.length = 0;
   serverPreferences = {};
   preferencesRequestFailed = false;
+  preferencesStatus = 200;
+  preferencesRequests = 0;
   vi.useFakeTimers();
 });
 
@@ -229,4 +234,35 @@ test('reset clears the copy so the next user does not inherit the previous one',
 
   assert.equal(store.readUserPreference('theme', 'light'), 'light');
   assert.equal(localStorage.getItem('user-preferences'), null);
+});
+
+test('an HTTP error keeps the mirror and leaves the preferences to be loaded again', async () => {
+  localStorage.setItem('user-preferences', JSON.stringify({ projectSortOrder: 'manual' }));
+  preferencesStatus = 503;
+  const store = await loadStore();
+
+  await store.hydrateUserPreferences();
+
+  assert.equal(store.hasHydratedUserPreferences(), false);
+  assert.equal(store.readUserPreference('projectSortOrder', 'name'), 'manual');
+});
+
+test('loads asked for while one is running share its request', async () => {
+  const store = await loadStore();
+
+  await Promise.all([store.hydrateUserPreferences(), store.hydrateUserPreferences()]);
+
+  assert.equal(preferencesRequests, 1);
+});
+
+test('a load that answers after sign-out is ignored', async () => {
+  serverPreferences = { projectSortOrder: 'manual' };
+  const store = await loadStore();
+
+  const loading = store.hydrateUserPreferences();
+  store.resetUserPreferences();
+  await loading;
+
+  assert.equal(store.hasHydratedUserPreferences(), false);
+  assert.equal(store.readUserPreference('projectSortOrder', 'name'), 'name');
 });

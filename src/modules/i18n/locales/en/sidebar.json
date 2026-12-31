@@ -5,6 +5,12 @@
     "unpin": "Unpin session",
     "error": "Could not load or save session pins. Please try again."
   },
+  "projectOrder": {
+    "dragHandle": "Drag to reorder {{name}}",
+    "dragHint": "Drag to reorder",
+    "moved": "Moved {{name}} to position {{position}} of {{total}}",
+    "movedFiltered": "Moved {{name}} to position {{position}} of {{total}} in the filtered list"
+  },
   "projects": {
     "title": "Projects",
     "newProject": "New Project",

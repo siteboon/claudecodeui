@@ -121,8 +121,11 @@ const getProjectLastActivity = (project: Project): Date => {
 export const sortProjects = (
   projects: Project[],
   projectSortOrder: ProjectSortOrder,
+  manualOrder: readonly string[] = [],
 ): Project[] => {
   const byName = [...projects];
+  // Position in the user's own order; projects missing from it (new ones) follow the listed ones, by name.
+  const manualPosition = new Map(manualOrder.map((projectId, index) => [projectId, index]));
 
   byName.sort((projectA, projectB) => {
     // Star order now comes from backend `projects.isStarred`.
@@ -137,6 +140,14 @@ export const sortProjects = (
       return 1;
     }
 
+    if (projectSortOrder === 'manual') {
+      const positionA = manualPosition.get(projectA.projectId) ?? Number.MAX_SAFE_INTEGER;
+      const positionB = manualPosition.get(projectB.projectId) ?? Number.MAX_SAFE_INTEGER;
+      if (positionA !== positionB) {
+        return positionA - positionB;
+      }
+    }
+
     if (projectSortOrder === 'date') {
       return getProjectLastActivity(projectB).getTime() - getProjectLastActivity(projectA).getTime();
     }
@@ -145,6 +156,33 @@ export const sortProjects = (
   });
 
   return byName;
+};
+
+/** The id list after the dragged project is put just before (or after) the target; null when nothing changes or an id is unknown. */
+export const moveProjectId = (
+  projectIds: string[],
+  draggedId: string,
+  targetId: string,
+  placement: 'before' | 'after' = 'before',
+): string[] | null => {
+  if (draggedId === targetId || !projectIds.includes(draggedId) || !projectIds.includes(targetId)) {
+    return null;
+  }
+
+  const reordered = projectIds.filter((projectId) => projectId !== draggedId);
+  reordered.splice(reordered.indexOf(targetId) + (placement === 'after' ? 1 : 0), 0, draggedId);
+  return reordered.some((projectId, index) => projectId !== projectIds[index]) ? reordered : null;
+};
+
+/**
+ * The order to store after the listed projects were rearranged: a stored project that is not listed right now (an
+ * archived one, say) keeps its place, and the listed ones take the remaining places in their new relative order.
+ */
+export const mergeProjectOrder = (storedIds: string[], listedIds: string[]): string[] => {
+  const listed = new Set(listedIds);
+  const queue = [...listedIds];
+  const merged = storedIds.flatMap((projectId) => (listed.has(projectId) ? queue.splice(0, 1) : [projectId]));
+  return [...merged, ...queue];
 };
 
 export const filterProjects = (projects: Project[], searchFilter: string): Project[] => {
