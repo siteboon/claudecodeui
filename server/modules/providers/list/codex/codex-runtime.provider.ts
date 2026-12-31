@@ -11,6 +11,8 @@
  * - codexRuntime.abort(sessionId) - Cancel an active session
  */
 
+import { randomUUID } from 'node:crypto';
+
 import { Codex } from '@openai/codex-sdk';
 import type { ModelReasoningEffort, Thread, ThreadOptions } from '@openai/codex-sdk';
 
@@ -81,9 +83,10 @@ function extractCodexTokenBudget(event: AnyRecord) {
 /**
  * Transform Codex SDK event to WebSocket message format
  * @param {object} event - SDK event
+ * @param {string} executionId - Scope for SDK response IDs, which reset between executions
  * @returns {object} - Transformed event for WebSocket
  */
-function transformCodexEvent(event: AnyRecord): AnyRecord {
+function transformCodexEvent(event: AnyRecord, executionId: string): AnyRecord {
   // Map SDK event types to a consistent format
   switch (event.type) {
     case 'item.started':
@@ -103,7 +106,7 @@ function transformCodexEvent(event: AnyRecord): AnyRecord {
           return {
             type: 'item',
             itemType: 'agent_message',
-            itemId: item.id,
+            itemId: typeof item.id === 'string' && item.id ? `codex-live:${executionId}:${item.id}` : undefined,
             message: {
               role: 'assistant',
               content: item.text
@@ -378,6 +381,7 @@ async function queryCodex(
       signal: abortController.signal
     });
 
+    const executionId = randomUUID();
     for await (const event of streamedTurn.events) {
       // Capture thread/session id lazily from the stream (Codex emits this asynchronously).
       if (event.type === 'thread.started') {
@@ -421,7 +425,7 @@ async function queryCodex(
         continue;
       }
 
-      const transformed = transformCodexEvent(event);
+      const transformed = transformCodexEvent(event, executionId);
       if (transformed.type === 'error' || transformed.itemType === 'error') {
         errorSurfaced = true;
       }
