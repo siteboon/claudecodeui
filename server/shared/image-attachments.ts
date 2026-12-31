@@ -249,23 +249,71 @@ export function appendFilesInputTag(prompt: string, files: unknown): string {
   ].join('\n');
 }
 
-// Matches one numbered attachment entry inside the tag body. Works for both
-// the multi-line block and the Windows-flattened single-line form, where the
-// next ` N. ` marker (or the end of the body) delimits each entry.
-const IMAGES_INPUT_ENTRY_PATTERN = /\d+\.\s+(.+?)(?=\s+\d+\.\s+|\s*$)/g;
+// One numbered entry per line in the block the runtime writes.
+const ENTRY_LINE_PATTERN = /^\s*\d+\.\s+(\S.*)$/s;
+const ORIGINAL_NAME_START = '(original name: ';
 
-const ORIGINAL_NAME_SUFFIX_PATTERN = /\(original name: ([^)]*)\)\s*$/;
+/**
+ * Reads the entries of a block whose lines a Windows shim joined into one.
+ *
+ * Entries are numbered from 1 and the block says how many there are, so entry
+ * N ends where ` N+1. ` follows, and the last one with the block. An entry with
+ * an original name ends right after its closing parenthesis (the writer drops
+ * parentheses from names), so numbers inside its path or name end nothing.
+ */
+function readFlattenedEntries(inner: string): string[] {
+  const count = Number(/attached (\d+) (?:image|file)\(s\)/.exec(inner)?.[1] ?? Infinity);
+  const first = /(?:^|\s)1\.\s/.exec(inner);
+  const entries: string[] = [];
+  let position = first ? first.index + first[0].length : inner.length;
+  // Found once and kept until passed, so a long block is not searched again for each entry.
+  let nameStart = -1;
+  let nameEnd = -1;
+  while (position < inner.length) {
+    const next = entries.length + 2;
+    if (next > count) {
+      entries.push(inner.slice(position).trim());
+      break;
+    }
+    if (nameStart < position) {
+      nameStart = inner.indexOf(ORIGINAL_NAME_START, position);
+      if (nameStart < 0) nameStart = inner.length;
+      nameEnd = inner.indexOf(')', nameStart);
+    }
+    const boundary = new RegExp(`\\s${next}\\.\\s`, 'g');
+    // The next name can belong to a later entry; it is this one's only if the
+    // next number follows it.
+    boundary.lastIndex = nameEnd < 0 ? position : nameEnd + 1;
+    let end = nameEnd < 0 ? null : boundary.exec(inner);
+    if (!end || inner.slice(nameEnd + 1, end.index).trim()) {
+      boundary.lastIndex = position;
+      end = boundary.exec(inner);
+    }
+    entries.push(inner.slice(position, end?.index).trim());
+    position = end ? end.index + end[0].length : inner.length;
+  }
+  return entries;
+}
 
 function parseNumberedImageEntries(inner: string): ParsedImageAttachment[] {
   const attachments: ParsedImageAttachment[] = [];
-  for (const entryMatch of inner.matchAll(IMAGES_INPUT_ENTRY_PATTERN)) {
-    let entryText = entryMatch[1].trim();
+  // Read line by line when the block has its lines: a name such as
+  // "Отчёт 2. версия.pdf" used to split one entry into several, so a
+  // reloaded message showed more files than were sent (and its live copy
+  // no longer matched, leaving a duplicate).
+  const lineEntries = inner.split(/\r?\n/)
+    .map((line) => ENTRY_LINE_PATTERN.exec(line)?.[1])
+    .filter((entry): entry is string => Boolean(entry));
+  const entries = lineEntries.length > 0 ? lineEntries : readFlattenedEntries(inner);
+  for (const entry of entries) {
+    let entryText = entry.trim();
     let name: string | undefined;
 
-    const nameMatch = ORIGINAL_NAME_SUFFIX_PATTERN.exec(entryText);
-    if (nameMatch) {
-      name = nameMatch[1].trim() || undefined;
-      entryText = entryText.slice(0, nameMatch.index).trim();
+    // The name holds no parentheses, so its suffix is the last one there is.
+    const nameStart = entryText.endsWith(')') ? entryText.lastIndexOf(ORIGINAL_NAME_START) : -1;
+    if (nameStart >= 0 && entryText.indexOf(')', nameStart) === entryText.length - 1) {
+      name = entryText.slice(nameStart + ORIGINAL_NAME_START.length, -1).trim() || undefined;
+      entryText = entryText.slice(0, nameStart).trim();
     }
 
     if (entryText) {
