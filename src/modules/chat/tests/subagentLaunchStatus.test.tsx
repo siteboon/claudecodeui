@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { I18nextProvider } from 'react-i18next';
 
+import { i18n } from '@/modules/i18n';
+import { TranscriptRenderContext } from '@/modules/chat/context/TranscriptRenderContext';
 import { SubagentPanel } from '@/modules/chat/tools/SubagentPanel';
 import { createCachedDiffCalculator } from '@/modules/chat/utils/messageTransforms';
 import type { LiveTaskStatus, SubagentInfo, ToolResult } from '@/shared/types';
@@ -99,4 +102,44 @@ describe('a background agent card at the moment it launches', () => {
     expect(render(launch, undefined, { status: 'failed' })).toContain('failed');
     expect(render(launch, undefined, { status: 'stopped' })).toContain('no result');
   });
+});
+
+it('uses the selected language for both result headings', async () => {
+  const french = i18n.cloneInstance({ lng: 'fr' });
+  await french.changeLanguage('fr');
+
+  const renderResult = (isError: boolean) => renderToStaticMarkup(
+    <I18nextProvider i18n={french}>
+      <TranscriptRenderContext.Provider value={{ isExporting: true }}>
+        <SubagentPanel
+          toolInput={{}}
+          subagent={{ id: 'child', status: isError ? 'failed' : 'completed' }}
+          toolResult={{ content: 'Recorded child outcome.', isError }}
+          createDiff={createDiff}
+        />
+      </TranscriptRenderContext.Provider>
+    </I18nextProvider>,
+  );
+
+  expect(renderResult(true)).toContain('>Erreur<');
+  const success = renderResult(false);
+  expect(success).toContain(">Résultat de l&#x27;outil<");
+  expect(success).toContain('Recorded child outcome.');
+});
+
+it('shows the failed status without inventing detail for an empty error result', () => {
+  const markup = renderToStaticMarkup(
+    <TranscriptRenderContext.Provider value={{ isExporting: true }}>
+      <SubagentPanel
+        toolInput={{}}
+        subagent={{ id: 'child', status: 'failed' }}
+        toolResult={{ content: '', isError: true }}
+        createDiff={createDiff}
+      />
+    </TranscriptRenderContext.Provider>,
+  );
+
+  expect(markup).toContain('failed');
+  expect(markup).not.toContain('>Error<');
+  expect(markup).not.toContain('>Tool Result<');
 });
