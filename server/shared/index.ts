@@ -16,6 +16,9 @@ export { sliceTailPage } from './utils.js';
 export { normalizeProjectPath } from './utils.js';
 export type { SessionForkAncestor } from './types.js';
 
+// Websocket session writers route provider events to the connected client.
+export type { RealtimeClientConnection } from './types.js';
+
 // Providers' Antigravity adapters: the contracts they implement and exchange.
 export type {
   IProviderAuth,

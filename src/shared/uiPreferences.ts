@@ -15,6 +15,7 @@ export type UiPreferences = {
   sendByCtrlEnter: boolean;
   sidebarVisible: boolean;
   keepProjectsExpanded: boolean;
+  showBotProjects: boolean;
   voiceEnabled: boolean;
   /** Says the project and session name after the notification sound. */
   speakSessionNames: boolean;
@@ -32,6 +33,7 @@ const DEFAULTS: UiPreferences = {
   sendByCtrlEnter: false,
   sidebarVisible: true,
   keepProjectsExpanded: false,
+  showBotProjects: false,
   voiceEnabled: false,
   speakSessionNames: false,
 };

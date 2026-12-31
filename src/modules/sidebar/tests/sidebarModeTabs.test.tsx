@@ -53,6 +53,7 @@ test('a wide row shows every tab and no overflow menu', () => {
 
   assert.ok(screen.getByRole('button', { name: 'Projects' }));
   assert.ok(screen.getByRole('button', { name: 'Conversations' }));
+  assert.ok(screen.getByRole('button', { name: 'Bots' }));
   assert.ok(screen.getByRole('button', { name: 'Running sessions' }));
   assert.ok(screen.getByRole('button', { name: 'Archive only' }));
   assert.equal(screen.queryByRole('button', { name: 'More' }), null);
@@ -65,6 +66,7 @@ test('a narrow row moves the tabs that no longer fit into the dropdown', () => {
   assert.equal(screen.queryByRole('button', { name: 'Conversations' }), null);
 
   fireEvent.click(screen.getByRole('button', { name: 'More' }));
+  assert.ok(screen.getByRole('menuitem', { name: 'Bots' }));
   assert.ok(screen.getByRole('menuitem', { name: 'Running sessions' }));
   assert.ok(screen.getByRole('menuitem', { name: 'Archive only' }));
 

@@ -103,6 +103,7 @@ function transformCodexEvent(event: AnyRecord): AnyRecord {
           return {
             type: 'item',
             itemType: 'agent_message',
+            responsePhase: item.phase,
             itemId: item.id,
             message: {
               role: 'assistant',
@@ -429,6 +430,11 @@ async function queryCodex(
       // Normalize the transformed event into NormalizedMessage(s) via adapter
       const normalizedMsgs = context.normalizeMessage(transformed, capturedSessionId || sessionId || null);
       for (const msg of normalizedMsgs) {
+        // Preserve the provider's final-answer signal across both live text normalization paths.
+        const phase = transformed.responsePhase;
+        if (msg.kind === 'text' && msg.role === 'assistant' && (phase === 'commentary' || phase === 'final_answer')) {
+          msg.responsePhase = phase;
+        }
         sendMessage(ws, msg);
       }
 

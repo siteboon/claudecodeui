@@ -104,6 +104,33 @@ test('the new-session button of Conversations goes by the order of the Projects 
   assert.deepEqual(started, ['Starred']);
 });
 
+test.each(['/home/dev/.cloudcli-bots/', '/workspace/one-worktrees/bot-'])('the new-session button of Conversations passes over hidden bot folders in %s', (root) => {
+  mocks.load.mockResolvedValue(response([]));
+  const folder = `${root}00000000-0000-4000-8000-000000000001`;
+  const bot: Project = { ...PROJECTS[0], projectId: 'bot', displayName: 'Bot folder', fullPath: folder, sessions: [] };
+  const other: Project = { ...PROJECTS[0], projectId: 'project-2', displayName: 'Project two', fullPath: '/workspace/two', sessions: [] };
+  const started: string[] = [];
+  // The bot's chat is open and its folder is listed first: neither makes it the target.
+  const props = {
+    ...contentProps('conversations'),
+    projects: [bot, PROJECTS[0], other],
+    sortedProjects: [bot, PROJECTS[0], other],
+    recentConversations: [],
+    projectListProps: { ...listProps, selectedProject: bot, onNewSession: (project: Project) => started.push(project.displayName) },
+  };
+  const { rerender } = render(<SessionPinsProvider projects={EMPTY_PROJECTS}><SidebarContent {...props} /></SessionPinsProvider>);
+  const row = within(screen.getByTestId('conversations-new-session'));
+  fireEvent.click(row.getAllByRole('button')[0]);
+  assert.deepEqual(started, ['Project one']);
+  fireEvent.click(row.getByRole('button', { name: 'New Session in another project' }));
+  assert.deepEqual(screen.getAllByRole('menuitem').map((item) => item.textContent), ['Project two']);
+
+  // With bot projects shown, the open one is offered like any other.
+  rerender(<SessionPinsProvider projects={EMPTY_PROJECTS}><SidebarContent {...props} showBotProjects /></SessionPinsProvider>);
+  fireEvent.click(within(screen.getByTestId('conversations-new-session')).getAllByRole('button')[0]);
+  assert.deepEqual(started, ['Project one', 'Bot folder']);
+});
+
 test('Projects places pins inside their own project; Conversations collects pins first without a heading or duplicates', async () => {
   mocks.load.mockResolvedValue(response([B]));
   const { rerender } = render(
@@ -505,4 +532,34 @@ test('a timed-out save clears pending state and permits a subsequent explicit sa
     assert.equal(result.current?.pinnedIds.has('a'), false);
     assert.equal(mocks.save.mock.calls.length, 2);
   } finally { unmount(); vi.useRealTimers(); }
+});
+
+test('Projects hides bot worktrees and retired homes before hydration and can reveal them', () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const projects = [`/repo-worktrees/bot-${id}`, `/user/.cloudcli-bots/${id}`, '/repo-worktrees/bot-docs']
+    .map((fullPath, i) => ({ projectId: String(i), displayName: 'Folder ' + i, fullPath, sessions: [] }));
+  const props = contentProps('projects');
+  props.projects = projects;
+  props.projectListProps = { ...listProps, projects, filteredProjects: projects };
+  const view = (showBotProjects?: boolean) => (
+    <SessionPinsProvider projects={projects}><SidebarContent {...props} showBotProjects={showBotProjects} /></SessionPinsProvider>
+  );
+  const { rerender } = render(view());
+  assert.equal(screen.queryByText('Folder 0'), null);
+  assert.equal(screen.queryByText('Folder 1'), null);
+  assert.ok(screen.getByText('Folder 2'));
+  rerender(view(true));
+  assert.ok(screen.getByText('Folder 0'));
+  assert.ok(screen.getByText('Folder 1'));
+});
+
+test('Conversations omits bot pins even when Projects shows bot workspaces', async () => {
+  const botPin = { ...conversation('bot-worker'), botSession: true };
+  mocks.load.mockResolvedValue(response([botPin, B]));
+  render(<SessionPinsProvider projects={PROJECTS}>
+    <SidebarContent {...contentProps('conversations')} showBotProjects />
+  </SessionPinsProvider>);
+  const pinned = await screen.findByTestId('pinned-sessions-section');
+  assert.ok(within(pinned).getByText('Title b'));
+  assert.equal(screen.queryByText('Title bot-worker'), null);
 });

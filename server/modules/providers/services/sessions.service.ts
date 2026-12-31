@@ -73,6 +73,7 @@ type RecentSessionListItem = Pick<
 >;
 
 type PinnedSessionListItem = RecentSessionListItem & {
+  botSession?: boolean;
   forkedFromSessionId: string | null;
   forkAncestors: ReturnType<typeof sessionsDb.getForkAncestors>;
 };
@@ -511,6 +512,7 @@ export const sessionsService = {
         sessionId: session.session_id,
         provider: session.provider,
         projectId: session.project_id,
+        ...(session.bot_session ? { botSession: true } : {}),
         projectDisplayName: resolveProjectDisplayName(session.project_path, session.custom_project_name),
         sessionTitle: session.custom_name?.trim() || session.session_id,
         lastActivity: normalizedTimestamp,

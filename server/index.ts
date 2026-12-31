@@ -31,6 +31,7 @@ import { taskmasterRoutes } from './modules/taskmaster/index.js';
 import { commandsRoutes } from './modules/commands/index.js';
 import { settingsRoutes } from './modules/settings/index.js';
 import { createSystemModule, keepAwakeService } from './modules/system/index.js';
+import { botsRoutes, startBotAutomations, stopBotAutomations } from './modules/bots/index.js';
 import { createAgentModule } from './modules/agent/index.js';
 import projectModuleRoutes from './modules/projects/projects.routes.js';
 import notificationRoutes from './modules/notifications/notifications.routes.js';
@@ -235,6 +236,8 @@ app.use(
     parseAuthenticatedBody,
     browserUseRoutes,
 );
+
+app.use('/api/bots', authenticateToken, parseAuthenticatedBody, botsRoutes);
 
 // Unified provider MCP routes (protected)
 app.use('/api/providers', authenticateToken, parseAuthenticatedBody, providerRoutes);
@@ -446,6 +449,7 @@ async function startServer() {
             // Sends anything that came due while the server was not running,
             // then keeps polling.
             initializeScheduledMessageDispatcher(providerRuntimeService);
+            startBotAutomations(providerRuntimeService);
 
             // Start server-side plugin processes for enabled plugins
             startEnabledPluginServers().catch(err => {
@@ -455,6 +459,7 @@ async function startServer() {
 
         await closeSessionsWatcher();
         closeScheduledMessageDispatcher();
+        stopBotAutomations();
         // Clean up plugin processes on shutdown
         const shutdownRuntimeServices = async () => {
             keepAwakeService.shutdown();

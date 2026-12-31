@@ -2,6 +2,7 @@ import { type ReactNode, useId, useState } from 'react';
 import { Activity, Archive, ChevronDown, ChevronRight, Folder, MessageSquare, RotateCcw, Search, Trash2 } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
+import { BotList, useBotCatalog } from '@/modules/bots';
 import { LLMProviderLogo, ScrollArea } from '@/shared/ui';
 import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationSearchResults, Project, RecentConversationListItem, ReleaseInfo, SearchProgress, SidebarProjectListProps, SidebarSearchMode } from '@/shared/types';
 import { formatCompactAge, getAllSessions } from '@/modules/sidebar/utils/sidebarProjectFormatting';
@@ -89,6 +90,7 @@ type SidebarContentProps = {
   isMobile: boolean;
   isLoading: boolean;
   projects: Project[];
+  showBotProjects?: boolean;
   /** The same projects in the order the Projects tab lists them: starred first, then the chosen sort. */
   sortedProjects: Project[];
   runningSessionsCount: number;
@@ -105,6 +107,7 @@ type SidebarContentProps = {
   /** The recent conversations have been answered at least once, with a list or an error. */
   hasRecentConversationsSettled: boolean;
   searchFilter: string;
+  onOpenBotChat?: (sessionId: string) => void;
   onSearchFilterChange: (value: string) => void;
   onClearSearchFilter: () => void;
   searchMode: SidebarSearchMode;
@@ -142,6 +145,7 @@ export default function SidebarContent({
   isMobile,
   isLoading,
   projects,
+  showBotProjects = false,
   sortedProjects,
   runningSessionsCount,
   archivedProjects,
@@ -156,6 +160,7 @@ export default function SidebarContent({
   recentConversationsError,
   hasRecentConversationsSettled,
   searchFilter,
+  onOpenBotChat,
   onSearchFilterChange,
   onClearSearchFilter,
   searchMode,
@@ -187,6 +192,17 @@ export default function SidebarContent({
   // Keep each project's disclosure choice while the archive is filtered or reloaded.
   const [collapsedArchiveProjects, setCollapsedArchiveProjects] = useState(() => new Set<string>());
   const archiveId = useId();
+  const { bots } = useBotCatalog();
+  const homes = new Set(bots?.map((bot) => bot.homePath));
+  // Reserved UUID directories cover startup, deleted bots and removed rules even before catalog hydration.
+  const ordinary = ({ fullPath }: Project) => !homes.has(fullPath)
+    && !/(?:\/\.cloudcli-bots\/|-worktrees\/bot-)[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\/?$/i.test(fullPath.replace(/\\/g, '/'));
+  const ordinaryProjects = projects.filter(ordinary);
+  const visibleProjects = showBotProjects ? projects : ordinaryProjects;
+  // Starting a session in a hidden bot folder would leave it out of Conversations and Projects alike.
+  const newSessionProjects = showBotProjects ? sortedProjects : sortedProjects.filter(ordinary);
+  const openProject = projectListProps.selectedProject;
+  const newSessionProject = openProject && (showBotProjects || ordinary(openProject)) ? openProject : null;
   const showConversationSearch = searchMode === 'conversations' && searchFilter.trim().length >= 2;
   const showPinsAboveLists = (searchMode === 'projects' || searchMode === 'conversations') && !searchFilter.trim();
   const hasSearchResults = Boolean(
@@ -240,10 +256,7 @@ export default function SidebarContent({
         isPWA={isPWA}
         isMobile={isMobile}
         isLoading={isLoading}
-        projectsCount={projects.length}
         runningSessionsCount={runningSessionsCount}
-        archivedSessionsCount={archivedSessionsCount}
-        isArchivedSessionsLoading={isArchivedSessionsLoading}
         searchFilter={searchFilter}
         onSearchFilterChange={onSearchFilterChange}
         onClearSearchFilter={onClearSearchFilter}
@@ -259,8 +272,8 @@ export default function SidebarContent({
       <ScrollArea className="flex-1 overflow-y-auto overscroll-contain md:px-1.5 md:py-2">
         {searchMode === 'conversations' && !searchFilter.trim() && (
           <SidebarNewConversation
-            projects={sortedProjects}
-            selectedProject={projectListProps.selectedProject}
+            projects={newSessionProjects}
+            selectedProject={newSessionProject}
             recentConversations={recentConversations}
             hasLoadedRecentConversations={hasRecentConversationsSettled}
             onNewSession={projectListProps.onNewSession}
@@ -278,7 +291,10 @@ export default function SidebarContent({
             t={t}
           />
         )}
-        {showConversationSearch ? (
+        {searchMode === 'bots' ? (
+          onOpenBotChat && <BotList selectedPath={projectListProps.selectedProject?.fullPath}
+            search={searchFilter} projects={ordinaryProjects} onOpen={onOpenBotChat} />
+        ) : showConversationSearch ? (
           isSearching && !conversationResults ? (
             <div className="px-4 py-12 text-center md:py-8">
               <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-lg bg-muted md:mb-3">
@@ -773,7 +789,9 @@ export default function SidebarContent({
             </div>
           )
         ) : (
-          <SidebarProjectList {...projectListProps} includeOffPagePins />
+          <SidebarProjectList {...projectListProps} projects={visibleProjects}
+            filteredProjects={showBotProjects ? projectListProps.filteredProjects : projectListProps.filteredProjects.filter(ordinary)}
+            includeOffPagePins />
         )}
       </ScrollArea>
 

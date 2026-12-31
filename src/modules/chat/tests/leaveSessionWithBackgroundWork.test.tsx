@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 
+import { useLayoutEffect } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
@@ -43,12 +44,14 @@ const store = {
   getSessionSlot: vi.fn(() => ({ fetchedAt: 1, status: 'idle' as const, total: 0, hasMore: false, offset: 0 })),
 };
 
-async function renderWith(processingSessions: SessionActivityMap) {
+async function renderWith(processingSessions: SessionActivityMap, openNewSession = false) {
   const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
   const resetStreamingState = vi.fn();
+  const bindings: (string | null)[] = [];
   const hook = renderHook(
-    ({ selectedSession }: { selectedSession: ProjectSession | null }) =>
-      useChatSessionState({
+    ({ selectedSession, trigger }: { selectedSession: ProjectSession | null; trigger: number }) => {
+      const chat = useChatSessionState({
+        newSessionTrigger: trigger,
         isActive: true,
         selectedProject: project,
         selectedSession,
@@ -59,15 +62,21 @@ async function renderWith(processingSessions: SessionActivityMap) {
         lastSeqRef: { current: new Map() },
         sessionStore: store as never,
         processingSessions,
-      }),
-    { initialProps: { selectedSession: session as ProjectSession | null } },
+      });
+      // A keystroke can reach the composer after any commit, before passive effects run.
+      useLayoutEffect(() => {
+        if (!selectedSession) bindings.push(chat.currentSessionId);
+      });
+      return chat;
+    },
+    { initialProps: { selectedSession: session as ProjectSession | null, trigger: 0 } },
   );
   assert.equal(hook.result.current.currentSessionId, 'session-a');
   resetStreamingState.mockClear();
   await act(async () => {
-    hook.rerender({ selectedSession: null });
+    hook.rerender({ selectedSession: null, trigger: openNewSession ? 1 : 0 });
   });
-  return { hook, resetStreamingState };
+  return { hook, resetStreamingState, bindings };
 }
 
 beforeEach(() => {
@@ -96,4 +105,11 @@ test('a session mid-response keeps its view while the selection catches up', asy
 
   assert.equal(hook.result.current.currentSessionId, 'session-a');
   assert.equal(resetStreamingState.mock.calls.length, 0);
+});
+
+test('New Session detaches the previous draft target on the first commit', async () => {
+  const { bindings } = await renderWith(new Map(), true);
+
+  assert.equal(bindings[0], null, 'typing immediately must not write to the previous session');
+  assert.ok(bindings.every((id) => id === null));
 });
