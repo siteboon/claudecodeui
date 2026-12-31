@@ -66,7 +66,7 @@ export type AuthenticatedWebSocketRequest = IncomingMessage & {
  * Use this as the source of truth whenever a function or payload needs to identify
  * a specific LLM integration.
  */
-export type LLMProvider = 'claude' | 'codex' | 'cursor' | 'opencode';
+export type LLMProvider = 'claude' | 'codex' | 'cursor' | 'opencode' | 'antigravity';
 
 /**
  * One selectable model row in a provider model catalog.
@@ -90,6 +90,8 @@ export type ProviderModelOption = {
     values: {
       value: string;
       description?: string;
+      /** The CLI's own model id for this level, when it lists each level as a separate model (Antigravity). */
+      modelId?: string;
     }[];
   };
 };
@@ -617,7 +619,7 @@ export type NormalizedMessage = {
    * On a finished assistant `text`: this is the whole of what the preceding
    * `stream_delta` events showed as it was written, so it takes their place
    * instead of following them. Set by a runtime that sends a message both
-   * ways (today: Claude); a provider that only streams never sets it.
+   * ways (today: Claude and Antigravity); a provider that only streams never sets it.
    */
   replacesStreamedText?: boolean;
   /**
@@ -993,6 +995,14 @@ export type ProviderRunFunction = (
  * row points at. It is how an earlier part of a conversation — one its context
  * was cleared off — is read back, and must be paired with that part's own
  * `providerSessionId`. Only readers that parse a per-session file honour it.
+ *
+ * `deferSubagentTimelines` returns each spawned agent's card without what is
+ * read from the agent's own transcript. The caller must then pass the rows it
+ * sends through the provider's `attachSubagentTimelines`. It is for a caller
+ * that keeps the whole history and sends a page of it: a long session spawns
+ * hundreds of agents, and reading all their transcripts to send twenty rows
+ * was most of the time a session took to open. A reader with no such step
+ * ignores it.
  */
 export type FetchHistoryOptions = {
   projectPath?: string;
@@ -1000,6 +1010,23 @@ export type FetchHistoryOptions = {
   offset?: number;
   providerSessionId?: string;
   transcriptPath?: string;
+  deferSubagentTimelines?: boolean;
+};
+
+/**
+ * Which transcript a page of history rows was read from, for the provider's
+ * `attachSubagentTimelines` to find the spawned agents' own transcripts
+ * beside it.
+ *
+ * `sessionId` is the app-facing id and `providerSessionId` the provider's own,
+ * as in `FetchHistoryOptions`. `transcriptPath` names the file when it is not
+ * the one the session row points at: an earlier part of a conversation whose
+ * context was cleared.
+ */
+export type SubagentTimelineSource = {
+  sessionId: string;
+  providerSessionId: string;
+  transcriptPath?: string | null;
 };
 
 /**
@@ -1971,4 +1998,60 @@ export type CliApplication = {
  */
 export type SandboxCommandService = {
   execute(argumentsList: string[]): Promise<number>;
+};
+
+// ---------------------------
+//----------------- BROWSER USE MODULE CONTRACTS ------------
+/**
+ * The two browser engines an agent's session can run on.
+ *
+ * `playwright` is a headless Chromium. `co-browse` is a browser with a visible window that a
+ * person can take over. The value is stored in the saved settings, so renaming one needs a
+ * migration.
+ */
+export type BrowserUseBackend = 'playwright' | 'co-browse';
+
+/**
+ * Browser settings as saved in the app config.
+ *
+ * Read and write them through `readSettings` and `writeSettings` of the browser-use module,
+ * which fill in defaults and repair values that are out of range.
+ */
+export type BrowserUseSettings = {
+  enabled: boolean;
+  persistSessions: boolean;
+  defaultProfileName: string;
+  browserBackend: BrowserUseBackend;
+  /** How long a session stays open without activity. */
+  keepOpenMinutes: number;
+};
+
+/**
+ * The live view of one co-browse session, from its display to the browser of the user.
+ *
+ * Created when the session starts and shared by the service, which reads the activity to
+ * decide whether the session is idle, and the viewer proxy, which updates it.
+ */
+export type BrowserUseViewer = {
+  websockifyPort: number;
+  /** The only Origin websockify accepts. Web pages cannot send it, so they cannot reach the port. */
+  websockifyOrigin: string;
+  /** Private folder of the socket between websockify and x11vnc. */
+  socketDir: string;
+  /** Live views open right now. A session does not expire while someone is looking at it. */
+  openViews: number;
+  /** When the last live view closed, which counts as activity. */
+  lastViewClosedAt: number;
+};
+
+/**
+ * What a browser session needs, besides its files, to continue where it ended.
+ *
+ * Held in memory only: a restart of CloudCLI forgets it, and the session with it.
+ */
+export type BrowserUseResumeState = {
+  tabs: string[];
+  activeTab: number;
+  /** Cookies and local storage of a Playwright session. Co-browse keeps these in its files. */
+  storageState?: { cookies: AnyRecord[]; origins: AnyRecord[] };
 };

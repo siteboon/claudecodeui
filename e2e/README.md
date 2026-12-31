@@ -3,9 +3,9 @@
 These tests open CloudCLI in a real browser and use it the way a person does:
 create an account, add a project, send a prompt, read the reply. The server and
 the client are the real ones from this checkout. Only the agents are replaced:
-Claude, Codex, Cursor and OpenCode each by a small fake. So the tests need no
-account with any of them, no API key and no network, and give the same result
-on every run.
+Claude, Codex, Cursor, OpenCode and Antigravity each by a small fake. So the
+tests need no account with any of them, no API key and no network, and give the
+same result on every run.
 
 ```bash
 npx playwright install chromium   # once
@@ -21,7 +21,7 @@ database (see [What a run starts](#what-a-run-starts)).
 | Path | What it is |
 |------|------------|
 | `journeys/` | The tests. Each one is something a user does from start to finish. |
-| `fake-agents/claude.mjs`, `codex.mjs`, `cursor-agent.mjs`, `opencode.mjs` | The fake agent CLIs the server runs instead of the real ones. |
+| `fake-agents/claude.mjs`, `codex.mjs`, `cursor-agent.mjs`, `opencode.mjs`, `agy.mjs` | The fake agent CLIs the server runs instead of the real ones. |
 | `fake-agents/conversations.mjs` | The prompts the fakes know and what each answers. |
 | `fake-agents/*.test.mjs` | Tests of each fake itself, run the way CloudCLI runs that agent. |
 | `support/start-app.ts` | Starts the copy of CloudCLI the tests run against. |
@@ -29,7 +29,7 @@ database (see [What a run starts](#what-a-run-starts)).
 | `support/*.test.ts` | Tests of those two parts. |
 | `support/environment.ts` | Its ports, folders and test account. |
 | `support/journey.ts` | The `test` and `expect` every journey imports. |
-| `support/app.ts` | Steps several journeys share: create a project folder, add it as a project, choose the agent, send a prompt, switch between Chat, Shell, Files and Source Control. |
+| `support/app.ts` | Steps several journeys share: create a project folder, add it as a project, choose the agent and how its actions are approved, send a prompt, switch between Chat, Shell, Files and Source Control. |
 | `.run/` | Everything a run writes. Ignored by git. |
 
 ## What a run starts
@@ -39,10 +39,11 @@ parts, then lets Playwright start `support/start-app.ts`, which:
 
 1. empties `e2e/.run/app` and creates a home directory in which every agent is
    signed in, and a small git repository, `demo-project`, to add as a project;
-2. puts the commands `claude`, `codex`, `cursor-agent` and `opencode` in
+2. puts the commands `claude`, `codex`, `cursor-agent`, `opencode` and `agy` in
    `e2e/.run/app/bin`, each of which starts the fake of that name. CloudCLI
-   finds Codex, Cursor and OpenCode by name on the `PATH`, and so does the Shell
-   tab for Claude. An agent CLI installed on your machine is never run;
+   finds Codex, Cursor, OpenCode and Antigravity by name on the `PATH`, and so
+   does the Shell tab for Claude. An agent CLI installed on your machine is
+   never run;
 3. starts the server from source on port 38411 with that home directory, its
    own database, that folder first on its `PATH`, and `CLAUDE_CLI_PATH`
    pointing at the fake Claude for the chat;
@@ -77,8 +78,9 @@ from, and can be stopped mid-reply. Each one is checked by its own tests in
 `fake-agents/`, which run it the way CloudCLI's provider for that agent does.
 When a journey fails and those tests pass, the problem is in the app.
 
-The fakes of Codex, Cursor and OpenCode sign their replies ("written by the
-fake Codex"), so a journey can tell that its prompt reached the agent it chose.
+The fakes of Codex, Cursor, OpenCode and Antigravity sign their replies
+("written by the fake Codex"), so a journey can tell that its prompt reached
+the agent it chose.
 
 **Claude** (`claude.mjs`). CloudCLI hands the Claude Agent SDK the program named
 by `CLAUDE_CLI_PATH`, and the SDK exchanges JSON lines with it. The fake answers
@@ -105,6 +107,16 @@ every turn and talks to it over HTTP through `@opencode-ai/sdk`. The fake is
 that server, lists a model (`opencode models`) and keeps the database under
 `~/.local/share/opencode`.
 
+**Antigravity** (`agy.mjs`). CloudCLI has two ways of running a turn. A chat
+starts `agy acp` and exchanges JSON-RPC lines with it (the Agent Client
+Protocol): the session, its model and mode, the prompt, and the reply word by
+word. A run that cannot ask for an approval, which is the Bypass mode and the
+Agent API, starts `agy --output-format stream-json` and gets JSON lines back.
+The fake answers both, lists two models (`agy models`, which is also how
+CloudCLI knows that an account is signed in) and keeps the transcript under
+`~/.gemini/antigravity-cli`. The journeys take the first way, except for the
+one with Bypass Permissions, which takes the second.
+
 Codex, Cursor and OpenCode send a reply to CloudCLI in whole messages, not word
 by word, so their slow reply arrives sentence by sentence.
 
@@ -130,7 +142,8 @@ the fake, together with a test in its `*.test.mjs`.
 5. Check what the user would check, in the page and on disk: the reply after a
    reload, the file's content, `git log`. Where the page cannot tell, ask the
    agent: `turnsStopped(agent)` counts the turns the fake was told to stop,
-   because a page that only stopped showing a reply looks the same.
+   because a page that only stopped showing a reply looks the same, and
+   `agentLaunches(agent)` lists what its CLI was started with.
 6. See the journey fail once. Break the thing it checks, in the app or in the
    fake, and run it. A journey that still passes is not testing that thing.
 
@@ -150,8 +163,8 @@ screenshot and a step-by-step trace of the failure. On a pull request the same
 report is attached to the failed check as the `e2e-failure` artifact.
 
 The logs sit next to it in `e2e/.run/app/`: `server.log` is the server's
-output, and `fake-claude.log`, `fake-codex.log`, `fake-cursor.log` and
-`fake-opencode.log` list every time the server started that fake, what it sent
-to it and when it stopped it.
+output, and `fake-claude.log`, `fake-codex.log`, `fake-cursor.log`,
+`fake-opencode.log` and `fake-antigravity.log` list every time the server
+started that fake, what it sent to it and when it stopped it.
 
 The tests are run on Linux. macOS and Windows have not been tried.

@@ -27,6 +27,24 @@ export function cn(...inputs: ClassValue[]) {
 
 // ---------------------------
 
+//----------------- DURATIONS ------------
+
+/**
+ * Writes a number of minutes in the given language, in whole hours when it divides into them:
+ * "30 minutes", "2 hours". The words come from the browser, so they need no translation.
+ */
+export function formatMinutes(minutes: number, language: string): string {
+  const isWholeHours = minutes >= 60 && minutes % 60 === 0;
+  return new Intl.NumberFormat(language, {
+    style: 'unit',
+    unit: isWholeHours ? 'hour' : 'minute',
+    unitDisplay: 'long',
+    maximumFractionDigits: 0,
+  }).format(isWholeHours ? minutes / 60 : minutes);
+}
+
+// ---------------------------
+
 //----------------- CLIPBOARD ------------
 
 /**

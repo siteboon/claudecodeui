@@ -66,6 +66,7 @@ function conversationsOf(agent) {
 export const codexConversations = conversationsOf('Codex');
 export const cursorConversations = conversationsOf('Cursor');
 export const openCodeConversations = conversationsOf('OpenCode');
+export const antigravityConversations = conversationsOf('Antigravity');
 
 /** The reply for a prompt nobody scripted, so a fake is also usable by hand. */
 export function unscriptedReply(prompt, agent = 'Claude') {

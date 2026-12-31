@@ -637,6 +637,27 @@ test('the settings file path is quoted for bash and for PowerShell', (t) => {
   }, "it's a \u2019quoted\u2019 home");
 });
 
+test('antigravity launches the configured CLI by path, quoted for bash and for PowerShell', (t) => {
+  const previousCliPath = process.env.AGY_CLI_PATH;
+  const { calls, dependencies } = spawnRecorder('agy-conversation-1');
+  try {
+    process.env.AGY_CLI_PATH = `"/opt/it's agy"`;
+    t.mock.method(os, 'platform', () => 'linux');
+    launch(dependencies, { provider: 'antigravity' });
+    launch(dependencies, { provider: 'antigravity', hasSession: true });
+    t.mock.method(os, 'platform', () => 'win32');
+    launch(dependencies, { provider: 'antigravity', hasSession: true });
+  } finally {
+    if (previousCliPath === undefined) delete process.env.AGY_CLI_PATH;
+    else process.env.AGY_CLI_PATH = previousCliPath;
+  }
+  assert.deepEqual(calls.map((call) => call.command), [
+    `'/opt/it'\\''s agy'`,
+    `'/opt/it'\\''s agy' --conversation "agy-conversation-1"`,
+    `& '/opt/it''s agy' --conversation "agy-conversation-1"`,
+  ]);
+});
+
 // The Shell starts the Codex install that chats run, by path: under `npm run`
 // a bare `codex` would find the bundled CLI in CloudCLI's node_modules/.bin
 // first, even when the user's own Codex is newer.

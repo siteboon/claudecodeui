@@ -100,7 +100,9 @@ export class ViewHost {
     };
 
     webContents.setWindowOpenHandler(({ url }) => {
-      if (!isServerTab || isHttpUrl(url)) {
+      // about:blank is a tab the page opens before it has the link. There is nothing to
+      // show yet; the page asks again with the link when this one is refused.
+      if (url !== 'about:blank' && (!isServerTab || isHttpUrl(url))) {
         openExternal(url);
       }
       return { action: 'deny' };

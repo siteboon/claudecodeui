@@ -27,8 +27,8 @@ import type { FetchHistoryResult } from '@/shared/types.js';
  *
  * Only history readers that read `jsonl_path` itself may use this cache —
  * callers pass `transcriptPath: null` for providers whose messages live
- * elsewhere (Cursor's store.db, OpenCode's shared SQLite), which bypasses
- * caching entirely.
+ * elsewhere (Cursor's store.db, OpenCode's shared SQLite, a failed Antigravity
+ * turn's conversation database), which bypasses caching entirely.
  */
 
 type CacheEntry = {
@@ -77,6 +77,36 @@ export function createSessionHistoryCache(
     }
   }
 
+  /**
+   * The session's cached history if its file is still as it was when the
+   * history was read, marking it as most recently used. Otherwise the entry is
+   * dropped: the history of the file as it was is of no use any more.
+   *
+   * This is a function of its own so that `getFullHistory` has no variable
+   * holding the entry. A variable of an async function lives until the
+   * function returns, so one there would keep an outdated history in memory
+   * for the whole time its replacement is being read.
+   */
+  function takeCurrentHistory(
+    sessionId: string,
+    transcriptPath: string,
+    stat: { mtimeMs: number; size: number },
+  ): FetchHistoryResult | null {
+    const cached = entries.get(sessionId);
+    entries.delete(sessionId);
+    if (
+      !cached
+      || cached.transcriptPath !== transcriptPath
+      || cached.mtimeMs !== stat.mtimeMs
+      || cached.size !== stat.size
+    ) {
+      return null;
+    }
+
+    entries.set(sessionId, cached);
+    return cached.full;
+  }
+
   return {
     /**
      * Returns the session's full transcript through the cache, or null when
@@ -100,17 +130,11 @@ export function createSessionHistoryCache(
         return null;
       }
 
-      const cached = entries.get(sessionId);
-      if (
-        cached
-        && cached.transcriptPath === transcriptPath
-        && cached.mtimeMs === stat.mtimeMs
-        && cached.size === stat.size
-      ) {
-        // Re-insert to mark as most recently used.
-        entries.delete(sessionId);
-        entries.set(sessionId, cached);
-        return cached.full;
+      // An outdated history is let go here, before the new one is read, so
+      // the two are never held at once.
+      const current = takeCurrentHistory(sessionId, transcriptPath, stat);
+      if (current) {
+        return current;
       }
 
       // Concurrent requests for the same session share one parse. The file may
