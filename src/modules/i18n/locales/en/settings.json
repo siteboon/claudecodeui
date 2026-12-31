@@ -63,7 +63,7 @@
     "ttsModel": "Text-to-speech model",
     "voice": "Voice",
     "format": "Audio format",
-    "note": "A custom base URL is called directly by your browser and must allow browser CORS requests. Leave it blank to use the server-configured backend."
+    "note": "A custom base URL is called directly by your browser and must allow browser CORS requests. Leave it blank to use the server-configured backend. Set the model fields to ids your backend serves: OpenAI retires whisper-1 on February 26, 2027 and tts-1 on January 6, 2027."
   },
   "quickSettings": {
     "title": "Quick Settings",
