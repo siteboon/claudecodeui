@@ -180,8 +180,11 @@ async function findCodexHistorySource(filePath: string, threadId: string): Promi
   const indexed = sessionsDb.getSessionByProviderSessionId(threadId);
   if (indexed?.provider === PROVIDER && indexed.jsonl_path) {
     try {
-      if ((await fsp.stat(indexed.jsonl_path)).isFile()) {
-        return indexed.jsonl_path;
+      // A continuation can reuse its source's thread ID. If the index
+      // points back to this rollout, look for the original file below.
+      const indexedPath = await fsp.realpath(indexed.jsonl_path);
+      if (indexedPath !== filePath && (await fsp.stat(indexedPath)).isFile()) {
+        return indexedPath;
       }
     } catch {
       // The native CLI can archive a rollout without updating the app row.

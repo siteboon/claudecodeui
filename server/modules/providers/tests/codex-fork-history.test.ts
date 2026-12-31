@@ -139,3 +139,18 @@ test('missing and invalid inherited history fail visibly instead of returning an
     await assert.rejects(provider.fetchHistory('cycle'), { code: 'CODEX_HISTORY_SOURCE_INVALID' });
   });
 });
+
+test('a continuation can inherit from an older rollout with the same thread id', async () => {
+  await withRollouts(async (root) => {
+    const source = await rollout(root, 'shared', turn('a', 'original'), {}, false);
+    const { history_base } = await reference('shared', source);
+    const current = await rollout(root, 'shared_segment', turn('b', 'continued'), {
+      id: 'shared', history_mode: 'paginated', history_base,
+    }, false);
+    sessionsDb.createSession('shared', 'codex', root, 'shared', undefined, undefined, current);
+    const history = await new CodexSessionsProvider().fetchHistory('shared');
+    assert.deepEqual(history.messages.map((message) => message.content), [
+      'original', 'answer: original', 'continued', 'answer: continued',
+    ]);
+  });
+});
