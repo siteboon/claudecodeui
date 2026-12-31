@@ -5,7 +5,7 @@ import express from 'express';
 
 import type { ProviderRunFunction } from '@/shared/types.js';
 
-import { normalizeProjectPath } from '../../shared/utils.js';
+import { getEnglishGitEnv, normalizeProjectPath } from '../../shared/utils.js';
 
 /** The providers an Agent API run can start: the ones with a runtime and a model catalog. */
 const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode', 'antigravity'];
@@ -1250,6 +1250,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
             console.log('🔄 Creating local branch...');
             const checkoutProcess = spawn('git', ['checkout', '-b', finalBranchName], {
               cwd: finalProjectPath,
+              env: getEnglishGitEnv(),
               stdio: 'pipe'
             });
 
@@ -1287,6 +1288,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
             console.log('🔄 Pushing branch to remote...');
             const pushProcess = spawn('git', ['push', '-u', 'origin', finalBranchName], {
               cwd: finalProjectPath,
+              env: getEnglishGitEnv(),
               stdio: 'pipe'
             });
 
