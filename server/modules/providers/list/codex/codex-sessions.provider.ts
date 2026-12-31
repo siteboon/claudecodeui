@@ -878,6 +878,18 @@ export function parseCodexPatch(patch: string): CodexFileChange[] {
   return changes;
 }
 
+/**
+ * Both sides of one file in Codex's change map: an update carries a unified
+ * diff, a new or deleted file its whole text as `content`.
+ */
+function readChangeTexts(change: AnyRecord | null): { oldText: string; newText: string } {
+  if (typeof change?.unified_diff === 'string') {
+    return unifiedDiffToTexts(change.unified_diff);
+  }
+  const content = typeof change?.content === 'string' ? change.content.replace(/\n$/, '') : '';
+  return change?.type === 'delete' ? { oldText: content, newText: '' } : { oldText: '', newText: content };
+}
+
 /** Converts a `patch_apply_end` change map into the same per-file shape. */
 function readPatchApplyChanges(changes: unknown): CodexFileChange[] {
   const record = readObjectRecord(changes);
@@ -892,9 +904,7 @@ function readPatchApplyChanges(changes: unknown): CodexFileChange[] {
       continue;
     }
     const changeType = change.type === 'add' || change.type === 'delete' ? change.type : 'update';
-    const { oldText, newText } = unifiedDiffToTexts(
-      typeof change.unified_diff === 'string' ? change.unified_diff : '',
-    );
+    const { oldText, newText } = readChangeTexts(change);
     parsed.push({
       filePath,
       changeType,
@@ -906,19 +916,33 @@ function readPatchApplyChanges(changes: unknown): CodexFileChange[] {
   return parsed;
 }
 
-/** Maps a file change onto the tool the frontend already renders diffs for. */
-function fileChangeToToolMessage(change: CodexFileChange, timestamp: string, toolCallId: string): AnyRecord {
-  const toolName = change.changeType === 'add' ? 'Write' : 'Edit';
+/**
+ * Maps a file change onto the tool the frontend already renders diffs for.
+ * Live items, reloaded rows and subagent transcripts all go through here, so
+ * one change makes the same card in each.
+ */
+function fileChangeToTool(change: CodexFileChange): { toolName: string; toolInput: AnyRecord } {
+  if (change.changeType === 'add') {
+    return { toolName: 'Write', toolInput: { file_path: change.filePath, content: change.newText, created: true } };
+  }
   return {
-    type: 'tool_use',
-    timestamp,
-    toolName,
-    toolInput: JSON.stringify({
+    toolName: 'Edit',
+    toolInput: {
       file_path: change.filePath,
       old_string: change.oldText,
       new_string: change.newText,
       ...(change.changeType === 'delete' ? { deleted: true } : {}),
-    }),
+    },
+  };
+}
+
+function fileChangeToToolMessage(change: CodexFileChange, timestamp: string, toolCallId: string): AnyRecord {
+  const { toolName, toolInput } = fileChangeToTool(change);
+  return {
+    type: 'tool_use',
+    timestamp,
+    toolName,
+    toolInput: JSON.stringify(toolInput),
     toolCallId,
   };
 }
@@ -1210,16 +1234,7 @@ function translateCodexToolCall(payload: AnyRecord, callId: string): SubagentAct
         });
       } else if (operation.kind === 'patch') {
         for (const change of parseCodexPatch(operation.patch)) {
-          rows.push({
-            kind: 'tool',
-            toolId: callId,
-            toolName: change.changeType === 'add' ? 'Write' : 'Edit',
-            toolInput: {
-              file_path: change.filePath,
-              old_string: change.oldText,
-              new_string: change.newText,
-            },
-          });
+          rows.push({ kind: 'tool', toolId: callId, ...fileChangeToTool(change) });
         }
       } else if (operation.kind === 'search') {
         rows.push({
@@ -1250,12 +1265,7 @@ function translateCodexToolCall(payload: AnyRecord, callId: string): SubagentAct
     return parseCodexPatch(String(rawInput ?? '')).map((change) => ({
       kind: 'tool' as const,
       toolId: callId,
-      toolName: change.changeType === 'add' ? 'Write' : 'Edit',
-      toolInput: {
-        file_path: change.filePath,
-        old_string: change.oldText,
-        new_string: change.newText,
-      },
+      ...fileChangeToTool(change),
     }));
   }
 
@@ -2303,17 +2313,27 @@ export class CodexSessionsProvider implements IProviderSessions {
         case 'file_change': {
           // One row per file so each change gets the same diff view as an Edit.
           const changes = Array.isArray(raw.changes) ? raw.changes : [];
-          return changes.map((change: AnyRecord, index: number) => createNormalizedMessage({
-            id: `${itemId}_${index}`,
-            sessionId,
-            timestamp: ts,
-            provider: PROVIDER,
-            kind: 'tool_use',
-            toolName: change?.kind === 'add' ? 'Write' : 'Edit',
-            toolInput: { file_path: change?.path, old_string: '', new_string: '' },
-            toolId: `${itemId}_${index}`,
-            status: raw.status,
-          }));
+          const diffs = readObjectRecord(raw.diffs);
+          return changes.map((change: AnyRecord, index: number) => {
+            // The runtime attaches the rollout's unified diff when it has it.
+            const { oldText, newText } = readChangeTexts(readObjectRecord(diffs?.[String(change?.path ?? '')]));
+            const changeType = change?.kind === 'add' || change?.kind === 'delete' ? change.kind : 'update';
+            return createNormalizedMessage({
+              id: `${itemId}_${index}`,
+              sessionId,
+              timestamp: ts,
+              provider: PROVIDER,
+              kind: 'tool_use',
+              ...fileChangeToTool({
+                filePath: change?.path,
+                changeType,
+                oldText,
+                newText: changeType === 'delete' ? '' : newText,
+              }),
+              toolId: `${itemId}_${index}`,
+              status: raw.status,
+            });
+          });
         }
         case 'mcp_tool_call': {
           const toolName = raw.server ? `mcp__${String(raw.server)}__${String(raw.tool ?? 'tool')}` : String(raw.tool || 'MCP');

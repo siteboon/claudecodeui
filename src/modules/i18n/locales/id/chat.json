@@ -55,6 +55,7 @@
   },
   "bashEditDiff": {
     "created": "Dibuat",
+    "written": "Ditulis",
     "updated": "Diperbarui",
     "deleted": "Dihapus",
     "emptyFile": "File kosong",

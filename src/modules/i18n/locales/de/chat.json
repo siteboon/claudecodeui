@@ -54,6 +54,7 @@
   },
   "bashEditDiff": {
     "created": "Erstellt",
+    "written": "Geschrieben",
     "updated": "Aktualisiert",
     "deleted": "Gelöscht",
     "emptyFile": "Leere Datei",

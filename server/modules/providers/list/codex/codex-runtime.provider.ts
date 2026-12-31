@@ -28,6 +28,7 @@ import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from '@
 import type { SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 
 import { codexAppServer } from './codex-app-server.client.js';
+import { createCodexFileChangeDiffReader } from '@/modules/providers/list/codex/codex-rollout-diffs.js';
 import { createCodexProcessEnv, resolveCodexCli } from './codex-cli.js';
 
 type ActiveCodexSession = {
@@ -323,6 +324,12 @@ async function queryCodex(
   // Session-map key: the app session id when the caller supplied one, else
   // the provider-native thread id once captured (legacy/direct API callers).
   const sessionKey = () => sessionId || capturedSessionId || null;
+  // This run's own entry in that map. A stopped run can still be winding down
+  // when the next one has taken the key, and must not touch its entry.
+  const ownSession = () => {
+    const session = activeCodexSessions.get(sessionKey() || '');
+    return session?.abortController === abortController ? session : undefined;
+  };
 
   try {
     // The SDK finds the bundled CLI by itself; the user's own Codex is handed
@@ -374,6 +381,7 @@ async function queryCodex(
     const turnInput = normalizedImages.length > 0
       ? buildCodexInputItems(promptWithImageFallback, normalizedImages, workingDirectory)
       : promptWithFiles;
+    const readFileChangeDiffs = await createCodexFileChangeDiffReader({ threadId: providerSessionId ?? null });
     const streamedTurn = await thread.runStreamed(turnInput, {
       signal: abortController.signal
     });
@@ -402,8 +410,7 @@ async function queryCodex(
         break;
       }
       if (sessionKey()) {
-        const session = activeCodexSessions.get(sessionKey() || '');
-        if (session?.status === 'aborted') {
+        if (ownSession()?.status === 'aborted') {
           break;
         }
       }
@@ -422,6 +429,20 @@ async function queryCodex(
       }
 
       const transformed = transformCodexEvent(event);
+      // The SDK names the files a patch touched but not its diff; the rollout
+      // has it, so the card shows the lines and counts as it does on reload.
+      if (transformed.itemType === 'file_change' && transformed.status === 'completed' && capturedSessionId) {
+        const paths = (Array.isArray(transformed.changes) ? transformed.changes : [])
+          .map((change: AnyRecord) => String(change?.path ?? ''))
+          .filter(Boolean);
+        const diffs = await readFileChangeDiffs(capturedSessionId, paths);
+        // The turn can be stopped during the wait; its terminal event is out
+        // by then, and nothing of it may follow.
+        if (abortController.signal.aborted) {
+          break;
+        }
+        if (diffs) transformed.diffs = diffs;
+      }
       if (transformed.type === 'error' || transformed.itemType === 'error') {
         errorSurfaced = true;
       }
@@ -456,7 +477,7 @@ async function queryCodex(
 
     // Send the terminal completion event — skipped for aborted runs, whose
     // terminal `complete` (aborted: true) was already sent by abort-session.
-    const runSession = activeCodexSessions.get(sessionKey() || '');
+    const runSession = ownSession();
     const runAborted = runSession?.status === 'aborted' || abortController.signal.aborted;
     if (!runAborted) {
       sendMessage(ws, createCompleteMessage({
@@ -479,7 +500,7 @@ async function queryCodex(
     }
 
   } catch (error) {
-    const session = activeCodexSessions.get(sessionKey() || '');
+    const session = ownSession();
     const runError = error instanceof Error ? error : new Error(String(error));
     const wasAborted =
       session?.status === 'aborted' ||
@@ -522,7 +543,7 @@ async function queryCodex(
   } finally {
     // Update session status
     if (sessionKey()) {
-      const session = activeCodexSessions.get(sessionKey() || '');
+      const session = ownSession();
       if (session) {
         session.status = session.status === 'aborted' ? 'aborted' : 'completed';
       }
