@@ -102,3 +102,34 @@ test('the cumulative reader ignores anything that is not a result', () => {
     null,
   );
 });
+
+test('a compaction boundary publishes the post-compaction count', () => {
+  // Without this the composer kept showing the pre-compaction figure until
+  // the next assistant message, which only arrives with the next turn.
+  const budget = extractTokenBudget({
+    type: 'system',
+    subtype: 'compact_boundary',
+    compact_metadata: { trigger: 'manual', pre_tokens: 135_699, post_tokens: 10_956 },
+  }, 200_000);
+
+  assert.ok(budget);
+  assert.equal(budget.used, 10_956);
+  assert.equal(budget.inputTokens, 10_956);
+  assert.equal(budget.outputTokens, 0);
+  assert.equal(budget.total, 200_000);
+});
+
+test('a compaction boundary without a post-compaction count, or from a subagent, emits no budget', () => {
+  assert.equal(extractTokenBudget({
+    type: 'system',
+    subtype: 'compact_boundary',
+    compact_metadata: { trigger: 'auto', pre_tokens: 135_699 },
+  }), null);
+
+  assert.equal(extractTokenBudget({
+    type: 'system',
+    subtype: 'compact_boundary',
+    parent_tool_use_id: 'toolu_1',
+    compact_metadata: { trigger: 'auto', pre_tokens: 90_000, post_tokens: 4_000 },
+  }), null);
+});
