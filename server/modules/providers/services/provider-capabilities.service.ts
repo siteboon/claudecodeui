@@ -67,7 +67,8 @@ type ProviderCapabilities = {
  * The capability matrix mirrors what each runtime actually implements today:
  * - permission modes match the option sets accepted by each CLI/SDK.
  * - the Claude and OpenCode SDK integrations surface interactive permission
- *   requests (and the agent's questions); Cursor and Codex run without them.
+ *   requests (and the agent's questions), and Antigravity's ACP mode surfaces
+ *   permission requests; Cursor and Codex run without them.
  * - Cursor has no token usage endpoint support (its store.db has no usage rows).
  */
 const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
@@ -119,7 +120,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsPermissionRequests: false,
     supportsTokenUsage: true,
     supportsEffort: true,
-    effortLevels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+    effortLevels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
     // Not from the Codex SDK, which only starts and resumes threads: both ride
     // the same CLI's `app-server` protocol, whose `thread/fork` copies a
     // thread up to a chosen turn. Editing is that fork plus a new prompt,
@@ -150,6 +151,25 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     effortLevels: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'thinking'],
     supportsMessageEditing: false,
     supportsSessionForking: false,
+    supportsSideQuestions: true,
+    supportsSteering: false,
+    supportsContextClearing: false,
+  },
+  antigravity: {
+    provider: 'antigravity',
+    permissionModes: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
+    defaultPermissionMode: 'default',
+    // Like Cursor's text transport, validated assets are passed as references
+    // for native file/image tools, rather than unsupported stream-json blocks.
+    supportsImages: true,
+    supportsFiles: true,
+    supportsAbort: true,
+    supportsPermissionRequests: true,
+    supportsTokenUsage: true,
+    supportsEffort: true,
+    effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+    supportsMessageEditing: true,
+    supportsSessionForking: true,
     supportsSideQuestions: true,
     supportsSteering: false,
     supportsContextClearing: false,

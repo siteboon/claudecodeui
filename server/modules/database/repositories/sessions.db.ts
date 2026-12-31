@@ -12,6 +12,8 @@ type SessionRow = {
   custom_name: string | null;
   /** 1 while `custom_name` is still the placeholder made from the first message. */
   name_is_provisional: number;
+  /** Title last set with the provider CLI's /rename: '' for none, NULL while the transcript has not been read for it. */
+  cli_title: string | null;
   /** Model this session runs with; NULL until the app records one for it. */
   model: string | null;
   /** Reasoning effort this session runs with; NULL until the app records one. */
@@ -43,7 +45,7 @@ function preservePinsOnReplacement(sourceId: string, targetId: string, replace: 
 }
 
 const SESSION_ROW_COLUMNS =
-  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, name_is_provisional, model, effort, permission_mode, forked_from_session_id, isArchived, created_at, updated_at';
+  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, name_is_provisional, cli_title, model, effort, permission_mode, forked_from_session_id, isArchived, created_at, updated_at';
 
 const SQLITE_UTC_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 
@@ -640,6 +642,34 @@ export const sessionsDb = {
     return result.changes > 0;
   },
 
+  /**
+   * Records the title a session was last given with the provider CLI's
+   * /rename ('' for none), and makes it the session's name when that still is
+   * `replacesName` (null when the title is only remembered).
+   *
+   * The session must still belong to `providerSessionId`, whose transcript
+   * the title was read from, and `cli_title` must still be what the caller
+   * read before it: two reads of one transcript can overlap, and the one that
+   * finishes last must not bring an older title back. A name typed in the
+   * sidebar while the transcript was being read is kept, and the title is
+   * remembered all the same, so its next repetition does not replace it either.
+   * Used by the Claude session synchronizer.
+   */
+  recordCliTitle(
+    sessionId: string,
+    providerSessionId: string,
+    title: string,
+    options: { previous: string | null; replacesName: string | null },
+  ): void {
+    getConnection().prepare(
+      `UPDATE sessions
+       SET cli_title = ?,
+           custom_name = CASE WHEN custom_name = ? THEN ? ELSE custom_name END,
+           name_is_provisional = CASE WHEN custom_name = ? THEN 0 ELSE name_is_provisional END
+       WHERE session_id = ? AND provider_session_id = ? AND cli_title IS ?`
+    ).run(title, options.replacesName, title, options.replacesName, sessionId, providerSessionId, options.previous);
+  },
+
   getSessionById(sessionId: string): SessionRow | null {
     const db = getConnection();
     const row = db
@@ -878,6 +908,26 @@ export const sessionsDb = {
       .get(normalizedProjectPath) as { count: number } | undefined;
 
     return Number(row?.count ?? 0);
+  },
+
+  /**
+   * Counts the conversations started in CloudCLI, forks included, optionally
+   * only those created after `since` (an ISO timestamp).
+   *
+   * A session found on disk carries the provider's id in both columns, and one
+   * that never ran has no provider id yet, so neither is counted. Used by the
+   * star prompt to tell how much this install is used.
+   */
+  countAppStartedSessions(since?: string): number {
+    const db = getConnection();
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM sessions
+         WHERE session_id <> provider_session_id
+           AND (? IS NULL OR julianday(created_at) > julianday(?))`
+      )
+      .get(since ?? null, since ?? null) as { count: number };
+    return row.count;
   },
 
   deleteSessionsByProjectPath(projectPath: string): void {

@@ -22,20 +22,26 @@ function getBootstrapApplicationRoot(importMetaUrl: string) {
 // same top-level .env file from both /server/load-env.ts and /dist-server/server/load-env.js.
 const APP_ROOT = getBootstrapApplicationRoot(import.meta.url);
 
-try {
-  const envPath = path.join(APP_ROOT, '.env');
-  const envFile = fs.readFileSync(envPath, 'utf8');
-  envFile.split('\n').forEach(line => {
-    const trimmedLine = line.trim();
-    if (trimmedLine && !trimmedLine.startsWith('#')) {
-      const [key, ...valueParts] = trimmedLine.split('=');
-      if (key && valueParts.length > 0 && !process.env[key]) {
-        process.env[key] = valueParts.join('=').trim();
+// CLOUDCLI_SKIP_ENV_FILE=1 starts the server on its process environment alone.
+// The end-to-end tests set it (e2e/support/start-app.ts): their server works in
+// throwaway folders, and a variable from a developer's .env, such as
+// CLAUDE_CONFIG_DIR or GIT_CONFIG_GLOBAL, would point it back at real files.
+if (process.env.CLOUDCLI_SKIP_ENV_FILE !== '1') {
+  try {
+    const envPath = path.join(APP_ROOT, '.env');
+    const envFile = fs.readFileSync(envPath, 'utf8');
+    envFile.split('\n').forEach(line => {
+      const trimmedLine = line.trim();
+      if (trimmedLine && !trimmedLine.startsWith('#')) {
+        const [key, ...valueParts] = trimmedLine.split('=');
+        if (key && valueParts.length > 0 && !process.env[key]) {
+          process.env[key] = valueParts.join('=').trim();
+        }
       }
-    }
-  });
-} catch (e: any) {
-  console.error('No .env file found or error reading it:', e.message);
+    });
+  } catch (e: any) {
+    console.error('No .env file found or error reading it:', e.message);
+  }
 }
 
 // Keep the default database in a stable user-level location so rebuilding dist-server

@@ -462,6 +462,9 @@
       "codex": {
         "description": "OpenAI Codex AI asistanı"
       },
+      "antigravity": {
+        "description": "Antigravity CLI asistanı"
+      },
       "opencode": {
         "description": "OpenCode komut satırı asistanı"
       }
@@ -622,6 +625,7 @@
       "claude": "Model Context Protocol sunucuları Claude'a ek araçlar ve veri kaynakları sağlar",
       "cursor": "Model Context Protocol sunucuları Cursor'a ek araçlar ve veri kaynakları sağlar",
       "codex": "Model Context Protocol sunucuları Codex'e ek araçlar ve veri kaynakları sağlar",
+      "antigravity": "Model Context Protocol sunucuları Antigravity için ek araçlar ve veri kaynakları sağlar",
       "opencode": "Model Context Protocol sunucuları OpenCode'a ek araçlar ve veri kaynakları sağlar"
     },
     "addButton": "MCP Sunucusu Ekle",
@@ -840,7 +844,6 @@
     "inputBackspace": "Backspace",
     "inputHint": "Sayfada tıklamak için ekran görüntüsüne tıklayın ya da üzerine gelip ok tuşlarını (büyük adımlar için Shift) kullanın, sonra Enter veya Boşluk'a basın.",
     "surfaceAriaLabel": "Tarayıcı ekran görüntüsü. İmleci ok tuşlarıyla taşıyın, tıklamak için Enter veya Boşluk.",
-    "requestFailed": "İstek başarısız ({{status}})",
     "never": "Hiç",
     "unknown": "Bilinmiyor",
     "justNow": "Az önce",
@@ -874,7 +877,6 @@
     "noSessions": "Ajan tarayıcı oturumu yok.",
     "selected": "Seçili",
     "statusLabel": "Durum",
-    "none": "Yok",
     "lastAction": "Son işlem",
     "profileLabel": "Profil",
     "temporaryProfile": "Geçici",
@@ -885,7 +887,28 @@
     "statusReadySession": "hazır",
     "statusStoppedSession": "durduruldu",
     "statusUnavailableSession": "kullanılamıyor",
-    "installFailed": "Tarayıcı çalışma ortamı kurulamadı"
+    "installFailed": "Tarayıcı çalışma ortamı kurulamadı",
+    "titleCoBrowse": "Co-browse",
+    "subtitleCoBrowse": "Ajanların gerçek web sitelerini test etmek için kullandığı Co-browse oturumlarını izleyin ve yönetin.",
+    "engineCoBrowse": "Co-browse",
+    "enginePlaywright": "Playwright",
+    "profileBadge": "Profil: {{name}}",
+    "takeControl": "Kontrolü devral",
+    "takeControlTitle": "Canlı tarayıcı kontrolünü yeni sekmede aç",
+    "resume": "Sürdür",
+    "resumeTitle": "Bu oturumu sekmeleri ve girişleriyle yeniden aç",
+    "resumeFailed": "Bu oturum sürdürülemedi",
+    "sessionLimitReached": "Çok fazla tarayıcı oturumu açık. Birini durdurup yeniden dene.",
+    "profileInUse": "Açık olan başka bir oturum bu profili kullanıyor. O oturumu durdurup yeniden dene.",
+    "keepOpen": "Boşta kalınca kapanma süresi",
+    "windowOnHost": "Ana makinede pencere",
+    "windowOnHostTitle": "Bu görünür oturum, CloudCLI'ın çalıştığı makinede bir tarayıcı penceresi olarak çalışır",
+    "guideLink": "Tarayıcı kılavuzunu oku",
+    "openGuide": "Tarayıcı kılavuzunu aç",
+    "loadingSessions": "Tarayıcı oturumları yükleniyor...",
+    "loadingSessionsShort": "Oturumlar yükleniyor...",
+    "refreshingSessions": "Oturumlar yenileniyor...",
+    "runtimeLoading": "Yükleniyor"
   },
   "browserUseSettings": {
     "sectionTitle": "Tarayıcı",
@@ -909,15 +932,35 @@
     "loadSettingsFailed": "Tarayıcı ayarları yüklenemedi",
     "loadStatusFailed": "Tarayıcı durumu yüklenemedi",
     "saveFailed": "Tarayıcı ayarları kaydedilemedi",
-    "installFailed": "Tarayıcı çalışma ortamı kurulamadı"
+    "installFailed": "Tarayıcı çalışma ortamı kurulamadı",
+    "unavailable": "Kullanılamıyor",
+    "guideLink": "Tarayıcı kılavuzunu oku",
+    "engineTitle": "Tarayıcı Motoru",
+    "engineDescription": "Ajanların yeni oturumlarda hangi tür tarayıcıyı kullanacağını seçin.",
+    "enginePlaywrightDescription": "Elle oturum açmanın gerekmediği hızlı kontroller, ekran görüntüleri ve otomatik sayfa etkileşimi için en iyisi.",
+    "engineCoBrowseLabel": "Co-browse",
+    "engineCoBrowseDescription": "Bir kişinin izlemesi, oturum açması ya da bir adımı onaylaması gerekebilecek canlı Co-browse oturumları için Camoucat'i kullanın.",
+    "engineCoBrowseWindowDescription": "Bir kişinin CloudCLI'ın çalıştığı makinede oturum açması ya da bir adımı onaylaması gerekebilecek Co-browse oturumları için Camoucat'i kullanın.",
+    "rememberLoginsLabel": "Tarayıcı Oturumlarını Hatırla",
+    "rememberLoginsDescription": "Çerezleri ve site depolamasını adlandırılmış bir profilde tutar; böylece ajanlar sıfırdan başlamak yerine oturum açılmış oturumları yeniden kullanır.",
+    "defaultProfileLabel": "Varsayılan Tarayıcı Profili",
+    "defaultProfileDescription": "Yeni tarayıcı oturumları varsayılan olarak bu profili kullanır; böylece kayıtlı oturum açmalar belli bir yerde toplanır.",
+    "keepOpenLabel": "Boştaki Oturumları Kapatma Süresi",
+    "keepOpenDescription": "Açık bir oturum bellek kullandığı için, bu süre boyunca kimse kullanmazsa tarayıcı oturumu kapanır. Canlı görünüm açıkken kapanmaz ve kapanan bir oturumu sürdürebilirsin.",
+    "engineChip": "Arka uç",
+    "engineChipCoBrowse": "Co-browse ({{runtime}})",
+    "camoucatWindow": "Camoucat görünür pencere",
+    "camoucatNoVnc": "Camoucat + noVNC",
+    "camoucatLabel": "Camoucat",
+    "noVncLabel": "noVNC"
   },
   "mcpServersAdd": {
     "menuLabel": "MCP Sunucusu Ekle",
     "globalButtonLabel": "Genel MCP Sunucusu Ekle",
     "providerButtonLabel": "{{provider}} MCP Sunucusu Ekle",
-    "globalAddDescription": "Genel MCP Sunucusu Ekle; Claude, Cursor, Codex ve OpenCode'a ortak bir stdio veya HTTP sunucusu yazar.",
+    "globalAddDescription": "Genel MCP Sunucusu Ekle; Claude, Cursor, Codex, OpenCode ve Antigravity'ye ortak bir stdio veya HTTP sunucusu yazar.",
     "providerAddDescription": "{{button}} yalnızca {{provider}} ayarını değiştirir.",
-    "globalModalDescription": "Bu MCP sunucusunu tüm sağlayıcılara ekler: Claude, Cursor, Codex ve OpenCode. Aynı ayarın tüm sağlayıcılarda çalışması gerektiğinden yalnızca stdio ve HTTP desteklenir.",
+    "globalModalDescription": "Bu MCP sunucusunu tüm sağlayıcılara ekler: Claude, Cursor, Codex, OpenCode ve Antigravity. Aynı ayarın tüm sağlayıcılarda çalışması gerektiğinden yalnızca stdio ve HTTP desteklenir.",
     "refreshingScopes": "Proje kapsamları yenileniyor...",
     "loadingServers": "MCP sunucuları yükleniyor...",
     "configCwd": "Çalışma dizini",

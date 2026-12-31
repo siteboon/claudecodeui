@@ -11,6 +11,7 @@ import type {
   NormalizedMessage,
   SubagentActivity,
   SubagentInfo,
+  SubagentTimelineSource,
   TaskUsage,
   WorkflowAgentActivity,
   WorkflowAgentInfo,
@@ -32,6 +33,7 @@ import {
 } from '@/shared/utils.js';
 import { sessionsDb } from '@/modules/database/index.js';
 import { getClaudeSDKSessionStartTime } from '@/modules/providers/list/claude/claude-runtime.provider.js';
+import { readClaudeTranscriptRows } from '@/modules/providers/list/claude/claude-transcript-rows.js';
 import {
   getReportedClaudeContextWindow,
   summarizeClaudeTokenUsage,
@@ -66,35 +68,18 @@ const MAX_TRANSMITTED_SUBAGENT_ACTIVITIES = 200;
 type ClaudeToolResult = {
   content: unknown;
   isError: boolean;
-  subagentTools?: SubagentActivity[];
   subagent?: SubagentInfo;
   workflow?: WorkflowInfo;
   toolUseResult?: unknown;
 };
-
-type ClaudeHistoryResult =
-  | AnyRecord[]
-  | {
-    messages?: AnyRecord[];
-    total?: number;
-    hasMore?: boolean;
-  };
-
-type ClaudeHistoryMessagesResult =
-  | AnyRecord[]
-  | {
-    messages: AnyRecord[];
-    total: number;
-    hasMore: boolean;
-    offset?: number;
-    limit?: number | null;
-  };
 
 type ClaudeSubagentTranscript = {
   activity: SubagentActivity[];
   model?: string;
   /** When the agent's first row was written: the moment it was spawned. */
   startedAt?: string;
+  /** False when the file could not be read to its end: the steps are then only some of them. */
+  readToEnd: boolean;
 };
 
 /**
@@ -106,7 +91,7 @@ type ClaudeSubagentTranscript = {
  */
 async function readClaudeSubagentTranscript(filePath: string): Promise<ClaudeSubagentTranscript> {
   const activity: SubagentActivity[] = [];
-  const transcript: ClaudeSubagentTranscript = { activity };
+  const transcript: ClaudeSubagentTranscript = { activity, readToEnd: false };
   const toolsById = new Map<string, SubagentActivity>();
 
   try {
@@ -182,6 +167,7 @@ async function readClaudeSubagentTranscript(filePath: string): Promise<ClaudeSub
         // Skip malformed lines that can happen during concurrent writes.
       }
     }
+    transcript.readToEnd = true;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.warn(`Error parsing agent file ${filePath}:`, message);
@@ -237,6 +223,87 @@ async function findClaudeSubagentTranscript(
   }
 
   return null;
+}
+
+/** What a subagent's transcript adds to the card of the call that spawned it. */
+type ClaudeSubagentTimeline = {
+  /** The newest steps, each cut down to what its preview shows. */
+  activity: SubagentActivity[];
+  /** How many steps the agent recorded, including those not in `activity`. */
+  activityCount: number;
+  model?: string;
+};
+
+/**
+ * How many agents' timelines are kept. A timeline is at most
+ * `MAX_TRANSMITTED_SUBAGENT_ACTIVITIES` previews, a hundred kilobytes for a
+ * typical agent, while the transcript it is read from runs to tens of
+ * megabytes.
+ */
+const MAX_KEPT_SUBAGENT_TIMELINES = 128;
+
+const keptSubagentTimelines = new Map<string, {
+  mtimeMs: number;
+  size: number;
+  timeline: ClaudeSubagentTimeline;
+}>();
+const subagentTimelineReads = new Map<string, Promise<ClaudeSubagentTimeline>>();
+
+/**
+ * Reads one subagent transcript down to the timeline its card shows.
+ *
+ * The same few cards are asked for again on every refresh of a page, and a
+ * finished agent's transcript never changes, so a timeline is kept for as
+ * long as its file has the size and modification time it was read at. One
+ * that is still running is read again when it has moved on.
+ */
+async function readClaudeSubagentTimeline(transcriptPath: string): Promise<ClaudeSubagentTimeline> {
+  const stat = await fsp.stat(transcriptPath).catch(() => null);
+  const kept = keptSubagentTimelines.get(transcriptPath);
+  if (stat && kept && kept.mtimeMs === stat.mtimeMs && kept.size === stat.size) {
+    // Last in the map is the most recently used.
+    keptSubagentTimelines.delete(transcriptPath);
+    keptSubagentTimelines.set(transcriptPath, kept);
+    return kept.timeline;
+  }
+
+  // Requests that ask for the same agent at once share one read of its file.
+  let read = subagentTimelineReads.get(transcriptPath);
+  if (!read) {
+    read = readClaudeSubagentTranscript(transcriptPath)
+      .then((transcript) => {
+        const timeline: ClaudeSubagentTimeline = {
+          activity: transcript.activity
+            .slice(-MAX_TRANSMITTED_SUBAGENT_ACTIVITIES)
+            .map(truncateSubagentActivity),
+          activityCount: transcript.activity.length,
+          model: transcript.model,
+        };
+
+        // A read that failed part-way gives the steps it got to, or none.
+        // Kept, they would be shown for as long as the file stays as it is,
+        // which for a finished agent is for good.
+        if (stat && transcript.readToEnd) {
+          // Under the size and time from before the read: steps written while
+          // it ran change them, and the next request reads the file again.
+          keptSubagentTimelines.delete(transcriptPath);
+          keptSubagentTimelines.set(transcriptPath, { mtimeMs: stat.mtimeMs, size: stat.size, timeline });
+          for (const oldestPath of keptSubagentTimelines.keys()) {
+            if (keptSubagentTimelines.size <= MAX_KEPT_SUBAGENT_TIMELINES) {
+              break;
+            }
+            keptSubagentTimelines.delete(oldestPath);
+          }
+        }
+        return timeline;
+      })
+      .finally(() => {
+        subagentTimelineReads.delete(transcriptPath);
+      });
+    subagentTimelineReads.set(transcriptPath, read);
+  }
+
+  return read;
 }
 
 /**
@@ -461,44 +528,26 @@ function readLaunchToolUseId(message: AnyRecord): string | null {
   return null;
 }
 
-/** Swaps a launch acknowledgement for the work's actual answer. */
-function replaceLaunchToolResultContent(message: AnyRecord, replacement: string): void {
-  const content = message.message?.content;
-  if (!Array.isArray(content)) {
-    return;
-  }
-
-  for (const part of content) {
-    if (part?.type === 'tool_result') {
-      part.content = replacement;
-    }
-  }
-}
-
 /**
- * Reads a Claude transcript's rows as a graph keyed by `uuid`.
- *
- * The file is append-only and every row names its predecessor in `parentUuid`,
- * so a conversation is a path through it rather than the whole file. Editing a
- * sent message makes a second path appear alongside the first.
+ * Returns a launch row with its acknowledgement swapped for the work's actual
+ * answer. The row it is given is left as it was read: transcript rows are
+ * kept between reads, and the answer is not known until a later one.
  */
-async function readTranscriptRows(jsonlPath: string, providerSessionId: string): Promise<AnyRecord[]> {
-  const rows: AnyRecord[] = [];
-  for await (const line of readNewlineDelimitedLines(fs.createReadStream(jsonlPath))) {
-    if (!line.trim()) {
-      continue;
-    }
-    try {
-      const entry = JSON.parse(line) as AnyRecord;
-      if (entry.sessionId === providerSessionId && !isClaudeNonTurnMessageRow(entry)) {
-        rows.push(entry);
-      }
-    } catch {
-      // A row can be half-written while the CLI is streaming into the file.
-    }
+function withLaunchToolResultContent(row: AnyRecord, replacement: string): AnyRecord {
+  const content = row.message?.content;
+  if (!Array.isArray(content)) {
+    return row;
   }
 
-  return rows;
+  return {
+    ...row,
+    message: {
+      ...row.message,
+      content: content.map((part: AnyRecord) => (
+        part?.type === 'tool_result' ? { ...part, content: replacement } : part
+      )),
+    },
+  };
 }
 
 /** True for a row the user typed, as opposed to a tool result or an injected note. */
@@ -698,14 +747,26 @@ function dropSupersededPromptBranches(rows: AnyRecord[]): AnyRecord[] {
 /** When the CLI run behind a session started (epoch ms), or null when none is up. */
 type LiveRunStartTimeProbe = (sessionId: string) => number | null;
 
-async function getSessionMessages(
+/**
+ * Reads the rows of a session's transcript as the history shows them: the
+ * branch the conversation is on, in time order, with each launch of background
+ * work carrying its outcome.
+ *
+ * A spawned agent's own transcript is not read here. A long session spawns
+ * hundreds of agents, whose transcripts together are several times the size
+ * of the session's own, and a page of history shows a handful of them. The
+ * launch row says which agent it is and whether it finished;
+ * `attachSubagentTimelines` reads the rest for the rows that are sent.
+ *
+ * The rows read from the transcript are kept between reads and never changed
+ * here: a row that gains something is replaced by a copy.
+ */
+async function readHistoryRows(
   sessionId: string,
   providerSessionId: string,
-  limit: number | null,
-  offset: number,
   getLiveRunStartTime: LiveRunStartTimeProbe,
   transcriptPath?: string,
-): Promise<ClaudeHistoryMessagesResult> {
+): Promise<AnyRecord[]> {
   try {
     // The DB row is keyed by the app-facing session id, while the JSONL rows
     // on disk carry the provider-native id — both ids are needed here. An
@@ -714,55 +775,12 @@ async function getSessionMessages(
     const jsonLPath = transcriptPath ?? sessionsDb.getSessionById(sessionId)?.jsonl_path;
 
     if (!jsonLPath) {
-      return { messages: [], total: 0, hasMore: false };
+      return [];
     }
-
-    const projectDir = path.dirname(jsonLPath);
 
     const messages = dropSupersededPromptBranches(
-      await readTranscriptRows(jsonLPath, providerSessionId),
+      await readClaudeTranscriptRows(jsonLPath, providerSessionId),
     );
-
-    const agentIds = new Set<string>();
-    for (const message of messages) {
-      const agentId = message.toolUseResult?.agentId;
-      if (agentId) {
-        agentIds.add(String(agentId));
-      }
-    }
-
-    // Read each spawned agent's own transcript once, then hang it off every
-    // row that references it. Status is not part of this: the transcript
-    // cannot say whether the agent finished (see the loop below).
-    const subagentsById = new Map<string, {
-      activity: SubagentActivity[];
-      info: Omit<SubagentInfo, 'status'>;
-    }>();
-    for (const agentId of agentIds) {
-      const located = await findClaudeSubagentTranscript(projectDir, providerSessionId, agentId);
-      if (!located) {
-        continue;
-      }
-
-      const [transcript, meta] = await Promise.all([
-        readClaudeSubagentTranscript(located.transcriptPath),
-        readClaudeSubagentMeta(located.metaPath),
-      ]);
-
-      subagentsById.set(agentId, {
-        activity: transcript.activity
-          .slice(-MAX_TRANSMITTED_SUBAGENT_ACTIVITIES)
-          .map(truncateSubagentActivity),
-        info: {
-          id: agentId,
-          name: meta.agentType,
-          type: meta.agentType,
-          description: meta.description,
-          model: transcript.model,
-          activityCount: transcript.activity.length,
-        },
-      });
-    }
 
     // Read each workflow run's journal once, keyed by the directory the launch
     // row names. The journal is the only thing that says which of a run's
@@ -803,12 +821,15 @@ async function getSessionMessages(
     const launchedByLiveRun = (message: AnyRecord): boolean =>
       liveRunStartedAt !== null && Date.parse(String(message.timestamp ?? '')) >= liveRunStartedAt;
 
-    for (const message of messages) {
+    for (let index = 0; index < messages.length; index += 1) {
+      const message = messages[index];
       const launch = readBackgroundLaunch(message.toolUseResult);
       if (!launch) {
         continue;
       }
 
+      // What the launch row is shown as. The row itself stays as it was read.
+      let shown: AnyRecord = { ...message };
       const toolUseId = readLaunchToolUseId(message);
       const notification = toolUseId ? notificationsByToolUseId.get(toolUseId) : undefined;
       // A workflow and a backgrounded shell command have no foreground form;
@@ -842,28 +863,21 @@ async function getSessionMessages(
         : 'completed';
 
       if (launch === 'agent') {
-        const agentId = String(message.toolUseResult.agentId);
-        const subagent = subagentsById.get(agentId);
         const status: SubagentInfo['status'] = notification
           ? notification.status === 'completed' ? 'completed' : 'failed'
           : unreportedStatus;
 
-        if (subagent && subagent.activity.length > 0) {
-          message.subagentTools = subagent.activity;
-        }
         // The agent's own transcript names its type, model and timeline, but
         // it is not what says whether the agent finished, and it can be
         // missing — a fork copies only the parent's `.jsonl`. The card reads
         // its status off `subagent`, so the launch row publishes one with or
         // without it; otherwise a notification saying "completed" left the
-        // card `running`.
-        message.subagent = {
-          id: agentId,
-          ...subagent?.info,
-          description: subagent?.info.description
-            ?? (typeof message.toolUseResult?.description === 'string' ? message.toolUseResult.description : undefined),
-          model: subagent?.info.model
-            ?? (typeof message.toolUseResult?.resolvedModel === 'string' ? message.toolUseResult.resolvedModel : undefined),
+        // card `running`. What the transcript adds is read for the rows that
+        // are sent, by `attachSubagentTimelines`.
+        shown.subagent = {
+          id: String(message.toolUseResult.agentId),
+          description: typeof message.toolUseResult?.description === 'string' ? message.toolUseResult.description : undefined,
+          model: typeof message.toolUseResult?.resolvedModel === 'string' ? message.toolUseResult.resolvedModel : undefined,
           status,
         };
       } else if (launch === 'workflow') {
@@ -882,7 +896,7 @@ async function getSessionMessages(
         const countWith = (agentStatus: WorkflowAgentInfo['status']) =>
           agents.filter((agent) => agent.status === agentStatus).length;
 
-        message.workflow = {
+        shown.workflow = {
           runId: String(message.toolUseResult.runId ?? ''),
           name: String(message.toolUseResult.workflowName ?? ''),
           description: typeof message.toolUseResult.summary === 'string' ? message.toolUseResult.summary : undefined,
@@ -900,7 +914,7 @@ async function getSessionMessages(
       }
 
       if (notification) {
-        replaceLaunchToolResultContent(message, notification.result || notification.summary);
+        shown = withLaunchToolResultContent(shown, notification.result || notification.summary);
         for (const sourceUuid of notification.sourceUuids) {
           foldedNotificationUuids.add(sourceUuid);
         }
@@ -910,36 +924,20 @@ async function getSessionMessages(
         // user must never read. A backgrounded command's acknowledgement is
         // different: it names the output file, which is the only handle on
         // the command's output until it reports, so it stays.
-        replaceLaunchToolResultContent(message, '');
+        shown = withLaunchToolResultContent(shown, '');
       }
+
+      messages[index] = shown;
     }
 
-    const sortedMessages = messages
+    return messages
       .filter((message) => !foldedNotificationUuids.has(String(message.uuid ?? '')))
       .sort(
       (a, b) => new Date(a.timestamp || 0).getTime() - new Date(b.timestamp || 0).getTime(),
     );
-    const total = sortedMessages.length;
-
-    if (limit === null) {
-      return sortedMessages;
-    }
-
-    const startIndex = Math.max(0, total - offset - limit);
-    const endIndex = total - offset;
-    const paginatedMessages = sortedMessages.slice(startIndex, endIndex);
-    const hasMore = startIndex > 0;
-
-    return {
-      messages: paginatedMessages,
-      total,
-      hasMore,
-      offset,
-      limit,
-    };
   } catch (error) {
     console.error(`Error reading messages for session ${sessionId}:`, error);
-    return limit === null ? [] : { messages: [], total: 0, hasMore: false };
+    return [];
   }
 }
 
@@ -1324,6 +1322,28 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       }
     }
 
+    // Newer Claude Code versions record a local command's output (/usage,
+    // /context) as a `system` row rather than a "user" one. The live stream
+    // sends the same text as an assistant row with this uuid, so the id matches
+    // its first part and the reply does not show twice.
+    if (raw.type === 'system' && raw.subtype === 'local_command' && typeof raw.content === 'string') {
+      const stdout = extractTaggedContent(raw.content, 'local-command-stdout');
+      const stdoutText = stdout === null ? '' : stripAnsiSequences(stdout).trim();
+      if (!stdoutText) {
+        return [];
+      }
+      return [createNormalizedMessage({
+        id: `${baseId}_0`,
+        sessionId,
+        timestamp: ts,
+        provider: PROVIDER,
+        kind: 'text',
+        role: 'assistant',
+        content: stdoutText,
+        isLocalCommandStdout: true,
+      })];
+    }
+
     // A compaction is the most expensive thing a long session does without
     // being asked, and neither record that describes it survives the branches
     // below: `system` events normalize to nothing. Both become one ordinary
@@ -1624,6 +1644,9 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       // no footer to show it in, and a locally-fabricated row (`<synthetic>`,
       // e.g. the usage-limit notice) gets no label rather than a guessed one.
       const answeredByModel = readAssistantModel(raw.message.model);
+      // The SDK answers a local command such as /usage with a synthetic
+      // assistant row and keeps the raw output beside it.
+      const localCommandFlag = typeof raw.local_command_source === 'string' ? { isLocalCommandStdout: true } : {};
 
       if (Array.isArray(raw.message.content)) {
         let partIndex = 0;
@@ -1638,6 +1661,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
               role: 'assistant',
               content: part.text,
               model: answeredByModel,
+              ...localCommandFlag,
             }));
           } else if (part.type === 'tool_use') {
             messages.push(createNormalizedMessage({
@@ -1700,7 +1724,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       return { found: false, resumeThroughId: null };
     }
 
-    const rows = await readTranscriptRows(jsonlPath, providerSessionId);
+    const rows = await readClaudeTranscriptRows(jsonlPath, providerSessionId);
     const byUuid = new Map<string, AnyRecord>();
     for (const row of rows) {
       if (typeof row.uuid === 'string') {
@@ -1792,6 +1816,65 @@ export class ClaudeSessionsProvider implements IProviderSessions {
   }
 
   /**
+   * Adds each spawned agent's timeline to the rows that show one, reading the
+   * agent's own transcript for it. Returns the rows in the order given, one
+   * for one; a row that gains a timeline is a copy, so rows that are kept
+   * between requests stay as they are.
+   *
+   * This is the second half of reading history: `fetchHistory` leaves it to
+   * its caller when asked to (`deferSubagentTimelines`), so that the agents
+   * of a long session are read for the page that is sent and not for all of
+   * it.
+   */
+  async attachSubagentTimelines(
+    messages: NormalizedMessage[],
+    source: SubagentTimelineSource,
+  ): Promise<NormalizedMessage[]> {
+    if (!messages.some((message) => message.subagent)) {
+      return messages;
+    }
+
+    const jsonlPath = source.transcriptPath ?? sessionsDb.getSessionById(source.sessionId)?.jsonl_path;
+    if (!jsonlPath) {
+      return messages;
+    }
+    const projectDirectory = path.dirname(jsonlPath);
+
+    const completed: NormalizedMessage[] = [];
+    for (const message of messages) {
+      const launched = message.subagent;
+      const located = launched
+        ? await findClaudeSubagentTranscript(projectDirectory, source.providerSessionId, launched.id)
+        : null;
+      if (!launched || !located) {
+        completed.push(message);
+        continue;
+      }
+
+      const [timeline, meta] = await Promise.all([
+        readClaudeSubagentTimeline(located.transcriptPath),
+        readClaudeSubagentMeta(located.metaPath),
+      ]);
+
+      completed.push({
+        ...message,
+        subagentTools: timeline.activity.length > 0 ? timeline.activity : undefined,
+        subagent: {
+          id: launched.id,
+          name: meta.agentType,
+          type: meta.agentType,
+          description: meta.description ?? launched.description,
+          model: timeline.model ?? launched.model,
+          activityCount: timeline.activityCount,
+          status: launched.status,
+        },
+      });
+    }
+
+    return completed;
+  }
+
+  /**
    * Loads Claude JSONL history for a project/session and returns normalized
    * messages, preserving the existing pagination behavior from projects.js.
    */
@@ -1802,25 +1885,14 @@ export class ClaudeSessionsProvider implements IProviderSessions {
     const { limit = null, offset = 0 } = options;
     const providerSessionId = options.providerSessionId ?? sessionId;
 
-    let result: ClaudeHistoryResult;
-    try {
-      // Load full history first so `total` reflects frontend-normalized messages,
-      // not raw JSONL records.
-      result = await getSessionMessages(
-        sessionId,
-        providerSessionId,
-        null,
-        0,
-        this.getLiveRunStartTime,
-        options.transcriptPath,
-      );
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.warn(`[ClaudeProvider] Failed to load session ${sessionId}:`, message);
-      return { messages: [], total: 0, hasMore: false, offset: 0, limit: null };
-    }
-
-    const rawMessages = Array.isArray(result) ? result : (result.messages || []);
+    // The whole history is read first so `total` reflects frontend-normalized
+    // messages, not raw JSONL records.
+    const rawMessages = await readHistoryRows(
+      sessionId,
+      providerSessionId,
+      this.getLiveRunStartTime,
+      options.transcriptPath,
+    );
 
     const toolResultMap = new Map<string, ClaudeToolResult>();
     for (const raw of rawMessages) {
@@ -1830,7 +1902,6 @@ export class ClaudeSessionsProvider implements IProviderSessions {
             toolResultMap.set(part.tool_use_id, {
               content: part.content,
               isError: Boolean(part.is_error),
-              subagentTools: raw.subagentTools,
               subagent: raw.subagent,
               workflow: raw.workflow,
               toolUseResult: raw.toolUseResult,
@@ -1857,7 +1928,6 @@ export class ClaudeSessionsProvider implements IProviderSessions {
           isError: toolResult.isError,
           toolUseResult: toolResult.toolUseResult,
         };
-        msg.subagentTools = toolResult.subagentTools;
         msg.subagent = toolResult.subagent;
         msg.workflow = toolResult.workflow;
       }
@@ -1872,7 +1942,13 @@ export class ClaudeSessionsProvider implements IProviderSessions {
     const { page, hasMore } = sliceTailPage(transcript, normalizedLimit, normalizedOffset);
 
     return {
-      messages: page,
+      messages: options.deferSubagentTimelines
+        ? page
+        : await this.attachSubagentTimelines(page, {
+          sessionId,
+          providerSessionId,
+          transcriptPath: options.transcriptPath,
+        }),
       total,
       hasMore,
       offset: normalizedOffset,
