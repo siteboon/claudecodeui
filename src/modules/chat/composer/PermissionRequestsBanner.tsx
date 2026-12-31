@@ -37,6 +37,11 @@ const readContextPatterns = (context: unknown, key: 'always' | 'patterns'): stri
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : null;
 };
 
+/** Antigravity asks about one call at a time: its answer is one of the offered options, without a rule to remember or a reason. */
+const isOnceOnly = (context: unknown): boolean => (
+  context !== null && typeof context === 'object' && (context as Record<string, unknown>).onceOnly === true
+);
+
 const PatternList = ({ patterns }: { patterns: string[] }) => (
   <span className="ml-1 inline-flex flex-wrap gap-1 align-middle">
     {patterns.map((pattern) => (
@@ -72,7 +77,8 @@ function ToolPermissionRequest({
   const rawInput = formatToolInputForDisplay(request.input);
   const alwaysPatterns = readContextPatterns(request.context, 'always');
   const requestedPatterns = readContextPatterns(request.context, 'patterns') ?? [];
-  const permissionEntry = alwaysPatterns ? null : buildClaudeToolPermissionEntry(request.toolName, rawInput);
+  const onceOnly = isOnceOnly(request.context);
+  const permissionEntry = onceOnly || alwaysPatterns ? null : buildClaudeToolPermissionEntry(request.toolName, rawInput);
   const settings = getClaudeSettings();
   const alreadyAllowed = permissionEntry ? settings.allowedTools.includes(permissionEntry) : false;
   const rememberLabel = alreadyAllowed ? 'Allow (saved)' : 'Allow & remember';
@@ -86,7 +92,7 @@ function ToolPermissionRequest({
     : [request.requestId];
   // Only Claude reads a denial's message. OpenCode's requests (the ones that
   // list `always` patterns) are rejected without one, which ends its turn.
-  const canGiveDenyReason = !alwaysPatterns;
+  const canGiveDenyReason = !onceOnly && !alwaysPatterns;
   const denyReasonLabel = t('chat:agentPrompts.denyReason', {
     agent: providerLabel || t('chat:agentPrompts.theAgent', { defaultValue: 'the agent' }),
     defaultValue: 'Tell {{agent}} what to do instead (optional)',
@@ -179,7 +185,7 @@ function ToolPermissionRequest({
         <ConfirmationAction variant="outline" onClick={deny}>
           Deny
         </ConfirmationAction>
-        {alwaysPatterns ? (
+        {onceOnly ? null : alwaysPatterns ? (
           <ConfirmationAction
             variant="outline"
             onClick={() => handlePermissionDecision(request.requestId, { allow: true, rememberEntry: 'always' })}

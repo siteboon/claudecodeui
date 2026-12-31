@@ -1,7 +1,7 @@
-import crypto from 'node:crypto';
-import os from 'node:os';
-import path from 'node:path';
-
+import {
+  resolveCursorStorePath,
+  timeCursorMessages,
+} from '@/modules/providers/list/cursor/cursor-message-times.js';
 import { parseFilesInputTag, parseImagesInputTag } from '@/shared/image-attachments.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import type { AnyRecord, FetchHistoryOptions, FetchHistoryResult, NormalizedMessage } from '@/shared/types.js';
@@ -9,7 +9,6 @@ import {
   createNormalizedMessage,
   generateMessageId,
   readObjectRecord,
-  sanitizeLeafDirectoryName,
   sliceTailPage,
 } from '@/shared/utils.js';
 
@@ -30,6 +29,7 @@ export type CursorMessageBlob = {
   sequence: number;
   rowid: number;
   content: AnyRecord;
+  timestamp?: string;
 };
 
 function isInternalCursorText(value: unknown): boolean {
@@ -233,18 +233,8 @@ export class CursorSessionsProvider implements IProviderSessions {
     // Lazy-import better-sqlite3 so the module doesn't fail if it's unavailable
     const { default: Database } = await import('better-sqlite3');
 
-    const cwdId = crypto.createHash('md5').update(projectPath || process.cwd()).digest('hex');
-    const safeSessionId = sanitizeLeafDirectoryName(sessionId, 'cursor session id');
-    const baseChatsPath = path.join(os.homedir(), '.cursor', 'chats', cwdId);
-    const storeDbPath = path.join(baseChatsPath, safeSessionId, 'store.db');
-    const resolvedBaseChatsPath = path.resolve(baseChatsPath);
-    const resolvedStoreDbPath = path.resolve(storeDbPath);
-    const relativeStorePath = path.relative(resolvedBaseChatsPath, resolvedStoreDbPath);
-    if (relativeStorePath.startsWith('..') || path.isAbsolute(relativeStorePath)) {
-      throw new Error(`Invalid cursor session path for "${sessionId}".`);
-    }
-
-    const db = new Database(resolvedStoreDbPath, { readonly: true, fileMustExist: true });
+    const storePath = resolveCursorStorePath(sessionId, projectPath);
+    const db = new Database(storePath, { readonly: true, fileMustExist: true });
 
     try {
       const allBlobs = db.prepare<[], CursorDbBlob>('SELECT rowid, id, data FROM blobs').all();
@@ -361,7 +351,7 @@ export class CursorSessionsProvider implements IProviderSessions {
         });
       }
 
-      return messages;
+      return await timeCursorMessages(storePath, messages);
     } finally {
       db.close();
     }
@@ -440,12 +430,11 @@ export class CursorSessionsProvider implements IProviderSessions {
   normalizeCursorBlobs(blobs: CursorMessageBlob[], sessionId: string | null): NormalizedMessage[] {
     const messages: NormalizedMessage[] = [];
     const toolUseMap = new Map<string, NormalizedMessage>();
-    const baseTime = Date.now();
 
     for (let i = 0; i < blobs.length; i++) {
       const blob = blobs[i];
       const content = blob.content;
-      const ts = new Date(baseTime + (blob.sequence ?? i) * 100).toISOString();
+      const ts = blob.timestamp;
       const baseId = blob.id || generateMessageId('cursor');
 
       try {

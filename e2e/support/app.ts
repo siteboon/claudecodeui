@@ -1,5 +1,6 @@
 // What several journeys do in the app: get a project to work in, choose the
-// agent to chat with, send a prompt, stop a reply, change the view.
+// agent to chat with and how its actions are approved, send a prompt, stop a
+// reply, change the view.
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -18,6 +19,7 @@ export const AGENTS = {
   codex: { name: 'Codex', pickerHeading: 'OpenAI', model: 'Fake Codex' },
   cursor: { name: 'Cursor', pickerHeading: 'Cursor', model: 'Auto' },
   opencode: { name: 'OpenCode', pickerHeading: 'OpenCode', model: 'fake-opencode-1' },
+  antigravity: { name: 'Antigravity', pickerHeading: 'Antigravity', model: 'Fake Antigravity' },
 } as const;
 export type Agent = keyof typeof AGENTS;
 
@@ -89,6 +91,20 @@ export async function chooseAgent(page: Page, agent: Agent) {
   await expect(composer(page, agent)).toBeVisible();
 }
 
+/**
+ * Chooses how the agent's actions are approved in the chat that is open, through
+ * the composer's menu. `mode` is the name the menu shows, such as "Plan Mode".
+ */
+export async function choosePermissionMode(page: Page, agent: Agent, mode: string) {
+  // The button is named after the mode that is on, then the question its menu asks.
+  const question = `How should ${AGENTS[agent].name} actions be approved?`;
+  const modeButton = page.getByRole('button', { name: new RegExp(`: ${question.replace('?', '\\?')}$`) });
+  await modeButton.click();
+  // A row is named after the mode, then what the mode does.
+  await page.getByRole('menu', { name: question }).getByRole('menuitemradio', { name: new RegExp(`^${mode}`) }).click();
+  await expect(modeButton).toHaveAccessibleName(`${mode}: ${question}`);
+}
+
 /** The box a prompt is typed into. It names the agent the chat is with. */
 export function composer(page: Page, agent?: Agent) {
   return page.getByPlaceholder(new RegExp(`ask ${agent ? AGENTS[agent].name : '\\w+'} anything`));
@@ -112,14 +128,29 @@ export function stopButton(page: Page) {
  * cannot tell a turn that was stopped from one that only stopped being shown.
  */
 export function turnsStopped(agent: Agent): number {
+  return readFakeLog(agent).filter((entry) => 'stopped' in entry).length;
+}
+
+/**
+ * The arguments an agent's CLI was started with so far in this run, one list
+ * for every start, by its fake's own account. They say what the CLI was told
+ * that the page does not show.
+ */
+export function agentLaunches(agent: Agent): string[][] {
+  return readFakeLog(agent).flatMap((entry) => (Array.isArray(entry.launch) ? [entry.launch as string[]] : []));
+}
+
+/** What an agent's fake has written to its log so far in this run. */
+function readFakeLog(agent: Agent): Record<string, unknown>[] {
   const logFile = FAKE_AGENT_LOG_FILES[agent];
   if (!fs.existsSync(logFile)) {
-    return 0;
+    return [];
   }
   return fs
     .readFileSync(logFile, 'utf8')
     .split('\n')
-    .filter((line) => line && 'stopped' in JSON.parse(line)).length;
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
 /** Switches the open project to one of its views: Chat, Shell, Files or Source Control. */

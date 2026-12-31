@@ -8,8 +8,8 @@
 //   - Its home directory, database and projects live under e2e/.run/app and
 //     are emptied on every start. Nothing of yours is read or changed, and
 //     every run begins with no account, the way a new install does.
-//   - Claude, Codex, Cursor and OpenCode are the fakes in e2e/fake-agents,
-//     already signed in. No account of any of them and no network are involved,
+//   - Claude, Codex, Cursor, OpenCode and Antigravity are the fakes in
+//     e2e/fake-agents, already signed in. No account of any of them and no network are involved,
 //     and an agent CLI installed on this machine is never run.
 //   - It is the self-hosted app, whatever VITE_IS_PLATFORM your own .env sets.
 //
@@ -63,8 +63,8 @@ const serverEnvironment: NodeJS.ProcessEnv = {
   ...Object.fromEntries(
     INHERITED_VARIABLES.filter((name) => process.env[name]).map((name) => [name, process.env[name]]),
   ),
-  // Codex, Cursor and OpenCode are whatever comes first on the PATH under
-  // their name, and so is Claude in the Shell tab.
+  // Codex, Cursor, OpenCode and Antigravity are whatever comes first on the
+  // PATH under their name, and so is Claude in the Shell tab.
   PATH: [COMMANDS_DIRECTORY, process.env.PATH].join(path.delimiter),
   HOME: HOME_DIRECTORY,
   HOST: SERVER_HOST,
@@ -76,6 +76,7 @@ const serverEnvironment: NodeJS.ProcessEnv = {
   FAKE_CODEX_LOG: FAKE_AGENT_LOG_FILES.codex,
   FAKE_CURSOR_LOG: FAKE_AGENT_LOG_FILES.cursor,
   FAKE_OPENCODE_LOG: FAKE_AGENT_LOG_FILES.opencode,
+  FAKE_ANTIGRAVITY_LOG: FAKE_AGENT_LOG_FILES.antigravity,
   VITE_IS_PLATFORM: 'false',
   // Keeps the repository's .env out as well: the server would take from it any
   // variable not set here, such as a CLAUDE_CONFIG_DIR that points at real sessions.
@@ -125,8 +126,9 @@ function prepareAppState() {
 
 /**
  * Writes what signing in to each agent leaves in the home directory, so that
- * the app shows all of them as connected. Cursor needs no file: the app asks
- * `cursor-agent status`, and the fake answers that it is signed in.
+ * the app shows all of them as connected. Cursor and Antigravity need no file:
+ * the app asks `cursor-agent status` and `agy models`, and each fake answers as
+ * a CLI that is signed in does.
  */
 function signAgentsIn() {
   const writeJson = (file: string, content: unknown) => {

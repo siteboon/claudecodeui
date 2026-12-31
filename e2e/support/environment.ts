@@ -23,6 +23,7 @@ export const FAKE_AGENT_LOG_FILES = {
   codex: path.join(APP_STATE_DIRECTORY, 'fake-codex.log'),
   cursor: path.join(APP_STATE_DIRECTORY, 'fake-cursor.log'),
   opencode: path.join(APP_STATE_DIRECTORY, 'fake-opencode.log'),
+  antigravity: path.join(APP_STATE_DIRECTORY, 'fake-antigravity.log'),
 };
 
 /** The only folder the app may open projects from. */
@@ -37,14 +38,16 @@ export const SIGNED_IN_STATE_FILE = path.join(RUN_DIRECTORY, 'signed-in.json');
 const FAKE_AGENTS_DIRECTORY = path.join(REPOSITORY_ROOT, 'e2e', 'fake-agents');
 export const FAKE_CLAUDE_FILE = path.join(FAKE_AGENTS_DIRECTORY, 'claude.mjs');
 /**
- * The fake agents by the command CloudCLI runs each one as. Codex, Cursor and
- * OpenCode are found by that name on the PATH, and so is Claude in the Shell tab.
+ * The fake agents by the command CloudCLI runs each one as. Codex, Cursor,
+ * OpenCode and Antigravity are found by that name on the PATH, and so is Claude
+ * in the Shell tab.
  */
 export const FAKE_AGENT_COMMANDS = {
   claude: FAKE_CLAUDE_FILE,
   codex: path.join(FAKE_AGENTS_DIRECTORY, 'codex.mjs'),
   'cursor-agent': path.join(FAKE_AGENTS_DIRECTORY, 'cursor-agent.mjs'),
   opencode: path.join(FAKE_AGENTS_DIRECTORY, 'opencode.mjs'),
+  agy: path.join(FAKE_AGENTS_DIRECTORY, 'agy.mjs'),
 };
 /** First on the server's PATH. It holds the commands above. */
 export const COMMANDS_DIRECTORY = path.join(APP_STATE_DIRECTORY, 'bin');
@@ -67,11 +70,13 @@ export const ACCOUNT = {
  * Who each agent is signed in as when the app starts, the way the app shows it.
  * Claude's and Codex's come from the files start-app.ts writes, Cursor's from
  * what the fake `cursor-agent status` prints, and for OpenCode the app names
- * the provider that has a key.
+ * the provider that has a key. The Antigravity CLI does not say whose account
+ * it uses, so the app says only that there is one.
  */
 export const AGENT_ACCOUNTS = {
   claude: 'fake-claude@example.com',
   codex: 'fake-codex@example.com',
   cursor: 'fake-cursor@example.com',
   opencode: 'fake credentials',
+  antigravity: 'Connected',
 };

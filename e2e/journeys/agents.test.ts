@@ -1,5 +1,22 @@
-import { codexConversations, cursorConversations, openCodeConversations } from '../fake-agents/conversations.mjs';
-import { AGENTS, addProject, composer, createProjectFolder, sendPrompt, stopButton, turnsStopped } from '../support/app.js';
+import type { Page } from '@playwright/test';
+
+import {
+  antigravityConversations,
+  codexConversations,
+  cursorConversations,
+  openCodeConversations,
+} from '../fake-agents/conversations.mjs';
+import {
+  AGENTS,
+  addProject,
+  agentLaunches,
+  choosePermissionMode,
+  composer,
+  createProjectFolder,
+  sendPrompt,
+  stopButton,
+  turnsStopped,
+} from '../support/app.js';
 import { expect, test } from '../support/journey.js';
 
 // The chat with each agent that is not Claude. CloudCLI runs every one of them
@@ -10,7 +27,16 @@ const OTHER_AGENTS = [
   { agent: 'codex', conversations: codexConversations },
   { agent: 'cursor', conversations: cursorConversations },
   { agent: 'opencode', conversations: openCodeConversations },
+  { agent: 'antigravity', conversations: antigravityConversations },
 ] as const;
+
+/** Waits for the page to read the chat with this reply saved in it. Gives the time the reply was saved with. */
+async function savedReply(page: Page, reply: string): Promise<string> {
+  const response = await page.waitForResponse(async (candidate) =>
+    /\/sessions\/[^/]+\/messages/.test(candidate.url()) && (await candidate.text()).includes(reply));
+  const { data } = await response.json() as { data: { messages: { content?: string; timestamp: string }[] } };
+  return data.messages.find(({ content }) => content === reply)!.timestamp;
+}
 
 for (const { agent, conversations } of OTHER_AGENTS) {
   const { name } = AGENTS[agent];
@@ -56,14 +82,6 @@ for (const { agent, conversations } of OTHER_AGENTS) {
     await sendPrompt(page, conversations.greeting.prompt);
     await expect(page.getByText(conversations.greeting.reply)).toBeVisible();
   });
-}
-
-// Cursor is not in this list yet: after a second prompt in a Cursor session the
-// app shows the reply twice until the page is reloaded.
-const AGENTS_THAT_CARRY_A_SESSION_ON = OTHER_AGENTS.filter(({ agent }) => agent !== 'cursor');
-
-for (const { agent, conversations } of AGENTS_THAT_CARRY_A_SESSION_ON) {
-  const { name } = AGENTS[agent];
 
   test(`a session with ${name} is carried on after a reload, in the same session`, async ({ page }) => {
     const first = conversations.greeting;
@@ -80,8 +98,13 @@ for (const { agent, conversations } of AGENTS_THAT_CARRY_A_SESSION_ON) {
     await page.reload();
     await expect(page.getByText(first.reply)).toBeVisible();
 
+    const replyIsSaved = savedReply(page, next.reply);
     await sendPrompt(page, next.prompt);
-    await expect(page.getByText(next.reply)).toBeVisible();
+    // The reply is shown as it arrives and then read back from what the agent
+    // saved. Once the saved one is there, the first one has to be gone.
+    await expect(page.locator(`[data-message-timestamp="${await replyIsSaved}"]`).getByText(next.reply)).toBeVisible();
+    await expect(page.getByText(next.reply)).toHaveCount(1);
+    await expect(page.getByText(next.prompt, { exact: true })).toHaveCount(1);
     await expect(stopButton(page)).toBeHidden();
 
     await page.reload();
@@ -94,3 +117,33 @@ for (const { agent, conversations } of AGENTS_THAT_CARRY_A_SESSION_ON) {
     await expect(page.getByRole('button', { name: new RegExp(`^${agent}-carried-on 1 `) })).toBeVisible();
   });
 }
+
+// CloudCLI runs Antigravity in two ways. A chat that may have to ask for an
+// approval, as in the journeys above, talks to the CLI in a way that can ask.
+// With Bypass Permissions there is nothing to ask, and the CLI is run the way
+// the Agent API runs it: other arguments in, other messages back.
+test('a prompt sent to Antigravity with Bypass Permissions gets a reply, shown once, and the conversation survives a reload', async ({ page }) => {
+  const { prompt, reply } = antigravityConversations.greeting;
+
+  await addProject(page, createProjectFolder('antigravity-bypass'), 'antigravity');
+  await choosePermissionMode(page, 'antigravity', 'Bypass Permissions');
+  const launchesBefore = agentLaunches('antigravity').length;
+  const replyIsSaved = savedReply(page, reply);
+  await sendPrompt(page, prompt);
+
+  // The reply is shown as it arrives and then read back from what the agent
+  // saved. Once the saved one is there, the first one has to be gone.
+  await expect(page.locator(`[data-message-timestamp="${await replyIsSaved}"]`).getByText(reply)).toBeVisible();
+  await expect(page.getByText(reply)).toHaveCount(1);
+  await expect(stopButton(page)).toBeHidden();
+  // The CLI itself was told to ask for nothing.
+  expect(agentLaunches('antigravity').slice(launchesBefore)).toContainEqual(
+    expect.arrayContaining(['--dangerously-skip-permissions']),
+  );
+
+  await page.reload();
+
+  await expect(page.getByText(prompt, { exact: true })).toBeVisible();
+  await expect(page.getByText(reply)).toBeVisible();
+  await expect(composer(page, 'antigravity')).toBeVisible();
+});

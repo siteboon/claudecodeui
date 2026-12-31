@@ -3,12 +3,15 @@ import type { KeyboardEvent, MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Bot,
+  CircleHelp,
   Clock3,
   Download,
   Expand,
   ExternalLink,
   Loader2,
   MonitorPlay,
+  MousePointer2,
+  Play,
   RefreshCw,
   Settings,
   Square,
@@ -16,20 +19,13 @@ import {
   X,
 } from 'lucide-react';
 
-import { cn } from '@/shared/utils';
+import { cn, formatMinutes } from '@/shared/utils';
 import { Badge, Button, Input } from '@/shared/ui';
-import { api, readApiJson, ApiRequestError } from '@/shared/api';
-import type { SettingsMainTab } from '@/shared/types';
+import { api, getApiErrorKey, readApiJson } from '@/shared/api';
+import { BROWSER_USE_GUIDE_URL } from '@/shared/constants';
+import type { BrowserUseBackend, BrowserUseStatus, SettingsMainTab } from '@/shared/types';
 
-type BrowserUseStatus = {
-  enabled: boolean;
-  available: boolean;
-  playwrightInstalled: boolean;
-  chromiumInstalled: boolean;
-  installInProgress: boolean;
-  sessionCount: number;
-  message: string;
-};
+const LAST_VIEW_TTL_MS = 30_000;
 
 type BrowserUseSession = {
   id: string;
@@ -41,8 +37,12 @@ type BrowserUseSession = {
   updatedAt: string;
   lastAction: string | null;
   message: string | null;
+  backend: BrowserUseBackend;
+  viewerAvailable: boolean;
   createdBy: 'agent';
   profileName: string | null;
+  /** Null for a session that stays open until someone closes it. */
+  keepOpenMinutes: number | null;
   viewport: {
     width: number;
     height: number;
@@ -59,24 +59,39 @@ type BrowserUsePanelProps = {
   onShowSettings?: (tab?: SettingsMainTab) => void;
 };
 
+type LastView = {
+  status: BrowserUseStatus;
+  sessions: BrowserUseSession[];
+  selectedSessionId: string | null;
+  updatedAt: number;
+};
+
+// What the panel showed last. The panel unmounts with its tab, so switching back shows this
+// at once while a refresh runs in the background. Sessions are the same in every project.
+let lastView: LastView | null = null;
+
+function getRecentLastView(): LastView | null {
+  return lastView && Date.now() - lastView.updatedAt <= LAST_VIEW_TTL_MS ? lastView : null;
+}
+
 type TranslateFn = (key: string, options?: Record<string, unknown>) => string;
 
 const BROWSER_USE_PANEL_ERROR_KEYS: Record<string, string> = {
   BROWSER_USE_STATUS_LOAD_FAILED: 'browserUse.loadFailed',
   BROWSER_USE_SESSIONS_LOAD_FAILED: 'browserUse.loadFailed',
   BROWSER_USE_SESSION_STOP_FAILED: 'browserUse.actionFailed',
+  BROWSER_USE_SESSION_RESUME_FAILED: 'browserUse.resumeFailed',
+  BROWSER_USE_SESSION_LIMIT_REACHED: 'browserUse.sessionLimitReached',
+  BROWSER_USE_PROFILE_IN_USE: 'browserUse.profileInUse',
   BROWSER_USE_SESSION_DELETE_FAILED: 'browserUse.actionFailed',
   BROWSER_USE_SESSION_INPUT_FAILED: 'browserUse.actionFailed',
+  BROWSER_USE_SESSION_VIEWER_FAILED: 'browserUse.actionFailed',
   BROWSER_USE_RUNTIME_INSTALL_FAILED: 'browserUse.installFailed',
 };
 
 function localizeApiError(err: unknown, fallbackKey: string, t: TranslateFn): string {
-  if (err instanceof ApiRequestError && err.code && BROWSER_USE_PANEL_ERROR_KEYS[err.code]) {
-    return t(BROWSER_USE_PANEL_ERROR_KEYS[err.code]);
-  }
-  return t(fallbackKey);
+  return t(getApiErrorKey(err, BROWSER_USE_PANEL_ERROR_KEYS, fallbackKey));
 }
-
 
 function formatRelativeTime(value: string | null, t: TranslateFn): string {
   if (!value) return t('browserUse.never');
@@ -140,19 +155,27 @@ function getStatusDot(status: BrowserUseSession['status']): string {
   return 'bg-border';
 }
 
+function getEngineLabel(backend: BrowserUseBackend | undefined, t: TranslateFn): string {
+  return backend === 'co-browse' ? t('browserUse.engineCoBrowse') : t('browserUse.enginePlaywright');
+}
+
 const PROMPT_KEYS = ['browserUse.prompt1', 'browserUse.prompt2'];
 
 /** Used by the project-workspace module to render the Browser tab's session list and live preview. */
 export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUsePanelProps) {
-  const { t } = useTranslation('settings');
-  const [status, setStatus] = useState<BrowserUseStatus | null>(null);
-  const [sessions, setSessions] = useState<BrowserUseSession[]>([]);
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const { t, i18n } = useTranslation('settings');
+  const [status, setStatus] = useState<BrowserUseStatus | null>(() => getRecentLastView()?.status ?? null);
+  const [sessions, setSessions] = useState<BrowserUseSession[]>(() => getRecentLastView()?.sessions ?? []);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(() => getRecentLastView()?.selectedSessionId ?? null);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(() => Boolean(getRecentLastView()));
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
+  const [isInputPending, setIsInputPending] = useState(false);
   // Shared by refresh and browser input so a refresh cannot overwrite a newer input result (or the reverse).
   const sessionOperationLockRef = useRef(false);
   const [isInstalling, setIsInstalling] = useState(false);
+  // Resuming takes a few seconds, so the Resume button shows a spinner while its own request runs.
+  const [isResuming, setIsResuming] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -161,9 +184,19 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
     [selectedSessionId, sessions],
   );
 
+  // An action refreshes the list when it is done, and that refresh is skipped while another
+  // refresh or browser input runs. So actions, input and refreshes wait for each other.
+  const isActionBlocked = isBusy || isRefreshing || isInputPending;
   const activeSessions = sessions.filter((session) => session.status === 'ready');
-  const needsBrowserBinaries = Boolean(status?.enabled && (!status.playwrightInstalled || !status.chromiumInstalled));
-  const runtimeLabel = !status?.enabled
+  const isInitialLoading = isRefreshing && !hasLoadedOnce && sessions.length === 0;
+  const isBackgroundRefreshing = isRefreshing && !isInitialLoading;
+  // "Not available" covers either engine: Chromium for Playwright, Camoucat and the viewer for co-browse.
+  const needsBrowserBinaries = Boolean(status?.enabled && !status.available);
+  const usesLocalWindowViewer = status?.viewerMode === 'window';
+  const isCoBrowse = status?.backend === 'co-browse';
+  const runtimeLabel = isInitialLoading
+    ? t('browserUse.runtimeLoading')
+    : !status?.enabled
     ? t('browserUse.runtimeDisabled')
     : status.available
       ? t('browserUse.runtimeReady')
@@ -189,9 +222,11 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
       ]);
       const statusData = await readApiJson<{ data: BrowserUseStatus }>(statusResponse);
       const sessionsData = await readApiJson<{ data: { sessions: BrowserUseSession[] } }>(sessionsResponse);
-      const nextSessions = sessionsData.data.sessions;
+      const nextSessions = [...sessionsData.data.sessions]
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
       setStatus(statusData.data);
       setSessions(nextSessions);
+      setHasLoadedOnce(true);
       setSelectedSessionId((current) => (
         current && nextSessions.some((session) => session.id === current)
           ? current
@@ -199,12 +234,18 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
       ));
       setError(null);
     } catch (err) {
+      setHasLoadedOnce(true);
       setError(localizeApiError(err, 'browserUse.loadFailed', t));
     } finally {
       sessionOperationLockRef.current = false;
       setIsRefreshing(false);
     }
   }, [t]);
+
+  useEffect(() => {
+    if (!status) return;
+    lastView = { status, sessions, selectedSessionId, updatedAt: Date.now() };
+  }, [status, sessions, selectedSessionId]);
 
   useEffect(() => {
     if (!isVisible) return;
@@ -230,6 +271,17 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
     await readApiJson(response);
   });
 
+  const resumeSession = () => runAction(async () => {
+    if (!selectedSession) return;
+    setIsResuming(true);
+    try {
+      const response = await api.browserUse.resumeSession(selectedSession.id);
+      await readApiJson(response);
+    } finally {
+      setIsResuming(false);
+    }
+  });
+
   const deleteSession = () => runAction(async () => {
     if (!selectedSession) return;
     const response = await api.browserUse.deleteSession(selectedSession.id);
@@ -237,8 +289,32 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
     setIsFullscreen(false);
   });
 
+  // Each viewer link works once, so every press asks for a new one. The tab opens before
+  // that request, because Safari can block a tab that opens after a wait. The desktop app
+  // refuses an empty tab and hands the finished link to the default browser instead.
+  const takeControl = () => {
+    if (!selectedSession) return;
+    const { id } = selectedSession;
+    const viewerTab = window.open('', '_blank');
+    if (viewerTab) viewerTab.opener = null;
+
+    void runAction(async () => {
+      try {
+        const response = await api.browserUse.createViewerTicket(id);
+        const { data } = await readApiJson<{ data: { url: string } }>(response);
+        if (viewerTab) {
+          viewerTab.location.replace(data.url);
+        } else {
+          window.open(data.url, '_blank', 'noopener,noreferrer');
+        }
+      } catch (err) {
+        viewerTab?.close();
+        throw err;
+      }
+    });
+  };
+
   const [inputText, setInputText] = useState('');
-  const [isInputPending, setIsInputPending] = useState(false);
   const [keyboardPoint, setKeyboardPoint] = useState<{ x: number; y: number } | null>(null);
 
   type BrowserInput = { type: 'click'; x: number; y: number } | { type: 'text'; text: string } | { type: 'key'; key: string };
@@ -247,7 +323,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
   // requests cannot act on a different focus state or apply screenshots out of order.
   // Resolves to true only when every input succeeded.
   const sendInputs = useCallback(async (inputs: BrowserInput[]) => {
-    if (!selectedSession || selectedSession.status !== 'ready' || sessionOperationLockRef.current) return false;
+    if (!selectedSession || selectedSession.status !== 'ready' || isActionBlocked || sessionOperationLockRef.current) return false;
     sessionOperationLockRef.current = true;
     setIsInputPending(true);
     setError(null);
@@ -265,7 +341,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
       sessionOperationLockRef.current = false;
       setIsInputPending(false);
     }
-  }, [selectedSession, t]);
+  }, [isActionBlocked, selectedSession, t]);
 
   const sendInput = useCallback((input: BrowserInput) => sendInputs([input]), [sendInputs]);
 
@@ -309,7 +385,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
   };
 
   const submitInputText = async () => {
-    if (!inputText || isInputPending || isRefreshing) return;
+    if (!inputText || isActionBlocked) return;
     const text = inputText;
     // Enter is only sent once the text went through; on failure the draft stays for a retry.
     const sent = await sendInputs([{ type: 'text', text }, { type: 'key', key: 'Enter' }]);
@@ -357,6 +433,10 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
           <span>{formatRelativeTime(session.updatedAt, t)}</span>
           <span className="truncate">- {formatAction(session.lastAction, t)}</span>
         </div>
+        <div className="mt-2 flex flex-wrap gap-1.5 pl-3.5 text-[10px] text-muted-foreground">
+          <span className="rounded border border-border/70 bg-background/70 px-1.5 py-0.5">{getEngineLabel(session.backend, t)}</span>
+          <span className="rounded border border-border/70 bg-background/70 px-1.5 py-0.5">{session.profileName || t('browserUse.temporaryProfile')}</span>
+        </div>
       </button>
     );
   };
@@ -377,6 +457,15 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
                 ? t('browserUse.emptyDescEnabled')
                 : t('browserUse.emptyDescDisabled')}
             </p>
+            <a
+              href={BROWSER_USE_GUIDE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
+            >
+              {t('browserUse.guideLink')}
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
           </div>
         </div>
 
@@ -416,6 +505,15 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
     </div>
   );
 
+  const renderLoadingState = () => (
+    <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+      <div aria-hidden="true" className="flex items-center gap-3 rounded-md border border-border bg-card/40 px-4 py-3 text-sm text-muted-foreground shadow-sm">
+        <Loader2 className="h-4 w-4 animate-spin text-primary" />
+        {t('browserUse.loadingSessions')}
+      </div>
+    </div>
+  );
+
   const renderBrowserScreen = (fullscreen = false) => (
     <div className={cn('flex flex-1 items-center justify-center bg-neutral-950', fullscreen ? 'min-h-[80vh]' : 'min-h-[420px]')}>
       {selectedSession?.screenshotDataUrl ? (
@@ -438,7 +536,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
             onClick={handleSurfaceClick}
             className={cn(
               fullscreen ? 'block max-h-[80vh] w-auto max-w-full object-contain' : 'block max-h-[72vh] w-auto max-w-full object-contain',
-              selectedSession.status === 'ready' && !isInputPending && 'cursor-pointer',
+              selectedSession.status === 'ready' && !isActionBlocked && 'cursor-pointer',
             )}
           />
           {keyboardPoint && (
@@ -480,15 +578,15 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
                 void submitInputText();
               }
             }}
-            disabled={isInputPending || isRefreshing}
+            disabled={isActionBlocked}
             placeholder={t('browserUse.inputPlaceholder')}
             aria-label={t('browserUse.inputPlaceholder')}
             className="min-w-[200px] flex-1"
           />
-          <Button variant="outline" size="sm" onClick={() => void submitInputText()} disabled={!inputText || isInputPending || isRefreshing}>{t('browserUse.inputSend')}</Button>
-          <Button variant="outline" size="sm" onClick={() => void sendInput({ type: 'key', key: 'Backspace' })} disabled={isInputPending || isRefreshing}>{t('browserUse.inputBackspace')}</Button>
-          <Button variant="outline" size="sm" onClick={() => void sendInput({ type: 'key', key: 'Tab' })} disabled={isInputPending || isRefreshing}>{t('browserUse.inputTab')}</Button>
-          <Button variant="outline" size="sm" onClick={() => void sendInput({ type: 'key', key: 'Enter' })} disabled={isInputPending || isRefreshing}>{t('browserUse.inputEnter')}</Button>
+          <Button variant="outline" size="sm" onClick={() => void submitInputText()} disabled={!inputText || isActionBlocked}>{t('browserUse.inputSend')}</Button>
+          <Button variant="outline" size="sm" onClick={() => void sendInput({ type: 'key', key: 'Backspace' })} disabled={isActionBlocked}>{t('browserUse.inputBackspace')}</Button>
+          <Button variant="outline" size="sm" onClick={() => void sendInput({ type: 'key', key: 'Tab' })} disabled={isActionBlocked}>{t('browserUse.inputTab')}</Button>
+          <Button variant="outline" size="sm" onClick={() => void sendInput({ type: 'key', key: 'Enter' })} disabled={isActionBlocked}>{t('browserUse.inputEnter')}</Button>
           <span className="w-full text-xs text-muted-foreground">{t('browserUse.inputHint')}</span>
         </div>
       )}
@@ -501,14 +599,44 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <MonitorPlay className="h-4 w-4 text-primary" />
-            <h3 className="text-sm font-semibold text-foreground">{t('browserUse.title')}</h3>
+            <h3 className="text-sm font-semibold text-foreground">
+              {isCoBrowse ? t('browserUse.titleCoBrowse') : t('browserUse.title')}
+            </h3>
             <Badge variant="outline" className={cn('text-[10px]', getRuntimeTone(status, isInstalling))}>
               {runtimeLabel}
             </Badge>
+            {status?.enabled && (
+              <Badge variant="outline" className="border-border bg-background text-[10px] text-muted-foreground">
+                {getEngineLabel(status.backend, t)}
+              </Badge>
+            )}
           </div>
-          <p className="mt-0.5 text-xs text-muted-foreground">{t('browserUse.subtitle')}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {isCoBrowse ? t('browserUse.subtitleCoBrowse') : t('browserUse.subtitle')}
+          </p>
+          {/* Always mounted, so screen readers announce the text when it appears. The visible
+              copies of it are hidden from them, so it is not read twice. */}
+          <div role="status" aria-live="polite" className="sr-only">
+            {isInitialLoading ? t('browserUse.loadingSessions') : isBackgroundRefreshing ? t('browserUse.refreshingSessions') : null}
+          </div>
+          {isBackgroundRefreshing && (
+            <div aria-hidden="true" className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+              <RefreshCw className="h-3 w-3 animate-spin" />
+              {t('browserUse.refreshingSessions')}
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-1.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 w-7 p-0"
+            onClick={() => window.open(BROWSER_USE_GUIDE_URL, '_blank', 'noopener,noreferrer')}
+            title={t('browserUse.openGuide')}
+            aria-label={t('browserUse.openGuide')}
+          >
+            <CircleHelp className="h-3.5 w-3.5" />
+          </Button>
           {onShowSettings && (
             <Button
               variant="ghost"
@@ -526,7 +654,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
             size="sm"
             className="h-7 w-7 p-0"
             onClick={() => void refresh()}
-            disabled={isRefreshing || isBusy || isInputPending}
+            disabled={isActionBlocked}
             title={t('browserUse.refreshSessions')}
             aria-label={t('browserUse.refreshSessions')}
           >
@@ -580,7 +708,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
           </div>
 
           {sessions.length === 0 ? (
-            renderEmptyState()
+            isInitialLoading ? renderLoadingState() : renderEmptyState()
           ) : (
             <div className="min-h-0 flex-1 overflow-auto bg-muted/20 p-4">
               <div className="mx-auto flex min-h-[500px] max-w-7xl flex-col overflow-hidden rounded-md border border-border bg-background shadow-sm">
@@ -588,7 +716,8 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
                   <Badge variant="outline" className={selectedSession ? cn('text-[10px]', getStatusTone(selectedSession.status)) : 'text-[10px]'}>
                     {getStatusLabel(selectedSession?.status, t)}
                   </Badge>
-                  <div className="min-w-0 flex-1">
+                  {/* The basis moves the buttons to their own row on a phone, instead of squeezing the title. */}
+                  <div className="min-w-0 flex-1 basis-48">
                     <div className="truncate text-sm font-medium text-foreground">
                       {selectedSession?.title || getDomain(selectedSession?.url || null, t)}
                     </div>
@@ -596,17 +725,58 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
                       <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                       <span className="truncate">{selectedSession?.url || t('browserUse.noPageLoaded')}</span>
                     </div>
+                    <div className="mt-1 flex flex-wrap gap-1.5 text-[10px] text-muted-foreground">
+                      <span className="rounded border border-border/70 bg-muted/30 px-1.5 py-0.5">{getEngineLabel(selectedSession?.backend || status?.backend, t)}</span>
+                      <span className="rounded border border-border/70 bg-muted/30 px-1.5 py-0.5">
+                        {t('browserUse.profileBadge', { name: selectedSession?.profileName || t('browserUse.temporaryProfile') })}
+                      </span>
+                    </div>
                   </div>
                   <div className="hidden text-xs text-muted-foreground md:block">
                     {formatAction(selectedSession?.lastAction || null, t)}
                   </div>
+                  {selectedSession?.viewerAvailable && selectedSession.status === 'ready' && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8"
+                      onClick={takeControl}
+                      disabled={isBusy}
+                      title={t('browserUse.takeControlTitle')}
+                      aria-label={t('browserUse.takeControlTitle')}
+                    >
+                      <MousePointer2 className="h-4 w-4" />
+                      {t('browserUse.takeControl')}
+                    </Button>
+                  )}
+                  {selectedSession?.status === 'stopped' && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8"
+                      onClick={resumeSession}
+                      disabled={isActionBlocked}
+                      title={t('browserUse.resumeTitle')}
+                    >
+                      {isResuming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+                      {t('browserUse.resume')}
+                    </Button>
+                  )}
+                  {usesLocalWindowViewer && selectedSession?.backend === 'co-browse' && !selectedSession.viewerAvailable && selectedSession.status === 'ready' && (
+                    <span
+                      className="hidden rounded border border-border/70 bg-muted/30 px-2 py-1 text-[10px] text-muted-foreground md:inline"
+                      title={t('browserUse.windowOnHostTitle')}
+                    >
+                      {t('browserUse.windowOnHost')}
+                    </span>
+                  )}
                   <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={() => setIsFullscreen(true)} disabled={!selectedSession?.screenshotDataUrl} title={t('browserUse.fullScreen')} aria-label={t('browserUse.fullScreen')}>
                     <Expand className="h-4 w-4" />
                   </Button>
-                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0 lg:hidden" onClick={stopSession} disabled={isBusy || !selectedSession || selectedSession.status !== 'ready'} title={t('browserUse.stopSession')} aria-label={t('browserUse.stopSession')}>
+                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0 lg:hidden" onClick={stopSession} disabled={isActionBlocked || !selectedSession || selectedSession.status !== 'ready'} title={t('browserUse.stopSession')} aria-label={t('browserUse.stopSession')}>
                     <Square className="h-4 w-4" />
                   </Button>
-                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0 lg:hidden" onClick={deleteSession} disabled={isBusy || !selectedSession} title={t('browserUse.deleteSession')} aria-label={t('browserUse.deleteSession')}>
+                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0 lg:hidden" onClick={deleteSession} disabled={isActionBlocked || !selectedSession} title={t('browserUse.deleteSession')} aria-label={t('browserUse.deleteSession')}>
                     <Trash2 className="h-4 w-4" />
                   </Button>
                 </div>
@@ -630,6 +800,11 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
             {sessions.length > 0 ? (
               <div className="space-y-2">{sessions.map(renderSessionItem)}</div>
+            ) : isInitialLoading ? (
+              <div aria-hidden="true" className="flex items-center justify-center gap-2 rounded-md border border-dashed border-border/70 px-3 py-8 text-center text-xs text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {t('browserUse.loadingSessionsShort')}
+              </div>
             ) : (
               <div className="rounded-md border border-dashed border-border/70 px-3 py-8 text-center text-xs text-muted-foreground">
                 {t('browserUse.noSessions')}
@@ -649,20 +824,31 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
                   <span className="font-medium text-foreground">{getStatusLabel(selectedSession?.status, t)}</span>
                 </div>
                 <div className="flex items-center justify-between gap-3">
-                  <span>{t('browserUse.lastAction')}</span>
-                  <span className="truncate font-medium text-foreground">{formatAction(selectedSession?.lastAction || null, t)}</span>
+                  <span className="shrink-0">{t('browserUse.lastAction')}</span>
+                  <span
+                    className="truncate font-medium text-foreground"
+                    title={formatAction(selectedSession?.lastAction || null, t)}
+                  >
+                    {formatAction(selectedSession?.lastAction || null, t)}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between gap-3">
                   <span>{t('browserUse.profileLabel')}</span>
                   <span className="truncate font-medium text-foreground">{selectedSession?.profileName || t('browserUse.temporaryProfile')}</span>
                 </div>
+                {selectedSession?.status === 'ready' && selectedSession.keepOpenMinutes !== null && (
+                  <div className="flex items-center justify-between gap-3">
+                    <span>{t('browserUse.keepOpen')}</span>
+                    <span className="shrink-0 font-medium text-foreground">{formatMinutes(selectedSession.keepOpenMinutes, i18n.language)}</span>
+                  </div>
+                )}
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2">
-                <Button variant="outline" size="sm" onClick={stopSession} disabled={isBusy || !selectedSession || selectedSession.status !== 'ready'}>
+                <Button variant="outline" size="sm" onClick={stopSession} disabled={isActionBlocked || !selectedSession || selectedSession.status !== 'ready'}>
                   <Square className="h-4 w-4" />
                   {t('browserUse.stop')}
                 </Button>
-                <Button variant="outline" size="sm" onClick={deleteSession} disabled={isBusy || !selectedSession}>
+                <Button variant="outline" size="sm" onClick={deleteSession} disabled={isActionBlocked || !selectedSession}>
                   <Trash2 className="h-4 w-4" />
                   {t('browserUse.delete')}
                 </Button>

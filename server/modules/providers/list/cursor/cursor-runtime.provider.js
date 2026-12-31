@@ -6,6 +6,7 @@ import {
   normalizeAttachmentDescriptors
 } from '@/shared/image-attachments.js';
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
+import { noteNewCursorChat, noteResumedCursorChat } from '@/modules/providers/list/cursor/cursor-message-times.js';
 import { createCompleteMessage, createNormalizedMessage, flattenPromptForWindowsShell, stripAnsiSequences } from '@/shared/utils.js';
 
 // cross-spawn resolves .cmd shims/PATHEXT on Windows and delegates to
@@ -30,18 +31,22 @@ function isWorkspaceTrustPrompt(text = '') {
 }
 
 async function spawnCursor(command, options = {}, ws, context) {
+  const startedAt = Date.now();
+  // Use cwd (actual project directory) instead of projectPath
+  const workingDir = options.cwd || options.projectPath || process.cwd();
   // Callers pass the stable app session id; the CLI resumes with the
   // provider-native id recorded on the session row. Both lookups run before the
   // promise is created: inside an async executor a rejected `resolveResumeModel`
   // would be swallowed and leave the returned promise pending forever.
   const providerSessionId = context.resolveProviderSessionId(options.sessionId);
   const resolvedModel = await context.resolveResumeModel(options.sessionId, options.model);
+  if (providerSessionId) {
+    await noteResumedCursorChat(providerSessionId, workingDir, startedAt);
+  }
 
   return new Promise((resolve, reject) => {
     const {
       sessionId,
-      projectPath,
-      cwd,
       toolsSettings,
       skipPermissions,
       sessionSummary,
@@ -105,9 +110,6 @@ async function spawnCursor(command, options = {}, ws, context) {
     if (skipPermissions || settings.skipPermissions) {
       baseArgs.push('-f');
     }
-
-    // Use cwd (actual project directory) instead of projectPath
-    const workingDir = cwd || projectPath || process.cwd();
 
     // Store process reference for potential abort — keyed by the app session
     // id when the caller supplied one, so abort-by-app-id always works.
@@ -208,6 +210,7 @@ async function spawnCursor(command, options = {}, ws, context) {
                 // Capture session ID
                 if (response.session_id && !capturedSessionId) {
                   capturedSessionId = response.session_id;
+                  noteNewCursorChat(capturedSessionId, workingDir, startedAt);
 
                   // Legacy/direct callers without an app session id re-key the
                   // process under the provider-native id once it is known.

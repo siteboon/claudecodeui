@@ -468,6 +468,9 @@
       "codex": {
         "description": "OpenAI Codex AIアシスタント"
       },
+      "antigravity": {
+        "description": "Antigravity CLI アシスタント"
+      },
       "opencode": {
         "description": "OpenCode CLI アシスタント"
       }
@@ -628,6 +631,7 @@
       "claude": "Model Context Protocolサーバーは、Claudeに追加のツールやデータソースを提供します",
       "cursor": "Model Context Protocolサーバーは、Cursorに追加のツールやデータソースを提供します",
       "codex": "Model Context Protocolサーバーは、Codexに追加のツールやデータソースを提供します",
+      "antigravity": "Model Context Protocolサーバーは、Antigravityに追加のツールとデータソースを提供します",
       "opencode": "Model Context Protocol サーバーは、OpenCode に追加のツールとデータソースを提供します"
     },
     "addButton": "MCPサーバーを追加",
@@ -847,7 +851,6 @@
     "inputBackspace": "Backspace",
     "inputHint": "スクリーンショットをクリックするとページ内をクリックできます。フォーカスして矢印キー（Shift で大きく移動）を使い、Enter か Space で操作することもできます。",
     "surfaceAriaLabel": "ブラウザのスクリーンショット。矢印キーでポインターを動かし、Enter か Space でクリックします。",
-    "requestFailed": "リクエストに失敗しました（{{status}}）",
     "never": "なし",
     "unknown": "不明",
     "justNow": "たった今",
@@ -881,7 +884,6 @@
     "noSessions": "エージェントのブラウザセッションはありません。",
     "selected": "選択中",
     "statusLabel": "ステータス",
-    "none": "なし",
     "lastAction": "最後の操作",
     "profileLabel": "プロファイル",
     "temporaryProfile": "一時的",
@@ -892,7 +894,28 @@
     "statusReadySession": "準備完了",
     "statusStoppedSession": "停止済み",
     "statusUnavailableSession": "利用不可",
-    "installFailed": "ブラウザランタイムをインストールできませんでした"
+    "installFailed": "ブラウザランタイムをインストールできませんでした",
+    "titleCoBrowse": "Co-browse",
+    "subtitleCoBrowse": "エージェントが実際の Web サイトをテストするために使う Co-browse セッションを確認・管理します。",
+    "engineCoBrowse": "Co-browse",
+    "enginePlaywright": "Playwright",
+    "profileBadge": "プロファイル: {{name}}",
+    "takeControl": "操作を引き継ぐ",
+    "takeControlTitle": "ライブのブラウザ操作を新しいタブで開く",
+    "resume": "再開",
+    "resumeTitle": "このセッションをタブとログイン状態のまま開き直す",
+    "resumeFailed": "このセッションを再開できませんでした",
+    "sessionLimitReached": "開いているブラウザセッションが多すぎます。1 つ停止してから、もう一度お試しください。",
+    "profileInUse": "開いている別のセッションがこのプロファイルを使っています。そのセッションを停止してから、もう一度お試しください。",
+    "keepOpen": "操作がないと閉じるまで",
+    "windowOnHost": "ホスト上のウィンドウ",
+    "windowOnHostTitle": "この表示セッションは、CloudCLI が動作しているマシン上のブラウザウィンドウとして実行されます",
+    "guideLink": "Browser ガイドを読む",
+    "openGuide": "Browser ガイドを開く",
+    "loadingSessions": "ブラウザセッションを読み込んでいます...",
+    "loadingSessionsShort": "セッションを読み込み中...",
+    "refreshingSessions": "セッションを更新しています...",
+    "runtimeLoading": "読み込み中"
   },
   "browserUseSettings": {
     "sectionTitle": "Browser",
@@ -916,15 +939,35 @@
     "loadSettingsFailed": "Browser の設定を読み込めませんでした",
     "loadStatusFailed": "Browser のステータスを読み込めませんでした",
     "saveFailed": "Browser の設定を保存できませんでした",
-    "installFailed": "ブラウザランタイムをインストールできませんでした"
+    "installFailed": "ブラウザランタイムをインストールできませんでした",
+    "unavailable": "利用できません",
+    "guideLink": "Browser ガイドを読む",
+    "engineTitle": "ブラウザエンジン",
+    "engineDescription": "エージェントが新しいセッションで使うブラウザの種類を選びます。",
+    "enginePlaywrightDescription": "手動のログインが不要な、すばやい確認・スクリーンショット・自動的なページ操作に最適です。",
+    "engineCoBrowseLabel": "Co-browse",
+    "engineCoBrowseDescription": "人が様子を見たり、ログインしたり、手順を承認したりする必要があるライブの Co-browse セッションには Camoucat を使います。",
+    "engineCoBrowseWindowDescription": "CloudCLI が動作しているマシン上で人がログインしたり手順を承認したりする必要がある Co-browse セッションには Camoucat を使います。",
+    "rememberLoginsLabel": "ブラウザのログインを保存する",
+    "rememberLoginsDescription": "Cookie とサイトのストレージを名前付きプロファイルに保存し、エージェントが一からやり直さずにログイン済みのセッションを再利用できるようにします。",
+    "defaultProfileLabel": "既定のブラウザプロファイル",
+    "defaultProfileDescription": "新しいブラウザセッションは既定でこのプロファイルを使うため、保存されたログインが分かりやすい場所にまとまります。",
+    "keepOpenLabel": "操作のないセッションを閉じるまでの時間",
+    "keepOpenDescription": "開いているセッションはメモリを使うため、この時間だれも使わないとブラウザセッションは閉じます。ライブ画面を開いている間は閉じません。閉じたセッションは再開できます。",
+    "engineChip": "バックエンド",
+    "engineChipCoBrowse": "Co-browse ({{runtime}})",
+    "camoucatWindow": "Camoucat の表示ウィンドウ",
+    "camoucatNoVnc": "Camoucat + noVNC",
+    "camoucatLabel": "Camoucat",
+    "noVncLabel": "noVNC"
   },
   "mcpServersAdd": {
     "menuLabel": "MCP サーバーを追加",
     "globalButtonLabel": "グローバル MCP サーバーを追加",
     "providerButtonLabel": "{{provider}} の MCP サーバーを追加",
-    "globalAddDescription": "グローバル MCP サーバーを追加すると、共通の stdio または HTTP サーバーが Claude、Cursor、Codex、OpenCode に書き込まれます。",
+    "globalAddDescription": "グローバル MCP サーバーを追加すると、共通の stdio または HTTP サーバーが Claude、Cursor、Codex、OpenCode、Antigravity に書き込まれます。",
     "providerAddDescription": "{{button}} は {{provider}} だけを変更します。",
-    "globalModalDescription": "この MCP サーバーを、Claude、Cursor、Codex、OpenCode のすべてのプロバイダーに追加します。同じ設定がすべてのプロバイダーで動作する必要があるため、stdio と HTTP のトランスポートのみに対応しています。",
+    "globalModalDescription": "この MCP サーバーを、Claude、Cursor、Codex、OpenCode、Antigravity のすべてのプロバイダーに追加します。同じ設定がすべてのプロバイダーで動作する必要があるため、stdio と HTTP のトランスポートのみに対応しています。",
     "refreshingScopes": "プロジェクトのスコープを更新しています...",
     "loadingServers": "MCP サーバーを読み込んでいます...",
     "configCwd": "Cwd",

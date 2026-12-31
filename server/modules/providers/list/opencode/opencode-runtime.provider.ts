@@ -35,7 +35,6 @@
 import crypto from 'node:crypto';
 import fsSync from 'node:fs';
 import { readdir, readFile, readlink } from 'node:fs/promises';
-import net from 'node:net';
 import path from 'node:path';
 
 import Database from 'better-sqlite3';
@@ -57,6 +56,7 @@ import {
 } from '@/shared/image-attachments.js';
 import {
   createNotificationEvent,
+  notifyApprovalRequired,
   notifyRunFailed,
   notifyRunStopped,
   notifyUserIfEnabled,
@@ -70,6 +70,7 @@ import {
   SIDE_QUESTION_ANSWER_SEPARATOR,
   stripJsonComments,
   stripTrailingCommas,
+  reserveFreePort,
 } from '@/shared/utils.js';
 import type {
   AnyRecord,
@@ -637,27 +638,6 @@ export async function reapOrphanedOpenCodeServers(procRoot = '/proc'): Promise<n
 }
 
 /**
- * Reserves a free loopback port for a turn's server.
- *
- * Every turn's server gets a port of its own instead of OpenCode's preferred
- * 4096: consecutive turns on the same address would let Node's fetch reuse a
- * kept-alive connection to the previous turn's server, which has just been
- * stopped, and the new turn's first request would fail.
- */
-function reserveFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const probe = net.createServer();
-    probe.unref();
-    probe.once('error', reject);
-    probe.listen(0, '127.0.0.1', () => {
-      const address = probe.address();
-      const port = typeof address === 'object' && address ? address.port : 0;
-      probe.close(() => (port ? resolve(port) : reject(new Error('No free port for the OpenCode server.'))));
-    });
-  });
-}
-
-/**
  * Starts a private `opencode serve` for one turn through the SDK.
  *
  * The server listens on loopback only, and a random Basic-auth password keeps
@@ -671,6 +651,9 @@ async function startOpenCodeServer(
   signal: AbortSignal,
   options: { config?: OpenCodeConfig; unsetPermissionEnv?: boolean } = {},
 ): Promise<{ server: OpenCodeServer; password: string }> {
+  // Every turn's server gets a port of its own instead of OpenCode's preferred 4096: consecutive
+  // turns on the same address would let Node's fetch reuse a kept-alive connection to the
+  // previous turn's server, which has just been stopped, and the first request would fail.
   const port = await reserveFreePort();
   const password = crypto.randomBytes(24).toString('base64url');
   const childEnv: Record<string, string | undefined> = {
@@ -1032,15 +1015,13 @@ async function runOpenCodeTurn(
       onTimeout: () => void replyToPermission(request.id, 'reject'),
     });
 
-    notify({
+    notifyApprovalRequired({
+      userId,
       provider: PROVIDER,
       sessionId: turnSessionId(),
-      kind: 'action_required',
-      code: 'permission.required',
-      meta: { toolName: request.permission, sessionName: sessionSummary },
-      severity: 'warning',
-      requiresUserAction: true,
-      dedupeKey: `opencode:permission:${turnSessionId()}:${request.id}`,
+      requestId: request.id,
+      toolName: request.permission,
+      sessionName: sessionSummary,
     });
   };
 
