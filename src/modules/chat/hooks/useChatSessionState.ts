@@ -512,9 +512,33 @@ export function useChatSessionState({
     const rowBox = row.getBoundingClientRect();
     const rowOffset = rowBox.top + rowBox.height / 2 - paneTop - container.clientHeight / 2;
     const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
-    if (distanceFromBottom - rowOffset > BOTTOM_REST_TOLERANCE_PX) setIsUserScrolledUp(true);
+    if (distanceFromBottom - rowOffset > BOTTOM_REST_TOLERANCE_PX) {
+      setIsUserScrolledUp(true);
+      // The pane observer reads the ref, and may fire before it is synced.
+      isUserScrolledUpRef.current = true;
+    }
     row.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, []);
+
+  // The pane shrinks when the composer grows (the activity indicator or a
+  // queued card appearing, the phone keyboard opening) while its scrollTop
+  // stays put, so the last lines would slide under the composer. A view that
+  // follows the bottom is pinned again; a reader who scrolled up, or jumped to
+  // an earlier row, is left alone.
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!isActive || !container || typeof ResizeObserver === 'undefined') return undefined;
+    let lastHeight = container.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const height = container.clientHeight;
+      if (height < lastHeight && !isUserScrolledUpRef.current) container.scrollTop = container.scrollHeight;
+      lastHeight = height;
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+    // The project joins the session id: selecting one mounts the pane while no
+    // session is chosen yet.
+  }, [isActive, selectedProject?.projectId, selectedSession?.id]);
 
   const isNearBottom = useCallback(() => {
     const container = scrollContainerRef.current;
