@@ -46,7 +46,6 @@ const project: Project = {
 // as they do from ChatInterface.
 const session = { id: SESSION } as ProjectSession;
 const sendMessage = vi.fn();
-const resetStreamingState = vi.fn();
 const setTokenBudget = () => {};
 const setPendingPermissionRequests = () => {};
 const requestLatestMessages = async () => {};
@@ -104,7 +103,6 @@ function renderChat() {
       selectedSession: session,
       ws: null,
       sendMessage,
-      resetStreamingState,
       statusCheckSentAtRef,
       lastSeqRef,
       sessionStore,

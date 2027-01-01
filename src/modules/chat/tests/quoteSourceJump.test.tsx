@@ -114,7 +114,6 @@ async function jumpToQuoteSource(options: {
     selectedSession: { id: SESSION } as ProjectSession,
     ws: null,
     sendMessage: vi.fn(),
-    resetStreamingState: vi.fn(),
     statusCheckSentAtRef: { current: new Map() },
     lastSeqRef: { current: new Map() },
     sessionStore: store as never,

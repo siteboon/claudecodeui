@@ -75,11 +75,9 @@ const labels = (messages: ChatMessage[]) => messages
   .filter((label) => label !== '');
 
 const renderSessionState = () => {
-  // Created once per render of the test, not per render of the hook:
-  // `resetStreamingState` is in the load effect's deps, so a new function on
-  // every render would re-run the load on every render, without end.
+  // Created once per render of the test, not per render of the hook: a new
+  // function on every render would re-run the load without end.
   const sendMessage = vi.fn();
-  const resetStreamingState = vi.fn();
   const statusCheckSentAtRef = { current: new Map<string, number>() };
   const lastSeqRef = { current: new Map<string, number>() };
   return renderHook(() => {
@@ -90,7 +88,6 @@ const renderSessionState = () => {
       selectedSession: session,
       ws: null,
       sendMessage,
-      resetStreamingState,
       statusCheckSentAtRef,
       lastSeqRef,
       sessionStore,
