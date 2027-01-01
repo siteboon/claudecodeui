@@ -12,6 +12,8 @@ import { readUserPreference } from '@/shared/userSettings';
 export type UiPreferences = {
   showRawParameters: boolean;
   showThinking: boolean;
+  /** Renders thinking blocks expanded and keeps them open after streaming. */
+  expandThinking: boolean;
   sendByCtrlEnter: boolean;
   sidebarVisible: boolean;
   keepProjectsExpanded: boolean;
@@ -29,6 +31,7 @@ export type UiPreferencesAction =
 const DEFAULTS: UiPreferences = {
   showRawParameters: false,
   showThinking: true,
+  expandThinking: false,
   sendByCtrlEnter: false,
   sidebarVisible: true,
   keepProjectsExpanded: false,

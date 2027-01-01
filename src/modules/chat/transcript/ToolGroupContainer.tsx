@@ -18,6 +18,7 @@ type ToolGroupContainerProps = {
   onGrantToolPermission?: (suggestion: ClaudePermissionSuggestion) => PermissionGrantResult | null | undefined;
   showRawParameters?: boolean;
   showThinking?: boolean;
+  expandThinking?: boolean;
   selectedProject?: Project | null;
   provider: LLMProvider | string;
 };
@@ -83,6 +84,7 @@ function ToolGroupContainer({
   onGrantToolPermission,
   showRawParameters,
   showThinking,
+  expandThinking,
   selectedProject,
   provider,
 }: ToolGroupContainerProps) {
@@ -154,6 +156,7 @@ function ToolGroupContainer({
               onGrantToolPermission={onGrantToolPermission}
               showRawParameters={showRawParameters}
               showThinking={showThinking}
+              expandThinking={expandThinking}
               selectedProject={selectedProject}
               provider={provider}
             />

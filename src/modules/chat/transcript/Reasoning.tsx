@@ -30,6 +30,8 @@ const MS_IN_S = 1000;
 
 export type ReasoningProps = {
   isStreaming?: boolean;
+  /** When false, the block stays open after streaming ends instead of auto-collapsing. */
+  autoClose?: boolean;
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -41,6 +43,7 @@ export const Reasoning = React.memo<ReasoningProps>(
   ({
     className,
     isStreaming = false,
+    autoClose = true,
     open: controlledOpen,
     defaultOpen,
     onOpenChange,
@@ -96,14 +99,14 @@ export const Reasoning = React.memo<ReasoningProps>(
 
     // Auto-close after streaming ends
     React.useEffect(() => {
-      if (hasEverStreamedRef.current && !isStreaming && isOpen && !hasAutoClosed) {
+      if (autoClose && hasEverStreamedRef.current && !isStreaming && isOpen && !hasAutoClosed) {
         const timer = setTimeout(() => {
           setIsOpen(false);
           setHasAutoClosed(true);
         }, AUTO_CLOSE_DELAY);
         return () => clearTimeout(timer);
       }
-    }, [isStreaming, isOpen, setIsOpen, hasAutoClosed]);
+    }, [autoClose, isStreaming, isOpen, setIsOpen, hasAutoClosed]);
 
     const contextValue = React.useMemo(
       () => ({ duration, isOpen, isStreaming, setIsOpen }),
