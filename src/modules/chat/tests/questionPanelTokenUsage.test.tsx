@@ -167,9 +167,9 @@ test.each(['Codex', 'Claude'])('%s keeps translated follow-up cards above the ac
     const statusContainer = status.closest<HTMLElement>('.pointer-events-none.z-10');
     assert.ok(statusContainer);
     assert.ok(screen.getByText('В очереди').compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING);
-    assert.ok(screen.getByText(`· ${providerLabel} прочитает при следующем вызове инструмента`).compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING);
+    assert.ok(screen.getByText(`${providerLabel} прочитает при следующем вызове инструмента`).compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING);
     assert.ok(status.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING);
-    assert.ok(screen.getByText('· Отправится после текущего ответа'));
+    assert.ok(screen.getByText('Отправится после текущего ответа'));
     assert.ok(screen.getByText('Прикреплено 2 файла'));
     assert.ok(screen.getByRole('button', { name: 'Изменить сообщение в очереди' }));
     assert.ok(screen.getByRole('button', { name: 'Удалить сообщение из очереди' }));

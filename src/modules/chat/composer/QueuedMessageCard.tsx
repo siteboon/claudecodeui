@@ -23,33 +23,15 @@ export default function QueuedMessageCard({
 
   return (
     <div className="settings-content-enter mx-auto mb-2 chat-content-width rounded-xl border border-dashed border-primary/25 bg-primary/[0.04] px-3 py-2">
-      <div className="flex items-start gap-2.5">
-        <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-primary/60" aria-hidden />
-
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-primary/70">
-            <span>{t('input.queue.label', { defaultValue: 'Queued' })}</span>
-            <span className="normal-case text-muted-foreground/60">
-              · {t('input.queue.willSend', { defaultValue: 'Will send when this finishes' })}
-            </span>
-          </div>
-          {/* Follow-ups queued while one waits are joined into this message, so
-              it scrolls instead of clamping: everything that will be sent stays
-              readable, with each follow-up on its own lines. Focusable, so it
-              can also be scrolled from the keyboard. */}
-          <p
-            tabIndex={0}
-            className="mt-0.5 max-h-28 overflow-y-auto whitespace-pre-wrap break-words rounded-sm text-sm text-foreground/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {content}
-          </p>
-          {attachmentCount > 0 && (
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {t('input.queue.attachments', { count: attachmentCount })}
-            </p>
-          )}
+      <div className="flex items-start gap-2">
+        <span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-primary/60" aria-hidden />
+        {/* On a phone the note goes under the label instead of squeezing it. */}
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 pt-1 text-[11px] font-medium uppercase tracking-wide text-primary/70">
+          <span className="whitespace-nowrap">{t('input.queue.label', { defaultValue: 'Queued' })}</span>
+          <span className="normal-case tracking-normal text-muted-foreground/70">
+            {t('input.queue.willSend', { defaultValue: 'Will send when this finishes' })}
+          </span>
         </div>
-
         <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
@@ -71,6 +53,22 @@ export default function QueuedMessageCard({
           </button>
         </div>
       </div>
+
+      {/* Follow-ups queued while one waits are joined into this message, so
+          it scrolls instead of clamping: everything that will be sent stays
+          readable, with each follow-up on its own lines. Focusable, so it
+          can also be scrolled from the keyboard. */}
+      <p
+        tabIndex={0}
+        className="mt-0.5 max-h-28 overflow-y-auto whitespace-pre-wrap break-words rounded-sm text-sm text-foreground/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {content}
+      </p>
+      {attachmentCount > 0 && (
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          {t('input.queue.attachments', { count: attachmentCount })}
+        </p>
+      )}
     </div>
   );
 }
