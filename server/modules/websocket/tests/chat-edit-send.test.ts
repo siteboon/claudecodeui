@@ -10,6 +10,7 @@ import { sessionsService } from '@/modules/providers/index.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
+import { getGlobalImageAssetsDir } from '@/shared/image-attachments.js';
 
 const SESSION_ID = 'edit-session';
 
@@ -102,6 +103,7 @@ async function withGateway(
       {
         runtime: {
           hasRuntime: () => true,
+          abort: async () => false,
           run: async (runProvider: string, command: string, options: Record<string, unknown>) => {
             runs.push({ provider: runProvider, command, options });
             if (holdRun) {
@@ -352,4 +354,116 @@ test('a provider that has to branch to rewind is rewound before the run, not dur
     assert.ok(socket.frames.some((frame) => frame.kind === 'history_truncated'));
     assert.equal(truncatedBeforeRewind, true);
   }, CODEX_TRANSCRIPT_ROWS);
+});
+
+/** Holds the "is it still the last message" check until released, and gives its verdict. */
+async function whileLastMessageCheckWaits(verdict: boolean, body: (release: () => void) => Promise<void>): Promise<void> {
+  const real = sessionsService.isLastUserMessage;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  sessionsService.isLastUserMessage = async () => { await held; return verdict; };
+  try {
+    await body(release);
+  } finally {
+    release();
+    sessionsService.isLastUserMessage = real;
+  }
+}
+
+const retryFrame = (clientRequestId: string, fields: Record<string, unknown> = {}) => JSON.stringify({
+  type: 'chat.edit-send', sessionId: SESSION_ID, anchorId: 'e-u2', onlyIfLast: true, content: 'again', clientRequestId, ...fields,
+});
+
+test('a Retry from a tab that missed newer turns is refused before anything is cut', async () => {
+  for (const [provider, rows, stale, last] of [
+    ['claude', TRANSCRIPT_ROWS, 'e-u1', 'e-u2'],
+    ['codex', CODEX_TRANSCRIPT_ROWS, 'turn-a', 'turn-b'],
+  ] as const) {
+    await withGateway(provider, async ({ socket, runs }) => {
+      const retry = (anchorId: string, clientRequestId: string) => socket.emit('message', JSON.stringify({
+        type: 'chat.edit-send', sessionId: SESSION_ID, anchorId, onlyIfLast: true, content: 'again', clientRequestId,
+      }));
+      retry(stale, `retry-stale-${provider}`);
+      await settle();
+      assert.equal(runs.length, 0);
+      assert.equal(socket.frames.some((frame) => frame.kind === 'history_truncated'), false);
+      const refusal = socket.frames.find((frame) => frame.kind === 'protocol_error');
+      assert.equal(refusal?.code, 'NOT_LAST_MESSAGE');
+      // The refused run is over, so the session takes the next message.
+      assert.notEqual(chatRunRegistry.getRun(SESSION_ID)?.status, 'running');
+
+      if (provider === 'claude') {
+        retry(last, 'retry-last');
+        await settle();
+        assert.equal(runs.length, 1);
+        assert.equal(runs[0].options.resumeAnchorId, 'e-a1');
+      }
+    }, [...rows]);
+  }
+});
+
+test('a replacement that would lose an attachment is refused with the history intact', async () => {
+  await withGateway('claude', async ({ socket, runs }) => {
+    socket.emit('message', JSON.stringify({
+      type: 'chat.edit-send', sessionId: SESSION_ID, anchorId: 'e-u2', content: 'Describe this',
+      clientRequestId: 'retry-image', options: { attachments: [{ data: 'data:image/png;base64,AA==' }] },
+    }));
+    await settle();
+    assert.equal(runs.length, 0);
+    assert.equal(socket.frames.some((frame) => frame.kind === 'history_truncated'), false);
+    assert.ok(socket.frames.some((frame) => frame.code === 'ATTACHMENT_UNAVAILABLE'));
+  });
+});
+
+test('an attachment deleted from the store stops a replacement before anything is cut', async () => {
+  await withGateway('claude', async ({ socket, runs }) => {
+    const missing = path.join(getGlobalImageAssetsDir(), 'review-no-such-photo.png');
+    socket.emit('message', JSON.stringify({
+      type: 'chat.edit-send', sessionId: SESSION_ID, anchorId: 'e-u2', onlyIfLast: true,
+      content: 'Describe this', clientRequestId: 'photo', options: { attachments: [{ path: missing }] },
+    }));
+    await settle();
+    assert.ok(socket.frames.some((frame) => frame.code === 'ATTACHMENT_UNAVAILABLE'));
+    assert.equal(socket.frames.some((frame) => frame.kind === 'history_truncated'), false);
+    assert.equal(runs.length, 0);
+  });
+});
+
+test('a Retry is refused when a message was steered into the turn after it, but not over a finished background task', async () => {
+  const steered = {
+    type: 'attachment', uuid: 'e-s1', parentUuid: 'e-u2', sessionId: SESSION_ID, timestamp: '2026-08-23T10:00:03.000Z',
+    attachment: { type: 'queued_command', prompt: 'also check the docs', source_uuid: 'steer-1' },
+  };
+  await withGateway('claude', async ({ socket, runs }) => {
+    socket.emit('message', retryFrame('retry-steered'));
+    await settle();
+    assert.equal(runs.length, 0);
+    assert.ok(socket.frames.some((frame) => frame.code === 'NOT_LAST_MESSAGE'));
+  }, [...TRANSCRIPT_ROWS, steered]);
+
+  const notification = {
+    type: 'user', uuid: 'e-n1', parentUuid: 'e-u2', sessionId: SESSION_ID, timestamp: '2026-08-23T10:00:03.000Z',
+    message: { role: 'user', content: '<task-notification><status>completed</status><summary>Done</summary></task-notification>' },
+  };
+  await withGateway('claude', async ({ socket, runs }) => {
+    socket.emit('message', retryFrame('retry-notified'));
+    await settle();
+    assert.equal(runs.length, 1);
+  }, [...TRANSCRIPT_ROWS, notification]);
+});
+
+test('a Retry stopped while it is being checked cuts nothing and starts nothing', async () => {
+  await withGateway('claude', async ({ socket, runs }) => {
+    await whileLastMessageCheckWaits(true, async (release) => {
+      socket.emit('message', retryFrame('stopped'));
+      await settle();
+      socket.emit('message', JSON.stringify({ type: 'chat.abort', sessionId: SESSION_ID }));
+      await settle();
+      release();
+      await settle();
+    });
+    assert.equal(runs.length, 0);
+    assert.equal(socket.frames.some((frame) => frame.kind === 'history_truncated'), false);
+    assert.ok(socket.frames.some((frame) => frame.code === 'SEND_STOPPED'));
+  });
 });

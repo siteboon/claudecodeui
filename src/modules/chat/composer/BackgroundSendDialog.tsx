@@ -51,19 +51,23 @@ export default function BackgroundSendDialog({ prompt, supportsSideQuestions = f
         )}
 
         <p id="background-send-dialog-description" className="mt-3 text-sm text-muted-foreground">
-          {t('claudeStatus.backgroundTask.prompt.description', {
-            defaultValue: 'A new message starts a new turn, which stops that work; anything it has not reported yet is lost. Queue the message to send it when the work finishes.',
-          })}
+          {prompt?.sendOrCancel
+            ? t('claudeStatus.backgroundTask.prompt.descriptionRetry')
+            : t('claudeStatus.backgroundTask.prompt.description', {
+              defaultValue: 'A new message starts a new turn, which stops that work; anything it has not reported yet is lost. Queue the message to send it when the work finishes.',
+            })}
         </p>
 
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <Button type="button" variant="outline" onClick={() => onResolve('cancel')}>
             {t('claudeStatus.backgroundTask.prompt.cancel', { defaultValue: 'Cancel' })}
           </Button>
-          <Button type="button" variant="default" onClick={() => onResolve('queue')}>
-            {t('claudeStatus.backgroundTask.prompt.queue', { defaultValue: 'Queue' })}
-          </Button>
-          {supportsSideQuestions && hasText && (
+          {!prompt?.sendOrCancel && (
+            <Button type="button" variant="default" onClick={() => onResolve('queue')}>
+              {t('claudeStatus.backgroundTask.prompt.queue', { defaultValue: 'Queue' })}
+            </Button>
+          )}
+          {supportsSideQuestions && hasText && !prompt?.sendOrCancel && (
             <Button type="button" variant="outline" onClick={() => onResolve('sideQuestion')}>
               {t('claudeStatus.backgroundTask.prompt.sideQuestion', { defaultValue: 'Side question' })}
             </Button>

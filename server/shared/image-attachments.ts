@@ -360,48 +360,56 @@ type ClaudeContentBlock =
  * Builds the Claude user-message content list: the prompt text followed by one
  * base64 `image` block per attachment. Images the Claude API cannot accept
  * (e.g. SVG) or that fail to read are skipped with a warning so the prompt
- * itself still goes through.
+ * itself still goes through. With `requireImages`, any image that would be
+ * skipped throws instead: a message replacing another must not lose its picture.
  */
 export async function buildClaudeUserContent(
   prompt: string,
   images: unknown,
   cwd?: string,
+  requireImages = false,
 ): Promise<ClaudeContentBlock[]> {
   const blocks: ClaudeContentBlock[] = [{ type: 'text', text: prompt }];
+  const skipImage = (reason: string): void => {
+    if (requireImages) {
+      throw new Error(reason);
+    }
+    console.warn(`[Images] ${reason}`);
+  };
 
   for (const descriptor of normalizeImageDescriptors(images)) {
     const mediaType = resolveImageMediaType(descriptor);
     if (!mediaType || !CLAUDE_IMAGE_MEDIA_TYPES.has(mediaType)) {
-      console.warn(`[Images] Skipping unsupported Claude image type for ${descriptor.path}`);
+      skipImage(`Claude does not accept the type of image ${descriptor.path}`);
       continue;
     }
 
     const resolvedPath = resolveImageAbsolutePath(cwd, descriptor.path);
     if (!isAllowedImageSourcePath(resolvedPath, cwd)) {
-      console.warn(`[Images] Refusing to read image outside allowed roots: ${descriptor.path}`);
+      skipImage(`Refusing to read image outside allowed roots: ${descriptor.path}`);
       continue;
     }
 
+    let bytes: Buffer;
     try {
       const canonicalPath = await fs.realpath(resolvedPath);
       if (!isAllowedImageSourcePath(canonicalPath, cwd)) {
-        console.warn(`[Images] Refusing to read symlinked image outside allowed roots: ${descriptor.path}`);
-        continue;
+        throw new Error('it is a symlink that leads outside the allowed roots');
       }
-
-      const bytes = await fs.readFile(canonicalPath);
-      blocks.push({
-        type: 'image',
-        source: {
-          type: 'base64',
-          media_type: mediaType,
-          data: bytes.toString('base64'),
-        },
-      });
+      bytes = await fs.readFile(canonicalPath);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.warn(`[Images] Failed to read image ${descriptor.path}: ${message}`);
+      skipImage(`Failed to read image ${descriptor.path}: ${error instanceof Error ? error.message : String(error)}`);
+      continue;
     }
+
+    blocks.push({
+      type: 'image',
+      source: {
+        type: 'base64',
+        media_type: mediaType,
+        data: bytes.toString('base64'),
+      },
+    });
   }
 
   return blocks;

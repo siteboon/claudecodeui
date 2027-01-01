@@ -261,6 +261,31 @@ function readVerifiedAttachments(clientOptions: AnyRecord): ChatAttachmentDescri
   );
 }
 
+/** Whether every attachment the client listed can reach the provider: it is in the upload store and can be read. */
+async function hasAllAttachments(clientOptions: AnyRecord): Promise<boolean> {
+  const verified = readVerifiedAttachments(clientOptions);
+  const verifiedPaths = new Set(verified.map((descriptor) => descriptor.path));
+  const allVerified = [clientOptions.images, clientOptions.files, clientOptions.attachments]
+    .flatMap((list) => (Array.isArray(list) ? list as unknown[] : []))
+    .every((entry) => {
+      const [descriptor] = normalizeAttachmentDescriptors([entry]);
+      return Boolean(descriptor) && verifiedPaths.has(descriptor.path);
+    });
+  if (!allVerified) return false;
+
+  // The transcript can name a file that has been deleted from the store since.
+  const readable = await Promise.all(verified.map(async (descriptor) => {
+    const filePath = path.resolve(getGlobalImageAssetsDir(), descriptor.path);
+    try {
+      await fs.promises.access(filePath, fs.constants.R_OK);
+      return (await fs.promises.stat(filePath)).isFile();
+    } catch {
+      return false;
+    }
+  }));
+  return readable.every(Boolean);
+}
+
 /**
  * Returns the error to show when a turn's working directory is not a folder on
  * this machine, or null when the turn can start there.
@@ -407,6 +432,11 @@ async function dispatchRun(
     // be taken back. Inside the try so a rewind that throws still releases the
     // run instead of leaving the session processing forever.
     await beforeRun?.(run);
+    // Stopped meanwhile: the run was already reported over, and the session
+    // may be another turn's by now.
+    if (run.status !== 'running') {
+      return { started: true, error: 'The run was stopped before it started.' };
+    }
     await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
@@ -605,6 +635,14 @@ async function handleChatEditSend(
     return;
   }
 
+  // Replacing drops the original from the conversation, so a replacement that
+  // would arrive without one of its attachments is refused up front.
+  const attachmentError = 'An attachment of this message is no longer available, so the message was not replaced. Attach the file again.';
+  if (!(await hasAllAttachments((data.options ?? {}) as AnyRecord))) {
+    refuse('ATTACHMENT_UNAVAILABLE', attachmentError, sessionId);
+    return;
+  }
+
   let resumeThroughId: string | null;
   try {
     const anchor = await sessionsService.resolveEditAnchor(sessionId, anchorId);
@@ -646,8 +684,34 @@ async function handleChatEditSend(
     // conversation starts over instead of resuming.
     rewinds
       ? {}
-      : { resumeAnchorId: resumeThroughId ?? undefined, resumeFromScratch: resumeThroughId === null },
+      : {
+        resumeAnchorId: resumeThroughId ?? undefined,
+        resumeFromScratch: resumeThroughId === null,
+        // Claude's transcript is only branched by the turn itself, so a file
+        // lost after the check below can still stop it with nothing replaced.
+        requireAttachments: true,
+      },
     async (run) => {
+      // Retry replaces the last request only. Checked now that the session is
+      // reserved: no other turn can slip in between this read and the cut.
+      if (data.onlyIfLast === true && !(await sessionsService.isLastUserMessage(sessionId, anchorId))) {
+        const message = 'The chat has newer messages, so this one was not replaced.';
+        refuse('NOT_LAST_MESSAGE', message, sessionId);
+        throw new Error(message);
+      }
+      // Looking the message up took a while; from here on it is cut.
+      if (!(await hasAllAttachments((data.options ?? {}) as AnyRecord))) {
+        refuse('ATTACHMENT_UNAVAILABLE', attachmentError, sessionId);
+        throw new Error(attachmentError);
+      }
+      // Stopped while the checks ran: another turn can hold the session now,
+      // and its history is not this run's to cut.
+      if (run.status !== 'running') {
+        const message = 'The message was stopped before it replaced anything.';
+        refuse('SEND_STOPPED', message, sessionId);
+        throw new Error(message);
+      }
+
       // Emitted through the run's writer so it is sequenced and replayed like
       // any other event — a second tab watching this session has to truncate
       // too.
