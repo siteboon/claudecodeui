@@ -7,7 +7,7 @@ import { beforeEach, test, vi } from 'vitest';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
 import { promptSuggestionStore } from '@/modules/chat/hooks/usePromptSuggestion';
 import { resetChatDrafts } from '@/shared/chatDrafts';
-import type { LLMProvider, PermissionMode, Project, ProjectSession } from '@/shared/types';
+import type { LLMProvider, PermissionMode, Project, ProjectSession, SessionActivityMap } from '@/shared/types';
 
 /**
  * Claude predicts the next prompt after a turn. The composer offers it above
@@ -48,7 +48,8 @@ vi.mock('@/shared/api', () => {
 });
 
 const renderComposer = (sendMessage: ReturnType<typeof vi.fn>, provider: LLMProvider = 'claude', routeSessionId: string | null = null) => renderHook(
-  () => useChatComposerState({
+  ({ activity }: { activity?: SessionActivityMap }) => useChatComposerState({
+    processingSessions: activity,
     routeSessionId,
     selectedProject: PROJECT,
     selectedSession: SESSION,
@@ -68,6 +69,7 @@ const renderComposer = (sendMessage: ReturnType<typeof vi.fn>, provider: LLMProv
     setIsUserScrolledUp: () => undefined,
     setPendingPermissionRequests: () => undefined,
   }),
+  { initialProps: {} as { activity?: SessionActivityMap } },
 );
 
 const keyEvent = (key: string) => {
@@ -226,4 +228,20 @@ test('sending /compact keeps the suggestion: the conversation is where it was', 
   await send('go on');
   await waitFor(() => assert.equal(sendMessage.mock.calls.length, 2));
   assert.equal(promptSuggestionStore.get(SESSION.id), null);
+});
+
+test('no next prompt is offered while the session still works, background work included', async () => {
+  sessionPromptSuggestion.mockResolvedValue({ ok: true, json: async () => ({ data: { suggestion: null } }) });
+  const { result, rerender } = renderComposer(vi.fn());
+  await act(async () => { promptSuggestionStore.set(SESSION.id, 'Run the tests'); });
+  assert.equal(result.current.promptSuggestion, 'Run the tests');
+
+  // The turn ended to wait for a background command, and goes on by itself after it.
+  const activity: SessionActivityMap = new Map([
+    [SESSION.id, { statusText: null, canInterrupt: false, startedAt: 1, background: true, tasks: [] }],
+  ]);
+  await act(async () => { rerender({ activity }); });
+  assert.equal(result.current.promptSuggestion, null);
+  await act(async () => { rerender({}); });
+  assert.equal(result.current.promptSuggestion, 'Run the tests');
 });
