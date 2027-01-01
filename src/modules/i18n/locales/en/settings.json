@@ -70,7 +70,8 @@
     "sections": {
       "appearance": "Appearance",
       "toolDisplay": "Tool Display",
-      "inputSettings": "Input Settings"
+      "inputSettings": "Input Settings",
+      "sessions": "Sessions"
     },
     "darkMode": "Dark Mode",
     "showRawParameters": "Show raw parameters",
@@ -78,6 +79,8 @@
     "sendByCtrlEnter": "Send by Ctrl+Enter",
     "voiceEnabled": "Voice (mic + read aloud)",
     "sendByCtrlEnterDescription": "When enabled, pressing Ctrl+Enter will send the message instead of just Enter. This is useful for IME users to avoid accidental sends.",
+    "idleCompaction": "Compact idle chats",
+    "idleCompactionDescription": "A Claude chat of 200K tokens or more that sits idle for about 54 minutes is compacted just before its one-hour prompt cache expires, as Claude Code does in the terminal. Turning idle compaction off for Claude Code (idleCompaction: false in its settings) also turns it off here.",
     "dragHandle": {
       "dragging": "Dragging handle",
       "closePanel": "Close settings panel",

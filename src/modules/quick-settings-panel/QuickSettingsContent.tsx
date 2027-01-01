@@ -4,6 +4,7 @@ import {
   Languages,
   Mic,
   Moon,
+  Shrink,
   Sun,
   type LucideIcon,
 } from 'lucide-react';
@@ -46,6 +47,14 @@ const INPUT_SETTING_TOGGLES: PreferenceToggleItem[] = [
     key: 'voiceEnabled',
     labelKey: 'quickSettings.voiceEnabled',
     icon: Mic,
+  },
+];
+
+const SESSION_TOGGLES: PreferenceToggleItem[] = [
+  {
+    key: 'idleCompaction',
+    labelKey: 'quickSettings.idleCompaction',
+    icon: Shrink,
   },
 ];
 
@@ -103,6 +112,13 @@ export default function QuickSettingsContent({
         {renderToggleRows(inputSettingToggles)}
         <p className="ml-3 text-xs text-muted-foreground">
           {t('quickSettings.sendByCtrlEnterDescription')}
+        </p>
+      </QuickSettingsSection>
+
+      <QuickSettingsSection title={t('quickSettings.sections.sessions')}>
+        {renderToggleRows(SESSION_TOGGLES)}
+        <p className="ml-3 text-xs text-muted-foreground">
+          {t('quickSettings.idleCompactionDescription')}
         </p>
       </QuickSettingsSection>
     </div>
