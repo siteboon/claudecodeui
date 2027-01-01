@@ -397,6 +397,8 @@ export type ChatMessage = {
   echoId?: string;
   /** Local echo of a send the server never confirmed. It may have arrived, so sending it again keeps the id. */
   isUnconfirmed?: boolean;
+  /** On the echo of such a repeated send: when it was first sent (ISO), as the saved copy may be that old. */
+  firstSentAt?: string;
   /** Local echo of a Retry whose original still stands in the chat, so a refused one can go. */
   isRetry?: boolean;
   /**
@@ -593,6 +595,8 @@ export type NormalizedMessage = {
   echoId?: string;
   /** Local echo of a send the server never confirmed. It may have arrived, so sending it again keeps the id. */
   isUnconfirmed?: boolean;
+  /** On the echo of such a repeated send: when it was first sent (ISO), as the saved copy may be that old. */
+  firstSentAt?: string;
   /** Local echo of a Retry whose original still stands in the chat, so a refused one can go. */
   isRetry?: boolean;
   /**

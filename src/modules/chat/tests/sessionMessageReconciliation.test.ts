@@ -70,6 +70,20 @@ test('keeps the existing optimistic text reconciliation behavior', () => {
   assert.deepEqual(removeOptimisticUserEchoes([persisted], [local]), []);
 });
 
+test('the echo of a repeated send gives way to the copy saved at the first attempt', () => {
+  const saved = createUserMessage('saved', '2026-07-28T20:30:20.000Z', { content: 'run the tests' });
+  const echo = { content: 'run the tests', firstSentAt: '2026-07-28T20:30:19.000Z' };
+  const repeated = createUserMessage('local_repeated', '2026-07-28T20:31:00.000Z', echo);
+  assert.deepEqual(removeOptimisticUserEchoes([saved], [repeated]), []);
+
+  // The first attempt had not arrived: the copy is as new as the second one.
+  const savedLater = createUserMessage('saved-later', '2026-07-28T20:31:01.000Z', { content: 'run the tests' });
+  assert.deepEqual(removeOptimisticUserEchoes([savedLater], [repeated]), []);
+
+  const anotherSend = createUserMessage('local_new', '2026-07-28T20:31:00.000Z', { content: 'run the tests' });
+  assert.deepEqual(removeOptimisticUserEchoes([saved], [anotherSend]), [anotherSend]);
+});
+
 test('a replacement echo survives a kept turn that repeats its text', () => {
   // The exact shape a rewind that branches produces: the turn that survived
   // the cut is re-stamped to the moment of the copy, one second before the

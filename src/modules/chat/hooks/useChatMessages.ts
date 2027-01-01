@@ -410,6 +410,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
       replacesAnchorId: msg.replacesAnchorId,
       echoId: msg.echoId,
       isUnconfirmed: msg.isUnconfirmed,
+      firstSentAt: msg.firstSentAt,
       isRetry: msg.isRetry,
       compact: msg.compact,
       contextCleared: msg.contextCleared,

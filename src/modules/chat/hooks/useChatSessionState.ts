@@ -214,6 +214,7 @@ function chatMessageToNormalized(
     // live row.
     replacesAnchorId: msg.replacesAnchorId,
     echoId: msg.echoId,
+    firstSentAt: msg.firstSentAt,
     isRetry: msg.isRetry,
   } as NormalizedMessage;
 }
