@@ -1570,8 +1570,11 @@ const EDIT_SESSION_ID = 'claude-edit-session';
  * Writes a transcript where one prompt was edited: the replacement shares a
  * parent with the original, which is the shape Claude's resume-partway leaves
  * behind. Nothing is deleted from the file.
+ *
+ * `bookkeeping` are the types of the rows that ended the turn before it: the
+ * original prompt is then parented on the last of them, the edit is not.
  */
-async function writeEditedTranscript(projectDirectory: string): Promise<string> {
+async function writeEditedTranscript(projectDirectory: string, bookkeeping: string[] = []): Promise<string> {
   const transcriptPath = path.join(projectDirectory, `${EDIT_SESSION_ID}.jsonl`);
   const rows = [
     {
@@ -1584,8 +1587,13 @@ async function writeEditedTranscript(projectDirectory: string): Promise<string> 
       timestamp: '2026-08-23T10:00:01.000Z',
       message: { role: 'assistant', model: 'claude-opus-5', content: [{ type: 'text', text: 'first answer' }] },
     },
+    ...bookkeeping.map((type, index) => ({
+      type, uuid: `b${index}`, parentUuid: index === 0 ? 'a1' : `b${index - 1}`, sessionId: EDIT_SESSION_ID,
+      timestamp: '2026-08-23T10:00:01.500Z',
+      ...(type === 'attachment' ? { attachment: { type: 'prompt_snapshot' } } : { subtype: 'turn_duration' }),
+    })),
     {
-      type: 'user', uuid: 'u2', parentUuid: 'a1', sessionId: EDIT_SESSION_ID,
+      type: 'user', uuid: 'u2', parentUuid: bookkeeping.length > 0 ? `b${bookkeeping.length - 1}` : 'a1', sessionId: EDIT_SESSION_ID,
       timestamp: '2026-08-23T10:00:02.000Z',
       message: { role: 'user', content: [{ type: 'text', text: 'original second prompt' }] },
     },
@@ -1635,6 +1643,27 @@ test('an edited prompt replaces the one it superseded instead of stacking on it'
     });
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('an edit replaces the original when bookkeeping rows ended the turn before it', { concurrency: false }, async () => {
+  for (const bookkeeping of [['attachment'], ['system', 'attachment']]) {
+    const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-edit-bookkeeping-'));
+    try {
+      const transcriptPath = await writeEditedTranscript(tempRoot, bookkeeping);
+      await withIsolatedDatabase(async () => {
+        const now = new Date().toISOString();
+        sessionsDb.createSession(EDIT_SESSION_ID, 'claude', tempRoot, 'Edited session', now, now, transcriptPath);
+        const history = await new ClaudeSessionsProvider().fetchHistory(EDIT_SESSION_ID, {
+          providerSessionId: EDIT_SESSION_ID,
+        });
+        assert.deepEqual(history.messages.map((message) => message.content), [
+          'first prompt', 'first answer', 'edited second prompt', 'answer to the edit',
+        ]);
+      });
+    } finally {
+      await rm(tempRoot, { recursive: true, force: true });
+    }
   }
 });
 
