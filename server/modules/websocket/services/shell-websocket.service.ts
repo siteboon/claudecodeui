@@ -6,6 +6,7 @@ import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
 import { resolveAntigravityExecutable, resolveCodexCommandLine } from '@/modules/providers/index.js';
+import { isClaudeShellBehind, isClaudeWorkingOutsideShell } from '@/modules/websocket/services/claude-shell-freshness.service.js';
 import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
 
 type ShellIncomingMessage = {
@@ -20,6 +21,7 @@ type ShellIncomingMessage = {
   initialCommand?: string;
   isPlainShell?: boolean;
   forceRestart?: boolean;
+  isReload?: boolean;
   bypassPermissions?: boolean;
   colorScheme?: string;
 };
@@ -35,6 +37,7 @@ type PtySessionEntry = {
   // output, or the moment its client detached if that came later. A detached
   // pty is only ended once it has been quiet for the whole timeout.
   lastActivityAt: number;
+  startedAt: number;
   projectPath: string;
   sessionId: string | null;
   // The app theme a Claude CLI in this pty was launched for; null for any other
@@ -125,6 +128,12 @@ type ShellWebSocketDependencies = {
     sessionId: string,
     provider: string,
   ) => string | null | undefined;
+  /** The transcript file of a session, to tell a terminal the Chat tab has overtaken. */
+  resolveTranscriptPath?: (sessionId: string) => string | null | undefined;
+  /** Whether the Chat tab runs a turn of this session right now. */
+  isChatTurnRunning?: (sessionId: string) => boolean;
+  /** How often an open Claude terminal is compared with the Chat tab; tests shorten it. */
+  chatWatchIntervalMs?: number;
   spawnPty?: typeof pty.spawn;
   /** Program and arguments that start Codex; tests replace the real resolver. */
   resolveCodexCommandLine?: () => string[] | null;
@@ -589,6 +598,23 @@ function scheduleDetachedPtyCleanup(
   }, delayMs);
 }
 
+const CHAT_WATCH_INTERVAL_MS = 2_000;
+const CHAT_RELOAD_GAP_MS = 20_000;
+/** How long typing is held back for a client that was asked to reload its terminal. */
+const RELOAD_HOLD_MS = 5_000;
+/**
+ * What xterm.js answers by itself when a program queries it: device attributes
+ * and status, cursor position, modes, focus, window size, colours. Keys and
+ * pasted text do not match.
+ */
+const TERMINAL_REPLIES =
+  /^(?:\x1b\[(?:[?>]?[\d;]*c|\??[\d;]*n|\??\d+;\d+R|\??[\d;]*\$y|\?\d*u|[\d;]+t|[IO])|\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\))+$/;
+
+/** Where every running Claude CLI states which session it holds and whether it is busy. */
+function claudeSessionsDirectory(): string {
+  return path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'sessions');
+}
+
 /**
  * Used by this module's websocket gateway to connect the standalone Shell UI
  * to a retained PTY while keeping process lifecycle ownership on the server.
@@ -602,6 +628,57 @@ export function handleShellConnection(
   let shellProcess: IPty | null = null;
   let ptySessionKey: string | null = null;
   let urlDetectionBuffer = '';
+  let chatWatch: ReturnType<typeof setInterval> | null = null;
+  let chatIsWorking = false;
+  let reloadRequestedAt = 0;
+  const stopChatWatch = () => {
+    if (chatWatch) {
+      clearInterval(chatWatch);
+      chatWatch = null;
+    }
+  };
+
+  /**
+   * Keeps an open Claude terminal in step with the Chat tab, which runs the
+   * same conversation in a process of its own: tells the client while Chat is
+   * working, and asks it to restart the terminal once Chat has moved on.
+   */
+  const watchChat = (sessionId: string, providerSessionId: string) => {
+    const sessionsDirectory = claudeSessionsDirectory();
+    const check = () => {
+      const entry = ptySessionKey ? ptySessionsMap.get(ptySessionKey) : undefined;
+      if (!entry || entry.ws !== ws || ws.readyState !== WebSocket.OPEN) {
+        return;
+      }
+
+      const turnRunning = dependencies.isChatTurnRunning?.(sessionId) ?? false;
+      const working = isClaudeWorkingOutsideShell(sessionsDirectory, providerSessionId);
+      if (working !== chatIsWorking) {
+        chatIsWorking = working;
+        ws.send(JSON.stringify({ type: 'chat_working', working }));
+      }
+
+      // Replies to finished background work are no chat turn, so a terminal
+      // reloaded for one of them is given time before the next reload.
+      const settled = Date.now() - entry.startedAt > (working ? CHAT_RELOAD_GAP_MS : 0);
+      if (!turnRunning && settled && isClaudeShellBehind({
+        transcriptPath: dependencies.resolveTranscriptPath?.(sessionId),
+        providerSessionId,
+        startedAt: entry.startedAt,
+        lastActivityAt: entry.lastActivityAt,
+        sessionsDirectory,
+      })) {
+        stopChatWatch();
+        reloadRequestedAt = Date.now();
+        ws.send(JSON.stringify({ type: 'conversation_moved_on' }));
+      }
+    };
+    stopChatWatch();
+    chatIsWorking = false;
+    reloadRequestedAt = 0;
+    chatWatch = setInterval(check, dependencies.chatWatchIntervalMs ?? CHAT_WATCH_INTERVAL_MS);
+    chatWatch.unref();
+  };
   const announcedAuthUrls = new Set<string>();
 
   ws.on('message', async (rawMessage) => {
@@ -617,7 +694,11 @@ export function handleShellConnection(
         const hasSession = readBoolean(data.hasSession);
         const provider = readString(data.provider, 'claude');
         const initialCommand = readString(data.initialCommand);
-        const forceRestart = readBoolean(data.forceRestart);
+        // A reload this server asked for is dropped when Chat has started the
+        // next turn in the meantime; the watch below asks again after it.
+        const isReload = readBoolean(data.isReload);
+        const forceRestart = readBoolean(data.forceRestart)
+          && !(isReload && sessionId !== null && dependencies.isChatTurnRunning?.(sessionId));
         const colorScheme = readColorScheme(data.colorScheme);
         const isPlainShell =
           readBoolean(data.isPlainShell) ||
@@ -639,7 +720,23 @@ export function handleShellConnection(
             : '';
         ptySessionKey = `${projectPath}_${sessionId ?? 'default'}${commandSuffix}`;
 
-        if (isLoginCommand || forceRestart) {
+        // A terminal the Chat tab has overtaken is started afresh.
+        const openTerminal = ptySessionsMap.get(ptySessionKey);
+        const overtakenByChat = Boolean(openTerminal)
+          && provider === 'claude' && !isPlainShell && hasSession && sessionId !== null
+          && !dependencies.isChatTurnRunning?.(sessionId)
+          && isClaudeShellBehind({
+            transcriptPath: dependencies.resolveTranscriptPath?.(sessionId),
+            providerSessionId: resolveResumeSessionId(data, dependencies),
+            startedAt: openTerminal!.startedAt,
+            lastActivityAt: openTerminal!.lastActivityAt,
+            sessionsDirectory: claudeSessionsDirectory(),
+          });
+        if (provider === 'claude' && !isPlainShell && hasSession && sessionId !== null) {
+          watchChat(sessionId, resolveResumeSessionId(data, dependencies));
+        }
+
+        if (isLoginCommand || forceRestart || overtakenByChat) {
           const oldSession = ptySessionsMap.get(ptySessionKey);
           if (oldSession) {
             if (oldSession.timeoutId) {
@@ -651,7 +748,7 @@ export function handleShellConnection(
         }
 
         const existingSession =
-          isLoginCommand || forceRestart ? null : ptySessionsMap.get(ptySessionKey);
+          isLoginCommand || forceRestart || overtakenByChat ? null : ptySessionsMap.get(ptySessionKey);
         if (existingSession) {
           shellProcess = existingSession.pty;
           if (existingSession.timeoutId) {
@@ -737,6 +834,7 @@ export function handleShellConnection(
           buffer: [],
           timeoutId: null,
           lastActivityAt: Date.now(),
+          startedAt: Date.now(),
           projectPath,
           sessionId,
           claudeColorScheme,
@@ -879,8 +977,12 @@ export function handleShellConnection(
       }
 
       if (data.type === 'input') {
-        if (shellProcess) {
-          shellProcess.write(readString(data.data));
+        // While Chat works on the conversation, or this terminal is about to be
+        // replaced, only the terminal's own replies get through.
+        const input = readString(data.data);
+        const heldBack = chatIsWorking || Date.now() - reloadRequestedAt < RELOAD_HOLD_MS;
+        if (shellProcess && (!heldBack || TERMINAL_REPLIES.test(input))) {
+          shellProcess.write(input);
         }
         return;
       }
@@ -905,6 +1007,7 @@ export function handleShellConnection(
   });
 
   ws.on('close', () => {
+    stopChatWatch();
     if (!ptySessionKey) {
       return;
     }

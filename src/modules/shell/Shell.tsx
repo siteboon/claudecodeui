@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import '@xterm/xterm/css/xterm.css';
@@ -58,13 +59,16 @@ export default function Shell({
   const promptCheckTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restartAfterInitRef = useRef(false);
+  const isReloadRef = useRef(false);
   const onOutputRef = useRef<(() => void) | null>(null);
+  const onConversationMovedOnRef = useRef<(() => void) | null>(null);
 
   const {
     terminalContainerRef,
     terminalRef,
     wsRef,
     isConnected,
+    isChatWorking,
     isInitialized,
     isConnecting,
     isClaudeThemeOutdated,
@@ -81,6 +85,7 @@ export default function Shell({
     isRestarting,
     onProcessComplete,
     onOutputRef,
+    onConversationMovedOnRef,
   });
 
   // Check xterm.js buffer for CLI prompt patterns (❯ N. label)
@@ -206,6 +211,7 @@ export default function Shell({
 
   const handleRestartShell = useCallback(() => {
     restartAfterInitRef.current = true;
+    isReloadRef.current = false;
     setIsRestarting(true);
     if (restartTimerRef.current) {
       clearTimeout(restartTimerRef.current);
@@ -215,6 +221,15 @@ export default function Shell({
       restartTimerRef.current = null;
     }, SHELL_RESTART_DELAY_MS);
   }, []);
+
+  // The server asks for this once the Chat tab has added turns this terminal
+  // has not loaded.
+  useEffect(() => {
+    onConversationMovedOnRef.current = () => {
+      handleRestartShell();
+      isReloadRef.current = true;
+    };
+  }, [handleRestartShell]);
 
   const shellProvider = isPlainShell
     ? 'plain-shell'
@@ -250,7 +265,7 @@ export default function Shell({
     }
 
     restartAfterInitRef.current = false;
-    connectToShell({ forceRestart: true });
+    connectToShell({ forceRestart: true, isReload: isReloadRef.current });
   }, [connectToShell, isConnected, isConnecting, isInitialized, isRestarting]);
 
   if (!selectedProject) {
@@ -323,6 +338,16 @@ export default function Shell({
           bypassPermissions ? 'shell.actions.bypassOnTitle' : 'shell.actions.bypassOffTitle',
         )}
       />
+
+      {isChatWorking && (
+        <div
+          role="status"
+          className="flex items-center gap-2 border-b border-border bg-blue-600 px-3 py-2 text-sm font-medium text-white"
+        >
+          <Loader2 className="h-4 w-4 flex-shrink-0 animate-spin" aria-hidden="true" />
+          <span>{t('shell.chatWorking')}</span>
+        </div>
+      )}
 
       <div className="relative flex-1 overflow-hidden p-2">
         <div

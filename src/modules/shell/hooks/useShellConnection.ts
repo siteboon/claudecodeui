@@ -28,14 +28,16 @@ type UseShellConnectionOptions = {
   closeSocket: () => void;
   clearTerminalScreen: () => void;
   onOutputRef?: MutableRefObject<(() => void) | null>;
+  onConversationMovedOnRef?: MutableRefObject<(() => void) | null>;
 };
 
 type UseShellConnectionResult = {
   isConnected: boolean;
+  isChatWorking: boolean;
   isConnecting: boolean;
   claudeLaunchColorScheme: 'light' | 'dark' | null;
   closeSocket: () => void;
-  connectToShell: (options?: { forceRestart?: boolean }) => void;
+  connectToShell: (options?: { forceRestart?: boolean; isReload?: boolean }) => void;
   disconnectFromShell: (options?: { suppressAutoConnect?: boolean }) => void;
 };
 
@@ -55,6 +57,7 @@ export function useShellConnection({
   closeSocket,
   clearTerminalScreen,
   onOutputRef,
+  onConversationMovedOnRef,
 }: UseShellConnectionOptions): UseShellConnectionResult {
   const [isConnected, setIsConnected] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
@@ -62,8 +65,11 @@ export function useShellConnection({
   // the server knows it: a reconnect can reattach to a CLI started in another
   // theme. Null when the pty runs anything else or no socket is open.
   const [claudeLaunchColorScheme, setClaudeLaunchColorScheme] = useState<'light' | 'dark' | null>(null);
+  // The Chat tab is working on this conversation, in a process of its own.
+  const [isChatWorking, setIsChatWorking] = useState(false);
   const connectingRef = useRef(false);
   const forceRestartOnInitRef = useRef(false);
+  const isReloadOnInitRef = useRef(false);
   const suppressAutoConnectRef = useRef(false);
 
   const handleProcessCompletion = useCallback(
@@ -121,12 +127,22 @@ export function useShellConnection({
         return;
       }
 
+      if (message.type === 'chat_working') {
+        setIsChatWorking(message.working === true);
+        return;
+      }
+
+      if (message.type === 'conversation_moved_on') {
+        onConversationMovedOnRef?.current?.();
+        return;
+      }
+
       if (message.type === 'claude_theme') {
         const { colorScheme } = message;
         setClaudeLaunchColorScheme(colorScheme === 'light' || colorScheme === 'dark' ? colorScheme : null);
       }
     },
-    [handleProcessCompletion, onOutputRef, terminalRef],
+    [handleProcessCompletion, onConversationMovedOnRef, onOutputRef, terminalRef],
   );
 
   const connectWebSocket = useCallback(
@@ -164,6 +180,8 @@ export function useShellConnection({
             currentFitAddon.fit();
             const forceRestart = forceRestartOnInitRef.current;
             forceRestartOnInitRef.current = false;
+            const isReload = isReloadOnInitRef.current;
+            isReloadOnInitRef.current = false;
 
             sendSocketMessage(socket, {
               type: 'init',
@@ -176,6 +194,8 @@ export function useShellConnection({
               initialCommand: initialCommandRef.current,
               isPlainShell: isPlainShellRef.current,
               forceRestart,
+              // The server asked for this restart, the user did not.
+              isReload,
               // Launch-time flag: bypass mode can only join the CLI's
               // shift+tab cycle when claude starts with it.
               bypassPermissions: bypassPermissionsRef.current,
@@ -194,6 +214,7 @@ export function useShellConnection({
           setIsConnected(false);
           setIsConnecting(false);
           setClaudeLaunchColorScheme(null);
+          setIsChatWorking(false);
           connectingRef.current = false;
           clearTerminalScreen();
         };
@@ -227,12 +248,13 @@ export function useShellConnection({
     ],
   );
 
-  const connectToShell = useCallback((options?: { forceRestart?: boolean }) => {
+  const connectToShell = useCallback((options?: { forceRestart?: boolean; isReload?: boolean }) => {
     if (!isInitialized || isConnected || isConnecting || connectingRef.current) {
       return;
     }
 
     forceRestartOnInitRef.current = Boolean(options?.forceRestart);
+    isReloadOnInitRef.current = Boolean(options?.isReload);
     suppressAutoConnectRef.current = false;
     connectingRef.current = true;
     setIsConnecting(true);
@@ -249,6 +271,7 @@ export function useShellConnection({
     setIsConnected(false);
     setIsConnecting(false);
     setClaudeLaunchColorScheme(null);
+    setIsChatWorking(false);
     connectingRef.current = false;
     forceRestartOnInitRef.current = false;
   }, [clearTerminalScreen, closeSocket]);
@@ -269,6 +292,7 @@ export function useShellConnection({
 
   return {
     isConnected,
+    isChatWorking,
     isConnecting,
     claudeLaunchColorScheme,
     closeSocket,

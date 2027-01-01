@@ -339,6 +339,7 @@
     },
     "loading": "Loading terminal...",
     "connecting": "Connecting to shell...",
+    "chatWorking": "Claude is working on this conversation in Chat. Write there; this terminal catches up by itself when Chat is done.",
     "startSession": "Start a new Claude session",
     "resumeSession": "Resume session: {{displayName}}...",
     "runCommand": "Run {{command}} in {{projectName}}",
