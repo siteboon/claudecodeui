@@ -314,8 +314,15 @@ export function useChatRealtimeHandlers({
           // Nothing was replaced or sent, so the original stands where the echo
           // of its Retry would repeat it. Any other echo stays: it is the only
           // place left with the text.
-          if (sid && RETRY_REFUSED_CODES.has(String(msg.code)) && sessionStore.getMessages(sid).some((message) => message.isRetry)) {
-            sessionStore.removeEcho(sid, 'retries');
+          const echoId = typeof msg.clientRequestId === 'string' ? msg.clientRequestId : null;
+          if (sid && echoId && msg.code === 'SEND_NOT_CONFIRMED') {
+            sessionStore.markEchoUnconfirmed(sid, echoId);
+          }
+          if (
+            sid && echoId && RETRY_REFUSED_CODES.has(String(msg.code))
+            && sessionStore.getMessages(sid).some((message) => message.isRetry && message.echoId === echoId)
+          ) {
+            sessionStore.removeEcho(sid, echoId);
             // What it was refused over (a turn from another tab) belongs on screen.
             void requestLatestMessages(sid, isActiveRef.current);
           }

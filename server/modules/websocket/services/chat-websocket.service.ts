@@ -181,7 +181,8 @@ function refusePrompt(
   if (requestId) {
     receivedPromptsDb.recordRefusal(String(userId ?? ''), requestId, { code, error, sessionId: sessionId ?? null });
   }
-  sendProtocolError(ws, code, error, sessionId);
+  // Names the prompt, so the client can tell which of its bubbles it is about.
+  sendProtocolError(ws, code, error, sessionId, requestId ? { clientRequestId: requestId } : {});
 }
 
 /**
@@ -1104,7 +1105,7 @@ function confirmSendReceived(ws: WebSocket, userId: string | number | null, data
   // shortcut: an edit still being checked when it comes again has no refusal yet, and one that follows goes to the first socket only.
   const refusal = isNew ? null : receivedPromptsDb.getRefusal(sender, clientRequestId);
   if (refusal) {
-    sendProtocolError(ws, refusal.code, refusal.error, refusal.sessionId ?? undefined);
+    sendProtocolError(ws, refusal.code, refusal.error, refusal.sessionId ?? undefined, { clientRequestId });
   }
   return isNew;
 }

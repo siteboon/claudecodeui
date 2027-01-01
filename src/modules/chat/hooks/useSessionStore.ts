@@ -820,15 +820,22 @@ export function useSessionStore() {
     notify(sessionId);
   }, [getSlot, notify]);
 
-  /**
-   * Takes optimistic echoes off the screen: the one named, whose send is made
-   * again, or every Retry's, when one was refused and the original stands.
-   */
-  const removeEcho = useCallback((sessionId: string, echo: string | 'retries') => {
+  /** Takes the optimistic echo of one send off the screen. */
+  const removeEcho = useCallback((sessionId: string, echoId: string) => {
     const slot = storeRef.current.get(sessionId);
-    const isGone = (message: NormalizedMessage) => (echo === 'retries' ? message.isRetry === true : message.echoId === echo);
-    if (!slot?.realtimeMessages.some(isGone)) return;
-    slot.realtimeMessages = slot.realtimeMessages.filter((message) => !isGone(message));
+    if (!slot?.realtimeMessages.some((message) => message.echoId === echoId)) return;
+    slot.realtimeMessages = slot.realtimeMessages.filter((message) => message.echoId !== echoId);
+    recomputeMergedIfNeeded(slot);
+    notify(sessionId);
+  }, [notify]);
+
+  /** Marks the echo of a send nobody confirmed, for a Retry to make it again under its id. */
+  const markEchoUnconfirmed = useCallback((sessionId: string, echoId: string) => {
+    const slot = storeRef.current.get(sessionId);
+    if (!slot?.realtimeMessages.some((message) => message.echoId === echoId)) return;
+    slot.realtimeMessages = slot.realtimeMessages.map((message) => (
+      message.echoId === echoId ? { ...message, isUnconfirmed: true } : message
+    ));
     recomputeMergedIfNeeded(slot);
     notify(sessionId);
   }, [notify]);
@@ -955,6 +962,7 @@ export function useSessionStore() {
     fetchMore,
     appendRealtime,
     removeEcho,
+    markEchoUnconfirmed,
     truncateAt,
     refreshLatestFromServer,
     setActiveSession,
@@ -965,7 +973,7 @@ export function useSessionStore() {
     getMessages,
     getSessionSlot,
   }), [
-    fetchFromServer, fetchMore, appendRealtime, removeEcho, truncateAt, refreshLatestFromServer,
+    fetchFromServer, fetchMore, appendRealtime, removeEcho, markEchoUnconfirmed, truncateAt, refreshLatestFromServer,
     setActiveSession, isStale, updateStreaming, finalizeStreaming, discardStreaming,
     getMessages, getSessionSlot,
   ]);

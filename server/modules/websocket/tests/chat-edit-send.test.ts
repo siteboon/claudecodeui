@@ -356,14 +356,34 @@ test('a provider that has to branch to rewind is rewound before the run, not dur
   }, CODEX_TRANSCRIPT_ROWS);
 });
 
+/** Waits for a condition instead of a guess at how long it takes. */
+async function until(condition: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!condition()) {
+    assert.ok(Date.now() < deadline, 'the expected state was never reached');
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+  }
+}
+
+/** The send was turned down and its run is over. */
+const refused = (socket: ReturnType<typeof createFakeSocket>) => until(() => (
+  socket.frames.some((frame) => frame.kind === 'protocol_error')
+  && chatRunRegistry.getRun(SESSION_ID)?.status !== 'running'
+));
+
 /** Holds the "is it still the last message" check until released, and gives its verdict. */
-async function whileLastMessageCheckWaits(verdict: boolean, body: (release: () => void) => Promise<void>): Promise<void> {
+async function whileLastMessageCheckWaits(
+  verdict: boolean,
+  body: (release: () => void, entered: Promise<void>) => Promise<void>,
+): Promise<void> {
   const real = sessionsService.isLastUserMessage;
   let release = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
-  sessionsService.isLastUserMessage = async () => { await held; return verdict; };
+  let enter = () => {};
+  const entered = new Promise<void>((resolve) => { enter = resolve; });
+  sessionsService.isLastUserMessage = async () => { enter(); await held; return verdict; };
   try {
-    await body(release);
+    await body(release, entered);
   } finally {
     release();
     sessionsService.isLastUserMessage = real;
@@ -384,7 +404,7 @@ test('a Retry from a tab that missed newer turns is refused before anything is c
         type: 'chat.edit-send', sessionId: SESSION_ID, anchorId, onlyIfLast: true, content: 'again', clientRequestId,
       }));
       retry(stale, `retry-stale-${provider}`);
-      await settle();
+      await refused(socket);
       assert.equal(runs.length, 0);
       assert.equal(socket.frames.some((frame) => frame.kind === 'history_truncated'), false);
       const refusal = socket.frames.find((frame) => frame.kind === 'protocol_error');
@@ -394,7 +414,7 @@ test('a Retry from a tab that missed newer turns is refused before anything is c
 
       if (provider === 'claude') {
         retry(last, 'retry-last');
-        await settle();
+        await until(() => runs.length > 0);
         assert.equal(runs.length, 1);
         assert.equal(runs[0].options.resumeAnchorId, 'e-a1');
       }
@@ -408,7 +428,7 @@ test('a replacement that would lose an attachment is refused with the history in
       type: 'chat.edit-send', sessionId: SESSION_ID, anchorId: 'e-u2', content: 'Describe this',
       clientRequestId: 'retry-image', options: { attachments: [{ data: 'data:image/png;base64,AA==' }] },
     }));
-    await settle();
+    await refused(socket);
     assert.equal(runs.length, 0);
     assert.equal(socket.frames.some((frame) => frame.kind === 'history_truncated'), false);
     assert.ok(socket.frames.some((frame) => frame.code === 'ATTACHMENT_UNAVAILABLE'));
@@ -422,7 +442,7 @@ test('an attachment deleted from the store stops a replacement before anything i
       type: 'chat.edit-send', sessionId: SESSION_ID, anchorId: 'e-u2', onlyIfLast: true,
       content: 'Describe this', clientRequestId: 'photo', options: { attachments: [{ path: missing }] },
     }));
-    await settle();
+    await refused(socket);
     assert.ok(socket.frames.some((frame) => frame.code === 'ATTACHMENT_UNAVAILABLE'));
     assert.equal(socket.frames.some((frame) => frame.kind === 'history_truncated'), false);
     assert.equal(runs.length, 0);
@@ -436,7 +456,7 @@ test('a Retry is refused when a message was steered into the turn after it, but 
   };
   await withGateway('claude', async ({ socket, runs }) => {
     socket.emit('message', retryFrame('retry-steered'));
-    await settle();
+    await refused(socket);
     assert.equal(runs.length, 0);
     assert.ok(socket.frames.some((frame) => frame.code === 'NOT_LAST_MESSAGE'));
   }, [...TRANSCRIPT_ROWS, steered]);
@@ -447,23 +467,23 @@ test('a Retry is refused when a message was steered into the turn after it, but 
   };
   await withGateway('claude', async ({ socket, runs }) => {
     socket.emit('message', retryFrame('retry-notified'));
-    await settle();
+    await until(() => runs.length > 0);
     assert.equal(runs.length, 1);
   }, [...TRANSCRIPT_ROWS, notification]);
 });
 
 test('a Retry stopped while it is being checked cuts nothing and starts nothing', async () => {
   await withGateway('claude', async ({ socket, runs }) => {
-    await whileLastMessageCheckWaits(true, async (release) => {
+    await whileLastMessageCheckWaits(true, async (release, entered) => {
       socket.emit('message', retryFrame('stopped'));
-      await settle();
+      await entered;
       socket.emit('message', JSON.stringify({ type: 'chat.abort', sessionId: SESSION_ID }));
-      await settle();
+      await until(() => chatRunRegistry.getRun(SESSION_ID)?.status === 'completed');
       release();
-      await settle();
+      await until(() => socket.frames.some((frame) => frame.code === 'SEND_STOPPED'));
     });
     assert.equal(runs.length, 0);
     assert.equal(socket.frames.some((frame) => frame.kind === 'history_truncated'), false);
-    assert.ok(socket.frames.some((frame) => frame.code === 'SEND_STOPPED'));
+    assert.ok(socket.frames.some((frame) => frame.code === 'SEND_STOPPED' && frame.clientRequestId === 'stopped'));
   });
 });

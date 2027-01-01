@@ -547,8 +547,13 @@ function ChatInterface({
    * sent again at the end. The composer is left as it is.
    */
   const handleRetryMessage = useCallback((message: ChatMessage) => {
-    void retryMessage(message, isLastUserRequest(chatMessages, message));
-  }, [chatMessages, retryMessage]);
+    void retryMessage(message, isLastUserRequest(chatMessages, message)).then(async () => {
+      // The first copy may have arrived, and its turn be over: nothing starts
+      // for the second one then, so how the session stands is asked for.
+      if (!message.isUnconfirmed || !selectedSession) return;
+      if (await waitForPromptReceipts(selectedSession.id)) await handleWebSocketReconnect();
+    });
+  }, [chatMessages, handleWebSocketReconnect, retryMessage, selectedSession, waitForPromptReceipts]);
 
   const boundScheduleSessionId = selectedSession?.id || currentSessionId || null;
   const scheduledSessionId = routeSessionId && routeSessionId !== boundScheduleSessionId ? null : boundScheduleSessionId;

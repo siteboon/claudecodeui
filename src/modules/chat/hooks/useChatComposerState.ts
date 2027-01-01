@@ -144,6 +144,8 @@ type SubmitOptions = {
     standsInTranscript?: boolean;
     /** The echo of a failed attempt that this send takes the place of. */
     replacesEcho?: string;
+    /** The unconfirmed send this one makes again, to be recognised if that one had arrived. */
+    repeats?: string;
   };
   /**
    * The send menu already answered the background-work question before
@@ -1508,7 +1510,7 @@ export function useChatComposerState({
         // broadcasts a moment later cuts the turns being replaced without
         // taking the message the user just sent with them.
         ...(replaceAnchorId ? { replacesAnchorId: replaceAnchorId } : {}),
-        echoId: createUuid(),
+        echoId: resend?.repeats ?? createUuid(),
         ...(resend?.standsInTranscript ? { isRetry: true } : {}),
       };
 
@@ -1533,6 +1535,7 @@ export function useChatComposerState({
         // report why it was refused.
         type: replaceAnchorId ? 'chat.edit-send' : 'chat.send',
         sessionId: targetSessionId,
+        clientRequestId: userMessage.echoId,
         ...(replaceAnchorId ? { anchorId: replaceAnchorId } : {}),
         ...(replaceAnchorId && resend?.onlyIfLast ? { onlyIfLast: true } : {}),
         content: messageContent,
@@ -2036,7 +2039,7 @@ export function useChatComposerState({
     } finally {
       isPreparingRetryRef.current = false;
     }
-    void handleSubmitRef.current?.(
+    await handleSubmitRef.current?.(
       createFakeSubmitEvent(),
       { content, attachments: [], uploadedAttachments, options: buildSendOptions(content) } as QueuedDraft,
       {
@@ -2048,6 +2051,7 @@ export function useChatComposerState({
           onlyIfLast: Boolean(anchorId) || message.isRetry === true,
           standsInTranscript: !isUnsavedEcho || message.isRetry === true,
           replacesEcho: isUnsavedEcho ? message.echoId : undefined,
+          repeats: isUnsavedEcho && message.isUnconfirmed ? message.echoId : undefined,
         },
       },
     );

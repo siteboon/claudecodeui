@@ -393,8 +393,10 @@ export type ChatMessage = {
    * already-sent one, naming the anchor it replaces. Local to this client.
    */
   replacesAnchorId?: string;
-  /** Local to this client: names the optimistic echo of a send, so it can be taken off the screen. */
+  /** Local to this client: names the optimistic echo of a send. The send itself is delivered under this id. */
   echoId?: string;
+  /** Local echo of a send the server never confirmed. It may have arrived, so sending it again keeps the id. */
+  isUnconfirmed?: boolean;
   /** Local echo of a Retry whose original still stands in the chat, so a refused one can go. */
   isRetry?: boolean;
   /**
@@ -587,8 +589,10 @@ export type NormalizedMessage = {
    * replacement itself is not one of them.
    */
   replacesAnchorId?: string;
-  /** Local to this client: names the optimistic echo of a send, so it can be taken off the screen. */
+  /** Local to this client: names the optimistic echo of a send. The send itself is delivered under this id. */
   echoId?: string;
+  /** Local echo of a send the server never confirmed. It may have arrived, so sending it again keeps the id. */
+  isUnconfirmed?: boolean;
   /** Local echo of a Retry whose original still stands in the chat, so a refused one can go. */
   isRetry?: boolean;
   /**

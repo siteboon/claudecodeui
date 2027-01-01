@@ -76,6 +76,7 @@ beforeEach(() => { localStorage.clear(); resetChatDrafts(); uploadFiles.mockRese
 
 type SentFrame = {
   type: string;
+  clientRequestId: string;
   anchorId?: string;
   onlyIfLast?: boolean;
   content: string;
@@ -190,4 +191,14 @@ test('Retry of a message that never arrived takes the place of its echo, as the 
   assert.deepEqual([sent.type, sent.anchorId, sent.onlyIfLast], ['chat.edit-send', 'a1', undefined]);
   assert.deepEqual(sent.options.attachments.map(({ path }) => path), ['/stored/a.txt']);
   assert.deepEqual(removeEcho.mock.calls, [[SESSION.id, 'echo-1']]);
+  assert.notEqual(sent.clientRequestId, 'echo-1', 'a refused send is a new request');
+});
+
+test('a send nobody confirmed is made again under its id, as it may have arrived', async () => {
+  const sendMessage = vi.fn((_frame: unknown) => undefined);
+  const { view, addMessage } = render(sendMessage);
+  const echo = { type: 'user', content: 'hello', timestamp: new Date(), echoId: 'echo-1', isUnconfirmed: true } as never;
+  await act(async () => { await view.result.current.retryMessage(echo, true); });
+  const [sent] = frames(sendMessage);
+  assert.deepEqual([sent.type, sent.clientRequestId, addMessage.mock.calls[0][0].echoId], ['chat.send', 'echo-1', 'echo-1']);
 });
