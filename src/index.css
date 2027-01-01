@@ -783,6 +783,16 @@
     }
   }
 
+  /* A number hangs to the left of its item. Two digits are wider than the
+     stock indent and would run past the edge of a chat without side padding. */
+  .chat-message .prose ol:has(> li:nth-child(10)),
+  .chat-message .prose ol[start] {
+    padding-inline-start: 2.2em;
+  }
+  .chat-message .prose ol:has(> li:nth-child(100)) {
+    padding-inline-start: 2.9em;
+  }
+
   /* Line spacing of chat text, from Settings (shared/chatLayout); stock is prose-sm's own. */
   .chat-message .prose-sm {
     line-height: var(--chat-line-height, 1.7142857);
