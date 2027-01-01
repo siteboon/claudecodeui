@@ -6,7 +6,8 @@ type OnboardingStepProgressProps = {
 };
 
 const onboardingSteps = [
-  { titleKey: 'onboarding.gitStepTitle', icon: GitBranch, required: true },
+  // Optional: the step can be skipped so an existing git identity is left untouched.
+  { titleKey: 'onboarding.gitStepTitle', icon: GitBranch, required: false },
   { titleKey: 'onboarding.stepConnectAgents', icon: LogIn, required: false },
 ];
 

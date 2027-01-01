@@ -123,6 +123,14 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
     }
   };
 
+  // Leaves `git config --global` exactly as it is: the identity may already be
+  // set the way the user wants (an empty email included), or they may not want
+  // this app writing it at all.
+  const handleSkipGitStep = () => {
+    setErrorMessage('');
+    setCurrentStep(1);
+  };
+
   const handlePreviousStep = () => {
     setErrorMessage('');
     setCurrentStep((previous) => previous - 1);
@@ -200,6 +208,15 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
               </button>
 
               <div className="flex items-center gap-3">
+                {currentStep === 0 && (
+                  <button
+                    onClick={handleSkipGitStep}
+                    disabled={isSubmitting}
+                    className="px-4 py-2 text-sm font-medium text-muted-foreground transition-colors duration-200 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {t('onboarding.skip')}
+                  </button>
+                )}
                 {currentStep < 1 ? (
                   <button
                     onClick={handleNextStep}
