@@ -597,6 +597,17 @@
     contain: layout style paint;
   }
 
+  /* WebKit (Safari on iOS and macOS) paints `content-visibility: auto` rows
+     with blank flashes while momentum scrolling — read as "glitter" — and the
+     estimate-based geometry shifts it causes have no scroll anchoring there to
+     absorb them. LazyMessageRow already bounds what renders, so WebKit gets
+     plain, always-laid-out rows. */
+  @supports (-webkit-touch-callout: none) {
+    .chat-message {
+      content-visibility: visible;
+    }
+  }
+
   /* Mobile touch optimization and safe areas */
   @media (max-width: 768px) {
     * {
