@@ -35,6 +35,7 @@ import {
 } from '@/shared/chatDrafts';
 import { escapeRegExp } from '@/modules/chat/utils/chatFormatting';
 import { describeBackgroundTask, ownBackgroundTasks } from '@/modules/chat/utils/backgroundTasks';
+import { useAttachmentUploadProgress } from '@/modules/chat/hooks/useAttachmentUploadProgress';
 import { useFileMentions } from '@/modules/chat/hooks/useFileMentions';
 import { useInputHistory } from '@/modules/chat/hooks/useInputHistory';
 import { useSlashCommands } from '@/modules/chat/hooks/useSlashCommands';
@@ -143,6 +144,9 @@ type SubmitOptions = {
 const createFakeSubmitEvent = () => {
   return { preventDefault: () => undefined } as unknown as FormEvent<HTMLFormElement>;
 };
+
+// Attachments this large get an upload progress bar while a send uploads them.
+const UPLOAD_PROGRESS_MIN_BYTES = 256 * 1024;
 
 /** Whether a live user message is the echo of the steered message with this id. */
 const isEchoOfSteer = (echoId: string, messageId: string): boolean => (
@@ -324,6 +328,13 @@ export function useChatComposerState({
   const draftScope = routeSessionId ?? sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}` : null);
   const draftScopeRef = useRef(draftScope);
   draftScopeRef.current = draftScope;
+  // Bytes of the attachments sent so far while a send uploads them; null when
+  // nothing is uploading. Without it a large file looked like a frozen page.
+  const { progress: attachmentUpload, track: trackAttachmentUpload } = useAttachmentUploadProgress(draftScope, UPLOAD_PROGRESS_MIN_BYTES);
+  const uploadAttachments = useCallback((files: File[]) => trackAttachmentUpload(
+    files.reduce((sum, file) => sum + file.size, 0),
+    (onProgress) => uploadAttachmentFiles(files, createUuid(), onProgress),
+  ), [trackAttachmentUpload]);
   // Edits made while a submit is in progress are counted per draft scope.
   const inputRevisionRef = useRef(new Map<string | null, number>());
   const readInputRevision = useCallback((scope = draftScopeRef.current) => inputRevisionRef.current.get(scope) ?? 0, []);
@@ -1278,7 +1289,7 @@ export function useChatComposerState({
         const queuedSessionKey = sessionKey;
         let uploadedAttachments: unknown[] = [];
         try {
-          uploadedAttachments = await uploadAttachmentFiles(currentAttachments, createUuid());
+          uploadedAttachments = await uploadAttachments(currentAttachments);
         } catch (error) {
           const message = error instanceof Error ? error.message : 'Unknown error';
           console.error('Queued file upload failed:', error);
@@ -1350,7 +1361,7 @@ export function useChatComposerState({
       let uploadedAttachments = previouslyUploadedAttachments;
       if (uploadedAttachments.length === 0 && currentAttachments.length > 0) {
         try {
-          uploadedAttachments = await uploadAttachmentFiles(currentAttachments, createUuid());
+          uploadedAttachments = await uploadAttachments(currentAttachments);
         } catch (error) {
           const message = error instanceof Error ? error.message : 'Unknown error';
           console.error('File upload failed:', error);
@@ -1542,6 +1553,7 @@ export function useChatComposerState({
       askBeforeSendingOverBackgroundWork,
       askSideQuestionAndClear,
       attachedFiles,
+      uploadAttachments,
       buildSendOptions,
       currentSessionId,
       editingAnchorId,
@@ -2012,6 +2024,7 @@ export function useChatComposerState({
     setAttachedFiles,
     attachmentRejections,
     dismissAttachmentRejections,
+    attachmentUpload,
     getRootProps,
     getInputProps,
     isDragActive,

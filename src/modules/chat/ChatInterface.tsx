@@ -285,6 +285,7 @@ function ChatInterface({
     setAttachedFiles,
     attachmentRejections,
     dismissAttachmentRejections,
+    attachmentUpload,
     getRootProps,
     getInputProps,
     isDragActive,
@@ -765,6 +766,7 @@ function ChatInterface({
             )
           }
           attachmentRejections={attachmentRejections}
+          attachmentUpload={attachmentUpload}
           onDismissAttachmentRejections={dismissAttachmentRejections}
           showFileDropdown={showFileDropdown}
           filteredFiles={filteredFiles}

@@ -1,7 +1,11 @@
 import { api, readApiErrorMessage } from '@/shared/api';
+import type { UploadProgressHandler } from '@/shared/api';
 
-/** Used by the chat composer to upload files with a correlation ID and readable failures. */
-export async function uploadAttachmentFiles(files: File[], requestId: string): Promise<unknown[]> {
+/**
+ * Used by the chat composer to upload files with a correlation ID and readable
+ * failures. `onProgress` follows the bytes sent.
+ */
+export async function uploadAttachmentFiles(files: File[], requestId: string, onProgress?: UploadProgressHandler): Promise<unknown[]> {
   if (files.length === 0) return [];
 
   const formData = new FormData();
@@ -14,7 +18,7 @@ export async function uploadAttachmentFiles(files: File[], requestId: string): P
 
   let response: Response;
   try {
-    response = await api.assets.uploadFiles(formData, requestId);
+    response = await api.assets.uploadFiles(formData, requestId, onProgress);
   } catch {
     throw failure('Upload connection failed. Check your connection and try again.', 'network');
   }
