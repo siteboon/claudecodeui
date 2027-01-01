@@ -9,33 +9,62 @@ type UserTurnFingerprint = {
   text: string;
   /** What was typed, where the provider stored the prompt as the arguments of a command (Antigravity's `/plan`). */
   commandArgs?: string;
-  imageCount: number;
-  fileCount: number;
+  imagePaths: string[];
+  filePaths: string[];
 };
+
+/** The attachments' stored paths; an image the transcript embeds has none and reads as ''. */
+function attachmentPaths(attachments: unknown): string[] {
+  return Array.isArray(attachments)
+    ? attachments.map((attachment: { path?: unknown } | null) => (
+      typeof attachment?.path === 'string' ? attachment.path.replace(/\\/g, '/') : ''
+    ))
+    : [];
+}
 
 function userTurnFingerprint(message: NormalizedMessage): UserTurnFingerprint | null {
   if (message.kind !== 'text' || message.role !== 'user') return null;
 
   const text = (message.content || '').trim();
-  const imageCount = Array.isArray(message.images) ? message.images.length : 0;
-  const fileCount = Array.isArray(message.files) ? message.files.length : 0;
-  if (!text && imageCount === 0 && fileCount === 0) return null;
+  const imagePaths = attachmentPaths(message.images);
+  const filePaths = attachmentPaths(message.files);
+  if (!text && imagePaths.length === 0 && filePaths.length === 0) return null;
 
   // Only Antigravity rewrites an ordinary prompt as the arguments of /plan.
   const commandArgs = message.provider === 'antigravity' && message.commandName === '/plan' && !message.isLocalCommand
     ? message.commandArgs?.trim()
     : undefined;
-  return { text, commandArgs, imageCount, fileCount };
+  return { text, commandArgs, imagePaths, filePaths };
 }
 
+/**
+ * Same text and as many images and files. An image too large to travel inside
+ * the message is sent by path and comes back from the transcript as a file, so
+ * a saved file with the path of one of the sent images counts as that image.
+ * Files are compared by path where both sides know it: with that rule a photo
+ * could otherwise stand in for a different file sent with the same words.
+ */
 function userTurnFingerprintsMatch(
   local: UserTurnFingerprint,
   server: UserTurnFingerprint,
 ): boolean {
+  const sentImages = local.imagePaths.filter(Boolean);
+  let imagesSavedAsFiles = 0;
+  const savedFiles: string[] = [];
+  for (const filePath of server.filePaths) {
+    const index = local.filePaths.includes(filePath) ? -1 : sentImages.indexOf(filePath);
+    if (index < 0) {
+      savedFiles.push(filePath);
+      continue;
+    }
+    sentImages.splice(index, 1);
+    imagesSavedAsFiles += 1;
+  }
   return (
     (local.text === server.text || local.text === server.commandArgs)
-    && local.imageCount === server.imageCount
-    && local.fileCount === server.fileCount
+    && local.imagePaths.length === server.imagePaths.length + imagesSavedAsFiles
+    && local.filePaths.length === savedFiles.length
+    && (savedFiles.includes('') || local.filePaths.every((filePath) => !filePath || savedFiles.includes(filePath)))
   );
 }
 
