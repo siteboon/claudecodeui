@@ -17,7 +17,23 @@ type ShellFreshnessInput = {
   now?: number;
 };
 
-function readLastTurn(transcriptPath: string): { entrypoint?: string; timestamp?: string } | null {
+type LastTurn = { entrypoint?: string; timestamp?: string } | null;
+
+/** The last turn of each checked transcript, kept until the file changes. */
+const lastTurns = new Map<string, { version: string; turn: LastTurn }>();
+
+function readLastTurn(transcriptPath: string, stats: fs.Stats): LastTurn {
+  const version = `${stats.size}:${stats.mtimeMs}`;
+  const known = lastTurns.get(transcriptPath);
+  if (known?.version === version) {
+    return known.turn;
+  }
+  const turn = findLastTurn(transcriptPath);
+  lastTurns.set(transcriptPath, { version, turn });
+  return turn;
+}
+
+function findLastTurn(transcriptPath: string): LastTurn {
   const fd = fs.openSync(transcriptPath, 'r');
   try {
     const { size } = fs.fstatSync(fd);
@@ -44,6 +60,10 @@ function readLastTurn(transcriptPath: string): { entrypoint?: string; timestamp?
   }
 }
 
+/**
+ * Throws when a status file cannot be read, so that a process that may be busy
+ * is never taken for an idle one. A file that is gone belongs to a closed CLI.
+ */
 function hasBusyProcess(
   sessionsDirectory: string,
   providerSessionId: string,
@@ -52,14 +72,19 @@ function hasBusyProcess(
   return fs.readdirSync(sessionsDirectory)
     .filter((name) => name.endsWith('.json'))
     .some((name) => {
+      let content: string;
       try {
-        const session = JSON.parse(fs.readFileSync(path.join(sessionsDirectory, name), 'utf8'));
-        return session.sessionId === providerSessionId
-          && matches(session.entrypoint)
-          && session.status !== 'idle';
-      } catch {
-        return false;
+        content = fs.readFileSync(path.join(sessionsDirectory, name), 'utf8');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          return false;
+        }
+        throw error;
       }
+      const session = JSON.parse(content);
+      return session.sessionId === providerSessionId
+        && matches(session.entrypoint)
+        && session.status !== 'idle';
     });
 }
 
@@ -94,7 +119,11 @@ export function isClaudeShellBehind(input: ShellFreshnessInput): boolean {
     return false;
   }
   try {
-    const lastTurn = readLastTurn(transcriptPath);
+    const stats = fs.statSync(transcriptPath);
+    if (stats.mtimeMs <= startedAt) {
+      return false;
+    }
+    const lastTurn = readLastTurn(transcriptPath, stats);
     return Boolean(lastTurn)
       && lastTurn!.entrypoint !== undefined
       && lastTurn!.entrypoint !== 'cli'

@@ -16,7 +16,10 @@ function check(rows: string[], status = 'idle', lastActivityAt = START, transcri
   const sessionsDirectory = path.join(dir, 'sessions');
   fs.mkdirSync(sessionsDirectory);
   fs.writeFileSync(transcriptPath, `${rows.join('\n')}\n{"type":"mode"}\n`);
-  fs.writeFileSync(path.join(sessionsDirectory, '1.json'), JSON.stringify({ sessionId: 's', entrypoint: 'cli', status }));
+  fs.writeFileSync(
+    path.join(sessionsDirectory, '1.json'),
+    status === 'torn' ? '{"sessionId":"s",' : JSON.stringify({ sessionId: 's', entrypoint: 'cli', status }),
+  );
   try {
     return isClaudeShellBehind({
       transcriptPath: transcript ? transcriptPath : null,
@@ -40,3 +43,5 @@ test('a working terminal is never replaced', () => assert.equal(check([shellTurn
 test('a terminal with fresh output is never replaced', () =>
   assert.equal(check([shellTurn, chatTurn], 'idle', START + 3_599_000), false));
 test('without a transcript nothing is replaced', () => assert.equal(check([chatTurn], 'idle', START, false), false));
+test('a terminal whose status cannot be read is never replaced', () =>
+  assert.equal(check([shellTurn, chatTurn], 'torn'), false));

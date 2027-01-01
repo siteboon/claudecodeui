@@ -599,6 +599,15 @@ function scheduleDetachedPtyCleanup(
 
 const CHAT_WATCH_INTERVAL_MS = 2_000;
 const CHAT_RELOAD_GAP_MS = 20_000;
+/** How long typing is held back for a client that was asked to reload its terminal. */
+const RELOAD_HOLD_MS = 5_000;
+/**
+ * What xterm.js answers by itself when a program queries it: device attributes
+ * and status, cursor position, modes, focus, window size, colours. Keys and
+ * pasted text do not match.
+ */
+const TERMINAL_REPLIES =
+  /^(?:\x1b\[(?:[?>]?[\d;]*c|\??[\d;]*n|\??\d+;\d+R|\??[\d;]*\$y|\?\d*u|[\d;]+t|[IO])|\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\))+$/;
 
 /** Where every running Claude CLI states which session it holds and whether it is busy. */
 function claudeSessionsDirectory(): string {
@@ -620,6 +629,7 @@ export function handleShellConnection(
   let urlDetectionBuffer = '';
   let chatWatch: ReturnType<typeof setInterval> | null = null;
   let chatIsWorking = false;
+  let reloadRequestedAt = 0;
   const stopChatWatch = () => {
     if (chatWatch) {
       clearInterval(chatWatch);
@@ -658,11 +668,13 @@ export function handleShellConnection(
         sessionsDirectory,
       })) {
         stopChatWatch();
+        reloadRequestedAt = Date.now();
         ws.send(JSON.stringify({ type: 'conversation_moved_on' }));
       }
     };
     stopChatWatch();
     chatIsWorking = false;
+    reloadRequestedAt = 0;
     chatWatch = setInterval(check, dependencies.chatWatchIntervalMs ?? CHAT_WATCH_INTERVAL_MS);
     chatWatch.unref();
   };
@@ -707,6 +719,7 @@ export function handleShellConnection(
         const openTerminal = ptySessionsMap.get(ptySessionKey);
         const overtakenByChat = Boolean(openTerminal)
           && provider === 'claude' && !isPlainShell && hasSession && sessionId !== null
+          && !dependencies.isChatTurnRunning?.(sessionId)
           && isClaudeShellBehind({
             transcriptPath: dependencies.resolveTranscriptPath?.(sessionId),
             providerSessionId: resolveResumeSessionId(data, dependencies),
@@ -959,10 +972,11 @@ export function handleShellConnection(
       }
 
       if (data.type === 'input') {
-        // While Chat works on the conversation only the terminal's own replies
-        // (escape sequences) get through, not what is typed.
+        // While Chat works on the conversation, or this terminal is about to be
+        // replaced, only the terminal's own replies get through.
         const input = readString(data.data);
-        if (shellProcess && (!chatIsWorking || input.startsWith('\x1b'))) {
+        const heldBack = chatIsWorking || Date.now() - reloadRequestedAt < RELOAD_HOLD_MS;
+        if (shellProcess && (!heldBack || TERMINAL_REPLIES.test(input))) {
           shellProcess.write(input);
         }
         return;

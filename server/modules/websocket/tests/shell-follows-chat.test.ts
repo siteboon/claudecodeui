@@ -33,8 +33,9 @@ function openTerminal(context: TestContext) {
     onExit: (listener: typeof exit) => { exit = listener; },
     write: (data: string) => { typed.push(data); },
     resize: () => undefined,
-    kill: () => undefined,
+    kill: () => { kills += 1; },
   };
+  let kills = 0;
   let turnRunning = false;
   handleShellConnection(socket as never, {
     resolveProviderSessionId: () => 'native',
@@ -42,9 +43,10 @@ function openTerminal(context: TestContext) {
     isChatTurnRunning: () => turnRunning,
     spawnPty: () => pty as never,
   });
-  socket.emit('message', JSON.stringify({
+  const open = () => socket.emit('message', JSON.stringify({
     type: 'init', projectPath: process.cwd(), sessionId: path.basename(directory), hasSession: true, provider: 'claude',
   }));
+  open();
   context.after(() => {
     socket.emit('close');
     exit({ exitCode: 0 });
@@ -58,6 +60,8 @@ function openTerminal(context: TestContext) {
 
   return {
     typed,
+    open,
+    kills: () => kills,
     type: (data: string) => socket.emit('message', JSON.stringify({ type: 'input', data })),
     setTurnRunning: (running: boolean) => { turnRunning = running; },
     setStatus: (entrypoint: string, status: string) => fs.writeFileSync(
@@ -98,11 +102,14 @@ test('typing is held back only while Chat works', (context) => {
   terminal.setStatus('sdk-ts', 'busy');
   terminal.pass(2_000);
   terminal.type('b');
+  terminal.type('\x1b[200~pasted\x1b[201~');
+  terminal.type('\x1b[A');
   terminal.type('\x1b[?1;2c');
+  terminal.type('\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\');
   terminal.setStatus('sdk-ts', 'idle');
   terminal.pass(2_000);
   terminal.type('c');
-  assert.deepEqual(terminal.typed, ['a', '\x1b[?1;2c', 'c']);
+  assert.deepEqual(terminal.typed, ['a', '\x1b[?1;2c', '\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\', 'c']);
 });
 
 test('a terminal with work of its own is neither held back nor reloaded', (context) => {
@@ -122,4 +129,32 @@ test('a terminal that wrote the last turn itself stays as it is', (context) => {
   terminal.addTurn('cli');
   terminal.pass(60_000);
   assert.equal(terminal.received('conversation_moved_on').length, 0);
+});
+
+test('reopening a terminal during a Chat turn keeps it, and afterwards replaces it', (context) => {
+  const terminal = openTerminal(context);
+  terminal.pass(1_000);
+  terminal.setStatus('cli', 'idle');
+  terminal.setTurnRunning(true);
+  terminal.addTurn('sdk-ts');
+  terminal.pass(10_000);
+  terminal.open();
+  assert.equal(terminal.kills(), 0);
+
+  terminal.setTurnRunning(false);
+  terminal.open();
+  assert.equal(terminal.kills(), 1);
+});
+
+test('what is typed after the reload was asked for does not reach the old terminal', (context) => {
+  const terminal = openTerminal(context);
+  terminal.setStatus('cli', 'idle');
+  terminal.pass(1_000);
+  terminal.addTurn('sdk-ts');
+  terminal.pass(9_000);
+  assert.equal(terminal.received('conversation_moved_on').length, 1);
+  terminal.type('lost');
+  terminal.pass(6_000);
+  terminal.type('kept');
+  assert.deepEqual(terminal.typed, ['kept']);
 });
