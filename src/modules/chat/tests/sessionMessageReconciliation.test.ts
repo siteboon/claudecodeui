@@ -100,6 +100,27 @@ test('a replacement echo survives a kept turn that repeats its text', () => {
   assert.deepEqual(removeOptimisticUserEchoes(persisted, [echo]), []);
 });
 
+test('a large image saved as a file retires the bubble that showed it as an image', () => {
+  const attachment = { path: '/stored/photo.png', name: 'photo.png' };
+  const local = createUserMessage('local_photo', '2026-07-28T20:30:21.000Z', {
+    content: 'describe', images: [attachment],
+  });
+  const persisted = createUserMessage('claude_photo', '2026-07-28T20:30:22.000Z', {
+    content: 'describe', files: [attachment],
+  });
+  assert.deepEqual(removeOptimisticUserEchoes([persisted], [local]), []);
+
+  // Another file, or a second identical send, is not that bubble's message.
+  const other = { ...persisted, files: [{ path: '/stored/other.png', name: 'other.png' }] };
+  assert.equal(removeOptimisticUserEchoes([other], [local]).length, 1);
+  assert.equal(removeOptimisticUserEchoes([persisted], [local, { ...local, id: 'local_again' }]).length, 1);
+  // Nor is a file sent right after it with the same words.
+  const file = createUserMessage('local_file', '2026-07-28T20:30:20.000Z', {
+    content: 'describe', files: [{ path: '/stored/notes.txt', name: 'notes.txt' }],
+  });
+  assert.equal(removeOptimisticUserEchoes([persisted], [file]).length, 1);
+});
+
 test('replaces a prompt the provider stored as a command of its own', () => {
   // Antigravity keeps a prompt sent in plan mode as `/plan <prompt>`.
   const persisted = createUserMessage('agy_plan', '2026-07-28T20:30:22.000Z', {
