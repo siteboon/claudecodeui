@@ -140,6 +140,8 @@ createWebSocketServer(server, {
 
             return null;
         },
+        resolveTranscriptPath: (sessionId) => sessionsDb.getSessionById(sessionId)?.jsonl_path ?? null,
+        isChatTurnRunning: (sessionId) => chatRunRegistry.isProcessing(sessionId),
     },
     getPluginPort,
     browserUseViewer: (ws, pathname) => browserUseService.handleViewerWebSocket(ws, pathname),

@@ -19,6 +19,7 @@ type UseShellRuntimeOptions = {
   isRestarting: boolean;
   onProcessComplete?: ((exitCode: number) => void) | null;
   onOutputRef?: MutableRefObject<(() => void) | null>;
+  onConversationMovedOnRef?: MutableRefObject<(() => void) | null>;
 };
 
 type UseShellRuntimeResult = {
@@ -26,6 +27,7 @@ type UseShellRuntimeResult = {
   terminalRef: MutableRefObject<Terminal | null>;
   wsRef: MutableRefObject<WebSocket | null>;
   isConnected: boolean;
+  isChatWorking: boolean;
   isInitialized: boolean;
   isConnecting: boolean;
   // A live Claude CLI was launched in the other theme and keeps those colours
@@ -46,6 +48,7 @@ export function useShellRuntime({
   isRestarting,
   onProcessComplete,
   onOutputRef,
+  onConversationMovedOnRef,
 }: UseShellRuntimeOptions): UseShellRuntimeResult {
   const { isDarkMode } = useTheme();
   const terminalContainerRef = useRef<HTMLDivElement>(null);
@@ -102,6 +105,7 @@ export function useShellRuntime({
 
   const {
     isConnected,
+    isChatWorking,
     isConnecting,
     claudeLaunchColorScheme,
     connectToShell,
@@ -122,6 +126,7 @@ export function useShellRuntime({
     closeSocket,
     clearTerminalScreen,
     onOutputRef,
+    onConversationMovedOnRef,
   });
 
   const isClaudeThemeOutdated =
@@ -161,6 +166,7 @@ export function useShellRuntime({
     terminalRef,
     wsRef,
     isConnected,
+    isChatWorking,
     isInitialized,
     isConnecting,
     isClaudeThemeOutdated,
