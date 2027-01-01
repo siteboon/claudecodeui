@@ -227,11 +227,41 @@ test('a message the user sends into the asked turn leaves nothing to continue', 
   h.start('s1');
   h.useTool('s1');
   h.report(0.95);
-  h.service.handleRunSteered('s1');
+  h.service.handleUserAction('s1', 'steered');
   await h.advance(5_000);
   assert.equal(h.steered.length, 1, 'and it is not asked again');
   h.settle('s1');
   assert.deepEqual(h.scheduled, []);
+});
+
+test('a turn interrupted at 98% goes on after the reset, also when the user wrote into it', async () => {
+  const h = harness();
+  h.start('s1');
+  h.useTool('s1');
+  h.report(0.95);
+  h.service.handleUserAction('s1', 'steered');
+  h.report(0.98);
+  await h.advance(0);
+  assert.deepEqual([h.stopped, h.scheduled.length], [['s1'], 1]);
+});
+
+test('a stop by the user counts while the interrupt is under way', async () => {
+  const h = harness({ stop: () => new Promise(() => {}) });
+  h.start('s1');
+  h.report(0.9);
+  h.report(0.98);
+  h.service.handleUserAction('s1', 'stopped');
+  h.settle('s1', true);
+  assert.deepEqual(h.scheduled, []);
+});
+
+test('a turn started past 95% is asked without waiting for another report', async () => {
+  const h = harness();
+  h.report(0.96);
+  h.start('s1');
+  h.useTool('s1');
+  await h.advance(5_000);
+  assert.equal(h.steered.length, 1);
 });
 
 test('an interrupt that fails only after the last check is tried again too', async () => {

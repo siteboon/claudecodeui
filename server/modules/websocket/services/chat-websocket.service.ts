@@ -755,7 +755,7 @@ async function handleChatSteer(
     return;
   }
 
-  chatRunRegistry.markSteered(sessionId);
+  chatRunRegistry.markUserAction(sessionId, 'steered');
 
   // Tells the sender the message is on its way into the turn. From here it is
   // the run's: the echo when Claude reads it, or the run ending without it.
@@ -789,6 +789,8 @@ async function handleChatAbort(
     return;
   }
 
+  // Before the stop: the run may settle while it is under way.
+  chatRunRegistry.markUserAction(sessionId, 'stopped');
   const success = await dependencies.runtime.abort(run.provider, sessionId);
 
   // Scoped to the run that was stopped: a stop can take a round trip, and a

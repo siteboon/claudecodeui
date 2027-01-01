@@ -12,7 +12,7 @@ import {
   pauseTexts,
   saysNothingIsLeft,
 } from '@/modules/usage-limit-pause/services/usage-limit-pause.messages.js';
-import { chatRunRegistry, onRunSettled, onRunStarted, onRunSteered } from '@/modules/websocket/index.js';
+import { chatRunRegistry, onRunSettled, onRunStarted, onRunUserAction } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import type { ClaudeUsageReport, LLMProvider, NormalizedMessage } from '@/shared/types.js';
 
@@ -55,6 +55,8 @@ type Watch = {
   askedUntil: number | null;
   /** The user wrote into the turn after it was asked: what goes on from there is theirs to say. */
   wasSteeredSince: boolean;
+  /** The user stopped the turn, be it while an interruption was under way. */
+  wasStoppedByUser: boolean;
   /** The same for an interruption. */
   stoppedUntil: number | null;
   /** How many continuations in a row led to this run. */
@@ -206,17 +208,22 @@ export function createUsageLimitPauseService(dependencies: UsageLimitPauseDepend
         exemptUntil: window && window.used >= STOP_AT ? window.resetsAt : null,
         askedUntil: null,
         wasSteeredSince: false,
+        wasStoppedByUser: false,
         stoppedUntil: null,
         attempt,
       });
       // The user went on themselves, so there is nothing left to continue for them.
       dependencies.cancelContinuations(sessionId);
+      // The next report may be long in coming: it is sent when the figures change.
+      evaluate();
     },
 
-    /** The user sent a message into the running turn. */
-    handleRunSteered(sessionId: string): void {
+    /** The user wrote into the running turn, or is stopping it. */
+    handleUserAction(sessionId: string, action: 'steered' | 'stopped'): void {
       const watch = watches.get(sessionId);
-      if (watch) watch.wasSteeredSince = true;
+      if (!watch) return;
+      if (action === 'stopped') watch.wasStoppedByUser = true;
+      else watch.wasSteeredSince = true;
     },
 
     handleRunSettled(sessionId: string): void {
@@ -233,9 +240,10 @@ export function createUsageLimitPauseService(dependencies: UsageLimitPauseDepend
       const hitLimit = reply?.isUsageLimitError === true && isFiveHourLimitRow(reply.content ?? '');
       const stopped = watch.stoppedUntil !== null;
       // Stopped by the user (or by a newer turn), even after being asked: leave it stopped.
-      if (!stopped && wasAborted) return;
+      if (watch.wasStoppedByUser || (!stopped && wasAborted)) return;
       // Said to be finished just before the interrupt is finished all the same.
       if (!hitLimit && saysNothingIsLeft(reply?.content ?? '')) return;
+      // An interrupted turn was cut short by us, whatever the user wrote into it, so it goes on.
       if (!stopped && !hitLimit && (watch.askedUntil === null || watch.wasSteeredSince)) return;
 
       // The window the work was paused in: the newest report may already be
@@ -355,7 +363,7 @@ export function initializeUsageLimitPause(runtime: ProviderRuntimeGateway): void
   unsubscribers = [
     claudeUsageLimitService.onReport((next) => service?.handleReport(next)),
     onRunStarted((sessionId, attempt) => service?.handleRunStarted(sessionId, attempt)),
-    onRunSteered((sessionId) => service?.handleRunSteered(sessionId)),
+    onRunUserAction((sessionId, action) => service?.handleUserAction(sessionId, action)),
     onRunSettled((sessionId) => service?.handleRunSettled(sessionId)),
   ];
 }

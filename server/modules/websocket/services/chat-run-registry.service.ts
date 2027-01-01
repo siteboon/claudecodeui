@@ -188,17 +188,21 @@ export function onRunStarted(listener: RunStartedListener): () => void {
   };
 }
 
-/** Fired when a message the user sent into a running turn was taken. Subscribed by usage-limit-pause too. */
-const steeredListeners = new Set<(appSessionId: string) => void>();
+/** What the user did to a running turn: wrote into it, or stopped it. */
+type RunUserAction = 'steered' | 'stopped';
+type RunUserActionListener = (appSessionId: string, action: RunUserAction) => void;
 
-export function onRunSteered(listener: (appSessionId: string) => void): () => void {
-  steeredListeners.add(listener);
+/** Fired when the user's message into a running turn was taken, or their stop of it. Subscribed by usage-limit-pause too. */
+const userActionListeners = new Set<RunUserActionListener>();
+
+export function onRunUserAction(listener: RunUserActionListener): () => void {
+  userActionListeners.add(listener);
   return () => {
-    steeredListeners.delete(listener);
+    userActionListeners.delete(listener);
   };
 }
 
-function notifyListeners(event: 'started' | 'steered', listeners: Iterable<() => void>): void {
+function notifyListeners(event: 'started' | RunUserAction, listeners: Iterable<() => void>): void {
   for (const notify of listeners) {
     try {
       notify();
@@ -341,9 +345,9 @@ export const chatRunRegistry = {
     }
   },
 
-  /** Announces that the user's message went into the session's running turn. */
-  markSteered(appSessionId: string): void {
-    notifyListeners('steered', [...steeredListeners].map((listener) => () => listener(appSessionId)));
+  /** Announces that the user wrote into the session's running turn, or is stopping it. */
+  markUserAction(appSessionId: string, action: RunUserAction): void {
+    notifyListeners(action, [...userActionListeners].map((listener) => () => listener(appSessionId, action)));
   },
 
   getRun(appSessionId: string): ChatRun | undefined {
