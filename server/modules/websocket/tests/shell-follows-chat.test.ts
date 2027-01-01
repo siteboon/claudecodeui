@@ -43,8 +43,8 @@ function openTerminal(context: TestContext) {
     isChatTurnRunning: () => turnRunning,
     spawnPty: () => pty as never,
   });
-  const open = () => socket.emit('message', JSON.stringify({
-    type: 'init', projectPath: process.cwd(), sessionId: path.basename(directory), hasSession: true, provider: 'claude',
+  const open = (extra = {}) => socket.emit('message', JSON.stringify({
+    type: 'init', projectPath: process.cwd(), sessionId: path.basename(directory), hasSession: true, provider: 'claude', ...extra,
   }));
   open();
   context.after(() => {
@@ -157,4 +157,25 @@ test('what is typed after the reload was asked for does not reach the old termin
   terminal.pass(6_000);
   terminal.type('kept');
   assert.deepEqual(terminal.typed, ['kept']);
+});
+
+test('a reload waits when Chat has started the next turn, a Restart by the user does not', (context) => {
+  const terminal = openTerminal(context);
+  terminal.setStatus('cli', 'idle');
+  terminal.pass(1_000);
+  terminal.addTurn('sdk-ts');
+  terminal.pass(9_000);
+  terminal.setTurnRunning(true);
+  terminal.open({ forceRestart: true, isReload: true });
+  assert.equal(terminal.kills(), 0);
+
+  terminal.setTurnRunning(false);
+  terminal.pass(10_000);
+  assert.equal(terminal.received('conversation_moved_on').length, 2, 'asked again after that turn');
+  terminal.open({ forceRestart: true, isReload: true });
+  assert.equal(terminal.kills(), 1);
+
+  terminal.setTurnRunning(true);
+  terminal.open({ forceRestart: true });
+  assert.equal(terminal.kills(), 2);
 });

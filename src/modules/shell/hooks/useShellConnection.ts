@@ -37,7 +37,7 @@ type UseShellConnectionResult = {
   isConnecting: boolean;
   claudeLaunchColorScheme: 'light' | 'dark' | null;
   closeSocket: () => void;
-  connectToShell: (options?: { forceRestart?: boolean }) => void;
+  connectToShell: (options?: { forceRestart?: boolean; isReload?: boolean }) => void;
   disconnectFromShell: (options?: { suppressAutoConnect?: boolean }) => void;
 };
 
@@ -69,6 +69,7 @@ export function useShellConnection({
   const [isChatWorking, setIsChatWorking] = useState(false);
   const connectingRef = useRef(false);
   const forceRestartOnInitRef = useRef(false);
+  const isReloadOnInitRef = useRef(false);
   const suppressAutoConnectRef = useRef(false);
 
   const handleProcessCompletion = useCallback(
@@ -179,6 +180,8 @@ export function useShellConnection({
             currentFitAddon.fit();
             const forceRestart = forceRestartOnInitRef.current;
             forceRestartOnInitRef.current = false;
+            const isReload = isReloadOnInitRef.current;
+            isReloadOnInitRef.current = false;
 
             sendSocketMessage(socket, {
               type: 'init',
@@ -191,6 +194,8 @@ export function useShellConnection({
               initialCommand: initialCommandRef.current,
               isPlainShell: isPlainShellRef.current,
               forceRestart,
+              // The server asked for this restart, the user did not.
+              isReload,
               // Launch-time flag: bypass mode can only join the CLI's
               // shift+tab cycle when claude starts with it.
               bypassPermissions: bypassPermissionsRef.current,
@@ -243,12 +248,13 @@ export function useShellConnection({
     ],
   );
 
-  const connectToShell = useCallback((options?: { forceRestart?: boolean }) => {
+  const connectToShell = useCallback((options?: { forceRestart?: boolean; isReload?: boolean }) => {
     if (!isInitialized || isConnected || isConnecting || connectingRef.current) {
       return;
     }
 
     forceRestartOnInitRef.current = Boolean(options?.forceRestart);
+    isReloadOnInitRef.current = Boolean(options?.isReload);
     suppressAutoConnectRef.current = false;
     connectingRef.current = true;
     setIsConnecting(true);

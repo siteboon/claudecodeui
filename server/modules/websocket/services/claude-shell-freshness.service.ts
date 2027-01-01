@@ -19,8 +19,9 @@ type ShellFreshnessInput = {
 
 type LastTurn = { entrypoint?: string; timestamp?: string } | null;
 
-/** The last turn of each checked transcript, kept until the file changes. */
+/** The last turn of the transcripts checked most recently, kept until the file changes. */
 const lastTurns = new Map<string, { version: string; turn: LastTurn }>();
+const MAX_KNOWN_TRANSCRIPTS = 50;
 
 function readLastTurn(transcriptPath: string, stats: fs.Stats): LastTurn {
   const version = `${stats.size}:${stats.mtimeMs}`;
@@ -29,7 +30,11 @@ function readLastTurn(transcriptPath: string, stats: fs.Stats): LastTurn {
     return known.turn;
   }
   const turn = findLastTurn(transcriptPath);
+  lastTurns.delete(transcriptPath);
   lastTurns.set(transcriptPath, { version, turn });
+  if (lastTurns.size > MAX_KNOWN_TRANSCRIPTS) {
+    lastTurns.delete(lastTurns.keys().next().value!);
+  }
   return turn;
 }
 
@@ -48,7 +53,8 @@ function findLastTurn(transcriptPath: string): LastTurn {
       try {
         const row = JSON.parse(lines[index]);
         if ((row.type === 'user' || row.type === 'assistant') && row.isSidechain !== true) {
-          return row;
+          // Not the whole row: it can hold megabytes and the result is kept.
+          return { entrypoint: row.entrypoint, timestamp: row.timestamp };
         }
       } catch {
         // The row the read started in, or one still being written.

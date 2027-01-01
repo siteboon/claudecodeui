@@ -21,6 +21,7 @@ type ShellIncomingMessage = {
   initialCommand?: string;
   isPlainShell?: boolean;
   forceRestart?: boolean;
+  isReload?: boolean;
   bypassPermissions?: boolean;
   colorScheme?: string;
 };
@@ -693,7 +694,11 @@ export function handleShellConnection(
         const hasSession = readBoolean(data.hasSession);
         const provider = readString(data.provider, 'claude');
         const initialCommand = readString(data.initialCommand);
-        const forceRestart = readBoolean(data.forceRestart);
+        // A reload this server asked for is dropped when Chat has started the
+        // next turn in the meantime; the watch below asks again after it.
+        const isReload = readBoolean(data.isReload);
+        const forceRestart = readBoolean(data.forceRestart)
+          && !(isReload && sessionId !== null && dependencies.isChatTurnRunning?.(sessionId));
         const colorScheme = readColorScheme(data.colorScheme);
         const isPlainShell =
           readBoolean(data.isPlainShell) ||

@@ -33,7 +33,7 @@ type UseShellRuntimeResult = {
   // A live Claude CLI was launched in the other theme and keeps those colours
   // until it is restarted.
   isClaudeThemeOutdated: boolean;
-  connectToShell: (options?: { forceRestart?: boolean }) => void;
+  connectToShell: (options?: { forceRestart?: boolean; isReload?: boolean }) => void;
   disconnectFromShell: (options?: { suppressAutoConnect?: boolean }) => void;
 };
 

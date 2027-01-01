@@ -59,6 +59,7 @@ export default function Shell({
   const promptCheckTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restartAfterInitRef = useRef(false);
+  const isReloadRef = useRef(false);
   const onOutputRef = useRef<(() => void) | null>(null);
   const onConversationMovedOnRef = useRef<(() => void) | null>(null);
 
@@ -210,6 +211,7 @@ export default function Shell({
 
   const handleRestartShell = useCallback(() => {
     restartAfterInitRef.current = true;
+    isReloadRef.current = false;
     setIsRestarting(true);
     if (restartTimerRef.current) {
       clearTimeout(restartTimerRef.current);
@@ -223,7 +225,10 @@ export default function Shell({
   // The server asks for this once the Chat tab has added turns this terminal
   // has not loaded.
   useEffect(() => {
-    onConversationMovedOnRef.current = handleRestartShell;
+    onConversationMovedOnRef.current = () => {
+      handleRestartShell();
+      isReloadRef.current = true;
+    };
   }, [handleRestartShell]);
 
   const shellProvider = isPlainShell
@@ -260,7 +265,7 @@ export default function Shell({
     }
 
     restartAfterInitRef.current = false;
-    connectToShell({ forceRestart: true });
+    connectToShell({ forceRestart: true, isReload: isReloadRef.current });
   }, [connectToShell, isConnected, isConnecting, isInitialized, isRestarting]);
 
   if (!selectedProject) {
