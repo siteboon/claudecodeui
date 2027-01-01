@@ -170,6 +170,49 @@ export function onRunSettled(listener: (appSessionId: string) => void): () => vo
   };
 }
 
+/**
+ * Fired, synchronously, when a registered run's turn is about to go to the
+ * provider (`markStarted`), not when the session is only reserved for it: an
+ * edit can still be refused in between. The usage-limit-pause module
+ * subscribes: a new turn replaces the continuation it had scheduled for the
+ * session. `continuation` is the number of the continuation the run is, 0 when
+ * it is none.
+ */
+type RunStartedListener = (appSessionId: string, continuation: number) => void;
+const startedListeners = new Set<RunStartedListener>();
+
+export function onRunStarted(listener: RunStartedListener): () => void {
+  startedListeners.add(listener);
+  return () => {
+    startedListeners.delete(listener);
+  };
+}
+
+/** What the user did to a running turn: wrote into it, or stopped it. */
+type RunUserAction = 'steered' | 'stopped';
+type RunUserActionListener = (appSessionId: string, action: RunUserAction) => void;
+
+/** Fired when the user's message into a running turn was taken, or their stop of it. Subscribed by usage-limit-pause too. */
+const userActionListeners = new Set<RunUserActionListener>();
+
+export function onRunUserAction(listener: RunUserActionListener): () => void {
+  userActionListeners.add(listener);
+  return () => {
+    userActionListeners.delete(listener);
+  };
+}
+
+function notifyListeners(event: 'started' | RunUserAction, listeners: Iterable<() => void>): void {
+  for (const notify of listeners) {
+    try {
+      notify();
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`[ChatRunRegistry] run-${event} listener failed`, { error: message });
+    }
+  }
+}
+
 function notifyRunSettled(appSessionId: string): void {
   for (const listener of settledListeners) {
     queueMicrotask(() => {
@@ -289,6 +332,22 @@ export const chatRunRegistry = {
 
     runs.set(input.appSessionId, run);
     return run;
+  },
+
+  /**
+   * Announces that a run passed its checks and its turn goes to the provider
+   * now. Chats only: a turn of /api/agent is not announced, and so never
+   * paused, as its caller is gone by the time it would be continued.
+   */
+  markStarted(run: ChatRun, continuation = 0): void {
+    if (runs.get(run.appSessionId) === run && run.status === 'running') {
+      notifyListeners('started', [...startedListeners].map((listener) => () => listener(run.appSessionId, continuation)));
+    }
+  },
+
+  /** Announces that the user wrote into the session's running turn, or is stopping it. */
+  markUserAction(appSessionId: string, action: RunUserAction): void {
+    notifyListeners(action, [...userActionListeners].map((listener) => () => listener(appSessionId, action)));
   },
 
   getRun(appSessionId: string): ChatRun | undefined {

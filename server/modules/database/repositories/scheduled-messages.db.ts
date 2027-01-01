@@ -67,6 +67,17 @@ export const scheduledMessagesDb = {
       .all(userId) as ScheduledMessageRow[];
   },
 
+  /** One session's messages that have not gone yet, whoever scheduled them. */
+  listPendingForSession(sessionId: string): ScheduledMessageRow[] {
+    return getConnection()
+      .prepare(
+        `SELECT ${COLUMNS} FROM scheduled_messages
+         WHERE session_id = ? AND status = 'pending'
+         ORDER BY scheduled_for ASC, created_at ASC, rowid ASC`
+      )
+      .all(sessionId) as ScheduledMessageRow[];
+  },
+
   /**
    * Claims the earliest message whose time has passed for each session not in
    * `skipSessionIds`, marking them in the same transaction that selects them.

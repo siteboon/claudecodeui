@@ -1662,6 +1662,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
               content: part.text,
               model: answeredByModel,
               ...localCommandFlag,
+              ...(raw.error === 'rate_limit' ? { isUsageLimitError: true } : {}),
             }));
           } else if (part.type === 'tool_use') {
             messages.push(createNormalizedMessage({

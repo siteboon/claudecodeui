@@ -49,6 +49,7 @@ import {
     initializeScheduledMessageDispatcher,
     scheduledMessagesRoutes,
 } from './modules/scheduled-messages/index.js';
+import { closeUsageLimitPause, initializeUsageLimitPause } from './modules/usage-limit-pause/index.js';
 import browserUseRoutes from './modules/browser-use/browser-use.routes.js';
 import { assetsRoutes } from './modules/assets/index.js';
 import { fileTreeRoutes } from './modules/file-tree/index.js';
@@ -413,6 +414,11 @@ async function startServer() {
 
         console.log(`${terminalTextStyles.info('[INFO]')} To run in development mode with hot-module replacement, go to http://${DISPLAY_HOST}:${VITE_PORT}`);
    
+        // Pauses Claude work shortly before the five-hour limit. Before the server
+        // takes its first turn, which would otherwise go unwatched, and before the
+        // dispatcher: a queued message waits for the paused work.
+        initializeUsageLimitPause(providerRuntimeService);
+
         server.listen(SERVER_PORT, HOST, async () => {
             const appInstallPath = APP_ROOT;
             await writeLocalServerMarker().catch((error) => {
@@ -457,6 +463,7 @@ async function startServer() {
         closeScheduledMessageDispatcher();
         // Clean up plugin processes on shutdown
         const shutdownRuntimeServices = async () => {
+            closeUsageLimitPause();
             keepAwakeService.shutdown();
             try {
                 await browserUseService.stopAllSessions();

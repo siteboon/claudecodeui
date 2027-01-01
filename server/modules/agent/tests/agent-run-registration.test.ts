@@ -9,7 +9,16 @@ import test from 'node:test';
 
 import express from 'express';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import {
+  closeConnection,
+  initializeDatabase,
+  scheduledMessagesDb,
+  sessionsDb,
+  userDb,
+  userPreferencesDb,
+} from '@/modules/database/index.js';
+import { claudeUsageLimitService } from '@/modules/providers/index.js';
+import { closeUsageLimitPause, initializeUsageLimitPause } from '@/modules/usage-limit-pause/index.js';
 import { chatRunRegistry, connectedClients } from '@/modules/websocket/index.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 import { createNormalizedMessage } from '@/shared/utils.js';
@@ -390,5 +399,37 @@ test('a non-streaming run answers with the assistant\'s replies, its token usage
       assert.deepEqual(body.messages.map((message) => message.content), ['pong']);
       assert.deepEqual(body.tokens, { inputTokens: 100, outputTokens: 30, cacheReadTokens: 60, cacheCreationTokens: 10, totalTokens: 130 });
     });
+  });
+});
+
+test('an API run is not paused at the usage limit: a continuation could keep neither its permissions nor its project', async () => {
+  await withIsolatedDatabase(async () => {
+    const userId = Number(userDb.createUser('pauser', 'hash').id);
+    userPreferencesDb.savePreferences(userId, { uiPreferences: { usageLimitPause: true } });
+    const interventions: string[] = [];
+    initializeUsageLimitPause({
+      steer: async () => { interventions.push('asked'); return true; },
+      abort: async () => { interventions.push('interrupted'); return true; },
+    } as never);
+    const report = (utilization: number) => claudeUsageLimitService.record({
+      status: 'allowed',
+      rateLimitType: 'five_hour',
+      unifiedWindows: { five_hour: { utilization, resetsAt: Math.floor(Date.now() / 1000) + 1800 } },
+    });
+    const queryClaude: RunFunction = async (_command, _options, writer) => {
+      writer.send(createNormalizedMessage({ kind: 'tool_use', provider: 'claude', sessionId: 'native-1', toolName: 'Bash', toolId: 't1' }));
+      for (const used of [0.9, 0.95, 0.98]) report(used);
+      writer.send(createNormalizedMessage({ kind: 'complete', provider: 'claude', sessionId: 'native-1', exitCode: 0 }));
+    };
+    try {
+      await withAgentServer(createDependencies(queryClaude), async (baseUrl) => {
+        const response = await post(baseUrl, { projectPath: '/home/test/project', message: 'Run it', stream: false });
+        const { sessionId } = await response.json() as { sessionId: string };
+        assert.deepEqual(interventions, []);
+        assert.deepEqual(scheduledMessagesDb.listPendingForSession(sessionId), []);
+      });
+    } finally {
+      closeUsageLimitPause();
+    }
   });
 });
