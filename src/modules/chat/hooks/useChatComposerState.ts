@@ -292,13 +292,6 @@ export function useChatComposerState({
   // the composer lists them in their own notice; without it a refused file just
   // vanishes from a multi-file pick.
   const [attachmentRejections, setAttachmentRejections] = useState<AttachmentRejection[]>([]);
-  // Bytes of the attachments sent so far while a send uploads them; null when
-  // nothing is uploading. Without it a large file looked like a frozen page.
-  const { progress: attachmentUpload, track: trackAttachmentUpload } = useAttachmentUploadProgress(UPLOAD_PROGRESS_MIN_BYTES);
-  const uploadAttachments = useCallback((files: File[]) => trackAttachmentUpload(
-    files.reduce((sum, file) => sum + file.size, 0),
-    (onProgress) => uploadAttachmentFiles(files, createUuid(), onProgress),
-  ), [trackAttachmentUpload]);
   const [isTextareaExpanded, setIsTextareaExpanded] = useState(false);
   const [commandModalPayload, setCommandModalPayload] = useState<CommandModalPayload | null>(null);
 
@@ -335,6 +328,13 @@ export function useChatComposerState({
   const draftScope = routeSessionId ?? sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}` : null);
   const draftScopeRef = useRef(draftScope);
   draftScopeRef.current = draftScope;
+  // Bytes of the attachments sent so far while a send uploads them; null when
+  // nothing is uploading. Without it a large file looked like a frozen page.
+  const { progress: attachmentUpload, track: trackAttachmentUpload } = useAttachmentUploadProgress(draftScope, UPLOAD_PROGRESS_MIN_BYTES);
+  const uploadAttachments = useCallback((files: File[]) => trackAttachmentUpload(
+    files.reduce((sum, file) => sum + file.size, 0),
+    (onProgress) => uploadAttachmentFiles(files, createUuid(), onProgress),
+  ), [trackAttachmentUpload]);
   // Edits made while a submit is in progress are counted per draft scope.
   const inputRevisionRef = useRef(new Map<string | null, number>());
   const readInputRevision = useCallback((scope = draftScopeRef.current) => inputRevisionRef.current.get(scope) ?? 0, []);

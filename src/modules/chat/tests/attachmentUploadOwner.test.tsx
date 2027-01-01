@@ -7,9 +7,8 @@ import { useAttachmentUploadProgress } from '@/modules/chat/hooks/useAttachmentU
 import type { UploadProgressHandler } from '@/shared/api';
 
 /**
- * Two sends can upload at once (one per chat). The bar belongs to the newest
- * upload: an older one finishing or reporting bytes must not clear or
- * overwrite it.
+ * Each chat shows its own upload. Within one the bar belongs to the newest: an
+ * older one finishing or reporting bytes must not clear or overwrite it.
  */
 
 const MB = 1024 * 1024;
@@ -25,7 +24,7 @@ const deferredUpload = () => {
 };
 
 test('an older upload finishing leaves the newer upload\'s bar alone', async () => {
-  const { result } = renderHook(() => useAttachmentUploadProgress(256 * 1024));
+  const { result } = renderHook(() => useAttachmentUploadProgress('chat-a', 256 * 1024));
   const first = deferredUpload();
   const second = deferredUpload();
 
@@ -42,7 +41,7 @@ test('an older upload finishing leaves the newer upload\'s bar alone', async () 
 });
 
 test('the bar goes away when its own upload finishes', async () => {
-  const { result } = renderHook(() => useAttachmentUploadProgress(256 * 1024));
+  const { result } = renderHook(() => useAttachmentUploadProgress('chat-a', 256 * 1024));
   const upload = deferredUpload();
 
   let done: Promise<string> = Promise.resolve('');
@@ -54,8 +53,33 @@ test('the bar goes away when its own upload finishes', async () => {
 });
 
 test('a small upload shows no bar', async () => {
-  const { result } = renderHook(() => useAttachmentUploadProgress(256 * 1024));
+  const { result } = renderHook(() => useAttachmentUploadProgress('chat-a', 256 * 1024));
   const upload = deferredUpload();
   act(() => { void result.current.track(1024, upload.start); });
   assert.equal(result.current.progress, null);
+});
+
+test('an upload shows in the chat it was started in, and is still there on return', async () => {
+  const { result, rerender } = renderHook(
+    ({ scope }) => useAttachmentUploadProgress(scope, 256 * 1024),
+    { initialProps: { scope: 'chat-a' } },
+  );
+  const first = deferredUpload();
+  const second = deferredUpload();
+  let firstDone: Promise<string> = Promise.resolve('');
+  act(() => { firstDone = result.current.track(4 * MB, first.start); });
+
+  rerender({ scope: 'chat-b' });
+  assert.equal(result.current.progress, null);
+  act(() => { void result.current.track(6 * MB, second.start); });
+  act(() => { first.report(1 * MB, 4 * MB); });
+  assert.deepEqual(result.current.progress, { sent: 0, total: 6 * MB });
+
+  rerender({ scope: 'chat-a' });
+  assert.deepEqual(result.current.progress, { sent: 1 * MB, total: 4 * MB });
+  await act(async () => { first.finish(); await firstDone; });
+  assert.equal(result.current.progress, null);
+
+  rerender({ scope: 'chat-b' });
+  assert.deepEqual(result.current.progress, { sent: 0, total: 6 * MB });
 });
