@@ -19,15 +19,16 @@ export default function SteeredMessageCard({ steer, providerLabel }: SteeredMess
   const attachmentCount = steer.uploadedAttachments.length || steer.attachments.length;
 
   return (
-    <div className="settings-content-enter mx-auto mb-2 chat-content-width rounded-xl rounded-t-none border border-primary/30 bg-primary/[0.06] px-3 py-2">
+    <div className="settings-content-enter mx-auto mb-2 chat-content-width rounded-xl border border-primary/30 bg-primary/[0.06] px-3 py-2">
       <div className="flex items-start gap-2.5">
         <span className="mt-1.5 h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-primary" aria-hidden />
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-primary/80">
-            <span>{t('input.steer.label', { defaultValue: 'Steering' })}</span>
-            <span className="normal-case text-muted-foreground/70" role="status">
-              · {steer.status === 'sending'
+          {/* On a phone the note goes under the label instead of squeezing it. */}
+          <div className="flex flex-wrap items-baseline gap-x-1.5 text-[11px] font-medium uppercase tracking-wide text-primary/80">
+            <span className="whitespace-nowrap">{t('input.steer.label', { defaultValue: 'Steering' })}</span>
+            <span className="normal-case tracking-normal text-muted-foreground/70" role="status">
+              {steer.status === 'sending'
                 ? t('input.steer.sending', { defaultValue: 'Sending…' })
                 : t('input.steer.willRead', { provider: providerLabel, defaultValue: '{{provider}} reads it at its next tool call' })}
             </span>
