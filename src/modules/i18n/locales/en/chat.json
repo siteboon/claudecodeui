@@ -208,7 +208,14 @@
       "attachments_one": "{{count}} file attached",
       "attachments_other": "{{count}} files attached"
     },
-    "routeSessionUnresolved": "This conversation is still loading. Please wait a moment, or reopen it from the sidebar, then send again."
+    "routeSessionUnresolved": "This conversation is still loading. Please wait a moment, or reopen it from the sidebar, then send again.",
+    "sendFailed": {
+      "busy": "The chat is answering another message, so nothing was sent. Press Retry again when it finishes.",
+      "stopped": "The message was stopped before it was sent.",
+      "unconfirmedRetry": "The server did not confirm the message, so it probably did not arrive (the connection may have dropped). To send it again, use Retry under the message.",
+      "notLast": "The chat already has newer messages, so nothing was replaced. The history has been updated: press Retry again to send the request at the end of the chat.",
+      "attachment": "An attachment of this message could not be restored, so it was not sent. Attach the file again and send the request as a new message."
+    }
   },
   "composer": {
     "reasoning": "Reasoning",
@@ -373,6 +380,7 @@
       "count": "{{count}} tasks",
       "prompt": {
         "title": "This session still has background work running",
+        "descriptionRetry": "Sending this message again starts a new turn, which stops that work; anything it has not reported yet is lost.",
         "description": "A new message starts a new turn, which stops that work; anything it has not reported yet is lost. Queue the message to send it when the work finishes.",
         "cancel": "Cancel",
         "queue": "Queue",
@@ -397,7 +405,8 @@
   "message": {
     "editAndResend": "Edit and resend",
     "forkFromHere": "Fork from here",
-    "answeredBy": "Answered by {{model}}"
+    "answeredBy": "Answered by {{model}}",
+    "retry": "Send again"
   },
   "quote": {
     "reply": "Quote in reply",

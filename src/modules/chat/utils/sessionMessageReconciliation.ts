@@ -77,6 +77,8 @@ function findServerEchoForLocalUser(
   }
 
   const firstEligibleIndex = findFirstEligibleIndex(localMessage, serverMessages);
+  // A send repeated under its id may have been saved at the first attempt.
+  const earliestTime = localMessage.firstSentAt ? Math.min(localTime, Date.parse(localMessage.firstSentAt) || localTime) : localTime;
   const dedupeWindow = localFingerprint.text
     ? LOCAL_USER_DEDUPE_WINDOW_MS
     : LOCAL_ATTACHMENT_ONLY_DEDUPE_WINDOW_MS;
@@ -97,7 +99,7 @@ function findServerEchoForLocalUser(
     const serverTime = readMessageTime(serverMessage);
     if (
       serverTime === null
-      || serverTime < localTime - LOCAL_USER_DEDUPE_CLOCK_SKEW_MS
+      || serverTime < earliestTime - LOCAL_USER_DEDUPE_CLOCK_SKEW_MS
       || serverTime - localTime > dedupeWindow
     ) {
       continue;

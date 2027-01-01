@@ -662,10 +662,32 @@ function indexNewestRowPerBranch(rows: AnyRecord[]): Map<string, number> {
 }
 
 /**
+ * Names the turn a prompt follows: its nearest user or assistant ancestor.
+ *
+ * Claude Code may end a turn with bookkeeping rows (an `attachment` holding a
+ * prompt snapshot, a `system` row). The next prompt is then parented on the
+ * last of those, while an edit of it is resumed from, and parented on, the
+ * assistant row before them.
+ */
+function findPrecedingTurn(row: AnyRecord, rowsByUuid: Map<string, AnyRecord>): string | null {
+  const visited = new Set<string>();
+  let parentUuid: unknown = row.parentUuid;
+  while (typeof parentUuid === 'string' && !visited.has(parentUuid)) {
+    visited.add(parentUuid);
+    const parent = rowsByUuid.get(parentUuid);
+    if (!parent || parent.type === 'user' || parent.type === 'assistant') {
+      return parentUuid;
+    }
+    parentUuid = parent.parentUuid;
+  }
+  return null;
+}
+
+/**
  * Drops the rows belonging to prompts the next resume will not replay.
  *
  * When a message is edited, Claude resumes the conversation partway and appends
- * the replacement, so two prompts end up sharing one parent and the file holds
+ * the replacement, so two prompts end up following one turn and the file holds
  * both the abandoned attempt and the live one. A flat read would show them
  * stacked, which reads as the app having sent the message twice. The same shape
  * appears without an edit when a session is driven from Chat and from the
@@ -685,16 +707,24 @@ function indexNewestRowPerBranch(rows: AnyRecord[]): Map<string, number> {
  * delete tool output from every transcript in the app.
  */
 function dropSupersededPromptBranches(rows: AnyRecord[]): AnyRecord[] {
+  const rowsByUuid = new Map<string, AnyRecord>();
+  for (const row of rows) {
+    if (typeof row.uuid === 'string') {
+      rowsByUuid.set(row.uuid, row);
+    }
+  }
+
   const promptSiblings = new Map<string, AnyRecord[]>();
   for (const row of rows) {
-    if (typeof row.parentUuid !== 'string' || !isUserPromptRow(row)) {
+    const precedingTurn = isUserPromptRow(row) ? findPrecedingTurn(row, rowsByUuid) : null;
+    if (precedingTurn === null) {
       continue;
     }
-    const siblings = promptSiblings.get(row.parentUuid);
+    const siblings = promptSiblings.get(precedingTurn);
     if (siblings) {
       siblings.push(row);
     } else {
-      promptSiblings.set(row.parentUuid, [row]);
+      promptSiblings.set(precedingTurn, [row]);
     }
   }
 

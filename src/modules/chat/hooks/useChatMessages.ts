@@ -406,6 +406,12 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
       // Carried through so a rendered user bubble can address its own
       // transcript row when the user edits or forks from it.
       transcriptAnchorId: msg.transcriptAnchorId,
+      // On an echo not in the transcript yet: Retry repeats the edit it was.
+      replacesAnchorId: msg.replacesAnchorId,
+      echoId: msg.echoId,
+      isUnconfirmed: msg.isUnconfirmed,
+      firstSentAt: msg.firstSentAt,
+      isRetry: msg.isRetry,
       compact: msg.compact,
       contextCleared: msg.contextCleared,
       // Set by the provider only on an assistant reply, and only when it knows

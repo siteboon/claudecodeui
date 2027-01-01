@@ -820,6 +820,26 @@ export function useSessionStore() {
     notify(sessionId);
   }, [getSlot, notify]);
 
+  /** Takes the optimistic echo of one send off the screen. */
+  const removeEcho = useCallback((sessionId: string, echoId: string) => {
+    const slot = storeRef.current.get(sessionId);
+    if (!slot?.realtimeMessages.some((message) => message.echoId === echoId)) return;
+    slot.realtimeMessages = slot.realtimeMessages.filter((message) => message.echoId !== echoId);
+    recomputeMergedIfNeeded(slot);
+    notify(sessionId);
+  }, [notify]);
+
+  /** Marks the echo of a send nobody confirmed, for a Retry to make it again under its id. */
+  const markEchoUnconfirmed = useCallback((sessionId: string, echoId: string) => {
+    const slot = storeRef.current.get(sessionId);
+    if (!slot?.realtimeMessages.some((message) => message.echoId === echoId)) return;
+    slot.realtimeMessages = slot.realtimeMessages.map((message) => (
+      message.echoId === echoId ? { ...message, isUnconfirmed: true } : message
+    ));
+    recomputeMergedIfNeeded(slot);
+    notify(sessionId);
+  }, [notify]);
+
   /**
    * Refreshes only the persisted tail and stitches it onto the contiguous
    * cached suffix. Large turns request a small offset bridge rather than the
@@ -941,6 +961,8 @@ export function useSessionStore() {
     fetchFromServer,
     fetchMore,
     appendRealtime,
+    removeEcho,
+    markEchoUnconfirmed,
     truncateAt,
     refreshLatestFromServer,
     setActiveSession,
@@ -951,7 +973,7 @@ export function useSessionStore() {
     getMessages,
     getSessionSlot,
   }), [
-    fetchFromServer, fetchMore, appendRealtime, truncateAt, refreshLatestFromServer,
+    fetchFromServer, fetchMore, appendRealtime, removeEcho, markEchoUnconfirmed, truncateAt, refreshLatestFromServer,
     setActiveSession, isStale, updateStreaming, finalizeStreaming, discardStreaming,
     getMessages, getSessionSlot,
   ]);

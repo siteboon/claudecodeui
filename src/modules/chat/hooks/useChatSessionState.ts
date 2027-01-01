@@ -213,6 +213,9 @@ function chatMessageToNormalized(
     // Survives the truncation that follows an edit, which clears every other
     // live row.
     replacesAnchorId: msg.replacesAnchorId,
+    echoId: msg.echoId,
+    firstSentAt: msg.firstSentAt,
+    isRetry: msg.isRetry,
   } as NormalizedMessage;
 }
 
@@ -466,16 +469,18 @@ export function useChatSessionState({
   /*  addMessage                                                       */
   /* ---------------------------------------------------------------- */
 
-  const addMessage = useCallback((msg: ChatMessage) => {
-    if (!activeSessionId) {
+  // `sessionId` names the chat a message belongs to when that may no longer be
+  // the open one.
+  const addMessage = useCallback((msg: ChatMessage, sessionId: string | null = activeSessionId) => {
+    if (!sessionId) {
       // No session yet — show as pending until the backend creates one
       setPendingUserMessage(msg);
       return;
     }
     const prov = readSelectedProvider();
-    const normalized = chatMessageToNormalized(msg, activeSessionId, prov);
+    const normalized = chatMessageToNormalized(msg, sessionId, prov);
     if (normalized) {
-      sessionStore.appendRealtime(activeSessionId, normalized);
+      sessionStore.appendRealtime(sessionId, normalized);
     }
   }, [activeSessionId, sessionStore]);
 

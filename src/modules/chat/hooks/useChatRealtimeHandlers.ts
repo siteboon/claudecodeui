@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
 import type { ServerEvent,MarkSessionIdle,MarkSessionProcessing,PendingPermissionRequest,ProjectSession,LLMProvider,NormalizedMessage,GetSessionActivity,MarkSessionBackground,SideQuestionEvent,SteerOutcome } from '@/shared/types';
@@ -26,6 +27,12 @@ const hasActionablePermissionRequests = (requests: Array<{ toolName?: unknown }>
  * never emits `stream_end` (Cursor) shows one merged bubble per turn.
  */
 const MESSAGE_BOUNDARY_KINDS = new Set(['text', 'thinking', 'tool_use', 'tool_result']);
+
+/** Refusals given before anything is sent or replaced: the message a Retry repeats still stands. */
+const RETRY_REFUSED_CODES = new Set([
+  'NOT_LAST_MESSAGE', 'RUN_IN_PROGRESS', 'ATTACHMENT_UNAVAILABLE', 'EDIT_NOT_SUPPORTED', 'ANCHOR_LOOKUP_FAILED',
+  'ANCHOR_NOT_FOUND', 'SEND_STOPPED',
+]);
 
 type UseChatRealtimeHandlersArgs = {
   isActive: boolean;
@@ -122,6 +129,19 @@ export function useChatRealtimeHandlers({
   // listener so back-to-back permission events can dedupe and re-arm the
   // notification sound before React finishes a rerender.
   const pendingPermissionRequestsRef = useRef(pendingPermissionRequests);
+
+  // Refusals the reader is expected to act on are worded in their language.
+  const { t } = useTranslation('chat');
+  const describeProtocolErrorRef = useRef((_msg: ServerEvent): string => '');
+  useLayoutEffect(() => {
+    describeProtocolErrorRef.current = (msg) => {
+      if (msg.code === 'NOT_LAST_MESSAGE') return t('input.sendFailed.notLast');
+      if (msg.code === 'ATTACHMENT_UNAVAILABLE') return t('input.sendFailed.attachment');
+      if (msg.code === 'SEND_NOT_CONFIRMED') return t('input.sendFailed.unconfirmedRetry');
+      if (msg.code === 'SEND_STOPPED') return t('input.sendFailed.stopped');
+      return String(msg.error || 'Request failed');
+    };
+  }, [t]);
 
   useEffect(() => {
     pendingPermissionRequestsRef.current = pendingPermissionRequests;
@@ -291,6 +311,21 @@ export function useChatRealtimeHandlers({
               return;
             }
           }
+          // Nothing was replaced or sent, so the original stands where the echo
+          // of its Retry would repeat it. Any other echo stays: it is the only
+          // place left with the text.
+          const echoId = typeof msg.clientRequestId === 'string' ? msg.clientRequestId : null;
+          if (sid && echoId && msg.code === 'SEND_NOT_CONFIRMED') {
+            sessionStore.markEchoUnconfirmed(sid, echoId);
+          }
+          if (
+            sid && echoId && RETRY_REFUSED_CODES.has(String(msg.code))
+            && sessionStore.getMessages(sid).some((message) => message.isRetry && message.echoId === echoId)
+          ) {
+            sessionStore.removeEcho(sid, echoId);
+            // What it was refused over (a turn from another tab) belongs on screen.
+            void requestLatestMessages(sid, isActiveRef.current);
+          }
           if (sid) {
             // Surface the failure in the conversation and stop the spinner —
             // the run never started (or was rejected), so no `complete` follows.
@@ -305,7 +340,7 @@ export function useChatRealtimeHandlers({
               timestamp: serverNowIso(),
               provider,
               kind: 'error',
-              content: String(msg.error || 'Request failed'),
+              content: describeProtocolErrorRef.current(msg),
             } as NormalizedMessage);
           }
           return;

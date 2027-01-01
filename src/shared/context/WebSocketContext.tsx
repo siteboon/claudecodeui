@@ -158,6 +158,7 @@ const useWebSocketProviderState = (): WebSocketContextType => {
       code: 'SEND_NOT_CONFIRMED',
       error: 'The server did not confirm this message. Check your connection and send it again.',
       sessionId: String(pending.frame.sessionId ?? ''),
+      clientRequestId: requestId,
     });
   }, [dispatch, settlePrompt]);
 
@@ -320,7 +321,9 @@ const useWebSocketProviderState = (): WebSocketContextType => {
         console.warn('Not sending a prompt written under another account');
         return;
       }
-      const requestId = createUuid();
+      // A caller names the prompt itself to send one again under its old id:
+      // the server then runs it once, if it had arrived after all.
+      const requestId = typeof frame.clientRequestId === 'string' ? frame.clientRequestId : createUuid();
       pendingPromptsRef.current.set(requestId, {
         frame: { ...frame, clientRequestId: requestId },
         deliveries: 0,

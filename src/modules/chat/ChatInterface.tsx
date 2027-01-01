@@ -20,6 +20,7 @@ import type {
   SessionEstablishedContext,
   SessionNavigationOptions,
 } from '@/shared/types';
+import { isLastUserRequest } from '@/modules/chat/utils/retryRequest';
 import { appendQuoteToDraft, buildQuoteBlock, setPendingQuoteJump } from '@/modules/chat/utils/quoteReply';
 import { useChatFontFamily } from '@/modules/chat/hooks/useChatFontFamily';
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
@@ -316,6 +317,7 @@ function ChatInterface({
     showCostModal,
     editingAnchorId,
     beginEditMessage,
+    retryMessage,
     cancelEditMessage,
   } = useChatComposerState({
     selectedProject,
@@ -343,6 +345,7 @@ function ChatInterface({
     onClearContext: handleClearContext,
     scrollToBottom,
     addMessage,
+    removeEcho: sessionStore.removeEcho,
     setIsUserScrolledUp,
     setPendingPermissionRequests,
     resolvePermissionModeForProvider,
@@ -538,6 +541,20 @@ function ChatInterface({
     }
   }, [addMessage, onNavigateToSession, selectedSession?.id, t]);
 
+  /**
+   * Retry on one of the reader's messages: the last one is answered afresh in
+   * place (a failed turn, a usage limit, a sign-in error), an earlier one is
+   * sent again at the end. The composer is left as it is.
+   */
+  const handleRetryMessage = useCallback((message: ChatMessage) => {
+    void retryMessage(message, isLastUserRequest(chatMessages, message)).then(async () => {
+      // The first copy may have arrived, and its turn be over: nothing starts
+      // for the second one then, so how the session stands is asked for.
+      if (!message.isUnconfirmed || !selectedSession) return;
+      if (await waitForPromptReceipts(selectedSession.id)) await handleWebSocketReconnect();
+    });
+  }, [chatMessages, handleWebSocketReconnect, retryMessage, selectedSession, waitForPromptReceipts]);
+
   const boundScheduleSessionId = selectedSession?.id || currentSessionId || null;
   const scheduledSessionId = routeSessionId && routeSessionId !== boundScheduleSessionId ? null : boundScheduleSessionId;
   const { scheduledMessages, schedule: scheduleMessage, cancel: cancelScheduledMessage } =
@@ -686,6 +703,8 @@ function ChatInterface({
               // a live stream writing into it is not recoverable.
               onEditMessage={supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
               onForkFromMessage={supportsSessionForking ? handleForkFromMessage : undefined}
+              onRetryMessage={handleRetryMessage}
+              retryDisabled={isProcessing}
               onLoadFullTranscript={loadFullTranscript}
               onQuoteInReply={handleQuoteInReply}
               onQuoteInNewSession={onStartNewSession ? handleQuoteInNewSession : undefined}

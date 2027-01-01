@@ -393,6 +393,14 @@ export type ChatMessage = {
    * already-sent one, naming the anchor it replaces. Local to this client.
    */
   replacesAnchorId?: string;
+  /** Local to this client: names the optimistic echo of a send. The send itself is delivered under this id. */
+  echoId?: string;
+  /** Local echo of a send the server never confirmed. It may have arrived, so sending it again keeps the id. */
+  isUnconfirmed?: boolean;
+  /** On the echo of such a repeated send: when it was first sent (ISO), as the saved copy may be that old. */
+  firstSentAt?: string;
+  /** Local echo of a Retry whose original still stands in the chat, so a refused one can go. */
+  isRetry?: boolean;
   /**
    * The model that produced this assistant turn, as the provider reported it
    * on the transcript row. Absent on user turns and on rows the provider
@@ -583,6 +591,14 @@ export type NormalizedMessage = {
    * replacement itself is not one of them.
    */
   replacesAnchorId?: string;
+  /** Local to this client: names the optimistic echo of a send. The send itself is delivered under this id. */
+  echoId?: string;
+  /** Local echo of a send the server never confirmed. It may have arrived, so sending it again keeps the id. */
+  isUnconfirmed?: boolean;
+  /** On the echo of such a repeated send: when it was first sent (ISO), as the saved copy may be that old. */
+  firstSentAt?: string;
+  /** Local echo of a Retry whose original still stands in the chat, so a refused one can go. */
+  isRetry?: boolean;
   /**
    * How many persisted rows survived the cut this echo was sent for, stamped
    * when the truncation is applied.
@@ -908,6 +924,8 @@ export type BackgroundSendChoice = 'send' | 'queue' | 'sideQuestion' | 'cancel';
 /** An open background-work send prompt, listing the session's own background tasks as display strings. */
 export type BackgroundSendPrompt = {
   work: string[];
+  /** A Retry can only be sent now or dropped: queued or asked on the side, it would no longer replace the message it repeats. */
+  sendOrCancel?: boolean;
 };
 
 /** Viewport-relative placement box (right/bottom offsets plus max height and width) computed for a composer popover so the model and permission menus stay inside the window. */
