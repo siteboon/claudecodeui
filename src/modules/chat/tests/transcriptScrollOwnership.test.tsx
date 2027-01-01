@@ -723,6 +723,21 @@ describe('the transcript pane shrinking under the reader', () => {
     assert.equal(container.scrollTop(), 5000 - 460);
   });
 
+  it('leaves a scroll up alone when the pane shrinks in the same frame', async () => {
+    const container = createResizableContainer(5000, 500);
+    const { view, fireObservers } = await renderAttached(container.element);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    act(() => { void view.result.current.handleScroll(); });
+
+    act(() => {
+      container.setScrollTop(4400);
+      void view.result.current.handleScroll();
+      container.size.clientHeight = 460;
+      fireObservers();
+    });
+    assert.equal(container.scrollTop(), 4400);
+  });
+
   it('leaves a jump to an earlier row alone when the pane shrinks in the same frame', async () => {
     const container = createResizableContainer(5000, 500);
     const { view, fireObservers } = await renderAttached(container.element);

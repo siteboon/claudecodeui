@@ -635,14 +635,17 @@ export function useChatSessionState({
     const grewBy = container.scrollHeight - previousPosition.height;
     const shiftedBy = container.scrollTop - previousPosition.top;
     const isLayoutShift = previousPosition.height > 0 && grewBy > 0 && shiftedBy >= 0 && shiftedBy <= grewBy;
-    setIsUserScrolledUp((wasScrolledUp) => {
+    const decide = (wasScrolledUp: boolean) => {
       if (isLayoutShift && !restsOnBottom) return wasScrolledUp;
       if (!nearBottom || (movedUp && !restsOnBottom)) return true;
       // Still on the edge but on the way up is the start of a jump to an
       // earlier row (revealMessage), which has already stopped the following.
       if (movedDown || (restsOnBottom && !movedUp)) return false;
       return wasScrolledUp;
-    });
+    };
+    setIsUserScrolledUp(decide);
+    // The pane observer reads the ref, and may fire before it is synced.
+    isUserScrolledUpRef.current = decide(isUserScrolledUpRef.current);
     scrollPositionRef.current = {
       height: container.scrollHeight,
       top: container.scrollTop,
