@@ -414,6 +414,11 @@ async function startServer() {
 
         console.log(`${terminalTextStyles.info('[INFO]')} To run in development mode with hot-module replacement, go to http://${DISPLAY_HOST}:${VITE_PORT}`);
    
+        // Pauses Claude work shortly before the five-hour limit. Before the server
+        // takes its first turn, which would otherwise go unwatched, and before the
+        // dispatcher: a queued message waits for the paused work.
+        initializeUsageLimitPause(providerRuntimeService);
+
         server.listen(SERVER_PORT, HOST, async () => {
             const appInstallPath = APP_ROOT;
             await writeLocalServerMarker().catch((error) => {
@@ -444,9 +449,6 @@ async function startServer() {
 
             // Start watching the projects folder for changes
             await initializeSessionsWatcher();
-            // Pauses Claude work shortly before the five-hour limit. Before the
-            // dispatcher: a queued message waits for the paused work.
-            initializeUsageLimitPause(providerRuntimeService);
             // Sends anything that came due while the server was not running,
             // then keeps polling.
             initializeScheduledMessageDispatcher(providerRuntimeService);

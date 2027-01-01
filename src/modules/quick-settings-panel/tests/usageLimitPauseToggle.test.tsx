@@ -21,7 +21,6 @@ it('offers the pause before the 5-hour limit and saves a change', () => {
       onPreferenceChange={onPreferenceChange}
     />,
   );
-  const row = screen.getByText('Pause before the 5-hour limit').closest('label, div') as HTMLElement;
-  fireEvent.click(row.querySelector('input[type="checkbox"], [role="switch"]') as HTMLElement);
+  fireEvent.click(screen.getByRole('checkbox', { name: /^Pause before the 5-hour limit/ }));
   expect(onPreferenceChange).toHaveBeenCalledWith('usageLimitPause', true);
 });

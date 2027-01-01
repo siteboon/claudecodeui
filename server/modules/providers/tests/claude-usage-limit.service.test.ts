@@ -18,15 +18,17 @@ test('a report carries both windows, in milliseconds, to its listeners', () => {
       seven_day: { utilization: 0.52, resetsAt: 1798448400, status: 'allowed' },
     },
   });
-  // Without the windows, only the top-level fields of the five-hour limit count.
+  // Without the windows, the top-level fields tell about the limit they name.
   claudeUsageLimitService.record({ status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1798284000 });
   claudeUsageLimitService.record({ status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.9, resetsAt: 1798448400 });
+  claudeUsageLimitService.record({ status: 'rejected', rateLimitType: 'seven_day', resetsAt: 1798448400 });
   unsubscribe();
   claudeUsageLimitService.record({ status: 'allowed' });
 
   assert.deepEqual(reports, [
     { fiveHourUsed: 0.02, fiveHourResetsAt: 1798284000000, weeklyUsed: 0.52, creditsCoverOverage: false },
     { fiveHourUsed: 1, fiveHourResetsAt: 1798284000000, weeklyUsed: null, creditsCoverOverage: false },
-    { fiveHourUsed: null, fiveHourResetsAt: null, weeklyUsed: null, creditsCoverOverage: false },
+    { fiveHourUsed: null, fiveHourResetsAt: null, weeklyUsed: 0.9, creditsCoverOverage: false },
+    { fiveHourUsed: null, fiveHourResetsAt: null, weeklyUsed: 1, creditsCoverOverage: false },
   ]);
 });

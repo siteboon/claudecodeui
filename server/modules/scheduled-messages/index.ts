@@ -12,6 +12,5 @@ export {
 export {
   USAGE_LIMIT_PAUSE_OPTION,
   cancelPendingPauses,
-  readPauseAttempt,
   scheduledMessagesService,
 } from './services/scheduled-messages.service.js';

@@ -147,6 +147,29 @@ test('a paused turn is continued after the reset, ahead of the message queued be
   });
 });
 
+test('a continuation that runs into the next limit is counted as the second one', async () => {
+  await withPausedServer(async ({ userId, runs, runtime, finishTurn }) => {
+    const resetsAt = Date.now() + HOUR / 2;
+    void runDetachedChatTurn({ sessionId: SESSION_ID, userId, content: 'long task', options: {} }, { runtime });
+    await tick();
+    reportUsage(0.95, resetsAt);
+    await tick();
+    finishTurn();
+    await tick();
+
+    mock.timers.enable({ apis: ['Date'], now: resetsAt + 2 * 60_000 });
+    pollNow(runtime);
+    await tick();
+    assert.equal(runs.length, 2);
+    reportUsage(0.95, resetsAt + 5 * HOUR);
+    await tick();
+    finishTurn();
+    await tick();
+    const [pause] = scheduledMessagesDb.listPendingForSession(SESSION_ID);
+    assert.deepEqual((JSON.parse(pause.options) as Record<string, unknown>).usageLimitPause, { attempt: 2 });
+  });
+});
+
 test('an interrupted turn ends as stopped, and the user\'s own next message replaces the continuation', async () => {
   await withPausedServer(async ({ userId, aborted, runtime, finishTurn }) => {
     const resetsAt = Date.now() + HOUR / 2;

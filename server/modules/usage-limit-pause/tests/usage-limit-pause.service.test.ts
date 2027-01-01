@@ -36,7 +36,6 @@ function harness(overrides: Partial<Dependencies> = {}) {
     getEvents: (sessionId) => events.get(sessionId) ?? [],
     steer: async (sessionId, content) => { steered.push([sessionId, content]); return true; },
     stop: async (sessionId) => { stopped.push(sessionId); settle(sessionId, true); return true; },
-    getLastContinuation: () => null,
     scheduleContinuation: (input) => { scheduled.push(input); },
     cancelContinuations: (sessionId) => { cancelled.push(sessionId); },
     log: () => {},
@@ -45,10 +44,10 @@ function harness(overrides: Partial<Dependencies> = {}) {
   const emit = (sessionId: string, event: Record<string, unknown>) => {
     events.get(sessionId)!.push(event as unknown as NormalizedMessage);
   };
-  const start = (sessionId: string) => {
+  const start = (sessionId: string, continuation = 0) => {
     running.add(sessionId);
     events.set(sessionId, []);
-    service.handleRunStarted(sessionId);
+    service.handleRunStarted(sessionId, continuation);
   };
   function settle(sessionId: string, aborted = false) {
     emit(sessionId, { kind: 'complete', aborted });
@@ -182,8 +181,8 @@ test('the user\'s next turn cancels the continuation', () => {
 
 test('continuations in a row stop after three', () => {
   for (const [attempt, expected] of [[2, 1], [3, 0]] as const) {
-    const h = harness({ getLastContinuation: () => ({ attempt, sentAt: 0 }) });
-    h.start('s1');
+    const h = harness();
+    h.start('s1', attempt);
     h.useTool('s1');
     h.report(0.95);
     h.settle('s1');
@@ -191,14 +190,62 @@ test('continuations in a row stop after three', () => {
   }
 });
 
-test('a continuation sent long ago does not count against the user\'s own turn', async () => {
-  const h = harness({ getLastContinuation: () => ({ attempt: 3, sentAt: 0 }) });
-  await h.advance(10 * MINUTE);
+test('a task the user starts right after a continuation is a new count', async () => {
+  const h = harness();
+  h.start('s1', 3);
+  h.settle('s1');
+  await h.advance(1_000);
   h.start('s1');
   h.useTool('s1');
   h.report(0.95);
   h.settle('s1');
   assert.equal(h.scheduled[0].attempt, 1);
+});
+
+test('a turn started below 98% is interrupted there, even when the next report already says so', async () => {
+  const h = harness();
+  h.report(0.97);
+  h.start('s1');
+  h.report(0.98);
+  await h.advance(0);
+  assert.deepEqual(h.stopped, ['s1']);
+});
+
+test('a turn that said it was finished before the interrupt is not continued', async () => {
+  const h = harness();
+  h.start('s1');
+  h.useTool('s1');
+  h.report(0.95);
+  h.say('s1', 'Both parts are in.\n\nAll work is finished.');
+  h.report(0.98);
+  await h.advance(0);
+  assert.deepEqual([h.stopped, h.scheduled], [['s1'], []]);
+});
+
+test('a message the user sends into the asked turn leaves nothing to continue', async () => {
+  const h = harness();
+  h.start('s1');
+  h.useTool('s1');
+  h.report(0.95);
+  h.service.handleRunSteered('s1');
+  await h.advance(5_000);
+  assert.equal(h.steered.length, 1, 'and it is not asked again');
+  h.settle('s1');
+  assert.deepEqual(h.scheduled, []);
+});
+
+test('an interrupt that fails only after the last check is tried again too', async () => {
+  const pending: Array<(stopped: boolean) => void> = [];
+  const h = harness({ stop: () => new Promise((resolve) => { pending.push(resolve); }) });
+  h.start('s1');
+  h.report(0.9);
+  h.report(0.98);
+  await h.advance(5_000);
+  assert.equal(pending.length, 1);
+  pending[0](false);
+  await h.advance(0);
+  await h.advance(5_000);
+  assert.equal(pending.length, 2);
 });
 
 test('nothing happens when switched off, on usage credits, or once the window has reset', async () => {

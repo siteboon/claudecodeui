@@ -305,6 +305,16 @@ function describeMissingWorkingDirectory(workingDirectory: unknown): string | nu
 }
 
 /**
+ * The number of the usage-limit continuation this turn is, 0 when it is none.
+ * Only the scheduler sends one, with no browser attached; the same option from
+ * a browser means nothing.
+ */
+function readContinuation(ws: WebSocket | null, options: AnyRecord): number {
+  const attempt = ws ? null : (options.usageLimitPause as AnyRecord | null | undefined)?.attempt;
+  return typeof attempt === 'number' && Number.isInteger(attempt) && attempt > 0 ? attempt : 0;
+}
+
+/**
  * Registers the run and hands the turn to the provider runtime.
  *
  * `extraRuntimeOptions` is how an edited message asks the provider to resume
@@ -407,7 +417,7 @@ async function dispatchRun(
     // be taken back. Inside the try so a rewind that throws still releases the
     // run instead of leaving the session processing forever.
     await beforeRun?.(run);
-    chatRunRegistry.markStarted(run);
+    chatRunRegistry.markStarted(run, readContinuation(ws, clientOptions));
     await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
@@ -744,6 +754,8 @@ async function handleChatSteer(
     );
     return;
   }
+
+  chatRunRegistry.markSteered(sessionId);
 
   // Tells the sender the message is on its way into the turn. From here it is
   // the run's: the echo when Claude reads it, or the run ending without it.

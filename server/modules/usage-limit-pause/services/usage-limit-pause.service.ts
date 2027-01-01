@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
-import { sessionsDb, scheduledMessagesDb, userDb, userPreferencesDb } from '@/modules/database/index.js';
+import { sessionsDb, userDb, userPreferencesDb } from '@/modules/database/index.js';
 import { claudeUsageLimitService } from '@/modules/providers/index.js';
 import {
   USAGE_LIMIT_PAUSE_OPTION,
   cancelPendingPauses,
-  readPauseAttempt,
   scheduledMessagesService,
 } from '@/modules/scheduled-messages/index.js';
 import {
@@ -13,7 +12,7 @@ import {
   pauseTexts,
   saysNothingIsLeft,
 } from '@/modules/usage-limit-pause/services/usage-limit-pause.messages.js';
-import { chatRunRegistry, onRunSettled, onRunStarted } from '@/modules/websocket/index.js';
+import { chatRunRegistry, onRunSettled, onRunStarted, onRunSteered } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import type { ClaudeUsageReport, LLMProvider, NormalizedMessage } from '@/shared/types.js';
 
@@ -38,13 +37,15 @@ const RESUME_MARGIN_MS = 60 * 1000;
  * tool yet at the last report is looked at again on this interval.
  */
 const RECHECK_MS = 5_000;
-/** A run starting this soon after a continuation was handed over is that continuation. */
-const CONTINUATION_START_MS = 2 * 60 * 1000;
 
 type Watch = {
   startedAt: number;
-  /** A report has come in since the run started. */
-  hasReport: boolean;
+  /**
+   * How much was used when the run started is known. When no current figures
+   * were there yet (the server has just started), the first report after the
+   * start stands for it.
+   */
+  isStartKnown: boolean;
   /** Reset of the window that was all but used up when the run started; it is not interrupted in that one. */
   exemptUntil: number | null;
   /**
@@ -52,6 +53,8 @@ type Watch = {
    * Kept per run: a report about the next window can arrive before it stops.
    */
   askedUntil: number | null;
+  /** The user wrote into the turn after it was asked: what goes on from there is theirs to say. */
+  wasSteeredSince: boolean;
   /** The same for an interruption. */
   stoppedUntil: number | null;
   /** How many continuations in a row led to this run. */
@@ -71,8 +74,6 @@ type UsageLimitPauseDependencies = {
   steer: (sessionId: string, content: string) => Promise<boolean>;
   /** Interrupts the running turn; false when it could not be stopped. */
   stop: (sessionId: string) => Promise<boolean>;
-  /** The continuation number of the message handed to the session last, with when (epoch ms). */
-  getLastContinuation: (sessionId: string) => { attempt: number; sentAt: number } | null;
   scheduleContinuation: (input: { sessionId: string; content: string; at: number; attempt: number }) => void;
   cancelContinuations: (sessionId: string) => void;
   log: (message: string) => void;
@@ -115,11 +116,17 @@ export function createUsageLimitPauseService(dependencies: UsageLimitPauseDepend
     return { used, resetsAt };
   }
 
+  function recheckLater(): void {
+    if (closed || recheckTimer !== null) return;
+    recheckTimer = dependencies.setTimer(() => { recheckTimer = null; evaluate(); }, RECHECK_MS);
+  }
+
   function ask(sessionId: string, watch: Watch, window: { used: number; resetsAt: number }): void {
     const texts = pauseTexts(dependencies.getLanguage());
     const minutesLeft = Math.max(1, Math.ceil((window.resetsAt - dependencies.now()) / 60_000));
     const previous = watch.askedUntil;
     watch.askedUntil = window.resetsAt;
+    watch.wasSteeredSince = false;
     dependencies.log(`[UsageLimitPause] ${sessionId}: asking the turn to stop at ${Math.round(window.used * 100)}%`);
     dependencies.steer(sessionId, texts.ask({
       percent: Math.round(window.used * 100),
@@ -136,10 +143,16 @@ export function createUsageLimitPauseService(dependencies: UsageLimitPauseDepend
     // Set first: the run settles before the stop's promise does.
     watch.stoppedUntil = window.resetsAt;
     dependencies.log(`[UsageLimitPause] ${sessionId}: interrupting the turn at ${Math.round(window.used * 100)}%`);
-    dependencies.stop(sessionId).then((stopped) => {
-      if (!stopped) watch.stoppedUntil = null;
-    }).catch((error: unknown) => {
+    // The checks passed this run over while the interrupt was pending, and the
+    // last of them may have left no timer behind.
+    const failed = () => {
       watch.stoppedUntil = null;
+      recheckLater();
+    };
+    dependencies.stop(sessionId).then((stopped) => {
+      if (!stopped) failed();
+    }).catch((error: unknown) => {
+      failed();
       dependencies.log(`[UsageLimitPause] ${sessionId}: ${describe(error)}`);
     });
   }
@@ -153,15 +166,15 @@ export function createUsageLimitPauseService(dependencies: UsageLimitPauseDepend
     const window = currentWindow();
     if (closed || !window || !report || watches.size === 0) return;
     for (const watch of watches.values()) {
-      if (watch.hasReport || report.at < watch.startedAt) continue;
-      watch.hasReport = true;
+      if (watch.isStartKnown || report.at < watch.startedAt) continue;
+      watch.isStartKnown = true;
       if (window.used >= STOP_AT) watch.exemptUntil = window.resetsAt;
     }
     if (window.used < ASK_AT || !dependencies.isEnabled()) return;
 
     let recheck = false;
     for (const [sessionId, watch] of watches) {
-      if (watch.stoppedUntil !== null || !watch.hasReport || !dependencies.isRunning(sessionId)) continue;
+      if (watch.stoppedUntil !== null || !watch.isStartKnown || !dependencies.isRunning(sessionId)) continue;
       recheck = true;
       // A turn the user started with the limit all but gone was their choice:
       // cutting it at once would leave the chat unusable until the reset.
@@ -172,7 +185,7 @@ export function createUsageLimitPauseService(dependencies: UsageLimitPauseDepend
         ask(sessionId, watch, window);
       }
     }
-    if (recheck) recheckTimer = dependencies.setTimer(() => { recheckTimer = null; evaluate(); }, RECHECK_MS);
+    if (recheck) recheckLater();
   }
 
   return {
@@ -182,22 +195,28 @@ export function createUsageLimitPauseService(dependencies: UsageLimitPauseDepend
       evaluate();
     },
 
-    handleRunStarted(sessionId: string): void {
+    /** `attempt` is the number of the continuation this run is, 0 for any other run. */
+    handleRunStarted(sessionId: string, attempt = 0): void {
       if (closed) return;
       if (dependencies.getProvider(sessionId) !== 'claude') return;
-      const now = dependencies.now();
-      const continuation = dependencies.getLastContinuation(sessionId);
-      const isContinuation = continuation !== null && now - continuation.sentAt < CONTINUATION_START_MS;
+      const window = currentWindow();
       watches.set(sessionId, {
-        startedAt: now,
-        hasReport: false,
-        exemptUntil: null,
+        startedAt: dependencies.now(),
+        isStartKnown: window !== null,
+        exemptUntil: window && window.used >= STOP_AT ? window.resetsAt : null,
         askedUntil: null,
+        wasSteeredSince: false,
         stoppedUntil: null,
-        attempt: isContinuation ? continuation.attempt : 0,
+        attempt,
       });
       // The user went on themselves, so there is nothing left to continue for them.
       dependencies.cancelContinuations(sessionId);
+    },
+
+    /** The user sent a message into the running turn. */
+    handleRunSteered(sessionId: string): void {
+      const watch = watches.get(sessionId);
+      if (watch) watch.wasSteeredSince = true;
     },
 
     handleRunSettled(sessionId: string): void {
@@ -215,7 +234,9 @@ export function createUsageLimitPauseService(dependencies: UsageLimitPauseDepend
       const stopped = watch.stoppedUntil !== null;
       // Stopped by the user (or by a newer turn), even after being asked: leave it stopped.
       if (!stopped && wasAborted) return;
-      if (!stopped && !hitLimit && (watch.askedUntil === null || saysNothingIsLeft(reply?.content ?? ''))) return;
+      // Said to be finished just before the interrupt is finished all the same.
+      if (!hitLimit && saysNothingIsLeft(reply?.content ?? '')) return;
+      if (!stopped && !hitLimit && (watch.askedUntil === null || watch.wasSteeredSince)) return;
 
       // The window the work was paused in: the newest report may already be
       // about the next one. Only a refusal is about the newest.
@@ -307,14 +328,6 @@ export function initializeUsageLimitPause(runtime: ProviderRuntimeGateway): void
       chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: true });
       return true;
     },
-    getLastContinuation: (sessionId) => {
-      const row = scheduledMessagesDb.getLastSentForSession(sessionId);
-      const attempt = row ? readPauseAttempt(row) : null;
-      // SQLite's CURRENT_TIMESTAMP is UTC without saying so.
-      return row && attempt !== null
-        ? { attempt, sentAt: Date.parse(`${row.updated_at.replace(' ', 'T')}Z`) || 0 }
-        : null;
-    },
     scheduleContinuation: ({ sessionId, content, at, attempt }) => {
       const userId = userDb.getFirstUser()?.id;
       const session = sessionsDb.getSessionById(sessionId);
@@ -341,7 +354,8 @@ export function initializeUsageLimitPause(runtime: ProviderRuntimeGateway): void
   });
   unsubscribers = [
     claudeUsageLimitService.onReport((next) => service?.handleReport(next)),
-    onRunStarted((sessionId) => service?.handleRunStarted(sessionId)),
+    onRunStarted((sessionId, attempt) => service?.handleRunStarted(sessionId, attempt)),
+    onRunSteered((sessionId) => service?.handleRunSteered(sessionId)),
     onRunSettled((sessionId) => service?.handleRunSettled(sessionId)),
   ];
 }

@@ -16,13 +16,16 @@ function readReport(info: Record<string, unknown>): ClaudeUsageReport {
   const windows = asRecord(info.unifiedWindows);
   const fiveHour = asRecord(windows.five_hour);
   const isFiveHour = info.rateLimitType === 'five_hour';
+  const isWeekly = info.rateLimitType === 'seven_day';
   const resetsAt = asNumber(fiveHour.resetsAt) ?? (isFiveHour ? asNumber(info.resetsAt) : null);
   return {
     fiveHourUsed: isFiveHour && info.status === 'rejected'
       ? 1
       : asNumber(fiveHour.utilization) ?? (isFiveHour ? asNumber(info.utilization) : null),
     fiveHourResetsAt: resetsAt === null ? null : resetsAt * 1000,
-    weeklyUsed: asNumber(asRecord(windows.seven_day).utilization),
+    weeklyUsed: isWeekly && info.status === 'rejected'
+      ? 1
+      : asNumber(asRecord(windows.seven_day).utilization) ?? (isWeekly ? asNumber(info.utilization) : null),
     creditsCoverOverage: info.isUsingOverage === true
       || info.overageStatus === 'allowed'
       || info.overageStatus === 'allowed_warning',

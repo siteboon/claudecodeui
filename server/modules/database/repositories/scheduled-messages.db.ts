@@ -78,19 +78,6 @@ export const scheduledMessagesDb = {
       .all(sessionId) as ScheduledMessageRow[];
   },
 
-  /** The message most recently handed to the session, or null. */
-  getLastSentForSession(sessionId: string): ScheduledMessageRow | null {
-    const row = getConnection()
-      .prepare(
-        `SELECT ${COLUMNS} FROM scheduled_messages
-         WHERE session_id = ? AND status = 'sent'
-         ORDER BY updated_at DESC, rowid DESC
-         LIMIT 1`
-      )
-      .get(sessionId) as ScheduledMessageRow | undefined;
-    return row ?? null;
-  },
-
   /**
    * Claims the earliest message whose time has passed for each session not in
    * `skipSessionIds`, marking them in the same transaction that selects them.
