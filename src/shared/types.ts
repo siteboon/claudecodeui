@@ -1512,6 +1512,7 @@ export type ProviderCliUpdateResult = {
 export type PreferenceToggleKey =
   | 'showRawParameters'
   | 'showThinking'
+  | 'showImagePreviews'
   | 'sendByCtrlEnter'
   | 'voiceEnabled';
 

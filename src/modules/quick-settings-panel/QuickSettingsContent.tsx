@@ -1,6 +1,7 @@
 import {
   Brain,
   Eye,
+  Image as ImageIcon,
   Languages,
   Mic,
   Moon,
@@ -33,6 +34,11 @@ const TOOL_DISPLAY_TOGGLES: PreferenceToggleItem[] = [
     key: 'showThinking',
     labelKey: 'quickSettings.showThinking',
     icon: Brain,
+  },
+  {
+    key: 'showImagePreviews',
+    labelKey: 'quickSettings.showImagePreviews',
+    icon: ImageIcon,
   },
 ];
 

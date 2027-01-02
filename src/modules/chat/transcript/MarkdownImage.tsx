@@ -43,7 +43,7 @@ type LoadedImage = { key: string; url: string | null; failed: boolean };
  * and blob URLs pass through untouched; workspace paths are fetched as blobs
  * (a bare <img src> cannot carry the auth header) and exposed as object URLs.
  */
-function useMarkdownImageSrc(src: string, projectId: string | null): { src: string | null; failed: boolean } {
+export function useMarkdownImageSrc(src: string, projectId: string | null): { src: string | null; failed: boolean } {
   const passthrough = isBrowserLoadableSrc(src);
   // Keyed by what was requested so a src change reads as "loading" until the
   // new fetch settles, without resetting state synchronously in the effect.
