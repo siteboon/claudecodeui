@@ -65,6 +65,30 @@ test('status lists each file inside a new folder and leaves ignored files out', 
   });
 });
 
+test('file-with-diff keeps the committed Korean text across stdout chunks', async () => {
+  await withGitApi(async ({ projectPath, baseUrl }) => {
+    const committedLines = Array.from(
+      { length: 250 },
+      (_, line) => `${line}: ${'가'.repeat(1600)}`,
+    );
+    const committed = committedLines.join('\n');
+    assert.ok(Buffer.byteLength(committed) > 900 * 1024, 'fixture is larger than 900 KB');
+    await fs.writeFile(path.join(projectPath, 'large-korean.txt'), committed);
+
+    const git = async (...args: string[]) => (await execFileAsync('git', args, { cwd: projectPath })).stdout;
+    await git('add', 'large-korean.txt');
+    await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'add Korean file');
+
+    const changedLines = [...committedLines];
+    changedLines[100] = `100: changed ${'나'.repeat(1600)}`;
+    await fs.writeFile(path.join(projectPath, 'large-korean.txt'), changedLines.join('\n'));
+
+    const response = await fetch(`${baseUrl}/file-with-diff?project=project-1&file=large-korean.txt`);
+    const { oldContent } = await response.json() as { oldContent: string };
+    assert.ok(oldContent === committed, 'oldContent matches the committed Korean text');
+  });
+});
+
 test('a file listed from a new folder can be diffed, staged and deleted on its own', async () => {
   await withGitApi(async ({ projectPath, baseUrl }) => {
     await fs.mkdir(path.join(projectPath, 'scripts'));
