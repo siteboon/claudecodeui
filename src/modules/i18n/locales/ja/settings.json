@@ -76,6 +76,7 @@
     "showRawParameters": "生パラメータを表示",
     "showThinking": "思考を表示",
     "showImagePreviews": "返信の下に画像とメディアを表示",
+    "showStepPreviews": "思考とステップにプレビューを表示",
     "sendByCtrlEnter": "Ctrl+Enterで送信",
     "voiceEnabled": "音声（マイク + 読み上げ）",
     "sendByCtrlEnterDescription": "有効にすると、Enterではなく Ctrl+Enter でメッセージを送信します。IMEユーザーの誤送信防止に便利です。",

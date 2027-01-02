@@ -60,6 +60,7 @@
     "showRawParameters": "Mostra parametri grezzi",
     "showThinking": "Mostra ragionamento",
     "showImagePreviews": "Mostra immagini e contenuti multimediali sotto le risposte",
+    "showStepPreviews": "Mostra le anteprime nel ragionamento e nei passaggi",
     "sendByCtrlEnter": "Invia con Ctrl+Invio",
     "sendByCtrlEnterDescription": "Se abilitato, premere Ctrl+Invio invierà il messaggio invece di Invio. Utile per gli utenti IME per evitare invii accidentali.",
     "dragHandle": {

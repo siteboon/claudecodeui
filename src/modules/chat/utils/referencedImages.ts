@@ -1,3 +1,6 @@
+import type { ChatMessage } from '@/shared/types';
+import { parseToolPayload } from '@/modules/chat/utils/messageTransforms';
+
 /** More than this in one reply is a directory listing, not something to look at. */
 const MAXIMUM_REFERENCED_FILES = 24;
 
@@ -64,10 +67,50 @@ export function findReferencedImages(content: string): string[] {
   return findReferencedFiles(content, IMAGE_FILE);
 }
 
+type MediaFile = { path: string; kind: 'video' | 'audio' | 'pdf' };
+
+const toMediaFile = (path: string): MediaFile => {
+  const match = MEDIA_FILE.exec(path);
+  return { path, kind: match?.[1] ? 'video' : match?.[2] ? 'audio' : 'pdf' };
+};
+
 /** The videos, recordings and PDFs a reply names. Used by ReferencedMedia, like the images. */
-export function findReferencedMedia(content: string): Array<{ path: string; kind: 'video' | 'audio' | 'pdf' }> {
-  return findReferencedFiles(content, MEDIA_FILE).map((path) => {
-    const match = MEDIA_FILE.exec(path);
-    return { path, kind: match?.[1] ? 'video' : match?.[2] ? 'audio' : 'pdf' };
-  });
+export function findReferencedMedia(content: string): MediaFile[] {
+  return findReferencedFiles(content, MEDIA_FILE).map(toMediaFile);
+}
+
+// Where Claude Code says it stored an image an MCP tool returned, a screenshot for one.
+const STORED_TOOL_IMAGE = /\[Image: source: ([^\]\n]+)\]/g;
+
+/**
+ * The files one tool call opened, wrote or returned. The paths inside a shell
+ * command are left out: most are inputs and globs, and a result worth seeing
+ * is opened in a step of its own.
+ */
+function filesOfToolCall(message: ChatMessage): string[] {
+  // Nothing to show before the call is through: the file may not be written yet.
+  if (!message.toolResult || message.toolResult.isError) {
+    return [];
+  }
+  const input = parseToolPayload(message.toolInput) as { file_path?: unknown; path?: unknown } | null;
+  const opened = input?.file_path ?? input?.path;
+  const stored = [...String(message.toolResult.content ?? '').matchAll(STORED_TOOL_IMAGE)].map(([, path]) => path.trim());
+  return typeof opened === 'string' ? [opened, ...stored] : stored;
+}
+
+/** What the thinking and tool rows given show or name, each file once. Used by StepPreviews. */
+export function findStepFiles(messages: ChatMessage[]): { images: string[]; media: MediaFile[] } {
+  const images = new Set<string>();
+  const media = new Map<string, MediaFile>();
+  for (const message of messages) {
+    const content = message.isThinking ? String(message.content ?? '') : '';
+    const files = message.isToolUse ? filesOfToolCall(message) : [];
+    for (const path of [...findReferencedImages(content), ...files.filter((file) => IMAGE_FILE.test(file))]) {
+      images.add(path);
+    }
+    for (const file of [...findReferencedMedia(content), ...files.filter((path) => MEDIA_FILE.test(path)).map(toMediaFile)]) {
+      media.set(file.path, file);
+    }
+  }
+  return { images: [...images], media: [...media.values()] };
 }

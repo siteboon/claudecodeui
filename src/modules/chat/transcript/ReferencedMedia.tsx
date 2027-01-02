@@ -113,6 +113,15 @@ function MediaCard({ item, projectId }: { item: MediaItem; projectId: string }) 
   );
 }
 
+/** The cards side by side. Shared by the replies here and the steps in StepPreviews. */
+export function MediaCards({ items, projectId }: { items: MediaItem[]; projectId: string }) {
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden" data-testid="referenced-media">
+      {items.map((item) => <MediaCard key={item.path} item={item} projectId={projectId} />)}
+    </div>
+  );
+}
+
 /**
  * Cards for the videos, audio files and PDFs an assistant reply names, under
  * the reply. Rendered by chat's MessageComponent next to ReferencedImages and
@@ -125,9 +134,5 @@ export default function ReferencedMedia({ content }: { content: string }) {
   if (!projectId || items.length === 0) {
     return null;
   }
-  return (
-    <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden" data-testid="referenced-media">
-      {items.map((item) => <MediaCard key={item.path} item={item} projectId={projectId} />)}
-    </div>
-  );
+  return <MediaCards items={items} projectId={projectId} />;
 }

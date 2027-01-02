@@ -54,6 +54,7 @@ type ChatInterfaceProps = {
   showRawParameters?: boolean;
   showThinking?: boolean;
   showImagePreviews?: boolean;
+  showStepPreviews?: boolean;
   sendByCtrlEnter?: boolean;
   externalMessageUpdate?: number;
   newSessionTrigger?: number;
@@ -81,6 +82,7 @@ function ChatInterface({
   showRawParameters,
   showThinking,
   showImagePreviews,
+  showStepPreviews,
   sendByCtrlEnter,
   externalMessageUpdate,
   newSessionTrigger,
@@ -567,7 +569,8 @@ function ChatInterface({
   const markdownWorkspaceValue = useMemo(() => ({
     projectId: selectedProject?.projectId ?? null,
     showImagePreviews,
-  }), [selectedProject?.projectId, showImagePreviews]);
+    showStepPreviews,
+  }), [selectedProject?.projectId, showImagePreviews, showStepPreviews]);
 
   // Lets a workflow card fetch its agents' timelines for this session.
   const transcriptSessionValue = useMemo(() => ({ sessionId: currentSessionId }), [currentSessionId]);

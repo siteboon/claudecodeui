@@ -1513,6 +1513,7 @@ export type PreferenceToggleKey =
   | 'showRawParameters'
   | 'showThinking'
   | 'showImagePreviews'
+  | 'showStepPreviews'
   | 'sendByCtrlEnter'
   | 'voiceEnabled';
 

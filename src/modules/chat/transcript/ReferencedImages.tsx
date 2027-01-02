@@ -11,16 +11,20 @@ const VISIBLE_THUMBNAILS = 8;
 
 const fileNameOf = (path: string): string => path.split(/[\\/]/).pop() || path;
 
+type ThumbnailSize = 'single' | 'tile' | 'small';
+
+const TILE_CLASSES: Record<Exclude<ThumbnailSize, 'single'>, string> = { tile: 'h-32 w-32', small: 'h-20 w-20' };
+
 type ThumbnailProps = {
   path: string;
   projectId: string;
-  /** The only image of the reply: drawn whole and larger instead of as a square tile. */
-  single: boolean;
+  /** `single` is the only image of a reply: drawn whole and larger instead of as a square tile. */
+  size: ThumbnailSize;
   onLoaded: (path: string, src: string | null) => void;
   onOpen: (path: string) => void;
 };
 
-function Thumbnail({ path, projectId, single, onLoaded, onOpen }: ThumbnailProps) {
+function Thumbnail({ path, projectId, size, onLoaded, onOpen }: ThumbnailProps) {
   const { t } = useTranslation();
   const { src, failed } = useMarkdownImageSrc(path, projectId);
   const [undecodable, setUndecodable] = useState(false);
@@ -38,7 +42,7 @@ function Thumbnail({ path, projectId, single, onLoaded, onOpen }: ThumbnailProps
   // As tall as the image that replaces it, so a loading image never moves the
   // text above it or leaves the chat short of its end.
   if (!usable) {
-    return <div className={`animate-pulse rounded-xl border border-border/50 bg-muted ${single ? 'h-64 w-64' : 'h-32 w-32'}`} />;
+    return <div className={`animate-pulse rounded-xl border border-border/50 bg-muted ${size === 'single' ? 'h-64 w-64' : TILE_CLASSES[size]}`} />;
   }
 
   const name = fileNameOf(path);
@@ -48,19 +52,20 @@ function Thumbnail({ path, projectId, single, onLoaded, onOpen }: ThumbnailProps
       onClick={() => onOpen(path)}
       aria-label={t('chat:misc.expandImage', { name })}
       title={path}
-      className={`block max-w-full overflow-hidden rounded-xl border border-border/50 bg-muted/30 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/60 ${single ? 'h-64' : 'h-32 w-32'}`}
+      className={`block max-w-full overflow-hidden rounded-xl border border-border/50 bg-muted/30 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/60 ${size === 'single' ? 'h-64' : TILE_CLASSES[size]}`}
     >
       <img
         src={usable}
         alt={name}
         onError={() => setUndecodable(true)}
-        className={`block cursor-zoom-in ${single ? 'h-full min-w-16 max-w-full object-scale-down' : 'h-full w-full object-cover'}`}
+        className={`block cursor-zoom-in ${size === 'single' ? 'h-full min-w-16 max-w-full object-scale-down' : 'h-full w-full object-cover'}`}
       />
     </button>
   );
 }
 
-function ImageStrip({ paths, projectId }: { paths: string[]; projectId: string }) {
+/** The thumbnails and their viewer. StepPreviews draws them `small`, so the work never outweighs the answer. */
+export function ImageStrip({ paths, projectId, small = false }: { paths: string[]; projectId: string; small?: boolean }) {
   const { t } = useTranslation();
   const [loaded, setLoaded] = useState<Record<string, string | null>>({});
   const [openPath, setOpenPath] = useState<string | null>(null);
@@ -71,6 +76,7 @@ function ImageStrip({ paths, projectId }: { paths: string[]; projectId: string }
   }, []);
   const close = useCallback(() => setOpenPath(null), []);
 
+  const tileSize = small ? 'small' : 'tile';
   const visible = showAll ? paths : paths.slice(0, VISIBLE_THUMBNAILS);
   const hiddenCount = paths.length - visible.length;
   const viewable = visible.filter((path) => loaded[path]);
@@ -84,7 +90,7 @@ function ImageStrip({ paths, projectId }: { paths: string[]; projectId: string }
           key={path}
           path={path}
           projectId={projectId}
-          single={paths.length === 1}
+          size={paths.length === 1 && !small ? 'single' : tileSize}
           onLoaded={handleLoaded}
           onOpen={setOpenPath}
         />
@@ -94,7 +100,7 @@ function ImageStrip({ paths, projectId }: { paths: string[]; projectId: string }
           type="button"
           onClick={() => setShowAll(true)}
           aria-label={t('chat:misc.showMoreImages', { count: hiddenCount })}
-          className="flex h-32 w-32 items-center justify-center rounded-xl border border-border/50 bg-muted text-lg text-muted-foreground hover:text-foreground"
+          className={`flex items-center justify-center rounded-xl border border-border/50 bg-muted text-lg text-muted-foreground hover:text-foreground ${TILE_CLASSES[tileSize]}`}
         >
           +{hiddenCount}
         </button>

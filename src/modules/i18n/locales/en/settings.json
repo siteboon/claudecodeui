@@ -76,6 +76,7 @@
     "showRawParameters": "Show raw parameters",
     "showThinking": "Show thinking",
     "showImagePreviews": "Show images and media under replies",
+    "showStepPreviews": "Show previews in thinking and steps",
     "sendByCtrlEnter": "Send by Ctrl+Enter",
     "voiceEnabled": "Voice (mic + read aloud)",
     "sendByCtrlEnterDescription": "When enabled, pressing Ctrl+Enter will send the message instead of just Enter. This is useful for IME users to avoid accidental sends.",

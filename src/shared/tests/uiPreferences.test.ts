@@ -35,6 +35,7 @@ test('a fresh install gets the documented defaults', () => {
     showRawParameters: false,
     showThinking: true,
     showImagePreviews: true,
+    showStepPreviews: false,
     sendByCtrlEnter: false,
     sidebarVisible: true,
     keepProjectsExpanded: false,

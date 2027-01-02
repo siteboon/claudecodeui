@@ -14,6 +14,8 @@ export const MarkdownWorkspaceContext = createContext<{
   projectId: string | null;
   /** Whether image files a reply names are shown as thumbnails under it. */
   showImagePreviews?: boolean;
+  /** Whether files the thinking and the tool calls show get previews too. */
+  showStepPreviews?: boolean;
 }>({ projectId: null });
 
 /** DB `projectId` of the project the transcript belongs to, or null outside a project. */
@@ -25,4 +27,10 @@ export function useMarkdownWorkspaceProjectId(): string | null {
 export function useImagePreviewProjectId(): string | null {
   const { projectId, showImagePreviews } = useContext(MarkdownWorkspaceContext);
   return showImagePreviews ? projectId : null;
+}
+
+/** Like useImagePreviewProjectId, for the previews under thinking blocks and tool rows. */
+export function useStepPreviewProjectId(): string | null {
+  const { projectId, showStepPreviews } = useContext(MarkdownWorkspaceContext);
+  return showStepPreviews ? projectId : null;
 }
