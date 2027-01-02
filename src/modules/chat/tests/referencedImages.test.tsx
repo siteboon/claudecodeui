@@ -58,6 +58,41 @@ test('a command in a code span gives its paths one by one', () => {
   assert.deepEqual(findReferencedImages('`cp out/a.png /srv/b.png`'), ['out/a.png', '/srv/b.png']);
 });
 
+test('link targets may hold parentheses, with or without angle brackets', () => {
+  assert.deepEqual(
+    findReferencedImages('[a](shots/plot(1).png) [b](<shots/plot (2).png>) [c](shots/c.png "title (c)") (see shots/d.png)'),
+    ['shots/plot(1).png', 'shots/plot (2).png', 'shots/c.png', 'shots/d.png'],
+  );
+});
+
+test('full-width punctuation ends a path', () => {
+  assert.deepEqual(
+    findReferencedImages('图表已保存到 shots/a.png。保存在：shots/b.png，请查看（见 shots/c.png）'),
+    ['shots/a.png', 'shots/b.png', 'shots/c.png'],
+  );
+});
+
+test('a code span may be a relative or a Windows path with spaces', () => {
+  assert.deepEqual(
+    findReferencedImages('`shots/my chart.png` `C:\\shots\\my chart.png` `bin/render docs/b.png` `python tools/run.py docs/c.png`'),
+    ['shots/my chart.png', 'C:\\shots\\my chart.png', 'docs/b.png', 'docs/c.png'],
+  );
+});
+
+test('a pattern is left out whole, emphasis is not part of a path', () => {
+  assert.deepEqual(findReferencedImages('out/*/a.png `**/b.png` shots/{a,b}/c.png `out/?/d.png`'), []);
+  assert.deepEqual(
+    findReferencedImages('**/srv/a.png** **shots/b.png is ready** **Saved to shots/c.png**. Is it *shots/d.png*?'),
+    ['/srv/a.png', 'shots/b.png', 'shots/c.png', 'shots/d.png'],
+  );
+});
+
+test('an encoded link target is decoded once', async () => {
+  const { findByRole } = renderReply('[chart](shots/100%2520done.png)');
+  await findByRole('button');
+  assert.equal(readFileBlob.mock.calls[0][1], 'shots/100%20done.png');
+});
+
 test('thumbnails open a viewer that steps through the images', async () => {
   const { findAllByRole, getByRole, queryByRole } = renderReply('`/r/one.png` `/r/two.png`');
   await waitFor(async () => assert.equal((await findAllByRole('img')).length, 2));

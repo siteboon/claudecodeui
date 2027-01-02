@@ -8,10 +8,18 @@ const MAXIMUM_REFERENCED_FILES = 24;
 // not a workspace file, so neither may turn into a thumbnail.
 const EMBEDS_AND_URLS = /!\[[^\]]*\]\([^)]*\)|\b(?!file:)[a-z][a-z0-9+.-]*:\/\/[^\s)>\]`]+/gi;
 
-// In order: a link target, an inline code span, a bare path in the text.
-const REFERENCE = /\]\(\s*<?([^)>\n]+?)>?(?:\s+"[^"\n]*")?\s*\)|`([^`\n]+)`|([^\s"'`<>()[\]{}|*?,;=]+)/g;
+// One path in running text. Full-width punctuation ends it too: Chinese and
+// Japanese put no space after it. Glob characters stay in, so that a pattern is
+// left out whole instead of its tail passing for a path.
+const PATH_TOKEN = /[^\s"'`<>()[\]|,;=。，、；：！？（）「」『』【】《》]+/g;
+const GLOB = /[*?{}]/;
 
-const PATH_TOKEN = /[^\s"'`<>()[\]{}|*?,;=]+/g;
+// In order: a link target in angle brackets, a plain one (it may hold balanced
+// parentheses), an inline code span, a bare path in the text.
+const REFERENCE = new RegExp(
+  String.raw`\]\(\s*(?:<([^>\n]+)>|((?:[^()\n]|\([^()\n]*\))+?))(?:\s+"[^"\n]*")?\s*\)|` + '`([^`\\n]+)`' + `|(${PATH_TOKEN.source})`,
+  'g',
+);
 
 const IMAGE_FILE = /[^\\/]\.(?:png|apng|jpe?g|gif|webp|svg|avif|bmp)$/i;
 
@@ -27,11 +35,20 @@ const decodeHref = (value: string): string => {
 };
 
 // Drops a `:line` suffix and the punctuation that ends a sentence, not a path.
-const cleanPath = (value: string): string => value.trim().replace(/[.:!]+$/, '').replace(/:\d+(?::\d+)?$/, '');
+const cleanPath = (value: string): string => value.trim().replace(/[.:!?]+$/, '').replace(/:\d+(?::\d+)?$/, '');
+
+// Emphasis around a path or around the sentence it starts or ends. A leading
+// `*` before a slash is only emphasis when it is closed; otherwise it is a glob.
+const stripEmphasis = (token: string): string => token
+  .replace(/^\*+(.+?)\*+[.:!?]*$/, '$1')
+  .replace(/^\*+(?=[^*\\/])|\*+[.:!?]*$/g, '');
 
 /** A code span is one path, possibly with spaces in it, or a command naming several. */
 const pathsInCodeSpan = (code: string): string[] => {
-  const isSinglePath = /^(?:~|\.{1,2})?[\\/]/.test(code) && !/\s(?:~|\.{1,2})?[\\/]|\s-/.test(code)
+  // A relative path with spaces has its directory before the first one. With a
+  // second directory it could be a program and its argument, so that is split.
+  const isSinglePath = (/^(?:~|\.{1,2}|[a-z]:)?[\\/]/i.test(code) || /^[^\s\\/]+[\\/]\S*(?:\s+[^\s\\/]+)+$/.test(code))
+    && !/\s(?:~|\.{1,2})?[\\/]|\s-/.test(code)
     && code.split(/\.[a-z]{3,4}\b/i).length === 2;
   return isSinglePath ? [code] : code.match(PATH_TOKEN) ?? [];
 };
@@ -46,10 +63,13 @@ function findReferencedFiles(content: string, wanted: RegExp): string[] {
   const found = new Set<string>();
   const text = content.replace(EMBEDS_AND_URLS, ' ');
 
-  for (const [, href, code, bare] of text.matchAll(REFERENCE)) {
+  for (const [, bracketed, plain, code, bare] of text.matchAll(REFERENCE)) {
+    const href = bracketed ?? plain;
     const candidates = href
       ? [cleanPath(decodeHref(href))]
-      : (code ? pathsInCodeSpan(code) : [bare]).map(cleanPath).filter((path) => /[\\/]/.test(path));
+      : (code ? pathsInCodeSpan(code) : [bare])
+        .map((token) => cleanPath(stripEmphasis(token)))
+        .filter((path) => /[\\/]/.test(path) && !GLOB.test(path));
     for (const path of candidates) {
       if (wanted.test(path)) {
         found.add(path.replace(/^file:\/\//, ''));

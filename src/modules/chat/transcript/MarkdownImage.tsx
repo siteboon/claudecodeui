@@ -39,9 +39,10 @@ const toWorkspacePath = (src: string): string => {
 type LoadedImage = { key: string; url: string | null; failed: boolean };
 
 /**
- * Resolves a markdown image src to something an <img> can display. Web, data
- * and blob URLs pass through untouched; workspace paths are fetched as blobs
- * (a bare <img src> cannot carry the auth header) and exposed as object URLs.
+ * Resolves an image to something an <img> can display. Web, data and blob URLs
+ * pass through untouched; anything else is a file path, already decoded, and is
+ * fetched as a blob (a bare <img src> cannot carry the auth header) and exposed
+ * as an object URL.
  */
 export function useMarkdownImageSrc(src: string, projectId: string | null): { src: string | null; failed: boolean } {
   const passthrough = isBrowserLoadableSrc(src);
@@ -60,7 +61,7 @@ export function useMarkdownImageSrc(src: string, projectId: string | null): { sr
 
     const load = async () => {
       try {
-        const response = await api.readFileBlob(projectId, toWorkspacePath(src), { signal: controller.signal });
+        const response = await api.readFileBlob(projectId, src, { signal: controller.signal });
         if (!response.ok) {
           setLoaded({ key, url: null, failed: true });
           return;
@@ -106,7 +107,10 @@ export function MarkdownImage({ node: _node, src, alt, title }: MarkdownImagePro
   const { t } = useTranslation();
   const projectId = useMarkdownWorkspaceProjectId();
   const source = src ?? '';
-  const { src: resolved, failed } = useMarkdownImageSrc(source, projectId);
+  const { src: resolved, failed } = useMarkdownImageSrc(
+    isBrowserLoadableSrc(source) ? source : toWorkspacePath(source),
+    projectId,
+  );
   const [expanded, setExpanded] = useState(false);
 
   if (!source) {

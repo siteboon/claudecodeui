@@ -357,7 +357,7 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
    */
   async function resolveReadablePath(projectRoot: string, requestedPath: string): Promise<string> {
     // Agents write home-relative references (`~/shots/a.png`) in their replies.
-    const targetPath = expandWorkspacePath(dependencies.workspace.rootPath, requestedPath);
+    const targetPath = expandWorkspacePath(path.resolve(dependencies.workspace.rootPath), requestedPath);
     if (path.isAbsolute(targetPath)) {
       const readOnlyPath = await dependencies.workspace.resolveReadOnlyRootPath(targetPath);
       if (readOnlyPath) {
