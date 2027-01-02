@@ -75,6 +75,8 @@
     "darkMode": "Koyu Mod",
     "showRawParameters": "Ham parametreleri göster",
     "showThinking": "Düşünmeyi göster",
+    "showImagePreviews": "Görselleri ve medyayı yanıtların altında göster",
+    "showStepPreviews": "Düşünme ve adımlarda önizlemeleri göster",
     "sendByCtrlEnter": "Ctrl+Enter ile gönder",
     "voiceEnabled": "Ses (mikrofon + sesli okuma)",
     "sendByCtrlEnterDescription": "Etkinleştirildiğinde, Ctrl+Enter'a basmak yalnız Enter yerine mesajı gönderir. IME (girdi metot düzenleyici) kullananlar için yanlışlıkla göndermeyi önler.",

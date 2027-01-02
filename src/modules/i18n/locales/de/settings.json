@@ -59,6 +59,8 @@
     "darkMode": "Darkmode",
     "showRawParameters": "Rohe Parameter anzeigen",
     "showThinking": "Denken anzeigen",
+    "showImagePreviews": "Bilder und Medien unter Antworten anzeigen",
+    "showStepPreviews": "Vorschauen bei Gedanken und Schritten anzeigen",
     "sendByCtrlEnter": "Mit Strg+Enter senden",
     "sendByCtrlEnterDescription": "Wenn aktiviert, sendet Strg+Enter die Nachricht anstelle von Enter. Dies ist nützlich für IME-Benutzer:innen, um versehentliches Senden zu vermeiden.",
     "dragHandle": {

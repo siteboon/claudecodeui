@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 
 import { api } from '@/shared/api';
 import type { ChatImage } from '@/shared/types';
@@ -87,9 +87,17 @@ function useChatImageSrc(image: ChatImage, projectId?: string | null): { src: st
  * image, closes on backdrop click, close button, or Escape.
  *
  * Used by chat's ChatMessageImages and ComposerAttachment to expand a
- * thumbnail to full size.
+ * thumbnail to full size. ReferencedImages also passes the neighbours, which
+ * adds previous/next buttons and the arrow keys, and a caption.
  */
-export function ImageLightbox({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+export function ImageLightbox({ src, alt, onClose, onPrevious, onNext, caption }: {
+  src: string;
+  alt: string;
+  onClose: () => void;
+  onPrevious?: () => void;
+  onNext?: () => void;
+  caption?: string;
+}) {
   const { t } = useTranslation();
   useEffect(() => {
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -97,10 +105,16 @@ export function ImageLightbox({ src, alt, onClose }: { src: string; alt: string;
         event.stopPropagation();
         onClose();
       }
+      const step = event.key === 'ArrowLeft' ? onPrevious : event.key === 'ArrowRight' ? onNext : undefined;
+      if (step) {
+        event.preventDefault();
+        event.stopPropagation();
+        step();
+      }
     };
     document.addEventListener('keydown', handleKeyDown, true);
     return () => document.removeEventListener('keydown', handleKeyDown, true);
-  }, [onClose]);
+  }, [onClose, onPrevious, onNext]);
 
   return createPortal(
     <div
@@ -124,6 +138,31 @@ export function ImageLightbox({ src, alt, onClose }: { src: string; alt: string;
         onClick={(event) => event.stopPropagation()}
         className="max-h-[90vh] max-w-[92vw] rounded-lg object-contain shadow-2xl"
       />
+      {onPrevious && (
+        <button
+          type="button"
+          onClick={(event) => { event.stopPropagation(); onPrevious(); }}
+          aria-label={t('chat:misc.previousImage')}
+          className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-black/50 p-2 text-white transition-colors hover:bg-black/70"
+        >
+          <ChevronLeft className="h-6 w-6" />
+        </button>
+      )}
+      {onNext && (
+        <button
+          type="button"
+          onClick={(event) => { event.stopPropagation(); onNext(); }}
+          aria-label={t('chat:misc.nextImage')}
+          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-black/50 p-2 text-white transition-colors hover:bg-black/70"
+        >
+          <ChevronRight className="h-6 w-6" />
+        </button>
+      )}
+      {caption && (
+        <span className="pointer-events-none absolute inset-x-4 bottom-3 truncate text-center text-xs text-white/80">
+          {caption}
+        </span>
+      )}
     </div>,
     document.body,
   );

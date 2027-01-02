@@ -554,6 +554,12 @@ test('a file in another folder of the workspace can be read, but never written t
     assert.equal(opened.content, 'what the run found');
     const streamed = await service.openFile('project-1', reportPath);
     streamed.stream.destroy();
+    // The way an agent writes the same file in a reply.
+    const homeRelative = await service.readTextFile('project-1', '~/.runs/run-1/report.md');
+    assert.equal(homeRelative.path, opened.path);
+    // WORKSPACES_ROOT may be given relative to the server's directory.
+    const relativeRootService = createRealFileSystemService(projectRoot, path.relative(process.cwd(), workspaceRoot));
+    assert.equal((await relativeRootService.readTextFile('project-1', '~/.runs/run-1/report.md')).path, opened.path);
 
     await assert.rejects(
       service.saveTextFile('project-1', reportPath, 'overwritten'),

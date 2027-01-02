@@ -355,7 +355,9 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
    * endpoints keep using `resolvePathInsideProject` alone, so nothing outside
    * the project can be changed.
    */
-  async function resolveReadablePath(projectRoot: string, targetPath: string): Promise<string> {
+  async function resolveReadablePath(projectRoot: string, requestedPath: string): Promise<string> {
+    // Agents write home-relative references (`~/shots/a.png`) in their replies.
+    const targetPath = expandWorkspacePath(path.resolve(dependencies.workspace.rootPath), requestedPath);
     if (path.isAbsolute(targetPath)) {
       const readOnlyPath = await dependencies.workspace.resolveReadOnlyRootPath(targetPath);
       if (readOnlyPath) {

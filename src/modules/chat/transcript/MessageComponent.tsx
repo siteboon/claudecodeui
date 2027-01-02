@@ -8,6 +8,9 @@ import { ToolRenderer, ToolErrorDisplay, SubagentPanel, WorkflowPanel, shouldHid
 import { LLMProviderLogo, Shimmer } from '@/shared/ui';
 import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/modules/chat/transcript/Reasoning';
 import ChatMessageImages from '@/modules/chat/transcript/ChatMessageImages';
+import ReferencedImages from '@/modules/chat/transcript/ReferencedImages';
+import ReferencedMedia from '@/modules/chat/transcript/ReferencedMedia';
+import StepPreviews from '@/modules/chat/transcript/StepPreviews';
 import ChatMessageFiles from '@/modules/chat/transcript/ChatMessageFiles';
 import { Markdown } from '@/modules/chat/transcript/Markdown';
 import StreamingMarkdown from '@/modules/chat/transcript/StreamingMarkdown';
@@ -125,6 +128,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
 
 
   const formattedTime = useMemo(() => new Date(message.timestamp).toLocaleTimeString(), [message.timestamp]);
+  const ownRow = useMemo(() => [message], [message]);
   const shouldHideThinkingMessage = Boolean(message.isThinking && !showThinking);
 
   if (shouldHideThinkingMessage) {
@@ -508,6 +512,20 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                   );
                 })()}
               </div>
+            )}
+
+            {/* Waits for the whole reply: a path still being written would be
+                requested, and fail, once for every extension-like prefix. */}
+            {message.type === 'assistant' && !message.isToolUse && !message.isThinking
+              && !message.isStreaming && !isExporting && (
+              <>
+                <ReferencedImages content={formattedMessageContent} />
+                <ReferencedMedia content={formattedMessageContent} />
+              </>
+            )}
+
+            {(message.isThinking || message.isToolUse) && !message.isStreaming && !isExporting && (
+              <StepPreviews messages={ownRow} />
             )}
 
             {/* Outside the branches on purpose: a provider can cite memory on a

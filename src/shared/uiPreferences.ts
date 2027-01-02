@@ -12,6 +12,10 @@ import { readUserPreference } from '@/shared/userSettings';
 export type UiPreferences = {
   showRawParameters: boolean;
   showThinking: boolean;
+  /** Shows the image files an assistant reply names as thumbnails under it. */
+  showImagePreviews: boolean;
+  /** Shows small previews under thinking blocks and tool calls as well. */
+  showStepPreviews: boolean;
   sendByCtrlEnter: boolean;
   sidebarVisible: boolean;
   keepProjectsExpanded: boolean;
@@ -29,6 +33,8 @@ export type UiPreferencesAction =
 const DEFAULTS: UiPreferences = {
   showRawParameters: false,
   showThinking: true,
+  showImagePreviews: true,
+  showStepPreviews: false,
   sendByCtrlEnter: false,
   sidebarVisible: true,
   keepProjectsExpanded: false,

@@ -135,6 +135,9 @@ export function createFileTreeRouter(
     const file = await services.openFile(readProjectId(request), filePath);
     response.setHeader('Content-Type', file.contentType);
     file.stream.pipe(response);
+    // `pipe` leaves the file open when the client goes away before the end,
+    // as it does when it only wanted to know that the file is there.
+    response.on('close', () => file.stream.destroy());
     file.stream.on('error', (error) => {
       logger.error('Error streaming File Tree content', error);
       if (!response.headersSent) {
