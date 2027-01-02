@@ -1,5 +1,5 @@
-/** More than this in one reply is a directory listing, not pictures to look at. */
-const MAXIMUM_REFERENCED_IMAGES = 24;
+/** More than this in one reply is a directory listing, not something to look at. */
+const MAXIMUM_REFERENCED_FILES = 24;
 
 // `![alt](src)` is already drawn in place by MarkdownImage, and a web address is
 // not a workspace file, so neither may turn into a thumbnail.
@@ -10,7 +10,10 @@ const REFERENCE = /\]\(\s*<?([^)>\n]+?)>?(?:\s+"[^"\n]*")?\s*\)|`([^`\n]+)`|([^\
 
 const PATH_TOKEN = /[^\s"'`<>()[\]{}|*?,;=]+/g;
 
-const isImagePath = (value: string): boolean => /[^\\/]\.(?:png|apng|jpe?g|gif|webp|svg|avif|bmp)$/i.test(value);
+const IMAGE_FILE = /[^\\/]\.(?:png|apng|jpe?g|gif|webp|svg|avif|bmp)$/i;
+
+// What the browser can play or show by itself, the formats the file viewer previews.
+const MEDIA_FILE = /[^\\/]\.(?:(mp4|webm|ogv|mov|m4v)|(mp3|wav|m4a|aac|flac|opus|oga|ogg|weba)|pdf)$/i;
 
 const decodeHref = (value: string): string => {
   try {
@@ -31,13 +34,12 @@ const pathsInCodeSpan = (code: string): string[] => {
 };
 
 /**
- * The image files a reply names, in the order it names them. Used by
- * ReferencedImages to show them under the message.
+ * The files of one sort a reply names, in the order it names them.
  *
  * A link counts whatever it points at; in running text and code a bare
  * `logo.png` is too often just a word, so those need a directory.
  */
-export function findReferencedImages(content: string): string[] {
+function findReferencedFiles(content: string, wanted: RegExp): string[] {
   const found = new Set<string>();
   const text = content.replace(EMBEDS_AND_URLS, ' ');
 
@@ -46,13 +48,26 @@ export function findReferencedImages(content: string): string[] {
       ? [cleanPath(decodeHref(href))]
       : (code ? pathsInCodeSpan(code) : [bare]).map(cleanPath).filter((path) => /[\\/]/.test(path));
     for (const path of candidates) {
-      if (isImagePath(path)) {
+      if (wanted.test(path)) {
         found.add(path.replace(/^file:\/\//, ''));
       }
     }
-    if (found.size >= MAXIMUM_REFERENCED_IMAGES) {
+    if (found.size >= MAXIMUM_REFERENCED_FILES) {
       break;
     }
   }
-  return [...found].slice(0, MAXIMUM_REFERENCED_IMAGES);
+  return [...found].slice(0, MAXIMUM_REFERENCED_FILES);
+}
+
+/** The image files a reply names. Used by ReferencedImages to show them under the message. */
+export function findReferencedImages(content: string): string[] {
+  return findReferencedFiles(content, IMAGE_FILE);
+}
+
+/** The videos, recordings and PDFs a reply names. Used by ReferencedMedia, like the images. */
+export function findReferencedMedia(content: string): Array<{ path: string; kind: 'video' | 'audio' | 'pdf' }> {
+  return findReferencedFiles(content, MEDIA_FILE).map((path) => {
+    const match = MEDIA_FILE.exec(path);
+    return { path, kind: match?.[1] ? 'video' : match?.[2] ? 'audio' : 'pdf' };
+  });
 }

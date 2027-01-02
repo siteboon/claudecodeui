@@ -59,7 +59,7 @@
     "darkMode": "Темная тема",
     "showRawParameters": "Показывать сырые параметры",
     "showThinking": "Показывать размышления",
-    "showImagePreviews": "Показывать изображения под ответами",
+    "showImagePreviews": "Показывать изображения и медиа под ответами",
     "sendByCtrlEnter": "Отправка по Ctrl+Enter",
     "sendByCtrlEnterDescription": "Когда включено, нажатие Ctrl+Enter будет отправлять сообщение вместо просто Enter. Это полезно для пользователей IME, чтобы избежать случайной отправки.",
     "dragHandle": {

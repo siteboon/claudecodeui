@@ -9,6 +9,7 @@ import { LLMProviderLogo, Shimmer } from '@/shared/ui';
 import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/modules/chat/transcript/Reasoning';
 import ChatMessageImages from '@/modules/chat/transcript/ChatMessageImages';
 import ReferencedImages from '@/modules/chat/transcript/ReferencedImages';
+import ReferencedMedia from '@/modules/chat/transcript/ReferencedMedia';
 import ChatMessageFiles from '@/modules/chat/transcript/ChatMessageFiles';
 import { Markdown } from '@/modules/chat/transcript/Markdown';
 import StreamingMarkdown from '@/modules/chat/transcript/StreamingMarkdown';
@@ -515,7 +516,10 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                 requested, and fail, once for every extension-like prefix. */}
             {message.type === 'assistant' && !message.isToolUse && !message.isThinking
               && !message.isStreaming && !isExporting && (
-              <ReferencedImages content={formattedMessageContent} />
+              <>
+                <ReferencedImages content={formattedMessageContent} />
+                <ReferencedMedia content={formattedMessageContent} />
+              </>
             )}
 
             {/* Outside the branches on purpose: a provider can cite memory on a
