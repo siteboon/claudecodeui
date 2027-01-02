@@ -40,12 +40,16 @@ function spawnAsync(command, args, options = {}) {
     let stdout = '';
     let stderr = '';
 
+    // Decode across chunks so a UTF-8 character split at a chunk boundary stays intact.
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+
     child.stdout.on('data', (data) => {
-      stdout += data.toString();
+      stdout += data;
     });
 
     child.stderr.on('data', (data) => {
-      stderr += data.toString();
+      stderr += data;
     });
 
     child.on('error', (error) => {
